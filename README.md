@@ -29,6 +29,7 @@ Open <http://localhost:5273>. The welcome card offers an example house; or drag 
   furniture and stairs that stand at the wall, in one undo step.
 - **Roofs.** Gable, hip, half-hip, pyramid, shed, mansard and flat, also over L, T and U shapes; several roofs run into each other. Walls and
   ceilings below follow the slope. Dormers and roof windows.
+- **Windows and doors.** One to six sashes, glazing bars, sliding and terrace doors, shutters, blinds and awnings.
 - **Stairs.** Straight, quarter and half turns, winders, spirals; the hole in the floor above comes by itself.
 - **Furniture.** Sofas, tables, beds, kitchen, bath, screens and projectors, lamps, smart-home devices, and shelving and wardrobes in common sizes.
 - **Finishes.** Parquet and planks with their real width, tiles, stone, plaster, wood, roof tiles; outside lawn, terraces, beds, hedges, trees.

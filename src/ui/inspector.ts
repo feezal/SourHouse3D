@@ -405,6 +405,7 @@ export class Inspector extends ShElement {
                         measuresOf(d, ref).find(m => m.id === 'height')?.set(d, h);
                     })}>${cm(w)} × ${cm(h)}</button>`)}</div></section>` : nothing}
             ${this.#measures(ref)}
+            ${spec.kind === 'window' ? this.#panes(o, sashesOf(o), get, d => Object.values(d.openings).filter(x => x.type === o.type && sashesOf(x) === sashesOf(o) && !x.locked)) : nothing}
             <section data-section="options"><h4>${t('ui.insp.options')}</h4>
                 ${this.#select(t('ui.insp.type'), o.type, types, (d, v) => setOpeningType(d, o.id, v))}
                 ${spec.sashRange[1] > spec.sashRange[0] ? this.#num(t('ui.insp.sashes'), sashesOf(o), '', (d, v) => void (get(d).sashes = Math.round(v)),
@@ -413,9 +414,6 @@ export class Inspector extends ShElement {
                     <button class="btn outline" data-field="flipHinge" @click=${() => this.#apply(t('ui.insp.flipHinge'), d => void (get(d).flipHinge = !get(d).flipHinge))}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.flipHinge')}</button>
                     <button class="btn outline" data-field="flipSide" @click=${() => this.#apply(t("ui.insp.flipSide"), d => void (get(d).flipSide = !get(d).flipSide))}><sh-icon name="flip" size="16" style="transform: rotate(90deg)"></sh-icon>${t("ui.insp.flipSide")}</button></div>` : nothing}
                 ${spec.sashes > 0 ? this.#num(t('ui.insp.open'), Math.round((o.open ?? 0) * 100), '%', (d, v) => void (get(d).open = v / 100), {min: 0, max: 100, step: 5, id: 'open'}) : nothing}
-                ${spec.kind === 'window' ? html`
-                    ${this.#num(t('ui.insp.panes.x'), o.panes?.[0] ?? 1, '', (d, v) => void (get(d).panes = [Math.round(v), get(d).panes?.[1] ?? 1]), {min: 1, max: 8, step: 1, id: 'panes-x', count: true})}
-                    ${this.#num(t('ui.insp.panes.y'), o.panes?.[1] ?? 1, '', (d, v) => void (get(d).panes = [get(d).panes?.[0] ?? 1, Math.round(v)]), {min: 1, max: 8, step: 1, id: 'panes-y', count: true})}` : nothing}
                 ${spec.shutter ? html`
                     ${this.#select(t('ui.insp.shutter'), shutter, (['none', 'roller', 'venetian', 'awning'] as const).map(x => [x, t(`ui.insp.shutter.${x}`)] as const), (d, v) => {
                         if (v === 'none') delete get(d).shutter;
@@ -429,6 +427,26 @@ export class Inspector extends ShElement {
                 ${this.#color(t('ui.insp.frame'), o.frameColor, spec.frameColor, (d, v) => void (get(d).frameColor = v))}
                 ${spec.kind === 'window' && o.type !== 'terrace' ? nothing : this.#color(t('ui.insp.leaf'), o.leafColor, spec.leafColor, (d, v) => void (get(d).leafColor = v))}
             </section>`}`;
+    }
+
+    /** Glazing bars, said as the panes they make in each sash. `alike`: the windows that can take them over. */
+    #panes(w: {panes?: [number, number]}, sashes: number, get: (d: HomeDoc) => {panes?: [number, number]}, alike?: (d: HomeDoc) => {panes?: [number, number]}[]): TemplateResult {
+        const [x, y] = w.panes ?? [1, 1];
+        const put = (to: {panes?: [number, number]}, nx: number, ny: number): void => {
+            if (nx > 1 || ny > 1) to.panes = [nx, ny];
+            else delete to.panes;
+        };
+        const of = (o: {panes?: [number, number]}, i: 0 | 1): number => o.panes?.[i] ?? 1, same = (o: {panes?: [number, number]}): boolean => of(o, 0) === x && of(o, 1) === y;
+        const field = {min: 1, max: 8, step: 1, count: true};
+        return html`<section data-section="panes"><h4>${t('ui.insp.panes')}</h4>
+            <div class="chips">${([[1, 1], [1, 2], [1, 3], [2, 2], [2, 3], [2, 4]] as const).map(([nx, ny]) => html`<button class="num" data-panes="${nx}x${ny}" aria-pressed=${x === nx && y === ny}
+                title=${nx * ny > 1 ? t('ui.insp.panes.preset', {x: nx, y: ny}) : ''} @click=${() => this.#apply(t('ui.insp.panes'), d => put(get(d), nx, ny))}>${nx * ny > 1 ? `${nx} × ${ny}` : t('ui.insp.panes.none')}</button>`)}</div>
+            ${this.#num(t('ui.insp.panes.x'), x, '', (d, v) => put(get(d), Math.round(v), of(get(d), 1)), {...field, id: 'panes-x'})}
+            ${this.#num(t('ui.insp.panes.y'), y, '', (d, v) => put(get(d), of(get(d), 0), Math.round(v)), {...field, id: 'panes-y'})}
+            ${sashes > 1 && x * y > 1 ? html`<div class="fact"><span>${t('ui.insp.panes.total', {n: sashes})}</span><span class="num" data-field="panes-total">${sashes * x * y}</span></div>` : nothing}
+            ${alike?.(this.editor.store.doc).some(o => !same(o)) ? html`<button class="btn outline" data-field="panes-all"
+                @click=${() => this.#apply(t('ui.insp.panes'), d => { for (const o of alike(d)) put(o, x, y); })}>${t('ui.insp.panes.all')}</button>` : nothing}
+        </section>`;
     }
 
     #room(r: Room, ref: EntityRef): TemplateResult {
@@ -720,7 +738,7 @@ export class Inspector extends ShElement {
             ${x.window ? html`<section data-section="window"><h4>${t('ui.insp.kind.window')}</h4>
                 ${this.#num(t('measure.width'), x.window.width, 'm', (d, v) => void (get(d).window!.width = v), {min: 0.3, max: x.width, id: 'window-width'})}
                 ${this.#num(t('measure.height'), x.window.height, 'm', (d, v) => void (get(d).window!.height = v), {min: 0.3, id: 'window-height'})}
-            </section>` : nothing}`;
+            </section>${this.#panes(x.window, x.window.sashes, d => get(d).window!)}` : nothing}`;
     }
     #roofWindow(x: RoofWindow, ref: EntityRef): TemplateResult {
         const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId);

@@ -66,3 +66,18 @@ test('a roller shutter: closed it covers the window, open it is gone in its box'
     expect(half.max[1]).toBeCloseTo(up.max[1]!, 6);
     expect(up.max[1]! - up.min[1]!).toBeLessThan(0.08);
 });
+
+test('glazing bars sit in every sash and move with it', () => {
+    const bars = (more: Partial<Opening>) => parts('window', more).filter(p => p.key.endsWith('-bars'));
+    expect(bars({sashes: 3})).toEqual([]);
+    for (const [sashes, panes] of [[1, [2, 3]], [3, [1, 3]]] as const) {
+        const all = parts('window', {width: 1.8, sashes, panes: [...panes]}), found = all.filter(p => p.key.endsWith('-bars'));
+        expect(found).toHaveLength(sashes);
+        for (const b of found) {
+            const leaf = all.find(p => b.key === `${p.key}-bars`)!, inner = bounds(b, 0), outer = bounds(leaf, 0);
+            expect(inner.min[0]).toBeGreaterThan(outer.min[0]!);
+            expect(inner.max[0]).toBeLessThan(outer.max[0]!);
+            expect(b.motion).toEqual(leaf.motion);
+        }
+    }
+});

@@ -73,7 +73,9 @@ export const RAIL: RailTool[] = [
                 label: 'ui.group.windows',
                 kinds: [
                     k('window-1', 'opening', {type: 'window', sashes: 1}), k('window-2', 'opening', {type: 'window', sashes: 2}),
-                    k('window-3', 'opening', {type: 'window', sashes: 3}), k('window-fixed', 'opening', {type: 'window-fixed'}),
+                    k('window-3', 'opening', {type: 'window', sashes: 3}),
+                    k('window-bars-1', 'opening', {type: 'window', sashes: 1, width: 1.01, panes: [2, 3]}), k('window-bars-2', 'opening', {type: 'window', sashes: 2, panes: [1, 3]}),
+                    k('window-bars-3', 'opening', {type: 'window', sashes: 3, width: 1.76, panes: [1, 3]}), k('window-fixed', 'opening', {type: 'window-fixed'}),
                     k('window-round', 'opening', {type: 'window-round'}), k('terrace', 'opening', {type: 'terrace'}),
                     k('terrace-sliding', 'opening', {type: 'terrace-sliding'}),
                 ],
@@ -128,10 +130,14 @@ export function optionsOf(kind: Kind): Record<string, unknown> | undefined {
     return typeof name === 'string' ? {...kind.options, name: t(name)} : kind.options;
 }
 
-/** The kind of a rail entry that matches the running tool and its options, if any. A named kind wins over the plain one of the same sort. */
+/**
+ * The kind of a rail entry that matches the running tool and its options, if any. A named kind wins over the plain one of
+ * the same sort, and one that says more over one that says less: a window with glazing bars is a window too.
+ */
 export function kindOf(entry: RailTool, toolId: string, options: unknown): Kind | undefined {
     const all = entry.groups?.flatMap(g => g.kinds) ?? [];
     const o = (options ?? {}) as Record<string, unknown>;
     const fits = (x: Kind) => x.tool === toolId && Object.entries(optionsOf(x) ?? {}).every(([key, v]) => o[key] === v);
-    return all.find(x => fits(x) && ('name' in (x.options ?? {})) === (o['name'] !== undefined)) ?? all.find(fits) ?? all.find(x => x.tool === toolId);
+    const says = (x: Kind) => Object.keys(x.options ?? {}).length, fitting = all.filter(fits).toSorted((p, q) => says(q) - says(p));
+    return fitting.find(x => ('name' in (x.options ?? {})) === (o['name'] !== undefined)) ?? fitting[0] ?? all.find(x => x.tool === toolId);
 }

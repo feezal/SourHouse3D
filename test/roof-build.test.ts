@@ -115,6 +115,8 @@ test('dormers: the room gains the headroom, the roof gets a hole, there are wall
         expect(parts.filter(p => p.ref.kind === 'dormer' && p.role === 'roof').length, kind).toBeGreaterThan(0);
         expect(parts.some(p => p.ref.kind === 'dormer' && p.role === 'wall')).toBe(true);
         expect(parts.some(p => p.ref.kind === 'dormer' && p.role === 'glass'), kind).toBe(true);
+        const barred = {...doc, dormers: {[d.id]: {...d, window: {...d.window!, panes: [2, 3] as [number, number]}}}};
+        expect(roofParts(barred).filter(p => p.ref.kind === 'dormer' && p.key.endsWith('-bars')), kind).toHaveLength(1);
         expect(new Set(parts.map(p => p.key)).size).toBe(parts.length);
         const plain = meshArea(roofParts(doc).find(p => p.ref.part === 'face:2')!.mesh).total;
         expect(meshArea(parts.find(p => p.ref.kind === 'roof' && p.ref.part === 'face:2')!.mesh).total).toBeLessThan(plain - 0.5);

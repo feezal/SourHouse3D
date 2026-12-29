@@ -39,6 +39,7 @@ const finish = shape({material: str}, {color, rotation: num, params: record(scal
 const shutter = shape({kind: one('roller', 'venetian', 'awning')}, {color, closed: num});
 
 /** Required fields: without them the entity goes. Optional ones: a broken value is dropped, the entity stays. */
+const panes: Check = v => list(pos)(v) && (v as unknown[]).length === 2;
 const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
     walls: {
         need: {levelId: str, a: point, b: point, thickness: pos},
@@ -48,7 +49,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
         need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},
         may: {
             sashes: nonNeg, flipHinge: bool, flipSide: bool, open: num, frameColor: color, leafColor: color, handleColor: color, shutter,
-            panes: v => list(pos)(v) && (v as unknown[]).length === 2, boards: bool, shaft: bool,
+            panes, boards: bool, shaft: bool,
         },
     },
     rooms: {
@@ -64,7 +65,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     dormers: {
         need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
-        may: {window: shape({width: pos, height: pos, sashes: pos}, {shutter}), covering: finish, cheeks: finish},
+        may: {window: shape({width: pos, height: pos, sashes: pos}, {shutter, panes}), covering: finish, cheeks: finish},
     },
     roofWindows: {
         need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},

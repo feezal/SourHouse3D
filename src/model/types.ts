@@ -198,7 +198,7 @@ export interface Dormer extends EntityBase {
     eave: number;
     kind: DormerKind;
     pitch: number;
-    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: string};
+    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: string; panes?: [number, number]};
     covering?: Finish;
     cheeks?: Finish;
 }

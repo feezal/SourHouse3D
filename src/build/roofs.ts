@@ -487,6 +487,7 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
         const opening: Opening = {
             id: `${dormer.id}:window`, wallId: wall.id, kind: 'window', type: 'window', pos: w / 2, width: hole.u1 - hole.u0, height: hole.z1 - hole.z0,
             sill: hole.z0 - base, sashes: win.sashes, boards: false, ...(win.shutter ? {shutter: win.shutter} : {}), ...(win.frameColor ? {frameColor: win.frameColor} : {}),
+            ...(win.panes ? {panes: win.panes} : {}),
         };
         parts.push(...openingParts(opening, wall, body.level, {kind: 'dormer', id: dormer.id}));
     }
