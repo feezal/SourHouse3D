@@ -7,6 +7,7 @@
 //   roof      setRoofKind, roofKindOf, setKneeInside, setRidge, setPitch
 //   anything  remove, duplicate, copyEntities / pasteEntities, translate, mirror, turn, centreOf, align, distribute, besideStep
 //   underlay  addUnderlay, calibrate, straighten, movePicture, removeUnderlay
+//   pictures  hangPicture, takeDownPicture, adjustPicture
 //   measure   measuresOf, wallLength, faceSpan, itemClearance
 //   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
@@ -24,6 +25,7 @@ export * from './covers.ts';
 export * from './measures.ts';
 export * from './off.ts';
 export * from './opening-kind.ts';
+export * from './pictures.ts';
 export * from './stretch.ts';
 export * from './surfaces.ts';
 export * from './underlay.ts';

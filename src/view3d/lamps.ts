@@ -7,6 +7,12 @@ import type {EntityRef, Id} from '../model/types.ts';
 
 const COUNT = {low: 0, medium: 3, high: 8};
 
+/** The bulbs of one lamp: are they well above each other? */
+const isTall = (of: readonly LightSource[]): boolean => {
+    const y = of.map(l => l.position[1]);
+    return Math.max(...y) - Math.min(...y) > 0.3;
+};
+
 export class Lamps {
     readonly group = new Group();
     #editor: Editor;
@@ -59,21 +65,25 @@ export class Lamps {
         const level = s.levels === 'all' && s.camera === 'orbit' ? null : store.levelId;
         const on = this.#dark > 0.05 && n ? this.#lights().filter(l => shown(l.levelId) && this.isOn(l)) : [];
         // several bulbs of one lamp, or spots side by side, count as one
-        const joined: {l: LightSource; at: [number, number, number]; power: number; n: number}[] = [];
+        const joined: {l: LightSource; at: [number, number, number]; power: number; n: number; of: LightSource[]}[] = [];
+        const tall = new Set([...new Set(on.map(l => l.ref.id))].filter(id => isTall(on.filter(l => l.ref.id === id))));
         for (const l of on) {
-            const near = joined.find(j => j.l.levelId === l.levelId && Math.hypot(...j.at.map((v, i) => v / j.n - l.position[i]!)) < 1.3);
+            // a light in the middle between a tall lamp and its neighbour would shine on both from outside
+            const near = joined.find(j => j.l.levelId === l.levelId && (j.l.ref.id === l.ref.id || !(tall.has(j.l.ref.id) || tall.has(l.ref.id))) && Math.hypot(...j.at.map((v, i) => v / j.n - l.position[i]!)) < 1.3);
             if (near) {
                 near.at = near.at.map((v, i) => v + l.position[i]!) as [number, number, number];
                 near.power += l.power;
                 near.n++;
-            } else joined.push({l, at: [...l.position], power: l.power, n: 1});
+                near.of.push(l);
+            } else joined.push({l, at: [...l.position], power: l.power, n: 1, of: [l]});
         }
         const all = joined
-            .map(j => ({color: j.l.color, power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.levelId), j.at[2] / j.n] as const, level: j.l.levelId,
+            .map(j => ({color: j.l.color, of: j.of, tall: tall.has(j.l.ref.id), power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.levelId), j.at[2] / j.n] as const, level: j.l.levelId,
                 room: roomAt(store.doc, {x: j.at[0] / j.n, y: j.at[1] / j.n, z: j.at[2] / j.n}, j.l.levelId)}))
             .map(j => ({...j, far: Math.hypot(j.at[0] - focus.x, j.at[1] - focus.y, j.at[2] - focus.z) + (!level || j.level === level ? 0 : 4)}))
             .toSorted((a, b) => a.far - b.far);
         // rather one lamp in each room than all of them in one
+        let spent = 0;
         const lit: typeof all = [], perRoom = new Map<Id | null, number>();
         for (const rest = [...all]; rest.length && lit.length < n;) {
             const cost = (j: typeof all[number]) => j.far + 4 * (perRoom.get(j.room) ?? 0);
@@ -82,7 +92,12 @@ export class Lamps {
             lit.push(next);
             perRoom.set(next.room, (perRoom.get(next.room) ?? 0) + 1);
         }
-        const list = lit;
+        // what is left of the lights goes to tall lamps: a column of light, not a spot on the wall beside it
+        const list = lit.flatMap(j => {
+            if (!j.tall || lit.length + spent + j.of.length - 1 > n) return [j];
+            spent += j.of.length - 1;
+            return j.of.map((l): typeof j => ({...j, power: j.power / j.of.length, at: [l.position[0], l.position[1] + lift(j.level), l.position[2]]}));
+        });
         const dim = new Map(all.filter(j => j.room && !perRoom.has(j.room)).map(j => [j.room!, j.color]));
         const placed = `${[...dim].flat().toSorted().join()}|${this.#dark > 0.45}`;
         if (placed !== this.#placed || changed) {
@@ -92,7 +107,7 @@ export class Lamps {
                 return room ? [[p.id, dim.get(room)!] as const] : [];
             }) : []);
         }
-        const key = `${n}|${this.#dark.toFixed(2)}|${list.map(j => [...j.at, j.color, j.power].join()).toSorted().join(';')}`;
+        const key = `${n}|${this.#dark.toFixed(2)}|${list.map(j => [...j.at, j.color, j.power, j.tall].join()).toSorted().join(';')}`;
         if (key === this.#shown && !changed) return false;
         this.#shown = key;
         this.group.visible = list.length > 0;
@@ -114,8 +129,10 @@ export class Lamps {
         this.#pool.forEach((p, i) => {
             const j = list[i];
             p.visible = i < n;
-            p.intensity = j ? 7.5 * j.power * (0.25 + 0.75 * this.#dark) : 0;
+            p.intensity = j ? (j.tall ? 4.2 : 7.5) * j.power * (0.25 + 0.75 * this.#dark) : 0;
             if (!j) return;
+            // close to a long source light grows with the distance, not with its square
+            p.decay = j.tall ? 1.15 : 2;
             p.color.set(j.color);
             p.position.set(j.at[0], j.at[1] - 0.04, j.at[2]);
             p.shadow.needsUpdate = true;

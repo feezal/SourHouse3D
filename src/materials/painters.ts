@@ -2,6 +2,7 @@
 import type {Params} from './params.ts';
 import type {Raster} from './types.ts';
 import * as ground from './paint/ground.ts';
+import * as paper from './paint/paper.ts';
 import * as plaster from './paint/plaster.ts';
 import * as roofs from './paint/roofs.ts';
 import * as stone from './paint/stone.ts';
@@ -32,5 +33,5 @@ export const painters: Record<string, Painter> = {
     grass: ground.grass, meadow: ground.meadow, soil: ground.soil, 'flower-bed': ground.flowerBed, 'bark-mulch': ground.mulch, gravel: ground.gravel, sand: ground.sand,
     water: ground.water, asphalt: ground.asphalt, foliage: ground.foliage, bark: ground.bark,
 
-    fabric: textiles.fabric, leather: textiles.leather, carpet: textiles.carpet, rug: textiles.rug, wicker: textiles.wicker,
+    fabric: textiles.fabric, leather: textiles.leather, carpet: textiles.carpet, rug: textiles.rug, wicker: textiles.wicker, 'paper-crinkled': paper.crinkled,
 };

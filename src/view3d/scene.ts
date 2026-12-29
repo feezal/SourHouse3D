@@ -132,7 +132,7 @@ export class HouseScene {
     #look(part: Part): Look {
         const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') ? this.#lampsOn(part.ref) : null;
         const tone = TONE[part.role];
-        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow ? {glow} : {}), ...(part.picture ? {picture: part.picture} : {})};
+        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {})};
     }
     #add(part: Part): void {
         const mesh = new Mesh(this.#geometries.take(part.mesh), this.#materials.get(part.finish, this.#look(part)));

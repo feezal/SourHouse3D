@@ -47,10 +47,13 @@ export async function getAsset(id: Id): Promise<Uint8Array<ArrayBuffer> | undefi
     }
 }
 /** Tries once more to store what the browser did not take. False: some of these are still in memory only and gone with the page. */
-export async function keepAssets(ids: Iterable<Id>): Promise<boolean> {
+export async function keepAssets(ids: readonly Id[]): Promise<boolean> {
     let all = true;
+    if (!ids.length) return all;
+    // undo may bring back what another window has swept away meanwhile
+    const there = await db().then(async d => new Set(await d.getAllKeys('assets'))).catch(() => null);
     for (const id of ids) {
-        if (!homeless.has(id)) continue;
+        if (!homeless.has(id) && (!there || there.has(id) || !memory.has(id))) continue;
         try {
             await (await db()).put('assets', {id, bytes: memory.get(id)!, added: Date.now()});
             homeless.delete(id);

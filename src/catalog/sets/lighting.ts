@@ -1,5 +1,7 @@
 // Lamps. `light()` says where the light leaves them; power 1 is an ordinary room lamp.
 import type {Finish} from '../../model/types.ts';
+import {MeshBuilder, norm3} from '../../geom/mesh.ts';
+import type {V3} from '../../geom/mesh.ts';
 import type {ItemSize, ItemType, SlotSpec} from '../types.ts';
 import {Model, Plan, ellipsePath, linePath, metal, plastic, rectOutline, rectPath, roundPath, wood} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
@@ -337,6 +339,62 @@ const floorLamp: ItemType = {
     },
     symbol: size => lampSymbol(size), light: ({h}) => [point(0, h - Math.min(0.32, h * 0.24) * 0.6, 0, 0.8)],
 };
+/** A paper lamp's shade stands a hand above the floor; two or three bulbs one above the other, none quite in the middle. */
+const paperLamp = ({w, d, h}: ItemSize): {foot: number; bulbs: [number, number, number][]} => {
+    const foot = Math.min(0.07, h * 0.12), sh = h - foot, up = sh < 0.8 ? [0.3, 0.7] : [0.23, 0.49, 0.76];
+    return {foot, bulbs: up.map((t, i) => [(i % 2 ? 0.13 : -0.13) * w, foot + t * sh, (i % 2 ? -0.05 : 0.1) * d])};
+};
+const paperColumn: ItemType = {
+    ...standing, id: 'lamp-paper', name: {de: 'Papier-Stehleuchte', en: 'Paper floor lamp'},
+    keywords: ['lampe', 'stehlampe', 'papierlampe', 'papierleuchte', 'papierstehlampe', 'reispapier', 'japanpapier', 'eckig', 'säule', 'lichtsäule', 'wohnzimmer', 'paper lamp', 'rice paper', 'square', 'column'],
+    size: {w: 0.22, d: 0.22, h: 1.4}, min: {w: 0.1, d: 0.1, h: 0.3}, max: {w: 0.6, d: 0.6, h: 2.2},
+    params: [choice('shape', 'Form', 'Shape', {square: ['Eckig', 'Square'], round: ['Rund', 'Round']})],
+    slots: [slot('shade', 'Papier', 'Paper', {material: 'paper-crinkled'}), slot('body', 'Fuß', 'Foot', metal('steel')), bulb, cable],
+    build(size, p) {
+        const {w, d, h} = size, {foot, bulbs} = paperLamp(size), m = new Model(), s = m.slot('body'), k = d / w, round = p.shape === 'round', sh = h - foot;
+        const paper = new MeshBuilder(), n = round ? 40 : 4;
+        const at = (i: number): P2 => {
+            const a = 2 * Math.PI * i / n;
+            return round ? [w / 2 * Math.sin(a), d / 2 * Math.cos(a)] : [i % 4 === 1 || i % 4 === 2 ? w / 2 : -w / 2, i % 4 < 2 ? d / 2 : -d / 2];
+        };
+        // the sheet runs once around, so no side looks like another
+        for (let i = 0, u = 0; i < n; i++) {
+            const a = at(i), b = at(i + 1), l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            const normal = (q: P2): V3 => (round ? norm3([q[0] / (w * w), 0, q[1] / (d * d)]) : [(a[1] - b[1]) / l, 0, (b[0] - a[0]) / l]);
+            const v = [[a, 0, u], [b, 0, u + l], [b, sh, u + l], [a, sh, u]].map(([q, y, t]) => paper.vertex([(q as P2)[0], foot + (y as number), (q as P2)[1]], normal(q as P2), t as number, y as number));
+            paper.triangle(v[0]!, v[1]!, v[2]!);
+            paper.triangle(v[0]!, v[2]!, v[3]!);
+            u += l;
+        }
+        m.slot('shade', {glow: true, doubleSided: true, bulbs}).add(paper.build());
+        // the plate is bent up a little towards its rim
+        const t = 0.004, lift = Math.min(0.014, foot * 0.3), fw = w * 0.96, fd = d * 0.96, bend = (q: number) => t + lift * q ** 2;
+        if (round) {
+            const line = Array.from({length: 7}, (_, i): P2 => [fw / 2 * i / 6, bend(i / 6)]);
+            s.lathe([0, 0, 0], [...line.map(([r, y]): P2 => [r, y - t]), ...line.reverse()], {seg: 36, squash: k, crease: 50});
+        } else {
+            s.surface(10, 10, (a, b) => {
+                const x = a * 2 - 1, z = 1 - b * 2;
+                return [x * fw / 2, bend(Math.min(1, Math.hypot(x, z) / Math.SQRT2)), z * fd / 2];
+            }, {thickness: t});
+        }
+        // one rod carries the bulbs and, on two wires below and above, the paper
+        s.cylinder([0, 0.002, 0], 0.007, h - 0.006, {seg: 10});
+        for (const y of [foot + 0.004, h - 0.006]) for (const a of [0, 90]) s.box([0, y, 0], [(a ? d : w) - 0.004, 0.002, 0.003], {r: 0, turn: a});
+        for (const [x, y, z] of bulbs) {
+            const r = Math.min(0.022, w * 0.1);
+            s.tube([[0, y - r, 0], [x, y - r, z]], 0.005);
+            glowing(m).sphere([x, y - r, z], r, {seg: 10});
+        }
+        m.slot('cable').tube(roundPath([[0, 0.012, -0.01], [0.004, 0.0035, -d * 0.3], [0, 0.0035, -d / 2 - 0.008]], 0.03), 0.003);
+        return m.parts();
+    },
+    symbol: ({w, d}, p) => {
+        const c = p.shape === 'round' ? Math.SQRT1_2 : 1, x = w / 2 * c, y = d / 2 * c;
+        return new Plan().body(p.shape === 'round' ? ellipsePath(0, 0, w / 2, d / 2) : rectPath(0, 0, w, d)).line(linePath([-x, -y], [x, y]), linePath([x, -y], [-x, y])).paths;
+    },
+    light: size => paperLamp(size).bulbs.map(([x, y, z], _, all) => point(x, y, z, 0.5 / all.length, '#ffc76e')),
+};
 const arcLamp: ItemType = {
     ...standing, id: 'lamp-arc', name: {de: 'Bogenleuchte', en: 'Arc lamp'}, keywords: ['lampe', 'stehlampe', 'bogenlampe', 'sofa', 'arc'],
     size: {w: 1.5, d: 0.36, h: 2}, min: {w: 0.9, d: 0.25, h: 1.4}, max: {w: 2.4, d: 0.6, h: 2.6}, slots: [shade(metal('steel')), body(metal('steel')), slot('base', 'Sockel', 'Base', {material: 'marble'}), bulb],
@@ -424,5 +482,5 @@ const deskLamp: ItemType = {
 };
 
 export const lighting: ItemType[] = [
-    ceilingDisc, panel, pendant, pendantRow, ring, chandelier, downlight, spots, fan, wallLamp, strip, outdoorWall, bollard, floorLamp, arcLamp, uplighter, tableLamp, deskLamp,
+    ceilingDisc, panel, pendant, pendantRow, ring, chandelier, downlight, spots, fan, wallLamp, strip, outdoorWall, bollard, floorLamp, paperColumn, arcLamp, uplighter, tableLamp, deskLamp,
 ];

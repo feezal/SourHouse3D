@@ -22,6 +22,8 @@ export interface Settings {
     showGrid: boolean;
     /** plan exports show the whole plot, not only the house */
     exportGarden: boolean;
+    /** 3D exports have the person's own pictures in them */
+    exportPictures: boolean;
     /** the plan shows floors with their colour and joints */
     showFloors: boolean;
     showDimensions: boolean;
@@ -38,7 +40,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
     layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true,
-    showGrid: true, exportGarden: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high',
+    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high',
 };
 
 /** what the 3D view changes by itself to show what one works on */

@@ -35,6 +35,7 @@ import type {Put} from './painting.ts';
 import {ICONS} from './icons.ts';
 import './material-picker.ts';
 import './number-field.ts';
+import './own-picture.ts';
 
 type Recipe = (d: HomeDoc) => void;
 type Side = 'left' | 'right';
@@ -636,7 +637,9 @@ export class Inspector extends ShElement {
         const outdoors = type?.category === 'plants' || type?.category === 'outdoor';
         const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, facts = type?.facts?.(it, params) ?? [];
         // a projector's throw ratio stands with its picture
-        const options = (type?.params ?? []).filter(p => !(type!.lens && p.id === 'throw'));
+        // with pictures of one's own in all frames nothing of the motif is left to choose
+        const motif = type?.frames && type.frames(it, params).every((_, i) => it.pictures?.[i]) ? type.onlyMotif ?? [] : [];
+        const options = (type?.params ?? []).filter(p => !(type!.lens && p.id === 'throw') && !motif.includes(p.id));
         const covers = hiddenWindows(this.editor.store.doc, it).length;
         const setParam = (id: string) => (d: HomeDoc, v: number | string | boolean) => {
             const x = get(d), from = resolveParams(type!, x.params);
@@ -653,6 +656,7 @@ export class Inspector extends ShElement {
                     this.#apply(t('ui.insp.railingModel.do'), d => void (to = railingFromModel(d, it.id)));
                     if (to) this.editor.store.select([to]);
                 }}><sh-icon name="railing" size="16"></sh-icon>${t('ui.insp.railingModel.do')}</button></section>` : nothing}
+            ${type?.frames ? html`<sh-own-picture .editor=${this.editor} .item=${it.id}></sh-own-picture>` : nothing}
             ${type?.sizes?.length ? this.#sizes(it, type.sizes) : nothing}
             ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
@@ -664,7 +668,7 @@ export class Inspector extends ShElement {
                 ${options.map(p => this.#paramRow(p, params[p.id] ?? p.default, setParam(p.id)))}
                 ${facts.map(f => html`<div class="fact"><span>${tx(f.label)}</span><span class="num" data-field=${f.id}>${tx(f.value)}</span></div>`)}</section>` : nothing}
             ${type?.slots.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${type.slots.map(s => this.#finish(`slot-${s.id}`, tx(s.label), it.finishes?.[s.id] ?? s.finish, (d, f) => void (get(d).finishes = {...get(d).finishes, [s.id]: f}), 'furniture'))}
+                ${type.slots.filter(s => !motif.includes(s.id)).map(s => this.#finish(`slot-${s.id}`, tx(s.label), it.finishes?.[s.id] ?? s.finish, (d, f) => void (get(d).finishes = {...get(d).finishes, [s.id]: f}), 'furniture'))}
             </section>` : nothing}`;
     }
 

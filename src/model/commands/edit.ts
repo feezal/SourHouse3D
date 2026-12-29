@@ -5,7 +5,7 @@ import {stairLayoutOf} from '../../geom/stairs.ts';
 import type {ParamSpec} from '../../catalog/types.ts';
 import {clone, COLLECTION, newId} from '../doc.ts';
 import {entityOf} from '../store.ts';
-import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, StairSegment} from '../types.ts';
+import type {Asset, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, StairSegment} from '../types.ts';
 import {axisLength, isStraight, openingsOf, plainWall, plainWalls} from './lines.ts';
 import {itemCorners} from './reshape.ts';
 import {dropRoof} from './house.ts';
@@ -38,7 +38,7 @@ export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
 }
 
 /** Copied things, independent of the document they came from. */
-export interface Clip { levelId: Id; entries: {kind: EntityKind; entity: EntityBase}[] }
+export interface Clip { levelId: Id; entries: {kind: EntityKind; entity: EntityBase}[]; /** pictures and models they show: another house does not have them */ assets?: Asset[] }
 
 export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
     const all = new Map<Id, EntityKind>();
@@ -47,7 +47,10 @@ export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
         for (const e of Object.values(recOf(doc, kind))) if (all.get((e as unknown as Record<string, Id>)[field]!) === host) all.set(e.id, kind);
     }
     const levels = refs.map(r => levelIdOf(doc, r));
-    return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)}))};
+    const items = [...all].filter(([, kind]) => kind === 'item').map(([id]) => doc.items[id]!);
+    const shown = new Set(items.flatMap(i => [...(i.type.startsWith('asset:') ? [i.type.slice(6)] : []), ...Object.values(i.pictures ?? {}).map(p => p.asset)]));
+    const assets = [...shown].flatMap(id => (doc.assets[id] ? [clone(doc.assets[id])] : []));
+    return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)})), ...(assets.length ? {assets} : {})};
 }
 
 /** New ids for everything on the clipboard; the same ones twice when the same copies are to be made again. */
@@ -56,6 +59,7 @@ export const clipIds = (clip: Clip): Map<Id, Id> => new Map(clip.entries.map(e =
 /** Puts copies into a storey, moved by `offset`. Doors and windows without their wall go next to the original. */
 export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: Pt = {x: 0, y: 0}, ids: ReadonlyMap<Id, Id> = clipIds(clip)): EntityRef[] {
     const out: EntityRef[] = [], free: EntityRef[] = [];
+    for (const a of clip.assets ?? []) draft.assets[a.id] ??= clone(a);
     const entries = clip.entries.toSorted((p, q) => Number(isHosted(p.kind)) - Number(isHosted(q.kind)));
     for (const {kind, entity} of entries) {
         const id = ids.get(entity.id)!, copy = {...clone(entity), id} as unknown as Record<string, unknown>;

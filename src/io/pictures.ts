@@ -1,7 +1,10 @@
 // The pictures of the project as something a view can show: `picture(id)` answers at once, null while the bytes are on their way;
 // `onPictures` tells when one has arrived.
 import type {Id} from '../model/types.ts';
+import type {OwnPicture} from '../catalog/types.ts';
 import {getAsset, onAssets} from './assets.ts';
+import type {OwnSource} from './own-export.ts';
+import {canvasOf, decode, encodedAs, freed} from './read-picture.ts';
 
 export interface Picture { url: string; /** pixels */ w: number; h: number }
 
@@ -43,3 +46,55 @@ async function load(id: Id): Promise<void> {
     loading.delete(id);
     tell();
 }
+
+/** A picture's pixels, no longer than `longest`, on paper of a colour. Null: its bytes are not here, or no picture. Whoever asked frees the canvas. */
+export async function drawn(id: Id, longest: number, under: string | null): Promise<HTMLCanvasElement | null> {
+    const bytes = await getAsset(id);
+    if (!bytes) return null;
+    try {
+        const p = await decode(new Blob([bytes])), k = Math.min(1, longest / Math.max(p.width, p.height)), [c, g] = canvasOf(p.width * k, p.height * k, under);
+        g.drawImage(p, 0, 0, c.width, c.height);
+        if ('close' in p) p.close();
+        return c;
+    } catch (e) {
+        console.error(`picture ${id}`, e);
+        return null;
+    }
+}
+
+const smalls = new Map<Id, string>(), asked = new Set<Id>();
+let line: Promise<unknown> = Promise.resolve();
+/** A small copy for the panels, one after the other: thirty photos at once are more than a phone can hold. Null while it is made; `onPictures` tells. */
+export function small(id: Id): string | null {
+    const s = smalls.get(id);
+    if (s || asked.has(id)) return s ?? null;
+    asked.add(id);
+    line = line.then(async () => {
+        const c = await drawn(id, 480, null);
+        if (c) {
+            smalls.set(id, c.toDataURL('image/png'));
+            freed(c);
+            tell();
+        } else asked.delete(id);
+    });
+    return null;
+}
+
+/** What the exports read the person's own pictures with. */
+export const ownSource: OwnSource = {
+    async image(p: OwnPicture) {
+        const bytes = await getAsset(p.id);
+        // as it is, when every program can read it
+        if (bytes?.[0] === 0xff) return {bytes, mime: 'image/jpeg'};
+        const c = await drawn(p.id, Infinity, p.under), b = c && await encodedAs(c, 'image/jpeg', 0.92);
+        if (c) freed(c);
+        return b ? {bytes: new Uint8Array(await b.arrayBuffer()), mime: 'image/jpeg'} : null;
+    },
+    async pixels(p, longest) {
+        const c = await drawn(p.id, longest, p.under);
+        if (!c) return null;
+        const {width, height, data} = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+        freed(c);
+        return {width, height, data};
+    },
+};

@@ -2,10 +2,14 @@
 import {levelOf} from '../model/doc.ts';
 import {rad, rotate} from '../geom/vec.ts';
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {hungIn} from '../catalog/hang.ts';
+import {isOwn} from '../catalog/types.ts';
+import {finishLook} from '../materials/index.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import type {BuildContext} from './house.ts';
 import type {Motion, Part} from './types.ts';
 import type {V3} from '../geom/mesh.ts';
+import type {Finish} from '../model/types.ts';
 
 /** Turns and sideways ways go the other way in a mirrored piece; what changes the mesh itself is mirrored with it. */
 function mirrored(m: Motion, side: number): Motion {
@@ -13,6 +17,13 @@ function mirrored(m: Motion, side: number): Motion {
     if (m.type === 'hinge') return {...m, turn: -m.turn};
     if (m.type === 'slide') return {...m, by: [-m.by[0], m.by[1], m.by[2]]};
     return m;
+}
+
+/** An own picture is printed on paper of the finish's colour, whatever the finish is. */
+function dressed(m: Part, finish: Finish): Pick<Part, 'finish' | 'picture'> {
+    if (!isOwn(m.picture)) return {finish};
+    const under = finishLook(finish).color;
+    return {finish: {material: 'paper', color: under}, picture: {...m.picture, under}};
 }
 
 export function buildItems(ctx: BuildContext): void {
@@ -33,9 +44,10 @@ export function buildItems(ctx: BuildContext): void {
         const mirror = item.mirrored ? -1 : 1;
         // a picture gives way to a finish of the user's own; its mesh then has metres on it again
         const own = item.finishes ? Object.keys(item.finishes).toSorted().join('|') : '';
+        const params = resolveParams(type, item.params), hung = hungIn(doc, type, item, params);
         // equal pieces share their meshes, so the 3D view keeps and draws them once
-        const form = cache.get(`form:${item.type}|${item.w}|${item.d}|${item.h}|${paramsKey}|${own}`, [type], () =>
-            type.build(size, resolveParams(type, item.params)).map(p => (item.finishes?.[p.slot] ? {...p, picture: undefined} : p)).map((p, i): Part => ({
+        const form = cache.get(`form:${item.type}|${item.w}|${item.d}|${item.h}|${paramsKey}|${own}${hung ? JSON.stringify(hung) : ''}`, [type], () =>
+            type.build(size, params, hung).map(p => (item.finishes?.[p.slot] && !isOwn(p.picture?.image) ? {...p, picture: undefined} : p)).map((p, i): Part => ({
                 key: `${p.slot}:${i}`,
                 ref: {kind: 'item', id: '', part: p.slot},
                 levelId: '',
@@ -43,6 +55,7 @@ export function buildItems(ctx: BuildContext): void {
                 mesh: p.picture?.mesh ?? p.mesh,
                 finish: p.finish ?? {material: 'paint'},
                 ...(p.glow ? {glow: true} : {}),
+                ...(p.bulbs ? {bulbs: p.bulbs} : {}),
                 ...(p.doubleSided ? {doubleSided: true} : {}),
                 ...(p.picture ? {picture: p.picture.image} : {}),
                 ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
@@ -56,7 +69,7 @@ export function buildItems(ctx: BuildContext): void {
                 ...m,
                 ...(roofed ? {role: 'roof' as const} : {}),
                 levelId: item.levelId,
-                finish: item.finishes?.[m.ref.part!] ?? type.slots.find(s => s.id === m.ref.part)?.finish ?? m.finish,
+                ...dressed(m, item.finishes?.[m.ref.part!] ?? type.slots.find(s => s.id === m.ref.part)?.finish ?? m.finish),
                 node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
                 ...(m.motion ? {motion: mirrored(m.motion, mirror)} : {}),
             }))));

@@ -7,7 +7,8 @@ import {
 import type {P2} from '../kit/index.ts';
 import {DECO, random} from '../kit/cabinet.ts';
 import type {Finish} from '../../model/types.ts';
-import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
+import {printed, shifted} from '../hang.ts';
+import type {Frame, Hung, ItemPart, ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
@@ -94,17 +95,46 @@ function motif(m: Model, kind: string, w: number, h: number): void {
     }
 }
 const MOTIFS: [string, string, string][] = [['hills', 'Hügel', 'Hills'], ['arches', 'Bögen', 'Arches'], ['shapes', 'Formen', 'Shapes'], ['lines', 'Linien', 'Lines'], ['none', 'Leer', 'Blank']];
-function picture({w, d, h}: ItemSize, p: Params): Model {
-    const m = new Model(), t = Math.min(0.022, w * 0.06), mat = p.mat ? Math.min(w, h) * 0.11 : 0;
-    frameOf(m, w, h, d, t);
-    const [iw, ih] = [w - 2 * t + 0.004, h - 2 * t + 0.004], z = d / 2 - 0.009;
-    m.slot('frame').box([0, t - 0.002, -d / 2 + 0.003], [iw, ih, 0.004], {r: 0});
-    m.slot(mat ? 'mat' : 'paper').box([0, t - 0.002, z - 0.003], [iw, ih, 0.003], {r: 0});
-    m.group({at: [0, t - 0.002 + mat, z]}, () => {
-        if (mat) m.slot('paper').box([0, 0, 0.0001], [iw - 2 * mat, ih - 2 * mat, 0.0008], {r: 0});
-        motif(m, String(p.motif), iw - 2 * mat, ih - 2 * mat);
+const STYLES: [string, string, string][] = [['frame', 'Mit Rahmen', 'Framed'], ['poster', 'Poster ohne Rahmen', 'Poster without a frame'], ['canvas', 'Leinwand', 'Canvas']];
+const PICTURE_PARAMS = [choice('style', 'Ausführung', 'Style', STYLES), flag('mat', 'Passepartout', 'Mat', true)];
+/** The frame's width, the mat's width, and what of the picture is seen. */
+function pictureField({w, h}: {w: number; h: number}, p: Params): {t: number; mat: number; y: number; field: {w: number; h: number}} {
+    const framed = p.style === 'frame', t = framed ? Math.min(0.022, w * 0.06) : 0, mat = p.mat && p.style !== 'canvas' ? Math.min(w, h) * 0.11 : 0;
+    // the sheet reaches 2 mm under the frame
+    const under = framed ? 0.002 : 0;
+    return {t, mat, y: t - under + mat, field: {w: w - 2 * (t - under + mat), h: h - 2 * (t - under + mat)}};
+}
+function picture({w, d, h}: ItemSize, p: Params, hung?: Hung): ItemPart[] {
+    const m = new Model(), {t, mat, y, field} = pictureField({w, h}, p);
+    let z: number;
+    if (p.style === 'frame') {
+        frameOf(m, w, h, d, t);
+        const [iw, ih] = [field.w + 2 * mat, field.h + 2 * mat];
+        z = d / 2 - 0.009;
+        m.slot('frame').box([0, y - mat, -d / 2 + 0.003], [iw, ih, 0.004], {r: 0});
+        m.slot(mat ? 'mat' : 'paper').box([0, y - mat, z - 0.003], [iw, ih, 0.003], {r: 0});
+    } else if (p.style === 'poster') {
+        z = -d / 2 + 0.003;
+        m.slot(mat ? 'mat' : 'paper').box([0, 0, -d / 2 + 0.001], [w, h, 0.002], {r: 0});
+    } else {
+        z = d / 2 - 0.0025;
+        m.slot('paper').box([0, 0, -0.0015], [w, h, d - 0.003], {r: 0.001});
+    }
+    if (hung) return [...m.parts(), printed('paper', [0, y, z + 0.001], field, hung)];
+    m.group({at: [0, y, z]}, () => {
+        if (mat) m.slot('paper').box([0, 0, 0.0001], [field.w, field.h, 0.0008], {r: 0});
+        motif(m, String(p.motif), field.w, field.h);
     });
-    return m;
+    return m.parts();
+}
+/** x, y, w, h as shares of the wall */
+const GALLERY = [[0, 0.3, 0.4, 0.7, 'arches'], [0, 0, 0.4, 0.3, 'lines'], [0.4, 0.52, 0.34, 0.48, 'shapes'], [0.4, 0, 0.34, 0.52, 'hills'], [0.74, 0.6, 0.26, 0.4, 'lines'], [0.74, 0, 0.26, 0.6, 'arches']] as const;
+function gallery({w, h}: {w: number; h: number}, p: Params): Frame[] {
+    const g = 0.04;
+    return GALLERY.map(([x, y, a, b]) => {
+        const size = {w: a * (w + g) - g, h: b * (h + g) - g};
+        return {x: -w / 2 + x * (w + g) + size.w / 2, y: y * (h + g), ...size, field: pictureField(size, p).field};
+    });
 }
 const artSlots = (a: string, b: string, c: string): SlotSpec[] => [
     slot('frame', 'Rahmen', 'Frame', wood()), slot('mat', 'Passepartout', 'Mat', plain('paper', '#f6f4ee')), slot('paper', 'Hintergrund', 'Background', plain('paper', '#ece4d4')),
@@ -211,23 +241,22 @@ export const decor: ItemType[] = [
     decor_({
         id: 'picture', name: {de: 'Bild', en: 'Picture'}, keywords: ['bild', 'poster', 'bilderrahmen', 'kunst', 'wandbild', 'picture', 'art'], mount: 'wall', snapBack: true, elevation: 1.25, size: {w: 0.5, d: 0.025, h: 0.7},
         sizes: ([[0.21, 0.3], [0.3, 0.4], [0.5, 0.7], [0.61, 0.91], [0.7, 1], [0.7, 0.5], [1, 0.7], [1.4, 1]] as const).map(([w, h]) => ({label: `${Math.round(w * 100)} × ${Math.round(h * 100)}`, size: {w, d: 0.025, h}})),
-        min: {w: 0.1, d: 0.015, h: 0.1}, max: {w: 2.5, d: 0.06, h: 2}, params: [choice('motif', 'Motiv', 'Motif', MOTIFS), flag('mat', 'Passepartout', 'Mat', true)],
-        slots: artSlots('#5f6f63', '#c17a4f', '#a9b5a8'), build: (s, p) => picture(s, p).parts(), symbol: thin,
+        min: {w: 0.1, d: 0.015, h: 0.1}, max: {w: 2.5, d: 0.06, h: 2}, params: [choice('motif', 'Motiv', 'Motif', MOTIFS), ...PICTURE_PARAMS],
+        slots: artSlots('#5f6f63', '#c17a4f', '#a9b5a8'), build: (s, p, hung) => picture(s, p, hung?.[0]), symbol: thin,
+        frames: (s, p) => [{x: 0, y: 0, w: s.w, h: s.h, field: pictureField(s, p).field}], onlyMotif: ['motif', 'art1', 'art2', 'art3'],
     }),
     decor_({
         id: 'picture-set', name: {de: 'Bilderwand', en: 'Picture wall'}, keywords: ['bilder', 'galerie', 'poster', 'gallery'], mount: 'wall', snapBack: true, elevation: 1.05, size: {w: 1.5, d: 0.025, h: 1.05}, min: {w: 0.8, d: 0.015, h: 0.55}, max: {w: 3, d: 0.05, h: 2},
-        slots: artSlots('#3f5468', '#c9a45c', '#c98d74'),
-        build: ({w, d, h}) => {
-            const m = new Model(), g = 0.04;
-            // x, y, w, h as shares of the wall
-            const plan = [[0, 0.3, 0.4, 0.7, 'arches'], [0, 0, 0.4, 0.3, 'lines'], [0.4, 0.52, 0.34, 0.48, 'shapes'], [0.4, 0, 0.34, 0.52, 'hills'], [0.74, 0.6, 0.26, 0.4, 'lines'], [0.74, 0, 0.26, 0.6, 'arches']] as const;
-            for (const [x, y, a, b, motif_] of plan) {
-                const [pw, ph] = [a * (w + g) - g, b * (h + g) - g];
-                m.group({at: [-w / 2 + x * (w + g) + pw / 2, y * (h + g), 0]}, () => {
-                    for (const part of picture({w: pw, d, h: ph}, {motif: motif_, mat: true}).parts()) m.slot(part.slot).add(part.mesh);
-                });
-            }
-            return m.parts();
+        params: PICTURE_PARAMS, slots: artSlots('#3f5468', '#c9a45c', '#c98d74'), frames: gallery, onlyMotif: ['art1', 'art2', 'art3'],
+        build: (size, p, hung) => {
+            const m = new Model(), own: ItemPart[] = [];
+            gallery(size, p).forEach((f, i) => {
+                for (const part of picture({w: f.w, d: size.d, h: f.h}, {...p, motif: GALLERY[i]![4]}, hung?.[i])) {
+                    if (part.picture) own.push(shifted(part, [f.x, f.y, 0]));
+                    else m.slot(part.slot).add(part.mesh, [f.x, f.y, 0]);
+                }
+            });
+            return [...m.parts(), ...own];
         },
         symbol: thin,
     }),

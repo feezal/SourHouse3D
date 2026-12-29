@@ -53,4 +53,9 @@ export const fabrics: MaterialDef[] = [
         swatches: [swatch('Natur', 'Natural', '#b58d5b'), swatch('Hell', 'Light', '#d3b98e'), swatch('Braun', 'Brown', '#6b4a33'), swatch('Grau', 'Grey', '#7f7d79'), swatch('Schwarz', 'Black', '#2e2d2c')],
         params: [num('size', t('Strangbreite', 'Strand width'), 0.008, 0.003, 0.03, 0.001)],
     },
+    {
+        id: 'paper-crinkled', name: t('Knitterpapier', 'Crinkled paper'), category: 'fabric', uses: ['furniture'], keywords: ['papier', 'reispapier', 'japanpapier', 'lampenschirm', 'paper', 'rice paper', 'lampshade'],
+        color: '#f7f4ea', tintable: true, roughness: 0.92, relief: 0.003,
+        swatches: [swatch('Naturweiß', 'Off-white', '#f7f4ea'), swatch('Weiß', 'White', '#fbfbf8'), swatch('Creme', 'Cream', '#eadcba'), swatch('Sand', 'Sand', '#d3bd97'), swatch('Orange', 'Orange', '#d98a4a'), swatch('Rot', 'Red', '#b1423a'), swatch('Hellgrau', 'Light grey', '#c4c3bf')],
+    },
 ];

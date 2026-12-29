@@ -6,6 +6,7 @@
 import {strToU8, zipSync, type Zippable} from 'fflate';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel, Part} from '../build/types.ts';
+import {isOwn, type OwnPicture} from '../catalog/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {roofCover} from '../geom/roof.ts';
@@ -20,6 +21,7 @@ import {contentId} from './content-id.ts';
 import {colorOf, floorKind, floorTexture, itemName, lampsOf, nameOf, openingName} from './entities.ts';
 import {png, pngImage, type Encode} from './model-glb.ts';
 import {turnedBox, worldMesh} from './meshes.ts';
+import {ownKey, type OwnSource} from './own-export.ts';
 import {corners, writeObj, type ObjMaterial, type ObjPart} from './obj.ts';
 import {keyhole, wallPieces} from './sh3d-walls.ts';
 
@@ -54,10 +56,13 @@ class Contents {
     readonly icon: string;
     #next = 0;
     #encode: Encode;
+    #own: OwnSource | undefined;
+    #hung = new Map<string, Painted | null>();
     #models = new Map<string, string>();
     #painted = new Map<string, Painted | null>();
-    constructor(encode: Encode) {
+    constructor(encode: Encode, own?: OwnSource) {
         this.#encode = encode;
+        this.#own = own;
         this.icon = this.#put(iconPng());
     }
     #put(bytes: Uint8Array): string {
@@ -72,6 +77,15 @@ class Contents {
         const p = r ? await this.#encode(r).then(({bytes, mime}): Painted => ({bytes, ext: mime === 'image/jpeg' ? 'jpg' : 'png', metres: r.metres})) : null;
         this.#painted.set(key, p);
         return p;
+    }
+
+    async #picture(p: OwnPicture): Promise<Painted | null> {
+        const key = ownKey(p);
+        if (!this.#hung.has(key)) {
+            const i = await this.#own?.image(p);
+            this.#hung.set(key, i ? {bytes: i.bytes, ext: i.mime === 'image/jpeg' ? 'jpg' : 'png', metres: [1, 1]} : null);
+        }
+        return this.#hung.get(key)!;
     }
 
     /** a texture of a wall or a room */
@@ -99,8 +113,8 @@ class Contents {
             return r;
         };
         for (const {part, mesh, group} of list) {
-            const f = part.finish, look = finishLook(f), glass = part.role === 'glass', key = JSON.stringify([f.material, f.color, f.params, glass]);
-            const p = glass ? null : await this.#paint(f);
+            const f = part.finish, look = finishLook(f), glass = part.role === 'glass', mine = isOwn(part.picture) ? await this.#picture(part.picture) : null;
+            const key = JSON.stringify([f.material, f.color, f.params, glass, mine && isOwn(part.picture) ? ownKey(part.picture) : '']), p = glass ? null : mine ?? await this.#paint(f);
             let m = names.get(key);
             if (!m) {
                 m = {
@@ -150,8 +164,8 @@ class Contents {
     }
 }
 
-export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode = pngImage): Promise<Uint8Array<ArrayBuffer>> {
-    const contents = new Contents(encode), parts = new Map<string, Part[]>();
+export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode = pngImage, own?: OwnSource): Promise<Uint8Array<ArrayBuffer>> {
+    const contents = new Contents(encode, own), parts = new Map<string, Part[]>();
     const add = (p: Part): void => {
         const k = `${p.ref.kind}:${p.ref.id}`;
         (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);

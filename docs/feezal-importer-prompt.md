@@ -88,6 +88,7 @@ and **no** `pieces`; it is a sibling of the merged nodes, because pieces are cut
 12. **Sloped ceilings.** They are in `ceilings` and show already. Wish: in a room view under the roof keep the slope opposite the camera, and let lamps' glow end at it.
 13. **Textures**, only if the rest is done and only on `medium` and `high`: SourHouse3D could write base-colour textures (several primitives per node, each with its material; `ranges` would then name the primitive).
     Decide whether the element wants that, and write down the form; the exporter follows.
+    What gains most are pictures of the person's own on the wall: without textures they are in the file as a grid of coloured points (`COLOR_0`, 40 on the longer side), recognisable from across the room only.
 
 ## B. The `.sh3d` importer: differences from Sweet Home 3D 7.5
 

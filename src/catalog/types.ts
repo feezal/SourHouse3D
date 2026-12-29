@@ -1,5 +1,5 @@
 // The furniture catalogue: every type builds itself from its size and parameters. Pure: no three.js, no DOM.
-import type {Finish, Pt} from '../model/types.ts';
+import type {Finish, HungPicture, Pt} from '../model/types.ts';
 import type {Motion} from '../build/types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
 
@@ -35,6 +35,30 @@ export interface Picture {
     cutout?: boolean;
 }
 
+/** A picture of the person's own. Its pixels are in the project's assets; whoever shows it reads them, and shows `under` until they are there. */
+export interface OwnPicture {
+    /** the asset */
+    id: string;
+    own: true;
+    /** pixels */
+    width: number;
+    height: number;
+    /** #rrggbb: what is seen through its transparent parts */
+    under: string;
+}
+export const isOwn = (p: Picture | OwnPicture | undefined): p is OwnPicture => p !== undefined && 'own' in p;
+
+/** A place for a picture in a piece: the frame's middle and lower edge, its outside, and the area the picture is seen in. */
+export interface Frame { x: number; y: number; w: number; h: number; field: {w: number; h: number} }
+/** A picture and how it hangs, ready for `build`. */
+export interface Hung extends Omit<HungPicture, 'asset'> {
+    id: string;
+    width: number;
+    height: number;
+    /** the piece is mirrored, and the picture must not be */
+    flipped?: boolean;
+}
+
 export interface ItemPart {
     slot: string;
     /** local: X = width (−w/2…w/2), Y = up from the item's bottom, Z = depth (−d/2 back … +d/2 FRONT) */
@@ -44,6 +68,8 @@ export interface ItemPart {
     /** default 'item' */
     glass?: boolean;
     glow?: boolean;
+    /** a glowing part that is thin: the bulbs behind it (local). It is bright near them and dim between them, instead of evenly lit */
+    bulbs?: V3[];
     doubleSided?: boolean;
     /** a part that moves: its mesh is then local to `pivot`, a point of the item, and modelled CLOSED (screen down, curtain drawn) */
     motion?: Motion;
@@ -52,7 +78,7 @@ export interface ItemPart {
     /** how far it is moved: 0 = closed, 1 = open */
     state?: number;
     /** shown while the slot has no finish of its own; `mesh` is the same mesh with one repeat of the picture per texture unit (v upwards) */
-    picture?: {image: Picture; mesh: MeshData};
+    picture?: {image: Picture | OwnPicture; mesh: MeshData};
 }
 
 export interface PlanPath {
@@ -97,7 +123,12 @@ export interface ItemType {
     /** what follows from size and parameters, for the inspector to show */
     facts?(size: ItemSize, params: Record<string, number | string | boolean>): {id: string; label: Text; value: Text}[];
     slots: SlotSpec[];
-    build(size: ItemSize, params: Record<string, number | string | boolean>): ItemPart[];
+    /** `hung`: by the number of the frame; only for types with `frames` */
+    build(size: ItemSize, params: Record<string, number | string | boolean>, hung?: readonly (Hung | undefined)[]): ItemPart[];
+    /** pictures of the person's own can hang in these */
+    frames?(size: ItemSize, params: Record<string, number | string | boolean>): Frame[];
+    /** parameters and slots that say nothing once every frame has a picture of the person's own */
+    onlyMotif?: string[];
     symbol?(size: ItemSize, params: Record<string, number | string | boolean>): PlanPath[];
     /** projectors: the middle of the lens (local); it looks to the front. Its throw ratio is the parameter `throw`. See projection.ts */
     lens?(size: ItemSize): V3;

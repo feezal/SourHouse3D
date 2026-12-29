@@ -4,6 +4,7 @@ import {language, t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, TOUCH, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
 import type {LengthUnit} from './parse.ts';
 import {LICENCES, SOURCE, VERSION} from '../app/version.ts';
+import {hasOwnPictures} from '../catalog/hang.ts';
 import {session, sync} from '../io/index.ts';
 import {knownServer, onServer} from '../io/server.ts';
 import {leave} from './sign-in.ts';
@@ -146,6 +147,14 @@ export class TopBar extends ShElement {
             <sh-icon name=${open ? 'chevron-up' : 'chevron-down'} size="16"></sh-icon></button>${open ? html`<div class="within">${body()}</div>` : nothing}`;
     }
 
+    /** Pictures of one's own are private: that they go along is said where it happens. */
+    #pictures() {
+        const {store, settings} = this.editor;
+        return hasOwnPictures(store.doc) ? html`<button class="item" role="menuitemcheckbox" id="export-pictures" aria-checked=${settings.exportPictures}
+            @click=${() => this.editor.set({exportPictures: !settings.exportPictures})}>
+            <sh-icon name="photo"></sh-icon><span class="grow">${t('ui.export.pictures')}</span><span class="switch" aria-hidden="true"></span></button>` : nothing;
+    }
+
     override render() {
         const {store, settings} = this.editor;
         const lang = language();
@@ -209,6 +218,7 @@ export class TopBar extends ShElement {
                     ${files.some(a => /^file\.export\.(svg|png|pdf)$/.test(a.id)) ? html`<button class="item" role="menuitemcheckbox" id="export-garden" aria-checked=${settings.exportGarden}
                         @click=${() => this.editor.set({exportGarden: !settings.exportGarden})}>
                         <sh-icon name="outside"></sh-icon><span class="grow">${t('ui.export.garden')}</span><span class="switch" aria-hidden="true"></span></button>` : nothing}
+                    ${this.#pictures()}
                 </div>` : nothing}
             </div>` : nothing}
             <div class="anchor">
@@ -217,7 +227,7 @@ export class TopBar extends ShElement {
                 ${this.menu === 'more' ? html`<div class="menu scroll more" role="menu" style="min-width: 248px">
                     ${phone ? html`${this.#item('view.palette', t('ui.search'), 'search')}<hr>
                         ${this.#part('house', 'house', () => OF_HOUSE.map(id => this.#item(id, t(id), FILE_ICONS[id])))}
-                        ${this.#part('file', 'folder', () => files.filter(a => !OF_HOUSE.includes(a.id)).map(a => this.#item(a.id, t(a.label), FILE_ICONS[a.id] ?? 'file')))}
+                        ${this.#part('file', 'folder', () => html`${files.filter(a => !OF_HOUSE.includes(a.id)).map(a => this.#item(a.id, t(a.label), FILE_ICONS[a.id] ?? 'file'))}${this.#pictures()}`)}
                         ${this.#part('view', 'eye', () => html`<sh-view-options .editor=${this.editor} style="padding: var(--sh-space-2)"></sh-view-options>`)}
                         ${this.#part('settings', 'gear', () => how)}` : html`${how}<hr>`}
                     ${TOUCH?.matches ? nothing : this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}

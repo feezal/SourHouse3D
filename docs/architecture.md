@@ -78,6 +78,10 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A plan to trace** (`Underlay`) is a picture with a middle, a width and a rotation; a PDF page becomes a picture when it is opened
   (`io/plan-files.ts`, `io/pdf.ts`: pdf.js, Apache-2.0, a chunk of its own with its worker, decoders and fonts, about 2.9 MB that nobody loads
   who opens no PDF). Views ask `io/pictures.ts` for it. A tool that needs exact points returns `loupe()` and gets a magnifier on the plan.
+- **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).
+  A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
+  document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
+  GLB and Sweet Home 3D get the picture itself, feezal's format has no textures and gets coloured points (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
 - **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size

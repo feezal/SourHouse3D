@@ -10,6 +10,7 @@ The first version with a number. A development version: the file format may stil
   with dormers, roof windows and solar panels. Sloped ceilings follow by themselves.
 - **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
+- **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.
 - **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
   a picture or a PDF can be traced.
 - **Assistant:** builds from words, photos and plans, with an Anthropic API key of your own.

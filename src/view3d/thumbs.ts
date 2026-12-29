@@ -102,7 +102,7 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     for (const part of type.build(size, resolveParams(type, o.params))) {
         const finish = o.finishes?.[part.slot] ?? type.slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};
         const m = new Mesh(geometryOf(part.mesh), materials.get(finish, {
-            ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}} : {}),
+            ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}),
         }));
         m.castShadow = m.receiveShadow = !part.glass && !part.glow;
         group.add(m);

@@ -4,6 +4,7 @@ import {zlibSync} from 'fflate';
 import type {HouseModel, Part} from '../build/types.ts';
 import {MeshBuilder} from '../geom/mesh.ts';
 import {rad} from '../geom/vec.ts';
+import {isOwn} from '../catalog/types.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Raster} from '../materials/types.ts';
 import {COLLECTION} from '../model/doc.ts';
@@ -11,11 +12,13 @@ import type {EntityBase, Finish, HomeDoc, Id, Item, Opening} from '../model/type
 import {itemName, nameOf, openingName} from './entities.ts';
 import {writeGlb, type GlbImage, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append} from './meshes.ts';
+import {ownKey, type OwnSource} from './own-export.ts';
 
 export type Encode = (r: Raster) => Promise<GlbImage>;
 const PX = 200;
 
-export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode = pngImage): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
+/** `own`: with the pictures of the person's own; without it their frames are empty. */
+export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode = pngImage, own?: OwnSource): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
     const materials: GlbMaterial[] = [], images: GlbImage[] = [], known = new Map<string, number>(), painted = new Map<string, {image: number; metres: [number, number]} | null>();
     const paint = async (f: Finish): Promise<{image: number; metres: [number, number]} | null> => {
         const key = JSON.stringify([f.material, f.color, f.params]);
@@ -25,13 +28,23 @@ export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode =
         }
         return painted.get(key)!;
     };
+    const hung = new Map<string, number | null>();
+    const ownImage = async (p: Part): Promise<number | null> => {
+        if (!own || !isOwn(p.picture)) return null;
+        const key = ownKey(p.picture);
+        if (!hung.has(key)) {
+            const i = await own.image(p.picture);
+            hung.set(key, i ? images.push(i) - 1 : null);
+        }
+        return hung.get(key)!;
+    };
     const material = async (p: Part): Promise<number> => {
-        const look = finishLook(p.finish), glass = p.role === 'glass', key = JSON.stringify([p.finish.material, p.finish.color, p.finish.params, glass, p.doubleSided]);
+        const mine = await ownImage(p), look = finishLook(p.finish), glass = p.role === 'glass', key = JSON.stringify([p.finish.material, p.finish.color, p.finish.params, glass, p.doubleSided, mine]);
         const have = known.get(key);
         if (have !== undefined) return have;
-        const picture = glass ? null : await paint(p.finish);
+        const picture = glass ? null : mine !== null ? {image: mine} : await paint(p.finish);
         const m: GlbMaterial = {
-            name: materialDef(p.finish.material).name.en, color: picture ? '#ffffff' : look.color, roughness: look.roughness, metalness: look.metalness,
+            name: mine === null ? materialDef(p.finish.material).name.en : 'Picture', color: picture ? '#ffffff' : look.color, roughness: look.roughness, metalness: look.metalness,
             opacity: glass && look.opacity === 1 ? 0.25 : look.opacity, ...(p.doubleSided ? {doubleSided: true} : {}), ...(picture ? {image: picture.image} : {}),
         };
         known.set(key, materials.push(m) - 1);
@@ -52,6 +65,10 @@ export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode =
                 append(at.b, p);
                 // metres → repeats, turned like in the 3D view; glTF counts v from the picture's top
                 const c = Math.cos(rad(p.finish.rotation ?? 0)), s = Math.sin(rad(p.finish.rotation ?? 0)), {uvs} = p.mesh;
+                if (await ownImage(p) !== null) {
+                    for (let i = 0; i < uvs.length; i += 2) at.uv.push(uvs[i]!, 1 - uvs[i + 1]!);
+                    continue;
+                }
                 for (let i = 0; i < uvs.length; i += 2) at.uv.push((c * uvs[i]! + s * uvs[i + 1]!) / metres[0], 1 - (c * uvs[i + 1]! - s * uvs[i]!) / metres[1]);
             }
             const name = !e ? kind : kind === 'item' ? itemName(e as Item) : kind === 'opening' ? openingName(e as Opening) : nameOf(kind, e);

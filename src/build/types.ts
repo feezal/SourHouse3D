@@ -1,7 +1,7 @@
 // What the builders make of the document: parts with a mesh, a finish and a reference back to the entity.
 import type {EntityRef, Finish, Id, Opening, Pt} from '../model/types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
-import type {Picture} from '../catalog/types.ts';
+import type {OwnPicture, Picture} from '../catalog/types.ts';
 
 export type PartRole =
     | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
@@ -38,11 +38,13 @@ export interface Part {
     /** how far it has moved: 0 = as modelled (closed), 1 = all the way (open). build/motion.ts says where that puts it */
     state?: number;
     /** a picture instead of the finish's material (its colour stays the finish); the mesh's UVs count its repeats */
-    picture?: Picture;
+    picture?: Picture | OwnPicture;
     /** visible from both sides (leaves of plants, curtains) */
     doubleSided?: boolean;
     /** emits light when its item's light is on (a lamp's bulb or shade), a TV's screen */
     glow?: boolean;
+    /** the bulbs behind a thin shade, in the mesh's own coordinates: it glows around them */
+    bulbs?: V3[];
 }
 
 export interface LightSource {

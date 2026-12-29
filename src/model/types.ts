@@ -285,6 +285,19 @@ export interface Item extends EntityBase, OnLevel {
     finishes?: Record<string, Finish>;
     /** lamps */
     light?: {on: boolean; color?: string; power?: number};
+    /** pictures of the person's own, by the number of the frame they hang in ('0', '1', …) */
+    pictures?: Record<string, HungPicture>;
+}
+
+/** A picture in a frame. It fills the frame and what is too much is cut off, or it is `whole`; it is never distorted. */
+export interface HungPicture {
+    asset: Id;
+    whole?: boolean;
+    /** which part is seen when it fills the frame: 0 = its left (top) end, 1 = its right (lower) end; default the middle */
+    x?: number;
+    y?: number;
+    /** ≥ 1: seen larger than it has to be */
+    zoom?: number;
 }
 
 export type ZoneKind = 'lawn' | 'meadow' | 'soil' | 'flowerbed' | 'paving' | 'gravel' | 'deck' | 'water' | 'pool';
@@ -325,10 +338,12 @@ export interface Asset {
     id: Id;
     name: string;
     kind: 'model' | 'image';
-    /** how the bytes are encoded: 'obj-zip' (OBJ + MTL + textures), 'glb', 'png', 'jpg' */
+    /** how the bytes are encoded: 'obj-zip' (OBJ + MTL + textures), 'glb', 'png', 'jpg', 'webp' */
     format: string;
     /** natural size of a model in metres, w d h */
     size?: [number, number, number];
+    /** width and height of a picture in pixels: it can be hung in the right proportions before its bytes are there */
+    pixels?: [number, number];
     creator?: string;
     license?: string;
 }

@@ -7,9 +7,12 @@ import {
 import {rad} from '../geom/vec.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Finish} from '../model/types.ts';
-import type {Picture} from '../catalog/types.ts';
+import {isOwn, type OwnPicture, type Picture} from '../catalog/types.ts';
+import type {V3} from '../geom/mesh.ts';
 import {lawnShader} from './lawn.ts';
+import {shineThrough} from './shade.ts';
 import type {Maps} from './maps.ts';
+import {OwnPictures} from './own-pictures.ts';
 import type {PaintDone, PaintJob} from './paint-worker.ts';
 
 export interface Look {
@@ -17,14 +20,16 @@ export interface Look {
     doubleSided?: boolean;
     /** a lamp's shade or a screen that is on */
     glow?: {color: string; power: number} | null;
-    /** the picture of an imported model, instead of the painted material */
-    picture?: Picture;
+    /** where the bulbs are behind a glowing shade, in the mesh's own coordinates */
+    bulbs?: V3[];
+    /** the picture of an imported model or of the person's own, instead of the painted material */
+    picture?: Picture | OwnPicture;
     /** what this side of a room gets of its light, against a wall: the eye tells ceiling, slope and wall apart by it */
     tone?: number;
 }
 
 interface Painted { color: DataTexture; normal?: DataTexture; roughness?: DataTexture; metres: [number, number] }
-interface Entry { material: MeshStandardMaterial; used: number; copies: Texture[] }
+interface Entry { material: MeshStandardMaterial; used: number; copies: Texture[]; own?: true }
 
 const sorted = (o: Record<string, unknown> | undefined): string => (o ? JSON.stringify(Object.entries(o).toSorted(([a], [b]) => (a < b ? -1 : 1))) : '');
 const paintKey = (f: Finish): string => `${f.material}|${f.color ?? ''}|${sorted(f.params)}`;
@@ -52,6 +57,7 @@ export class MaterialLibrary {
     #entries = new Map<string, Entry>();
     #painted = new Map<string, Painted | null>();
     #pictures = new Map<string, DataTexture>();
+    readonly own: OwnPictures;
     #waiting = new Map<string, MeshStandardMaterial[]>();
     #jobs = new Map<number, {key: string; retried?: boolean}>();
     #next = 1;
@@ -62,15 +68,16 @@ export class MaterialLibrary {
 
     constructor(onChange: () => void, pxPerMetre = 256) {
         this.#onChange = onChange;
+        this.own = new OwnPictures(onChange);
         this.pxPerMetre = pxPerMetre;
     }
     /** maps still being painted */
     get busy(): boolean {
-        return this.#jobs.size > 0;
+        return this.#jobs.size > 0 || this.own.busy;
     }
 
     get(finish: Finish, look: Look = {}): MeshStandardMaterial {
-        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power : ''}|${look.picture?.id ?? ''}|${look.tone ?? ''}`;
+        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}|${look.picture?.id ?? ''}|${look.tone ?? ''}`;
         const known = this.#entries.get(key);
         if (known) {
             known.used = this.#run;
@@ -109,10 +116,15 @@ export class MaterialLibrary {
         if (look.glow) {
             m.emissive.set(look.glow.color);
             m.emissiveIntensity = look.glow.power;
+            if (look.bulbs?.length) shineThrough(m, look.bulbs, color);
         }
         const entry: Entry = {material: m, used: this.#run, copies: []};
         this.#entries.set(key, entry);
-        if (look.picture) this.#hang(entry, look.picture);
+        if (isOwn(look.picture)) {
+            entry.own = true;
+            this.own.anisotropy = this.anisotropy;
+            this.own.wear(m, look.picture);
+        } else if (look.picture) this.#hang(entry, look.picture);
         else if (def.paint && !look.glass) this.#paint(finish, entry);
         return m;
     }
@@ -225,6 +237,14 @@ export class MaterialLibrary {
         this.#run++;
     }
     end(): void {
+        // photographs are large: they do not wait until there are many
+        for (const [key, e] of this.#entries) {
+            if (!e.own || e.used === this.#run) continue;
+            this.own.drop(e.material);
+            e.material.dispose();
+            this.#entries.delete(key);
+        }
+        this.own.settle();
         const old = [...this.#entries].filter(([, e]) => e.used < this.#run);
         if (old.length < 60) return;
         for (const [key, e] of old.toSorted((a, b) => a[1].used - b[1].used).slice(0, old.length - 30)) {
@@ -236,6 +256,7 @@ export class MaterialLibrary {
     dispose(): void {
         this.#worker?.terminate();
         this.#worker = null;
+        this.own.dispose();
         for (const e of this.#entries.values()) {
             for (const t of e.copies) t.dispose();
             e.material.dispose();

@@ -294,6 +294,8 @@ export class Sync {
             else if (there?.deleted) await this.#away(p, there.deleted.by);
             else if (there && there.rev > (p.server?.rev ?? 0)) await this.#pull(there);
         }
+        // a model or picture that was not to be had when the house came may be there by now
+        if (whole && this.#remotes.has(this.#session.projectId)) await this.#bytes(this.#editor.store.doc);
         this.#emit();
         if (first) {
             this.#meeting(true);

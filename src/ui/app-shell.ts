@@ -8,6 +8,7 @@ import {Sharing} from '../assistant/share.ts';
 import {t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, inspectorShown, setPrefs, setSidePanel} from './base.ts';
 import {installKeyboard} from './keyboard.ts';
+import {installPictures} from './hang-pictures.ts';
 import {installTooltips} from './tooltip.ts';
 import {competes, type PanelId} from './dock.ts';
 import {Docking, dockStyles} from './docking.ts';
@@ -118,7 +119,11 @@ export class AppShell extends ShElement {
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
-            this.#offKeys = installKeyboard(this.editor, () => this.#closeOverlay());
+            const offPictures = installPictures(this.editor), offKeys = installKeyboard(this.editor, () => this.#closeOverlay());
+            this.#offKeys = () => {
+                offPictures();
+                offKeys();
+            };
             this.#empty = this.#isEmpty();
             // an empty lawn asks for a house: the first drag builds one
             // (after this update: a tool change inside it would ask for the next one at once)

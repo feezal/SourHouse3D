@@ -206,6 +206,7 @@ export class HouseView extends LitElement {
         this.#picture = new Picture(this.#stage.renderer);
         this.#materials = new MaterialLibrary(() => this.#outdated());
         this.#materials.anisotropy = Math.min(16, this.#stage.renderer.capabilities.getMaxAnisotropy());
+        this.#stage.renderer.domElement.addEventListener('webglcontextrestored', () => this.#materials?.own.reload());
         this.#house = new HouseScene(this.editor, this.#materials);
         this.#lamps = new Lamps(this.editor, () => (this.#house?.model ?? this.editor.model).lights);
         this.#house.lamps = ref => this.#lamps!.glow(ref);
@@ -327,6 +328,8 @@ export class HouseView extends LitElement {
             rig.apply();
         };
         this.#shot = house.whole = rig.reduced = this.#lightStale = true;
+        // it goes to the model, and the person's own pictures do not
+        this.#materials!.own.hidden = true;
         try {
             // first: what is measured below is what is to be seen
             house.applyVisibility();
@@ -346,6 +349,7 @@ export class HouseView extends LitElement {
         } finally {
             this.#shot = house.whole = false;
             this.#lightStale = true;
+            this.#materials!.own.hidden = false;
             pose(was, was.focus, was.fov, was.aspect);
             house.applyVisibility();
             this.#resize();
@@ -595,6 +599,10 @@ export class HouseView extends LitElement {
             d = away;
         }
         return best ?? at;
+    }
+    /** What is at a place of the screen, for whoever brings something from outside the program. */
+    at(e: MouseEvent): PlanPointer {
+        return this.#pointer(e);
     }
     #pointer(e: MouseEvent): PlanPointer {
         const ray = this.#ray(e), {x, y} = this.#local(e);

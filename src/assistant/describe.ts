@@ -54,7 +54,8 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     for (const i of items) {
         const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${k}: ${finishText(f)}`).join('; ');
         const par = Object.entries(i.params ?? {}).map(([k, v]) => `${k}=${String(v)}`).join(' ');
-        out.push(`- ${refs.name('item', i.id)} ${i.type}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${off(i)}`);
+        const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
+        out.push(`- ${refs.name('item', i.id)} ${i.type}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         const ridge = ridgeOf(r), b = boundsOf(r.footprint)!;

@@ -12,6 +12,7 @@ import type {EntityKind, Finish, HomeDoc, Id, Item, Pt, Shutter} from '../model/
 import {colorOf, floorKind, floorTexture, innerPoint, itemName, nameOf, openingName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
+import {mosaics, type OwnSource} from './own-export.ts';
 import {scatter, simplifier} from './simplify.ts';
 
 /** feezal's own importer keeps to these: wall tablets have to draw it */
@@ -31,8 +32,12 @@ const ring = (r: readonly Pt[]): [number, number][] => r.map(p => [mm(p.x), mm(p
 class Merged {
     readonly builder = new MeshBuilder();
     #colors: number[] = [];
-    add(mesh: MeshData, color: string): void {
+    add(mesh: MeshData, color: string | readonly number[]): void {
         this.builder.append(mesh);
+        if (typeof color !== 'string') {
+            for (const c of color) this.#colors.push(c);
+            return;
+        }
         const c = rgb(color).map(v => Math.round(v * 255));
         for (let i = mesh.positions.length / 3; i > 0; i--) this.#colors.push(c[0]!, c[1]!, c[2]!);
     }
@@ -42,16 +47,25 @@ class Merged {
 }
 const isGlass = (p: Part): boolean => p.role === 'glass' || finishLook(p.finish).opacity < 0.99;
 
+type Dots = Awaited<ReturnType<typeof mosaics>>;
 /** opaque + glass, with the vertex ranges of every piece */
 class Group {
     readonly opaque = new Merged();
     readonly glass = new Merged();
     readonly pieces: object[] = [];
+    #dots: Dots;
+    constructor(dots: Dots) {
+        this.#dots = dots;
+    }
     piece(extras: object, meshes: readonly {mesh: MeshData; part: Part}[]): void {
         const ranges: Record<string, [number, number]> = {};
         for (const [name, to] of [['opaque', this.opaque], ['glass', this.glass]] as const) {
             const from = to.builder.vertexCount;
-            for (const m of meshes) if (isGlass(m.part) === (name === 'glass')) to.add(m.mesh, colorOf(m.part.finish));
+            for (const m of meshes) {
+                if (isGlass(m.part) !== (name === 'glass')) continue;
+                const p = this.#dots(m.part, m.mesh);
+                to.add(p?.mesh ?? m.mesh, p?.colors ?? colorOf(m.part.finish));
+            }
             if (to.builder.vertexCount > from) ranges[name] = [from, to.builder.vertexCount - from];
         }
         this.pieces.push({...extras, ranges});
@@ -133,6 +147,8 @@ const bends = (m: Motion): boolean => m.type === 'roll' || m.type === 'gather';
 export interface FeezalOptions {
     /** triangles of furniture and garden; more are thinned out */
     budget?: number;
+    /** pictures of the person's own, as coloured points: the format has no textures. Without it their frames are empty */
+    own?: OwnSource;
 }
 export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOptions = {}): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
     const parts = new Map<string, Part[]>(), byLevel = new Map<Id, Part[]>();
@@ -141,6 +157,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);
         (byLevel.get(p.levelId) ?? byLevel.set(p.levelId, []).get(p.levelId)!).push(p);
     }
+    const dots = await mosaics(model.parts, o.own);
     const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
 
@@ -152,7 +169,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             for (const p of list) m.add(worldMesh(p), colorOf(p.finish));
             return [{name: kind, extras: {kind, ...extras}, primitives: [m.primitive(material)]}];
         };
-        const furniture = new Group(), outdoor = new Group(), lights = new Group(), openings = new Group();
+        const furniture = new Group(dots), outdoor = new Group(dots), lights = new Group(dots), openings = new Group(dots);
         const nodes: GlbNode[] = [], mobile: GlbNode[] = [];
         const piece = (kind: string, id: Id, name: string, type: string, more: object): object =>
             ({kind, id, name, catalogId: `SourHouse3D#${type}`, level: level.id, room: null, ...more});
