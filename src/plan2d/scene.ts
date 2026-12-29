@@ -1,0 +1,230 @@
+// The document's current level as a list of drawn things, one per entity and layer. Strings, so that the view can tell
+// what changed by comparing and the export can write them out as they are.
+import {outlineEdges, ZONE_DEFAULTS} from '../geom/outside.ts';
+import {lightShafts} from '../geom/shafts.ts';
+import {stairLayoutOf} from '../geom/stairs.ts';
+import {countsAsLiving, roomFacts} from '../geom/rooms.ts';
+import {area as polyArea, dist, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {finishLook} from '../materials/index.ts';
+import {fmtArea, language, t} from '../i18n/index.ts';
+import {pictureCorners} from '../model/commands/index.ts';
+import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
+import type {EntityRef, Finish, HomeDoc, Id, Pt, Room} from '../model/types.ts';
+import {facesOf, itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {n, path, seg} from './svg.ts';
+import {dimensionLine, drawnChains, type PlanDimension} from './dimensions.ts';
+import {placeLabels} from './labels.ts';
+import {GROUND} from './palette.ts';
+import {contentBounds} from './plan-bounds.ts';
+import {layingOf, type Laying} from './patterns.ts';
+import {dormerRect, quietRoofs, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
+import {barrierSvg, isOverhead, itemSvg, openingSvg, stairSvg} from './symbols.ts';
+
+/** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. */
+export const UNDER = ['zone', 'below'] as const;
+export const OVER = ['floor', 'underlay', 'heights', 'barrier', 'stair', 'item', 'wall-line', 'wall-fill', 'opening', 'overhead', 'roof'] as const;
+export type Layer = (typeof UNDER)[number] | (typeof OVER)[number];
+
+export interface PlanNode { key: string; layer: Layer; svg: string }
+/** Written at a constant size on the screen. */
+export interface PlanText { key: string; p: Pt; lines: {cls: 'name' | 'sub' | 'note' | 'slope'; text: string}[]; /** the free width around p, metres */ space: number; /** a room's label: what is free at p, metres */ free?: {w: number; h: number}; /** the middle of the room, for when there is no room for the name beside the furniture */ middle?: {p: Pt; free: {w: number; h: number}}; /** what is around the letters, when it is not the paper */ halo?: string }
+export interface Scene { nodes: PlanNode[]; texts: PlanText[]; dimensions: PlanDimension[]; /** the floor patterns the nodes refer to */ layings: Laying[] }
+
+/** the height above the floor at which the plan cuts through the house */
+const CUT = 1.1;
+
+export interface SceneOptions {
+    furniture: boolean;
+    roof: boolean;
+    /** the roofs that are drawn in full although they stand back otherwise */
+    roofsInHand?: 'all' | ReadonlySet<Id>;
+    below: boolean;
+    /** floors washed with their colour and hatched with their joints */
+    floors: boolean;
+    dimensions: boolean;
+    /** false: the house alone, without what lies or stands around it */
+    garden?: boolean;
+    /** the plan pictures: where an asset's picture is, null while it is not there; without this (in files) they are left out */
+    picture?(assetId: Id): string | null;
+    /** a share of a colour laid on the paper (rooms) or the ground (outside) */
+    wash(color: string, share: number, on: 'paper' | 'ground'): string;
+    /** the label places of the picture before: kept while something is dragged */
+    keep?: ReadonlyMap<string, Pt>;
+}
+
+/** 0.183 → 18,3 */
+const cm = (m: number): string => (Math.round(m * 1000) / 10).toLocaleString(language());
+const p = (cls: string, d: string): string => `<path class="${cls}" d="${d}"/>`;
+export const roomPath = (r: Pick<Room, 'polygon' | 'holes'>): string => path(r.polygon) + (r.holes ?? []).map(h => path(h)).join('');
+export const roomArea = (r: Room): number => polyArea(r.polygon) - (r.holes ?? []).reduce((a, h) => a + polyArea(h), 0);
+
+const centres = new WeakMap<readonly Pt[], {p: Pt; r: number}>();
+/** The middle of the largest circle that fits in, roughly: where a name can stand also in an L-shaped room. */
+export function visualCentre(r: Pick<Room, 'polygon' | 'holes'>): {p: Pt; r: number} {
+    const known = centres.get(r.polygon);
+    if (known) return known;
+    const rings = [r.polygon, ...(r.holes ?? [])];
+    const clear = (q: Pt): number => {
+        let d = Infinity;
+        for (const ring of rings) for (let i = 0; i < ring.length; i++) d = Math.min(d, nearestOnSegment(q, ring[i]!, ring[(i + 1) % ring.length]!).d);
+        return pointInPolygon(q, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(q, h)) ? d : -d;
+    };
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of r.polygon) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    const mid = {x: (x0 + x1) / 2, y: (y0 + y1) / 2};
+    let best = {p: mid, r: clear(mid)};
+    for (let pass = 0, w = x1 - x0, h = y1 - y0; pass < 4; pass++, w /= 4, h /= 4) {
+        const c = best.p;
+        for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+            const q = {x: c.x + (w * i) / 8, y: c.y + (h * j) / 8}, d = clear(q);
+            // clearly better only: in a long room the middle stays the middle
+            if (d > best.r + 0.01) best = {p: q, r: d};
+        }
+    }
+    centres.set(r.polygon, best);
+    return best;
+}
+
+export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
+    const nodes: PlanNode[] = [], texts: PlanText[] = [], dimensions: PlanDimension[] = [], layings = new Map<string, Laying>();
+    const put = (layer: Layer, key: string, svg: string): void => { if (svg) nodes.push({layer, key, svg}); };
+    const level = levelOf(doc, levelId);
+    if (!level) return {nodes, texts, dimensions, layings: []};
+    const outlines = outlinesOf(doc, levelId);
+
+    /** the wash and the joints of a surface */
+    const surface = (cls: string, d: string, f: Finish, share: number, on: 'paper' | 'ground', color = finishLook(f).color): string => {
+        const fill = `<path class="${cls}" fill-rule="evenodd" style="fill:${o.wash(color, share, on)}" d="${d}"/>`;
+        const flat = layingOf(f), l = flat && on === 'ground' ? {...flat, id: `${flat.id}-out`, outside: true as const} : flat;
+        if (!l) return fill;
+        layings.set(l.id, l);
+        return `${fill}<path class="laying" fill-rule="evenodd" style="fill:url(#${l.id})" d="${d}"/>`;
+    };
+
+    // a balcony is a part of the house, only what lies on the ground is garden
+    const rooms = onLevel(doc.rooms, levelId), garden = (o.garden ?? true) || level.elevation > 1 || !outlines.size;
+    // what is fixed to a wall or runs along a stairwell counts as indoors
+    const indoors = (q: Pt): boolean => rooms.some(r => pointInPolygon(q, r.polygon) || r.polygon.some((a, i) => nearestOnSegment(q, a, r.polygon[(i + 1) % r.polygon.length]!).d < 0.1));
+    const middleOf = (l: readonly Pt[]): Pt => (l[1] ? lerp(l[0]!, l[1], 0.5) : l[0]!);
+
+    if (garden) for (const z of onLevel(doc.zones, levelId)) if (!z.hidden) {
+        const border = z.border ? `<path class="zone-border" style="stroke-width:${z.border.width}px" d="${path(z.polygon)}"/>` : '';
+        // as long as it is made of what its kind is made of; a bed under bark or a path of clinker looks like that
+        const look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
+        put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color) + border);
+    }
+
+    const down = o.below ? levelBelow(doc, levelId) : undefined;
+    if (down) put('below', 'below', p('below', [...outlinesOf(doc, down.id).values()].map(w => path(w.polygon)).join('')));
+    if (down) { const d = roofOutline(doc, down.id); if (d) put('below', 'roof-below', p('below-line', d)); }
+
+    for (const r of onLevel(doc.rooms, levelId)) {
+        if (r.hidden) continue;
+        const d = roomPath(r);
+        put('floor', `room:${r.id}`, o.floors ? surface('floor', d, r.floor, 15, 'paper') : `<path class="floor" fill-rule="evenodd" d="${d}"/>`);
+        const c = visualCentre(r), f = roomFacts(doc, r.id);
+        for (const [lines, name] of f ? [[f.line1, '1 m'], [f.line2, '2 m']] as const : []) if (lines.length) {
+            put('heights', `height:${r.id}:${name}`, p('height-line', lines.map(l => path(l, false)).join('')));
+            for (const [i, l] of lines.entries()) {
+                const a = l[0]!, b = l.at(-1)!;
+                // not under the cross of a roof window
+                const taken = Object.values(doc.roofWindows).map(x => (o.roof && !x.hidden && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null)).filter(q => q !== null);
+                const k = [0.08, 0.92, 0.2, 0.8, 0.35, 0.65].find(at => !taken.some(q => pointInPolygon(lerp(a, b, at), q))) ?? 0.08;
+                if (l.length > 1 && dist(a, b) > 1) texts.push({key: `height:${r.id}:${name}:${i}`, p: lerp(a, b, k), space: 1, lines: [{cls: 'note', text: name}]});
+            }
+        }
+        texts.push({key: `room:${r.id}`, p: c.p, space: c.r * 2, ...(o.floors ? {halo: o.wash(finishLook(r.floor).color, 15, 'paper')} : {}), lines: [
+            ...(r.name ? [{cls: 'name' as const, text: r.name}] : []), {cls: 'sub', text: fmtArea(f?.area ?? roomArea(r))},
+            ...(f && countsAsLiving(doc, r) && f.area - f.livingArea > 0.05 ? [{cls: 'note' as const, text: t('plan.living', {a: fmtArea(f.livingArea)})}] : []),
+        ]});
+    }
+
+    if (o.picture) for (const u of onLevel(doc.underlays, levelId)) if (!u.hidden) {
+        const href = o.picture(u.assetId), at = `x="${n(u.x - u.width / 2)}" y="${n(u.y - u.height / 2)}" width="${n(u.width)}" height="${n(u.height)}"`;
+        const image = href ? `<image class="plan-picture" href="${href}" preserveAspectRatio="none" ${at} transform="rotate(${n(u.rotation)} ${n(u.x)} ${n(u.y)})" opacity="${n(u.opacity)}"/>` : '';
+        // its edge is of interest only while it can be moved
+        put('underlay', `underlay:${u.id}`, image + (u.locked && href ? '' : p('underlay', path(pictureCorners(u)))));
+    }
+
+    const b = garden ? null : contentBounds(doc, levelId);
+    const inHouse = (q: Pt): boolean => !b || (q.x >= b.minX - 0.5 && q.x <= b.maxX + 0.5 && q.y >= b.minY - 0.5 && q.y <= b.maxY + 0.5);
+    if (o.dimensions) {
+        dimensions.push(...drawnChains(doc, levelId, o.roof));
+        for (const x of onLevel(doc.dimensions, levelId)) if (!x.hidden && (garden || inHouse(lerp(x.a, x.b, 0.5)))) dimensions.push(dimensionLine(x));
+    }
+    // The chains stand in the garden: as long as they do, all of it is drawn lightly, whole things and not only the strip under the numbers, which would cut trees in half.
+    const measured = dimensions.some(x => x.row);
+    const outside = (q: Pt, svg: string): string => (indoors(q) ? svg : !garden ? '' : measured ? `<g class="pale">${svg}</g>` : svg);
+
+    for (const b of onLevel(doc.barriers, levelId)) if (!b.hidden) put('barrier', `barrier:${b.id}`, b.points.length ? outside(middleOf(b.points), barrierSvg(b)) : '');
+
+    for (const s of onLevel(doc.stairs, levelId)) {
+        if (s.hidden) continue;
+        const l = stairLayoutOf(doc, s);
+        put('stair', `stair:${s.id}`, stairSvg(l, CUT));
+        const first = l.steps[0], second = l.steps[2] ?? first, a = first?.front, b = second?.back;
+        if (a && b) texts.push({
+            key: `stair:${s.id}`, p: {x: (a[0].x + a[1].x + b[0].x + b[1].x) / 4, y: (a[0].y + a[1].y + b[0].y + b[1].y) / 4}, space: s.width * 0.95,
+            lines: [{cls: 'note', text: t('plan.steps', {n: l.facts.steps})}, {cls: 'note', text: `${cm(l.facts.rise)}/${cm(l.facts.going)}`}],
+        });
+    }
+    // what comes up from below is seen whole, with its last step at this floor
+    if (down) for (const s of onLevel(doc.stairs, down.id)) if (!s.hidden && s.cutsFloor !== false) put('stair', `stair-below:${s.id}`, stairSvg(stairLayoutOf(doc, s), null));
+
+    if (o.furniture) {
+        const list = onLevel(doc.items, levelId).filter(i => !i.hidden).toSorted((a, b) => a.elevation + a.h - b.elevation - b.h);
+        for (const i of list) put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, outside(i, itemSvg(i)));
+    }
+
+    for (const [id, w] of outlines) {
+        const d = path(w.polygon);
+        put('wall-line', `wall:${id}`, p('wall-line', facesOf(w).map(l => path(l, false)).join('')));
+        // lower than the plan's cut: seen from above, not cut
+        put('wall-fill', `wall:${id}`, p(w.wall.height !== undefined && w.wall.height < CUT ? 'wall-low' : 'wall-fill', d));
+    }
+    for (const x of Object.values(doc.openings)) {
+        const w = outlines.get(x.wallId);
+        if (w && !x.hidden) put('opening', `opening:${x.id}`, openingSvg(w.wall, x));
+    }
+    for (const s of lightShafts(doc)) if (s.levelId === levelId) put('opening', `shaft:${s.openings[0]!}`, p('thin', outlineEdges(s.inside).map(([a, b]) => seg(a, b)).join('')));
+
+    const r = o.roof ? roofPlan(doc, levelId, quietRoofs(doc, levelId, o.roofsInHand)) : null;
+    if (o.roof) {
+        if (r) {
+            put('roof', 'roof', r.svg);
+            for (const x of r.pitches) texts.push({key: x.key, p: x.p, space: 1.4, lines: [{cls: 'slope', text: x.text}]});
+        }
+        for (const x of Object.values(doc.roofWindows)) {
+            const q = !x.hidden && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null;
+            if (q) put('roof', `roofWindow:${x.id}`, p('roof-line', path(q) + seg(q[0]!, q[2]!) + seg(q[1]!, q[3]!)));
+        }
+    }
+
+    placeLabels(texts, doc, levelId, o.furniture, r?.lines ?? [], o.keep);
+    return {nodes, texts, dimensions, layings: [...layings.values()]};
+}
+
+/** The outline of a thing, for its hover and selection look. */
+export function shapeOf(doc: HomeDoc, levelId: Id, ref: EntityRef): {d: string; open?: boolean} | null {
+    const get = <T extends {levelId?: Id}>(rec: Record<Id, T>): T | undefined => {
+        const e = rec[ref.id];
+        return e && (e.levelId === undefined || e.levelId === levelId) ? e : undefined;
+    };
+    switch (ref.kind) {
+        case 'wall': { const w = outlinesOf(doc, levelId).get(ref.id); return w ? {d: path(w.polygon)} : null; }
+        case 'opening': {
+            const x = doc.openings[ref.id], w = x && outlinesOf(doc, levelId).get(x.wallId);
+            return x && w ? {d: path(openingRect(w.wall, x, 0.02))} : null;
+        }
+        case 'item': { const i = get(doc.items); return i ? {d: path(itemRect(i))} : null; }
+        case 'room': { const r = get(doc.rooms); return r ? {d: roomPath(r)} : null; }
+        case 'zone': { const z = get(doc.zones); return z ? {d: path(z.polygon)} : null; }
+        case 'stair': { const s = get(doc.stairs); return s ? {d: path(stairLayoutOf(doc, s).outline)} : null; }
+        case 'barrier': { const b = get(doc.barriers); return b ? {d: path(b.points, b.closed ?? false), open: true} : null; }
+        case 'roof': { const r = get(doc.roofs); return r ? {d: path(r.footprint)} : null; }
+        case 'dormer': { const x = doc.dormers[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? dormerRect(doc, x) : null; return q ? {d: path(q)} : null; }
+        case 'roofWindow': { const x = doc.roofWindows[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null; return q ? {d: path(q)} : null; }
+        case 'underlay': { const u = get(doc.underlays); return u && !u.hidden ? {d: path(pictureCorners(u)), open: true} : null; }
+        case 'dimension': { const x = get(doc.dimensions); return x ? {d: (l => seg(l.a, l.b))(dimensionLine(x)), open: true} : null; }
+    }
+}

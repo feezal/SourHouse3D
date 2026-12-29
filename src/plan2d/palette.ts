@@ -1,0 +1,115 @@
+// The drawing's inks and line weights. On screen they follow the tokens (light and dark), on paper they are fixed.
+import type {ZoneKind} from '../model/types.ts';
+
+export interface Palette {
+    paper: string;
+    ink: string;
+    /** thinner things: furniture, steps */
+    soft: string;
+    /** the faintest: hatching, floor patterns, the storey below */
+    faint: string;
+    /** the cut through a wall */
+    wall: string;
+    floor: string;
+    item: string;
+    cushion: string;
+    glass: string;
+    roof: string;
+    text: string;
+    muted: string;
+    planting: string;
+    /** the joints of a floor */
+    joint: string;
+    /** outside: between slabs and planks, and the signs for grass, water, beds */
+    slab: string;
+    symbol: string;
+}
+
+export const FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif";
+
+const mix = (a: string, share: number, b: string): string => `color-mix(in srgb, ${a} ${share}%, ${b})`;
+// the text colour may be translucent (dark theme); ink is not, or every overlap would show
+const T = 'rgb(from var(--sh-text) r g b / 1)', S = 'var(--sh-surface)', C = 'var(--sh-canvas)';
+
+export const SCREEN: Palette = {
+    paper: S, ink: mix(T, 88, S), soft: mix(T, 52, S), faint: mix(T, 20, S), wall: mix(T, 80, S), floor: S,
+    item: mix(T, 2, S), cushion: mix(T, 6, S), glass: 'var(--sh-primary)', roof: mix('#b4573a', 80, T), text: T, muted: 'var(--sh-text-muted)',
+    planting: mix('#4f8a4a', 40, C), joint: mix(T, 18, 'transparent'), slab: mix(T, 17, 'transparent'), symbol: mix(T, 30, 'transparent'),
+};
+export const PAPER: Palette = {
+    paper: '#ffffff', ink: '#1c1c1e', soft: '#77777a', faint: '#d2d2d4', wall: '#2c2c2e', floor: '#ffffff', item: '#fcfcfc', cushion: '#f3f3f2',
+    glass: '#2f7fa8', roof: '#a04a30', text: '#1c1c1e', muted: '#6a6a6e',
+    planting: '#c3d9b8', joint: '#cfcbc6', slab: '#c4c2bc', symbol: '#a3a39c',
+};
+
+/** The colours of the garden on a plan. A material seen from far above is grey-brown whatever it is; these are told apart. */
+export const GROUND: Record<ZoneKind, {color: string; share: number}> = {
+    lawn: {color: '#7fa862', share: 32}, meadow: {color: '#bdb14a', share: 36}, soil: {color: '#80583a', share: 40}, flowerbed: {color: '#b0607e', share: 28},
+    gravel: {color: '#b8a578', share: 34}, water: {color: '#3a7fae', share: 36}, pool: {color: '#22a7cb', share: 42},
+    // these are laid in many colours, and keep their own
+    paving: {color: '', share: 32}, deck: {color: '', share: 38},
+};
+
+/** A share of a colour on the paper or on the ground around the house. */
+export const washScreen = (color: string, share: number, on: 'paper' | 'ground'): string => mix(color, share, on === 'paper' ? S : C);
+/** The same worked out: a file must not depend on `color-mix`. */
+export const washPaper = (color: string, share: number): string => `#${[1, 3, 5].map(i => Math.round(255 + ((parseInt(color.slice(i, i + 2), 16) - 255) * share) / 100).toString(16).padStart(2, '0')).join('')}`;
+
+/**
+ * The style sheet. `unit` is one line-weight step in user units: 1 with strokes that do not scale (screen), or the
+ * plan metres that such a step covers on paper (export).
+ */
+export function planCss(c: Palette, unit: number, screen: boolean): string {
+    const r = (v: number): number => Math.round(v * unit * 1e5) / 1e5;
+    const w = (v: number): string => `stroke-width:${r(v)}${screen ? 'px' : ''}`;
+    const dash = (...v: number[]): string => `stroke-dasharray:${v.map(r).join(' ')}`;
+    return `
+.p path,.p circle,.p rect,.p line{fill:none;stroke-linejoin:round;stroke-linecap:round;${screen ? 'vector-effect:non-scaling-stroke;' : ''}${w(1)}}
+.p .floor{fill:${c.floor}}
+.p .void{fill:${c.paper}}
+.p .wall-line{stroke:${c.ink};${w(2.4)};stroke-linejoin:miter;stroke-linecap:square}
+.p .wall-fill{fill:${c.wall};stroke:${c.wall};${w(1)};stroke-linejoin:miter;stroke-miterlimit:1.5}
+.p .wall-low{fill:${c.paper};stroke:${c.paper};${w(0.6)}}
+.p .below{fill:${c.faint};stroke:none;opacity:.55}
+.p .below-line{stroke:${c.faint};${w(1.2)}}
+.p .cut{stroke:${c.ink};${w(1.5)}}
+.p .thin{stroke:${c.ink};${w(1)}}
+.p .swing{stroke:${c.soft};${w(0.9)}}
+.p .leaf{fill:${c.paper};stroke:${c.ink};${w(1.1)}}
+.p .glass{stroke:${c.glass};${w(1.3)}}
+.p .pane{fill:${c.paper};${w(1)}}
+.p .frame{fill:${c.paper};stroke:${c.ink};${w(1)}}
+.p .overhead{stroke:${c.soft};${w(1)};${dash(5, 4)}}
+.p .item .body{fill:${c.item};stroke:${c.soft};${w(1.1)}}
+.p .item .soft{fill:${c.cushion};stroke:${c.soft};${w(0.8)}}
+.p .item .line{stroke:${c.soft};${w(0.8)}}
+.p .item .dash{stroke:${c.soft};${w(0.9)};${dash(4, 3)}}
+.p .item.over .body,.p .item.over .soft{fill:none;${dash(4, 3)}}
+.p .stair .outline{fill:${c.paper};stroke:${c.ink};${w(1.1)}}
+.p .stair .step{stroke:${c.soft};${w(0.9)}}
+.p .stair .above{stroke:${c.faint};${dash(4, 3)}}
+.p .stair .walk,.p .stair .arrow{stroke:${c.ink};${w(0.9)}}
+.p .stair .cut{stroke:${c.ink};${w(1.3)}}
+.p .stair .start{fill:${c.paper};stroke:${c.ink};${w(0.9)}}
+.p .zone{stroke:${c.soft};${w(0.8)}}
+.p .zone-border{stroke:${c.soft};stroke-opacity:.35;vector-effect:none;stroke-linejoin:miter}
+.p .laying{stroke:none}
+.p .barrier{stroke:${c.ink};${w(1.4)}}
+.p .hedge-core{stroke:${c.planting};stroke-width:.42;vector-effect:none}
+.p .hedge{fill:${c.planting};stroke:${c.soft};${w(0.8)}}
+.p .roof-edge{stroke:${c.roof};${w(1.6)};${dash(9, 3, 2, 3)}}
+.p .roof-line{stroke:${c.roof};${w(1.1)}}
+.p .roof-ridge{stroke:${c.roof};${w(1.8)}}
+.p .roof-valley{stroke:${c.roof};${w(1.1)};${dash(6, 3)}}
+.p .height-line{stroke:${c.soft};${w(1)};${dash(8, 3, 1.5, 3)}}
+.p .underlay{stroke:${c.soft};${dash(3, 3)}}
+.p .pale{opacity:.42}
+.t text{font-family:${FONT};fill:${c.text};text-anchor:middle;paint-order:stroke;stroke:${c.paper};stroke-linejoin:round}
+.t .name{font-weight:600}
+.t .slope{fill:${c.roof};font-weight:600}
+.t .sub,.t .note{fill:${c.muted}}
+.t .dim-line{stroke:${c.soft};fill:none}
+.t .witness{stroke:${c.text};stroke-opacity:.45;fill:none}
+.t .dim-tick{stroke:${c.ink};fill:none}
+.t .dim-text{fill:${c.text};font-variant-numeric:tabular-nums}`;
+}

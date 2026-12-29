@@ -1,0 +1,109 @@
+// What is under the pointer. Small things win over large ones, a direct hit over a near one.
+import {area, cross, lerp, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
+import {stairLayoutOf} from '../geom/stairs.ts';
+import {itemType} from '../catalog/index.ts';
+import {pictureCorners} from '../model/commands/index.ts';
+import {onLevel} from '../model/doc.ts';
+import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
+import {dimensionLine} from './dimensions.ts';
+import {itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {roofLinesOn} from '../geom/roof-lines.ts';
+import {dormerRect, quietRoofs, roofWindowRect} from './roofplan.ts';
+import {isOverhead} from './symbols.ts';
+
+export interface PickOptions {
+    /** metres around the pointer that still count as a hit */
+    tolerance: number;
+    furniture: boolean;
+    roof: boolean;
+    /** the roofs whose inner lines are drawn although they stand back otherwise */
+    roofsInHand?: 'all' | ReadonlySet<Id>;
+    /** kept when it lies under the pointer too, so that a drag takes what is selected */
+    selection: readonly EntityRef[];
+}
+
+const edgeDistance = (p: Pt, poly: readonly Pt[], closed = true): {d: number; edge: number} => {
+    let d = Infinity, edge = 0;
+    for (let i = 0; i < poly.length - (closed ? 0 : 1); i++) {
+        const q = nearestOnSegment(p, poly[i]!, poly[(i + 1) % poly.length]!).d;
+        if (q < d) { d = q; edge = i; }
+    }
+    return {d, edge};
+};
+/** 0 inside, else the distance to the outline */
+const away = (p: Pt, poly: readonly Pt[]): number => (pointInPolygon(p, poly) ? 0 : edgeDistance(p, poly).d);
+
+export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRef | null {
+    const direct: {ref: EntityRef; size: number}[] = [], near: {ref: EntityRef; d: number}[] = [];
+    const test = (ref: EntityRef, poly: readonly Pt[], size: number, tolerance = o.tolerance): void => {
+        const d = away(p, poly);
+        if (d === 0) direct.push({ref, size});
+        else if (d <= tolerance) near.push({ref, d});
+    };
+    for (const x of onLevel(doc.dimensions, levelId)) {
+        const l = dimensionLine(x), q = nearestOnSegment(p, l.a, l.b);
+        if (q.d <= o.tolerance) direct.push({ref: {kind: 'dimension', id: x.id}, size: 0});
+    }
+    const outlines = outlinesOf(doc, levelId);
+    for (const x of Object.values(doc.openings)) {
+        const w = outlines.get(x.wallId);
+        // partitions are thin: a door is taken a little beside them too
+        if (w && !x.hidden) test({kind: 'opening', id: x.id}, openingRect(w.wall, x), 0.01);
+    }
+    if (o.roof) for (const r of onLevel(doc.roofs, levelId)) {
+        if (r.hidden) continue;
+        for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id && !x.hidden) test({kind: 'roofWindow', id: x.id}, roofWindowRect(doc, x) ?? [], 0.02);
+        for (const x of Object.values(doc.dormers)) if (x.roofId === r.id && !x.hidden) {
+            const rect = dormerRect(doc, x) ?? [], ref: EntityRef = {kind: 'dormer', id: x.id};
+            if (edgeDistance(p, rect).d <= o.tolerance) direct.push({ref, size: 0.03});
+            // its area counts too: before the room below it, after everything that stands there — unless it is selected
+            else if (pointInPolygon(p, rect)) {
+                if (o.selection.some(s => s.kind === 'dormer' && s.id === x.id)) direct.push({ref, size: Infinity});
+                else near.push({ref, d: o.tolerance});
+            }
+        }
+    }
+    // a line of the roof is thin and lies over everything: whoever is on it means it
+    const quiet = o.roof ? quietRoofs(doc, levelId, o.roofsInHand) : null;
+    if (o.roof) for (const l of roofLinesOn(doc, levelId)) {
+        const r = doc.roofs[l.roofId];
+        // what is not drawn is not there to be taken
+        if (quiet?.has(l.roofId) && l.kind !== 'eave' && l.kind !== 'verge') continue;
+        if (r && !r.hidden && nearestOnSegment(p, l.a, l.b).d <= o.tolerance) direct.push({ref: {kind: 'roof', id: r.id, part: `edge:${edgeDistance(p, r.footprint).edge}`}, size: 0.04});
+    }
+    const inside = onLevel(doc.rooms, levelId).filter(r => r.auto && pointInPolygon(p, r.polygon));
+    if (o.furniture) for (const i of onLevel(doc.items, levelId)) {
+        // the crown of a tree in the garden reaches over the house: who points into a room means the room
+        if (inside.length && itemType(i.type)?.category === 'plants' && !inside.some(r => pointInPolygon(i, r.polygon)) && !o.selection.some(s => s.id === i.id)) continue;
+        // what hangs overhead is taken after what stands below it
+        if (!i.hidden) test({kind: 'item', id: i.id}, itemRect(i), 0.1 + i.w * i.d + (isOverhead(i) ? 50 : 0), o.tolerance / 2);
+    }
+    for (const [id, w] of outlines) {
+        const at = lerp(w.wall.a, w.wall.b, 0.5);
+        const part = w.axis.length > 2 ? undefined : cross(sub(w.wall.b, w.wall.a), sub(p, at)) < 0 ? 'left' : 'right';
+        test({kind: 'wall', id, ...(part ? {part} : {})}, w.polygon, 0.05);
+    }
+    for (const s of onLevel(doc.stairs, levelId)) if (!s.hidden) test({kind: 'stair', id: s.id}, stairLayoutOf(doc, s).outline, 100, o.tolerance / 2);
+    for (const b of onLevel(doc.barriers, levelId)) {
+        const e = edgeDistance(p, b.points, b.closed ?? false);
+        if (!b.hidden && e.d <= o.tolerance) direct.push({ref: {kind: 'barrier', id: b.id}, size: 0.08});
+    }
+
+    if (direct.length) {
+        const kept = direct.find(h => o.selection.some(s => s.kind === h.ref.kind && s.id === h.ref.id));
+        return (kept ?? direct.reduce((a, b) => (b.size < a.size ? b : a))).ref;
+    }
+    if (near.length) return near.reduce((a, b) => (b.d < a.d ? b : a)).ref;
+
+    if (o.roof) for (const r of onLevel(doc.roofs, levelId)) {
+        const e = edgeDistance(p, r.footprint);
+        if (!r.hidden && (e.d <= o.tolerance || (e.d <= r.overhang && !pointInPolygon(p, r.footprint)))) return {kind: 'roof', id: r.id, part: `edge:${e.edge}`};
+    }
+    const rooms = onLevel(doc.rooms, levelId).filter(r => !r.hidden && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
+    if (rooms.length) return {kind: 'room', id: rooms.reduce((a, b) => (area(b.polygon) < area(a.polygon) ? b : a)).id, part: 'floor'};
+    // later in the document = on top
+    const zone = onLevel(doc.zones, levelId).findLast(z => !z.hidden && pointInPolygon(p, z.polygon));
+    if (zone) return {kind: 'zone', id: zone.id};
+    const underlay = onLevel(doc.underlays, levelId).findLast(u => !u.locked && !u.hidden && pointInPolygon(p, pictureCorners(u)));
+    return underlay ? {kind: 'underlay', id: underlay.id} : null;
+}
