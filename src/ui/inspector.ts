@@ -3,7 +3,8 @@
 import {css, html, nothing} from 'lit';
 import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
-import type {ItemSize, ItemType} from '../catalog/types.ts';
+import {CANDLES, type ItemSize, type ItemType} from '../catalog/types.ts';
+import {lampsOf, lightName} from '../io/entities.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
@@ -690,7 +691,7 @@ export class Inspector extends ShElement {
         const outdoors = type?.category === 'plants' || type?.category === 'outdoor';
         const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, facts = type?.facts?.(it, params) ?? [];
         // a projector's throw ratio stands with its picture
-        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && !(type!.lens && p.id === 'throw'));
+        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && p.id !== CANDLES && !(type!.lens && p.id === 'throw'));
         const covers = hiddenWindows(this.editor.store.doc, it).length;
         const row = this.#rows(ref);
         return html`
@@ -711,8 +712,9 @@ export class Inspector extends ShElement {
             ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
                 ${has ? nothing : this.#num(t('ui.insp.rotation'), it.rotation, '°', (d, v) => void (get(d).rotation = ((v % 360) + 360) % 360), {step: 15, id: 'rotation'})}
-                ${row('mirrored')}${row('light')}
+                ${row('mirrored')}${type?.lamp ? nothing : row('light')}
             </section>
+            ${type?.lamp ? this.#candles(it, row) : nothing}
             ${options.length ? html`<section data-section="options"><h4>${t('ui.insp.options')}</h4>
                 ${options.map(p => row(p.id))}
                 ${facts.map(f => html`<div class="fact"><span>${tx(f.label)}</span><span class="num" data-field=${f.id}>${tx(f.value)}</span></div>`)}</section>`
@@ -721,6 +723,21 @@ export class Inspector extends ShElement {
                 ${propertiesOf(this.editor.store.doc, ref).filter(p => p.type === 'finish').map(p => this.#row(aloneRow(p), {prefix: 'slot-'}))}
             </section>` : nothing}
             ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
+    }
+
+    /** Candles on a tree: a button puts them on it, then they are a lamp with a name of its own. */
+    #candles(it: Item, row: Rows): TemplateResult {
+        const lit = lampsOf(it).length > 0, name = t('ui.insp.candles.name');
+        return html`<section data-section="candles"><h4>${t('ui.insp.candles')}</h4>
+            ${lit ? html`${row(CANDLES, {name: t('ui.insp.candles.count')})}${row('light')}${row('light-color')}
+                <label class="row"><span>${name}</span><input type="text" data-field="light-name" aria-label=${name} placeholder=${lightName({...it, lightName: ''})} .value=${it.lightName ?? ''}
+                    @change=${(e: Event) => {
+                        const v = (e.target as HTMLInputElement).value.trim();
+                        this.#apply(name, d => { if (v) d.items[it.id]!.lightName = v; else delete d.items[it.id]!.lightName; });
+                    }} @keydown=${(e: KeyboardEvent) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()}></label>
+                <div class="hint muted" data-hint="candles">${t('ui.insp.candles.hint')}</div>` : nothing}
+            <button class="btn outline" data-field="candles-do" @click=${() => this.editor.run(lit ? 'tree.candles.off' : 'tree.candles')}><sh-icon name="candle" size="16"></sh-icon>${t(lit ? 'tree.candles.off' : 'tree.candles')}</button>
+        </section>`;
     }
 
     /** What a projector does where it stands: the picture, and what is wrong with it. A ceiling piece without a ceiling says so. */

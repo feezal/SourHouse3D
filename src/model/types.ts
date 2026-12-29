@@ -296,6 +296,8 @@ export interface Item extends EntityBase, OnLevel {
     finishes?: Record<string, Finish>;
     /** lamps */
     light?: {on: boolean; color?: string; power?: number};
+    /** what the lamp on it is called when it is only a part of the piece (the candles of a tree); undefined: "Licht" and the piece's name */
+    lightName?: string;
     /** pictures of the person's own, by the number of the frame they hang in ('0', '1', …) */
     pictures?: Record<string, HungPicture>;
 }

@@ -1,5 +1,5 @@
 // What the exports need to know about the things of the house besides their meshes: names, kinds, rooms.
-import {itemType, resolveParams} from '../catalog/index.ts';
+import {itemType, lightsOf, resolveParams} from '../catalog/index.ts';
 import {tx} from '../i18n/index.ts';
 import {finishLook, finishParams, materialDef} from '../materials/index.ts';
 import {openingSpecs} from '../geom/openings.ts';
@@ -80,7 +80,13 @@ export const floorTexture: Record<FloorKind, string | undefined> = {
 export const colorOf = (f: Finish): string => finishLook(f).color;
 
 /** Where a lamp's light comes from inside the piece, for formats that want it relative. */
-export const lampsOf = (i: Item) => itemType(i.type)?.light?.({w: i.w, d: i.d, h: i.h}) ?? [];
+export const lampsOf = (i: Item) => lightsOf(itemType(i.type), i, i.params);
+/** What the lamp on a thing is called when it is a piece of its own for others: the candles of a tree. */
+export const lightName = (i: Item): string => i.lightName || t('io.lightOf', {name: itemName(i)});
+/** Its id then; the tree keeps its own. */
+export const lampId = (i: Item): string => `${i.id}~${itemType(i.type)?.lamp?.id ?? 'lamp'}`;
+/** Is this part of a thing the lamp on it? */
+export const isLampPart = (i: Item, part: string | undefined): boolean => itemType(i.type)?.lamp?.slots.includes(part ?? '') ?? false;
 export const itemParams = (i: Item) => {
     const type = itemType(i.type);
     return type ? resolveParams(type, i.params) : {};

@@ -168,6 +168,7 @@ register({
 register({
     'io.trim': {de: 'Fensterbank', en: 'Window sill'}, 'io.trim.shutter': {de: 'Rollladen und Bank', en: 'Shutter and sill'},
     'io.kind.wall': {de: 'Wand', en: 'Wall'}, 'io.kind.opening': {de: 'Öffnung', en: 'Opening'}, 'io.kind.room': {de: 'Raum', en: 'Room'},
+    'io.lightOf': {de: 'Licht {name}', en: '{name} lights'},
     'io.shaft': {de: 'Lichtschacht', en: 'Light shaft'},
     'io.kind.roof': {de: 'Dach', en: 'Roof'}, 'io.kind.dormer': {de: 'Fenster der Gaube', en: 'Dormer window'},
     'io.kind.roofWindow': {de: 'Dachfenster', en: 'Roof window'}, 'io.kind.stair': {de: 'Treppe', en: 'Stairs'}, 'io.kind.item': {de: 'Möbel', en: 'Furniture'},

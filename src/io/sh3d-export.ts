@@ -6,7 +6,8 @@
 import {strToU8, zipSync, type Zippable} from 'fflate';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel, Part} from '../build/types.ts';
-import {isOwn, type OwnPicture} from '../catalog/types.ts';
+import {itemType} from '../catalog/index.ts';
+import {isOwn, type ItemLight, type OwnPicture} from '../catalog/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
@@ -20,7 +21,7 @@ import {isOff} from '../model/commands/index.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
 import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Level, Opening, Stair} from '../model/types.ts';
 import {contentId} from './content-id.ts';
-import {colorOf, floorKind, floorTexture, itemName, lampsOf, nameOf, openingName} from './entities.ts';
+import {colorOf, floorKind, floorTexture, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName} from './entities.ts';
 import {png, pngImage, type Encode} from './model-glb.ts';
 import {turnedBox, worldMesh} from './meshes.ts';
 import {ownKey, type OwnSource} from './own-export.ts';
@@ -320,16 +321,24 @@ async function stair(contents: Contents, doc: HomeDoc, level: Level, s: Stair, l
 }
 
 async function item(contents: Contents, doc: HomeDoc, level: Level, i: Item, list: readonly Part[]): Promise<string[]> {
-    const angle = rad(i.rotation), pieces = world(list), lamps = lampsOf(i), asset = i.type.startsWith('asset:') ? doc.assets[i.type.slice(6)] : undefined;
+    const lamps = lampsOf(i);
+    if (!lamps.length || !itemType(i.type)?.lamp) return placed(contents, doc, level, i, itemName(i), i.type, list, lamps);
+    // the candles of a tree are a lamp of their own, as in the file for feezal
+    const own = list.filter(p => isLampPart(i, p.ref.part));
+    return [...(await placed(contents, doc, level, i, itemName(i), i.type, list.filter(p => !own.includes(p)), [])),
+        ...(await placed(contents, doc, level, {...i, id: lampId(i)}, lightName(i), `${i.type}-${itemType(i.type)!.lamp!.id}`, own, lamps))];
+}
+async function placed(contents: Contents, doc: HomeDoc, level: Level, i: Item, name: string, type: string, list: readonly Part[], lamps: readonly ItemLight[]): Promise<string[]> {
+    const angle = rad(i.rotation), pieces = world(list), asset = i.type.startsWith('asset:') ? doc.assets[i.type.slice(6)] : undefined;
     const b = turnedBox(pieces.map(p => p.mesh), angle), c = Math.cos(angle), s = Math.sin(angle);
     const lights = b ? lamps.map(l => {
         const dx = i.x - b.centre[0], dy = i.y - b.centre[2], x = (i.mirrored ? -1 : 1) * l.position[0] + dx * c + dy * s, z = l.position[2] + dy * c - dx * s;
         return el('lightSource', {
             x: n(x / b.size[0] + 0.5), y: n(z / b.size[2] + 0.5), z: n((level.elevation + i.elevation + l.position[1] - b.centre[1]) / b.size[1]),
-            color: `00${(i.light?.color ?? l.color).slice(1).toUpperCase()}`, diameter: n(Math.min(0.1, i.w / 2) / b.size[0]),
+            color: `00${(i.light?.color ?? l.color).slice(1).toUpperCase()}`, diameter: n((l.diameter ?? Math.min(0.1, i.w / 2)) / b.size[0]),
         });
     }) : [];
-    return contents.piece(lights.length ? 'light' : 'pieceOfFurniture', level, i, itemName(i), i.type, pieces, angle, {
+    return contents.piece(lights.length ? 'light' : 'pieceOfFurniture', level, i, name, type, pieces, angle, {
         ...(lights.length ? {power: n(Math.min(1, 0.5 * (i.light?.power ?? 1)))} : {}), creator: asset?.creator, license: asset?.license, ...shownAs(i),
     }, lights);
 }

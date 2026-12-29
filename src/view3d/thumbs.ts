@@ -109,6 +109,7 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
         const pose = part.motion ? poseOf({mesh: part.mesh, motion: part.motion, state: part.state ?? 0, node: {position: part.pivot ?? [0, 0, 0], rotationY: 0}} as Part) : null;
         const m = new Mesh(geometryOf(pose?.mesh ?? part.mesh), materials.get(finish, {
             ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}),
+            ...(part.gleam ? {gleam: {...part.gleam, color: '#ffc06a', power: 0.8}} : {}),
         }));
         m.castShadow = m.receiveShadow = !part.glass && !part.glow;
         if (pose) {

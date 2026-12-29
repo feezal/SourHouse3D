@@ -21,6 +21,8 @@ A reader takes the format's name as it is and must not ask for an extra: a file 
   language of the program ("Dachfenster").
 - What is deactivated or hidden is not in the file, neither its mesh nor a piece, nor a room for a deactivated area.
 - Furniture and garden are thinned out until they keep to about 100,000 triangles. Railings and fences are not: their bars can be counted.
+- The transform that brings a quantized mesh back to metres is on the merged node of a group of pieces (`furniture` `outdoor` `openings` `lights`), and its child `…#mesh` has none; everywhere else it is on the
+  `…#mesh`. feezal up to 6.1.0 hangs a piece it cuts out (a lamp that is on) beside that child without copying the child's transform; with the transform there the lamp vanished as soon as it was lit.
 - **There are no pictures (textures) in the file.** A material is its average colour. See the end of this page.
 
 ## House, rooms, surfaces
@@ -57,6 +59,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | area, fence | `zone`, `barrier` | what it is: `lawn` `meadow` `soil` `flowerbed` `paving` `gravel` `deck` `water` `pool`; `fence` `hedge` `railing` `glass` |
 | light shaft | `catalogId: SourHouse3D#light-shaft` | the pit in front of a cellar window, an outdoor piece with the id `<window>~shaft`; it reaches below the lawn, which is to be cut there |
 | lamp | `lightSources` | one per bulb: a tall paper lamp has three above each other. `power` is that of the strongest, not the sum |
+| candles of a tree | `catalogId: SourHouse3D#<tree>-candles` | a lamp (`kind: 'light'`) of its own with the id `<tree>~candles` and a name of its own ("Licht Weihnachtsbaum"); the tree stays a piece of furniture. All candles are in its mesh, but it has **one** light source, in the middle of the tree, with a large `diameter`: feezal draws a glow and a pool on the floor for each source, and twenty pools on each other would be far too bright |
 | door, window | `openingType` | `window` `terrace-sliding` `door` `door-front` `door-garage` …; for information. The leaves have the colour of their finish, wood its average |
 | roof window | `tilt` | its pitch from the horizontal; `angle` is the direction its front looks: into the room |
 | door, window | `shutter` | see below |

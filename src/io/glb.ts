@@ -31,6 +31,8 @@ export interface GlbNode {
     /** radians about +Y */
     rotationY?: number;
     primitives?: GlbPrimitive[];
+    /** quantized: the node itself brings its mesh back to metres, not the one its mesh hangs from. Only without children */
+    framed?: boolean;
     /** how far the morph target is applied, 0…1 */
     weight?: number;
     children?: GlbNode[];
@@ -117,7 +119,9 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
             }
             const morph = prims.some(p => p.moved);
             const mesh = meshes.push({name: d.name, primitives: prims.map(p => primitive(p, frame)), ...(morph ? {weights: [d.weight ?? 0]} : {})}) - 1;
-            children.push(nodes.push({name: `${d.name}#mesh`, mesh, ...(frame ? {translation: frame.min, scale: [frame.scale, frame.scale, frame.scale]} : {})}) - 1);
+            const metres = frame ? {translation: frame.min, scale: [frame.scale, frame.scale, frame.scale]} : {};
+            if (d.framed) Object.assign(out, metres);
+            children.push(nodes.push({name: `${d.name}#mesh`, mesh, ...(d.framed ? {} : metres)}) - 1);
         }
         for (const c of d.children ?? []) children.push(node(c));
         if (children.length) out['children'] = children;

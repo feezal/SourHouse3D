@@ -7,10 +7,10 @@ import {
 import {rad} from '../geom/vec.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Finish} from '../model/types.ts';
-import {isOwn, type OwnPicture, type Picture} from '../catalog/types.ts';
+import {isOwn, type Gleam, type OwnPicture, type Picture} from '../catalog/types.ts';
 import type {V3} from '../geom/mesh.ts';
 import {lawnShader} from './lawn.ts';
-import {shineThrough} from './shade.ts';
+import {gleaming, shineThrough} from './shade.ts';
 import type {Maps} from './maps.ts';
 import {OwnPictures} from './own-pictures.ts';
 import type {PaintDone, PaintJob} from './paint-worker.ts';
@@ -22,6 +22,8 @@ export interface Look {
     glow?: {color: string; power: number} | null;
     /** where the bulbs are behind a glowing shade, in the mesh's own coordinates */
     bulbs?: V3[];
+    /** small flames that light it up around them, in the mesh's own coordinates */
+    gleam?: Gleam & {color: string; power: number};
     /** the picture of an imported model or of the person's own, instead of the painted material */
     picture?: Picture | OwnPicture;
     /** what this side of a room gets of its light, against a wall: the eye tells ceiling, slope and wall apart by it */
@@ -77,7 +79,7 @@ export class MaterialLibrary {
     }
 
     get(finish: Finish, look: Look = {}): MeshStandardMaterial {
-        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}|${look.picture?.id ?? ''}|${look.tone ?? ''}`;
+        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}${look.gleam ? `~${look.gleam.color}${look.gleam.power}/${look.gleam.reach}/${look.gleam.at}` : ''}|${look.picture?.id ?? ''}|${look.tone ?? ''}`;
         const known = this.#entries.get(key);
         if (known) {
             known.used = this.#run;
@@ -117,6 +119,7 @@ export class MaterialLibrary {
             m.emissiveIntensity = look.glow.power;
             if (look.bulbs?.length) shineThrough(m, look.bulbs, color);
         }
+        if (look.gleam?.at.length) gleaming(m, look.gleam);
         const entry: Entry = {material: m, used: this.#run, copies: []};
         this.#entries.set(key, entry);
         if (isOwn(look.picture)) {

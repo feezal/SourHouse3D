@@ -17,6 +17,9 @@ export type ParamSpec =
 /** columns, rows and what is in their cells, as one text (grid.ts); edited in the picture of the front */
 export interface GridParam { id: string; label: Text; type: 'grid'; default: string }
 export type Params = Record<string, number | string | boolean>;
+/** The parameter that says how many candles a conifer has, and the colour they shine in. */
+export const CANDLES = 'candles';
+export const CANDLE_LIGHT = '#ffbd6a';
 /** The parameter that names the look of a system. A house may name one that this device does not have: it stays as it is, and our own is shown. */
 export const LOOK = 'look';
 
@@ -65,6 +68,9 @@ export interface Hung extends Omit<HungPicture, 'asset'> {
     flipped?: boolean;
 }
 
+/** Small flames beside a part, and how far their light on it reaches, in metres. */
+export interface Gleam { at: V3[]; reach: number }
+
 export interface ItemPart {
     slot: string;
     /** local: X = width (−w/2…w/2), Y = up from the item's bottom, Z = depth (−d/2 back … +d/2 FRONT) */
@@ -76,6 +82,8 @@ export interface ItemPart {
     glow?: boolean;
     /** a glowing part that is thin: the bulbs behind it (local). It is bright near them and dim between them, instead of evenly lit */
     bulbs?: V3[];
+    /** what small flames close to it light up when the lamp is on (local): the boughs around the candles of a tree */
+    gleam?: Gleam;
     doubleSided?: boolean;
     /** a part that moves: its mesh is then local to `pivot`, a point of the item, and modelled CLOSED (screen down, curtain drawn) */
     motion?: Motion;
@@ -92,6 +100,15 @@ export interface PlanPath {
     d: string;
     /** 'body': filled outline; 'soft': lighter fill (cushions); 'line': detail line; 'dash': hidden/overhead */
     style: 'body' | 'soft' | 'line' | 'dash';
+}
+
+export interface ItemLight {
+    position: V3;
+    kind: 'point' | 'spot';
+    power: number;
+    color: string;
+    /** how large it looks from afar, for programs that draw a glow around it; default: a bulb */
+    diameter?: number;
 }
 
 export interface ItemType {
@@ -158,6 +175,8 @@ export interface ItemType {
     picture?(size: ItemSize, params: Record<string, number | string | boolean>): {w: number; h: number; y: number; z: number};
     /** it hangs from its top: another ready-made size keeps that where it is */
     hangs?: boolean;
-    /** lamps: where the light comes from (local) */
-    light?(size: ItemSize): {position: V3; kind: 'point' | 'spot'; power: number; color: string}[];
+    /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */
+    light?(size: ItemSize, params?: Params): ItemLight[];
+    /** the lamp is only a part of it, made of these slots: the exports hand that on as a piece of its own with a name of its own (`Item.lightName`), so a home automation can switch the candles and not the tree */
+    lamp?: {id: string; slots: string[]};
 }

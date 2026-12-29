@@ -2,8 +2,8 @@
 // both. With several things a row stands for all that have it: it shows a value only when they agree, and what is chosen goes to each of them.
 // Sizes and options are asked for kind by kind, because the height of a wall and that of a cupboard are not one decision; what means the same
 // everywhere (`anywhere`) is one row for all of them.
-import {itemType, lacksLook, reshaped, resolveParams} from '../catalog/index.ts';
-import {LOOK} from '../catalog/types.ts';
+import {itemType, lacksLook, lightsOf, reshaped, resolveParams} from '../catalog/index.ts';
+import {CANDLE_LIGHT, LOOK} from '../catalog/types.ts';
 import type {ParamSpec, Text} from '../catalog/types.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -55,6 +55,12 @@ export interface ColorProperty extends Common { type: 'color'; value: string; sw
 /** `surface`: the part of the thing that wears it, for paintSurface and finishAt; `offers`: what such a thing is usually made of, shown first */
 export interface FinishProperty extends Common { type: 'finish'; value: Finish; use: MaterialUse; surface: EntityRef; offers?: OfferSet }
 export type Property = NumberProperty | ToggleProperty | ChoiceProperty | ColorProperty | FinishProperty;
+
+/** the colours a string of small lights comes in */
+const SMALL_LIGHTS: ColorProperty['swatches'] = [
+    {name: {de: 'Kerzenlicht', en: 'Candlelight'}, color: CANDLE_LIGHT}, {name: {de: 'Warmweiß', en: 'Warm white'}, color: '#ffd9a0'}, {name: {de: 'Kaltweiß', en: 'Cool white'}, color: '#dfe9ff'},
+    {name: {de: 'Rot', en: 'Red'}, color: '#ff3b2f'}, {name: {de: 'Grün', en: 'Green'}, color: '#4fd35a'}, {name: {de: 'Blau', en: 'Blue'}, color: '#4a7dff'},
+];
 
 export const DOORS: readonly OpeningType[] = ['door', 'door-front', 'door-double', 'door-sliding', 'door-glass', 'door-garage', 'passage'];
 export const WINDOWS: readonly OpeningType[] = ['window', 'window-fixed', 'window-round', 'terrace', 'terrace-sliding'];
@@ -168,7 +174,10 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             if (!it) break;
             const get = (d: HomeDoc) => d.items[id]!, params = type ? resolveParams(type, it.params) : {};
             if (!sideParam(it.type) || it.mirrored) out.push({...field('mirrored', 'ui.insp.mirrored', 'measures'), type: 'toggle', value: it.mirrored === true, set: (d, on) => void (get(d).mirrored = on)});
-            if (type?.light) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on !== false, set: (d, on) => void (get(d).light = {...get(d).light, on})});
+            const lit = lightsOf(type, it, it.params);
+            if (lit.length) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on !== false, set: (d, on) => void (get(d).light = {...get(d).light, on})});
+            // of other lamps the shade gives the colour; small lights on a tree are bought in one
+            if (lit.length && type!.lamp) out.push({...field('light-color', 'ui.insp.lightColor'), type: 'color', value: it.light?.color ?? lit[0]!.color, swatches: SMALL_LIGHTS, set: (d, v) => void (get(d).light = {...get(d).light, on: get(d).light?.on ?? true, color: v})});
             // with pictures of one's own in all frames nothing of the motif is left to choose
             const motif = type?.frames && type.frames(it, params).every((_, i) => it.pictures?.[i]) ? type.onlyMotif ?? [] : [];
             for (const p of type?.params ?? []) {
@@ -182,7 +191,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 });
                 out.push(row.type === 'choice' ? {...row, options: [...row.options, ...missing]} : row);
             }
-            for (const s of type?.slots ?? []) if (!motif.includes(s.id)) finish(s.id, '', 'furniture', tx(s.label));
+            for (const s of type?.slots ?? []) if (!motif.includes(s.id) && !(type!.lamp?.slots.includes(s.id) && !lit.length)) finish(s.id, '', 'furniture', tx(s.label));
             break;
         }
         case 'zone': finish('', 'ui.insp.surface', 'outdoor'); break;

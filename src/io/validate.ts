@@ -85,7 +85,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},
-        may: {mirrored: bool, params: record(scalar), finishes: record(finish), light: shape({on: bool}, {color, power: nonNeg}), pictures: record(shape({asset: str}, {whole: bool, x: num, y: num, zoom: pos}))},
+        may: {mirrored: bool, params: record(scalar), finishes: record(finish), light: shape({on: bool}, {color, power: nonNeg}), lightName: str, pictures: record(shape({asset: str}, {whole: bool, x: num, y: num, zoom: pos}))},
     },
     zones: {
         need: {levelId: str, kind: str, polygon: list(point, 3), finish, height: num},

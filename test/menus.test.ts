@@ -71,7 +71,7 @@ test('no menu says a thing twice, what deletes comes last, and they stay short',
         const ids = idsOf(k), at = ids.findIndex(id => /\.delete$/.test(id));
         expect(new Set(ids).size, k).toBe(ids.length);
         if (at >= 0) expect(at, k).toBe(ids.length - 1);
-        expect(MENUS[k].filter(b => !b.row).flatMap(b => b.lines).length, k).toBeLessThanOrEqual(13);
+        expect(MENUS[k].filter(b => !b.row).flatMap(b => b.lines).length, k).toBeLessThanOrEqual(14);
     }
 });
 

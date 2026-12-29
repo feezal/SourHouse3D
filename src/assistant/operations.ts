@@ -5,7 +5,7 @@
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
-import {allItemTypes, freshOf, itemType, resolveParams, reshaped} from '../catalog/index.ts';
+import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
 import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
 import type {GridKind} from '../catalog/grid.ts';
 import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
@@ -265,7 +265,7 @@ const ITEM: Record<string, Schema> = {
     gap: num('distance to the wall behind it', 0, 5), on: str('the thing it stands on (a lamp on a table)'),
     elevation: num('height of its bottom above the floor, when it is not the usual one', -5, 20),
     w: num('width, left to right', 0.005, 30), d: num('depth, back to front', 0.005, 30), h: num('height', 0.005, 20),
-    mirrored: bool(), params: PARAMS, light: bool('lamps: switched on'), name: str(),
+    mirrored: bool(), params: PARAMS, light: bool('lamps: switched on'), light_name: str('conifers with candles: what the candles, a lamp of their own, are called; default "Licht" and the name of the tree'), name: str(),
     finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece', additionalProperties: FINISH},
 };
 function finishesIn(type: ItemType, v: unknown): Record<string, Finish> {
@@ -333,8 +333,12 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     if (Object.keys(fin).length) out.finishes = {...item.finishes, ...fin};
     if (has(a, 'mirrored')) out.mirrored = a['mirrored'] as boolean;
     if (has(a, 'name')) out.name = a['name'] as string;
+    if (has(a, 'light_name')) {
+        if (!type.lamp) throw new Problem(`${type.id} has no lamp of its own name; use name`);
+        out.lightName = a['light_name'] as string;
+    }
     if (has(a, 'light')) {
-        if (!type.light) throw new Problem(`${type.id} is no lamp`);
+        if (!lightsOf(type, out, out.params).length) throw new Problem(`${type.id} is no lamp${type.lamp ? `; it takes params: {${type.lamp.id}: 20}` : ''}`);
         out.light = {...item.light, on: a['light'] as boolean};
     }
     const base = has(a, 'on') ? b.doc.items[b.refs.get(b.doc, 'item', a['on'] as string)]! : undefined;

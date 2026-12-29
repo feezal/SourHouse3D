@@ -1,5 +1,5 @@
 // The catalogue: the built-in sets and the models of the open project.
-import type {ItemSize, ItemType, Params, SlotSpec} from './types.ts';
+import type {ItemLight, ItemSize, ItemType, Params, SlotSpec} from './types.ts';
 import {LOOK} from './types.ts';
 import {regrid, type Shaped} from './grid.ts';
 import type {Look} from './looks.ts';
@@ -78,6 +78,8 @@ export function slotsOf(x: ItemType, params: Params = {}): SlotSpec[] {
     const own = x.wears?.(params);
     return own ? x.slots.map(s => (own[s.id] ? {...s, finish: own[s.id]!} : s)) : x.slots;
 }
+/** The lights of a piece as it is; none for what is no lamp, or not with these parameters. */
+export const lightsOf = (x: ItemType | undefined, size: ItemSize, params?: Params): ItemLight[] => x?.light?.({w: size.w, d: size.d, h: size.h}, resolveParams(x, params)) ?? [];
 /** Size and parameters of a piece after its parameters changed from `from` to `to`. */
 export const reshaped = (x: ItemType, size: ItemSize, from: Params, to: Params): Shaped =>
     (x.grid ? regrid(x, size, from, to) : {size: x.resized?.(size, from, to) ?? size, params: to});

@@ -79,6 +79,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   its place, width and number of steps; its last step reaches the floor above, and what differs is told. Nothing in a house that is already there changes by itself: a line above the plan asks once per
   house and device.
 - **The look of a stair is what can be given to another** (`takeStairLook`): style, finishes, handrail and bars, not its form, size or the side of its railing. The pattern may itself still be a model.
+- **Candles belong to their tree** (`catalog/kit/tree-candles.ts`): how many there are is a parameter of the conifers that can have some, so moving, turning, sizing, copying, deleting and undo need nothing of their own. The tree says
+  where its boughs are, the candles choose among those places. For others they are a lamp of their own (`ItemType.lamp` names its slots, `Item.lightName` its name): the exports split them off, or a home automation that switches the candles would
+  make the whole tree shine. They give one real light; what each flame does to the boughs around it is painted by the shader (`ItemPart.gleam`, `view3d/shade.ts`). A type is a lamp when `lightsOf` says so, not when it has a `light`.
 - `handrail` of a stair: a rail on brackets, without posts and bars. A stair that is switched off has no hole in the floor above.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.

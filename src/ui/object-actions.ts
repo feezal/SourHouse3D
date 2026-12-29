@@ -1,10 +1,13 @@
 // What can be done to the one thing that is selected. The inspector's buttons, the palette and the menus all run these.
 import type {Action, Editor} from '../app/editor.ts';
+import {itemType} from '../catalog/index.ts';
+import {CANDLES} from '../catalog/types.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
 import {isModelStair, modelStair, removeUnderlay, usualLook} from '../model/commands/index.ts';
 import {convertStairs, openStairs} from './stair-models.ts';
+import {lampsOf} from '../io/entities.ts';
 import {entityOf} from '../model/store.ts';
 import type {EntityRef, HomeDoc, Id} from '../model/types.ts';
 
@@ -37,8 +40,20 @@ export function registerObjectActions(editor: Editor): void {
             store.update(t(`opening.${key}`), d => { for (const id of ids) d.openings[id]![key] = !d.openings[id]![key]; });
         },
     });
+    const trees = () => store.selection.flatMap(r => (r.kind === 'item' && itemType(store.doc.items[r.id]?.type ?? '')?.params?.some(p => p.id === CANDLES) && !store.doc.items[r.id]!.locked ? [store.doc.items[r.id]!] : []));
+    const candles = (id: string, count: number): Action => {
+        const which = () => trees().filter(i => lampsOf(i).length > 0 !== count > 0);
+        return {
+            id, label: id, words: 'tree.candles.words', icon: 'candle', group: 'object', enabled: () => which().length > 0,
+            run: () => {
+                const ids = which().map(i => i.id);
+                store.update(t(id), d => { for (const x of ids) d.items[x]!.params = {...d.items[x]!.params, [CANDLES]: count}; });
+            },
+        };
+    };
     editor.registerAction(
         flip('flipHinge'), flip('flipSide'),
+        candles('tree.candles', 20), candles('tree.candles.off', 0),
         {
             id: 'stair.mirror', label: 'stair.mirror', icon: 'flip', group: 'object', enabled: () => stair() !== undefined,
             run: () => {

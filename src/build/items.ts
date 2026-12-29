@@ -56,6 +56,7 @@ export function buildItems(ctx: BuildContext): void {
                 finish: p.finish ?? {material: 'paint'},
                 ...(p.glow ? {glow: true} : {}),
                 ...(p.bulbs ? {bulbs: p.bulbs} : {}),
+                ...(p.gleam ? {gleam: p.gleam} : {}),
                 ...(p.doubleSided ? {doubleSided: true} : {}),
                 ...(p.picture ? {picture: p.picture.image} : {}),
                 ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
@@ -74,11 +75,11 @@ export function buildItems(ctx: BuildContext): void {
                 node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
                 ...(m.motion ? {motion: mirrored(m.motion, mirror)} : {}),
             }))));
-        for (const l of type.light?.(size) ?? []) {
+        for (const l of type.light?.(size, params) ?? []) {
             ctx.lights.push({
                 ref: {kind: 'item', id: item.id}, levelId: item.levelId, kind: l.kind,
                 position: at(l.position),
-                color: item.light?.color ?? l.color, power: (item.light?.power ?? 1) * l.power, on: item.light?.on ?? false,
+                color: item.light?.color ?? l.color, power: (item.light?.power ?? 1) * l.power, on: item.light?.on ?? false, ...(l.diameter ? {diameter: l.diameter} : {}),
             });
         }
     }

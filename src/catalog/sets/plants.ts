@@ -4,7 +4,9 @@ import type {Finish} from '../../model/types.ts';
 import {MeshBuilder, norm3, type MeshData, type V3} from '../../geom/mesh.ts';
 import {Model, Plan, ellipsePath, linePath, plain, polyPath, rectPath, wood} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
+import {candleScale, choosePerches, flamesOf, treeCandles, type Perch} from '../kit/tree-candles.ts';
 import {blade, bloom, core, direction, limb, mix3, perennial, random, spike, spray, spread, stalk, type FlowerKind, type Rnd} from '../kit/plants.ts';
+import {CANDLES, CANDLE_LIGHT} from '../types.ts';
 import type {ItemPart, ItemSize, ItemType, ParamSpec, PlanPath, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
@@ -26,8 +28,8 @@ const DENSITY = share('density', 'Dichte', 'Density', 0.8, 0.3, 1);
 type Grow = Record<string, MeshBuilder>;
 const HARD = new Set(['trunk', 'pot', 'soil']);
 
-/** Whatever has grown is brought to exactly the size asked for: from `y0` up to the top, over the whole width and depth. */
-function grown(size: ItemSize, y0: number, make: (at: (slot: string) => MeshBuilder) => void, pot?: Model, narrow = 1): ItemPart[] {
+/** Whatever has grown is brought to exactly the size asked for: from `y0` up to the top, over the whole width and depth. `hang` adds what has a size of its own. */
+function grown(size: ItemSize, y0: number, make: (at: (slot: string) => MeshBuilder) => void, pot?: Model, narrow = 1, hang?: (fit: (p: V3) => V3, parts: ItemPart[]) => ItemPart[]): ItemPart[] {
     const all: Grow = {};
     make(s => all[s] ??= new MeshBuilder());
     const parts = Object.entries(all).filter(([, b]) => !b.empty).map(([s, b]) => ({slot: s, mesh: b.build()}));
@@ -37,8 +39,10 @@ function grown(size: ItemSize, y0: number, make: (at: (slot: string) => MeshBuil
         hi[i % 3] = Math.max(hi[i % 3]!, p.mesh.positions[i]!);
     }
     const k = [(size.w * narrow) / (hi[0]! - lo[0]!), (size.h - y0) / hi[1]!, (size.d * narrow) / (hi[2]! - lo[2]!)], mid = [(lo[0]! + hi[0]!) / 2, 0, (lo[2]! + hi[2]!) / 2];
+    const place = (p: V3): V3 => [(p[0] - mid[0]!) * k[0]!, y0 + Math.max(0, p[1]) * k[1]!, (p[2] - mid[2]!) * k[2]!];
     const fit = (m: MeshData): MeshData => ({...m, positions: m.positions.map((v, i) => (i % 3 === 1 ? y0 + Math.max(0, v) * k[1]! : (v - mid[i % 3]!) * k[i % 3]!))});
-    return [...(pot?.parts() ?? []), ...parts.map((p): ItemPart => ({slot: p.slot, mesh: fit(p.mesh), ...(HARD.has(p.slot) ? {} : {doubleSided: true})}))];
+    const out = [...(pot?.parts() ?? []), ...parts.map((p): ItemPart => ({slot: p.slot, mesh: fit(p.mesh), ...(HARD.has(p.slot) ? {} : {doubleSided: true})}))];
+    return hang?.(place, out) ?? out;
 }
 const seedOf = (p: Params): Rnd => random(Number(p.seed ?? 1) * 17 + 3);
 const lift = (n: V3, by: number): V3 => norm3([n[0], n[1] + by, n[2]]);
@@ -110,9 +114,12 @@ function broadleaf(size: ItemSize, p: Params, c: Crown): ItemPart[] {
     });
 }
 
+/** The plan shows the candles where they are, and asks at every change of the drawing: a tree is not grown anew for that. */
+const candlePlaces = new Map<string, V3[]>();
+const candleKey = (s: ItemSize, p: Params): string => [s.w, s.d, s.h, p.seed, p.density, p.trunk, p.candles].join();
 /** Spruce, fir, column: whorls of drooping boughs around a straight trunk. */
 function conifer(size: ItemSize, p: Params, o: {from: number; droop: number; rows: number; column?: boolean}): ItemPart[] {
-    const r = seedOf(p), {w, h} = size, from = Number(p.trunk ?? o.from), dense = Number(p.density ?? 0.8), rows = Math.round(o.rows * (0.75 + 0.35 * dense));
+    const r = seedOf(p), {w, h} = size, from = Number(p.trunk ?? o.from), dense = Number(p.density ?? 0.8), rows = Math.round(o.rows * (0.75 + 0.35 * dense)), perches: Perch[] = [];
     return grown(size, 0, at => {
         const leaves = at('leaves'), young = at('young'), y0 = h * from, H = h - y0;
         limb(at('trunk'), [[0, -0.02, 0], [0, h * 0.4, 0], [0, h * 0.96, 0]], h * 0.018, h * 0.004, 7);
@@ -141,6 +148,9 @@ function conifer(size: ItemSize, p: Params, o: {from: number; droop: number; row
                 const b = r() < 0.28 ? young : leaves, half = Math.min(q * 0.38, step * 1.3) * (0.7 + 0.5 * r()) + 0.03, drop = l * o.droop, fold = half * 0.35, inner = l * 0.18;
                 const P = (x: number, z: number, dy: number): V3 => [c * x - s * z, y - drop * ((x / l) ** 1.6) + dy, s * x + c * z];
                 const V = (x: number, z: number, dy: number): number => b.vertex(P(x, z, dy), norm3(mix3(soft, [-s * z / half, 0.6, (c * z) / half], 0.3)), x, z);
+                // the spine is straight from 0.6 to 1 of the bough: a candle there stands on it, neither above nor in it
+                const s0 = P(l * 0.6, 0, 0), s1 = P(l, 0, 0);
+                if (t < 0.95) for (const f of [0.92, 0.82, 0.72]) perches.push({at: mix3(s0, s1, (f - 0.6) / 0.4), bough: k * 100 + i, out: Math.min(1, (l * f) / (q * 1.1))});
                 const spine = [V(inner, 0, 0), V(l * 0.6, 0, 0), V(l, 0, 0)] as const;
                 for (const g of [-1, 1]) {
                     const e = [V(l * 0.3, g * half * 0.75, -fold), V(l * 0.42, g * half * 0.55, -fold * 0.6), V(l * 0.6, g * half, -fold * 1.2), V(l * 0.72, g * half * 0.5, -fold * 0.6), V(l * 0.88, g * half * 0.55, -fold)] as const;
@@ -150,6 +160,13 @@ function conifer(size: ItemSize, p: Params, o: {from: number; droop: number; row
             }
         }
         for (let i = 0; i < 4; i++) blade(young, [0, h * 0.93, 0], i * 1.57, 12, h * 0.07, h * 0.02, 5, 2);
+    }, undefined, 1, (fit, parts) => {
+        const count = Math.round(Number(p.candles ?? 0));
+        if (count < 1) return parts;
+        const green = parts.filter(x => x.slot !== 'trunk').map(x => x.mesh), places = choosePerches(perches.map(x => ({...x, at: fit(x.at)})), count, green, size);
+        candlePlaces.set(candleKey(size, p), places);
+        const gleam = {at: flamesOf(places, size), reach: 0.127 * candleScale(size.h)};
+        return [...parts.map(x => (x.slot === 'trunk' ? x : {...x, gleam})), ...treeCandles(places, size)];
     });
 }
 
@@ -255,6 +272,28 @@ const GREEN = (color = '#5f7c3f'): SlotSpec => slot('leaves', 'Blätter', 'Leave
 const BLOOMS: ParamSpec = {id: 'bloom', label: {de: 'Blüht', en: 'In bloom'}, type: 'boolean', default: true};
 const minmax = (s: ItemSize, k = 2): Pick<ItemType, 'min' | 'max'> => ({min: {w: s.w / k, d: s.d / k, h: s.h / k}, max: {w: s.w * k, d: s.d * k, h: s.h * k}});
 
+const spruce = (s: ItemSize, p: Params): ItemPart[] => conifer(s, p, {from: 0.06, droop: 0.3, rows: 21});
+/** What makes a conifer one that can have candles: how many there are is a parameter, so they are part of the tree and go where it goes. */
+const christmas = (candles: number): Pick<ItemType, 'params' | 'slots' | 'build' | 'symbol' | 'light' | 'lamp'> => ({
+    params: [SEED, DENSITY, share('trunk', 'Stammhöhe', 'Trunk height', 0.06, 0.02, 0.4), {id: CANDLES, label: {de: 'Kerzen', en: 'Candles'}, type: 'number', default: candles, min: 0, max: 60, step: 1, unit: ''}],
+    slots: [LEAVES('#3f5a3a', 'needle'), YOUNG('#557049', 'needle'), TRUNK('#6b4f3e'), slot('candle', 'Kerzen', 'Candles', {material: 'wax', color: '#efe4cb'}), slot('clip', 'Kerzenhalter', 'Candle holders', {material: 'metal', params: {metal: 'brass'}}), slot('flame', 'Flammen', 'Flames', {material: 'plastic', color: '#f3d9a0'})],
+    build: spruce,
+    symbol: (s, p) => {
+        const paths = crownSymbol(s, p, {spiky: true, lobes: 14, branches: 7});
+        if (!(Number(p[CANDLES] ?? 0) >= 1)) return paths;
+        const key = candleKey(s, p);
+        if (!candlePlaces.has(key)) spruce(s, p);
+        const r = 0.02 * candleScale(s.h);
+        return [...paths, ...new Plan().line(...(candlePlaces.get(key) ?? []).map(q => ellipsePath(q[0], q[2], r))).paths];
+    },
+    // One light for all: it shines into the room from the middle of the tree, and what the candles do to the boughs is drawn there (`gleam`).
+    light: (s, p = {}) => {
+        const n = Number(p[CANDLES] ?? 0);
+        return n < 1 ? [] : [{position: [0, s.h * 0.45, 0], kind: 'point', power: Math.min(0.5, 0.07 + 0.008 * n), color: CANDLE_LIGHT, diameter: Math.min(s.w, s.d) * 0.4}];
+    },
+    lamp: {id: CANDLES, slots: ['candle', 'clip', 'flame']},
+});
+
 export const plants: ItemType[] = [
     tree('tree-broadleaf', 'Laubbaum', 'Broadleaf tree', {w: 5.5, d: 5.5, h: 7.5}, ['linde', 'ahorn', 'eiche', 'buche', 'laubbaum', 'oak', 'maple', 'beech'],
         {from: 0.26, balls: 8, ball: 0.43, trunk: 0.021, sprays: 880, spray: 0.068}, [LEAVES('#567335'), YOUNG('#7a9548'), TRUNK('#6b5746')],
@@ -271,8 +310,11 @@ export const plants: ItemType[] = [
         {from: 0.2, balls: 10, ball: 0.38, trunk: 0.022, sprays: 700, spray: 0.1,}, [LEAVES('#84352c'), YOUNG('#a5503b'), TRUNK('#6b5746')]),
     plant({
         id: 'tree-spruce', name: {de: 'Fichte', en: 'Spruce'}, keywords: ['nadelbaum', 'tanne', 'weihnachtsbaum', 'fichte', 'conifer', 'fir', 'christmas'], size: {w: 3.8, d: 3.8, h: 8}, ...minmax({w: 3.8, d: 3.8, h: 8}),
-        params: [SEED, DENSITY, share('trunk', 'Stammhöhe', 'Trunk height', 0.06, 0.02, 0.4)], slots: [LEAVES('#3f5a3a', 'needle'), YOUNG('#557049', 'needle'), TRUNK('#6b4f3e')],
-        build: (s, p) => conifer(s, p, {from: 0.06, droop: 0.3, rows: 21}), symbol: (s, p) => crownSymbol(s, p, {spiky: true, lobes: 14, branches: 7}),
+        ...christmas(0),
+    }),
+    plant({
+        id: 'tree-christmas', name: {de: 'Weihnachtsbaum', en: 'Christmas tree'}, keywords: ['weihnachtsbaum', 'christbaum', 'tannenbaum', 'baumkerzen', 'kerzen', 'lichterkette', 'weihnachten', 'christmas', 'candles', 'fairy lights'],
+        size: {w: 1.4, d: 1.4, h: 2.15}, min: {w: 0.6, d: 0.6, h: 0.9}, max: {w: 3.5, d: 3.5, h: 6}, ...christmas(20),
     }),
     plant({
         id: 'tree-column', name: {de: 'Säulenzypresse', en: 'Column cypress'}, keywords: ['zypresse', 'thuja', 'säule', 'eibe', 'lebensbaum', 'cypress', 'yew'], size: {w: 0.9, d: 0.9, h: 3.5}, ...minmax({w: 0.9, d: 0.9, h: 3.5}, 3),

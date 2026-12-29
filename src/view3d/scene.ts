@@ -5,7 +5,7 @@ import {
 import type {Editor} from '../app/editor.ts';
 import {poseOf} from '../build/motion.ts';
 import {isGround, type HouseModel, type Part} from '../build/types.ts';
-import {itemType} from '../catalog/index.ts';
+import {itemType, lightsOf} from '../catalog/index.ts';
 import {beamOf} from '../catalog/projection.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import type {MeshData} from '../geom/mesh.ts';
@@ -132,9 +132,9 @@ export class HouseScene {
     }
 
     #look(part: Part): Look {
-        const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') ? this.#lampsOn(part.ref) : null;
+        const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') || part.gleam ? this.#lampsOn(part.ref) : null;
         const tone = TONE[part.role];
-        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {})};
+        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow && part.gleam ? {gleam: {...part.gleam, ...glow}} : {}), ...(glow && (part.glow || part.role === 'glass') ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {})};
     }
     #add(part: Part): void {
         const mesh = new Mesh(this.#geometries.take(part.mesh), this.#materials.get(part.finish, this.#look(part)));
@@ -156,13 +156,16 @@ export class HouseScene {
         e.rev = ++this.#rev;
         mesh.material = this.#materials.get(part.finish, this.#look(part));
         const see = (mesh.material as Material).transparent;
-        // a lamp must not stand in its own light
-        const lamp = part.ref.kind === 'item' && !!itemType(this.#editor.store.doc.items[part.ref.id]?.type ?? '')?.light;
-        mesh.castShadow = !see && !lamp;
+        mesh.castShadow = !see && !this.#inOwnLight(part);
         mesh.receiveShadow = !see;
         const group = this.#levels.get(part.levelId)?.group ?? this.root;
         if (mesh.parent !== group) group.add(mesh);
         this.#pose(e);
+    }
+    /** A lamp must not stand in its own light; a tree with candles only while they burn. */
+    #inOwnLight({ref}: Part): boolean {
+        const item = ref.kind === 'item' ? this.#editor.store.doc.items[ref.id] : undefined, type = itemType(item?.type ?? '');
+        return !!item && lightsOf(type, item, item.params).length > 0 && (!type!.lamp || this.#lampsOn(ref) !== null);
     }
     /** Place it; a leaf or shutter as far open as it is. */
     #pose(e: Entry): void {
@@ -225,7 +228,10 @@ export class HouseScene {
 
     /** Lamps have gone on or off. */
     relight(): void {
-        for (const e of this.#entries.values()) if (e.part.glow || e.part.role === 'glass') e.mesh.material = this.#materials.get(e.part.finish, this.#look(e.part));
+        for (const e of this.#entries.values()) {
+            if (e.part.glow || e.part.gleam || e.part.role === 'glass') e.mesh.material = this.#materials.get(e.part.finish, this.#look(e.part));
+            if (e.part.ref.kind === 'item' && itemType(this.#editor.store.doc.items[e.part.ref.id]?.type ?? '')?.lamp) e.mesh.castShadow = !(e.mesh.material as Material).transparent && !this.#inOwnLight(e.part);
+        }
         this.changed = true;
     }
 

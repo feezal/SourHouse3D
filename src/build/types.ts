@@ -1,7 +1,7 @@
 // What the builders make of the document: parts with a mesh, a finish and a reference back to the entity.
 import type {EntityRef, Finish, Id, Opening, Pt} from '../model/types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
-import type {OwnPicture, Picture} from '../catalog/types.ts';
+import type {Gleam, OwnPicture, Picture} from '../catalog/types.ts';
 
 export type PartRole =
     | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
@@ -45,6 +45,8 @@ export interface Part {
     glow?: boolean;
     /** the bulbs behind a thin shade, in the mesh's own coordinates: it glows around them */
     bulbs?: V3[];
+    /** the small flames that light it up when its item's light is on, in the mesh's own coordinates */
+    gleam?: Gleam;
 }
 
 /** A surface of the garden: an area, or a drive that is drawn as a roof (geom/ground-roofs.ts). */
@@ -57,6 +59,8 @@ export interface LightSource {
     color: string;
     /** lumen-like, relative: 1 = an ordinary room lamp */
     power: number;
+    /** how large it looks, when it is no single bulb */
+    diameter?: number;
     on: boolean;
     kind: 'point' | 'spot';
 }

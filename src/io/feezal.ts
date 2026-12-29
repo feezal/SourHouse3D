@@ -13,7 +13,7 @@ import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} from '../model/types.ts';
-import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, itemName, nameOf, openingName, roomAt} from './entities.ts';
+import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
 import {mosaics, type OwnSource} from './own-export.ts';
@@ -76,7 +76,8 @@ class Group {
     }
     node(kind: string): GlbNode[] {
         if (this.pieces.length === 0) return [];
-        return [{name: kind, extras: {kind, pieces: this.pieces}, primitives: [this.opaque.primitive(M.colors), this.glass.primitive(M.glass)]}];
+        // feezal hangs a piece it cuts out (a lamp that is on) beside the mesh and forgets the mesh's own transform: so that is the group's
+        return [{name: kind, framed: true, extras: {kind, pieces: this.pieces}, primitives: [this.opaque.primitive(M.colors), this.glass.primitive(M.glass)]}];
     }
 }
 
@@ -287,16 +288,23 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const type = itemType(it.type), list = of('item', it.id);
             if (!type || list.length === 0) continue;
             const room = roomAt(doc, level.id, {x: it.x, y: it.y}), lamps = model.lights.filter(l => l.ref.id === it.id);
-            const to = lamps.length ? lights : room?.auto ? furniture : outdoor;
-            const extras = piece(lamps.length ? 'light' : 'furniture', it.id, itemName(it), it.type, {
+            // the candles of a tree are a lamp of their own: what one switches is they, and only they glow
+            const apart = lamps.length > 0 && Boolean(type.lamp), whole = lamps.length > 0 && !apart;
+            const shining = {
+                power: mm(Math.min(1, 0.5 * Math.max(...lamps.map(l => l.power)))),
+                lightSources: lamps.map(l => ({position: mm3(l.position), color: rgb(l.color).map(mm), diameter: mm(l.diameter ?? Math.min(0.15, it.w / 2)), type: l.kind})),
+            };
+            const to = whole ? lights : room?.auto ? furniture : outdoor;
+            const extras = piece(whole ? 'light' : 'furniture', it.id, itemName(it), it.type, {
                 room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
                 ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...props(it),
-                ...(lamps.length ? {
-                    power: mm(Math.min(1, 0.5 * Math.max(...lamps.map(l => l.power)))),
-                    lightSources: lamps.map(l => ({position: mm3(l.position), color: rgb(l.color).map(mm), diameter: mm(Math.min(0.15, it.w / 2)), type: l.kind})),
-                } : {}),
+                ...(whole ? shining : {}),
             });
-            to.piece(extras, world(list.filter(p => !p.motion)));
+            to.piece(extras, world(list.filter(p => !p.motion && !(apart && isLampPart(it, p.ref.part)))));
+            if (apart) {
+                const own = world(list.filter(p => isLampPart(it, p.ref.part))), box = turnedBox(own.map(m => m.mesh), rad(it.rotation));
+                if (box) lights.piece(piece('light', lampId(it), lightName(it), `${it.type}-${type.lamp!.id}`, {room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(rad(it.rotation)), ...props(it), ...shining}), own);
+            }
             for (const [i, g] of moving(list.filter(p => p.motion)).entries()) {
                 const bend = bends(g[0]!.motion!);
                 const n = movingNode(`moving:${itemName(it)}:${i + 1}`, {kind: 'moving', piece: it.id, part: g[0]!.ref.part, motion: motionOf(g[0]!), state: g[0]!.state ?? 0, ...(bend ? {morph: true} : {})}, g, bend);
@@ -391,7 +399,8 @@ async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Pr
     const many = parts.filter(p => ['item', 'zone', 'barrier'].includes(p.ref.kind)), count = (m: MeshData): number => m.indices.length / 3;
     if (many.reduce((s, p) => s + count(p.mesh), 0) <= budget) return parts;
     // A railing or a fence stays as it is: its bars are few triangles, and one can count them.
-    const barred = (p: Part): boolean => p.ref.kind === 'barrier' && doc.barriers[p.ref.id]?.kind !== 'hedge';
+    // A tree with candles stays whole too, or they would stand in the air where a bough is gone.
+    const barred = (p: Part): boolean => (p.ref.kind === 'item' ? itemType(doc.items[p.ref.id]?.type ?? '')?.lamp !== undefined && lampsOf(doc.items[p.ref.id]!).length > 0 : p.ref.kind === 'barrier' && doc.barriers[p.ref.id]?.kind !== 'hedge');
     // only what grows: the tiles of an imported roof are small and loose too, and must not go
     const leafy = (p: Part): boolean => p.ref.kind !== 'item' || itemType(doc.items[p.ref.id]?.type ?? '')?.category === 'plants';
     const simplify = await simplifier(), now = new Map<MeshData, MeshData>();
