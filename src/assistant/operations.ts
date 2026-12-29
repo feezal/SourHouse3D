@@ -3,12 +3,13 @@
 //
 // The model speaks in plan coordinates and in sides of the plan (top, right, bottom, left); left and right of a wall, edge numbers and
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
-import {BARRIER_STYLES} from '../build/barriers.ts';
+import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {allItemTypes, itemType, resolveParams} from '../catalog/index.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
 import {ceilingAt, onRoof} from '../geom/on-roof.ts';
 import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/openings.ts';
+import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
 import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../geom/roof.ts';
 import {levelRooms} from '../geom/rooms.ts';
@@ -66,6 +67,7 @@ const FINISH: Schema = obj({
 }, ['material'], 'a surface');
 const LEVEL = str();
 const AS = str();
+const BARS = num('widest clear gap between two bars, rails or pickets, at most 0.12 where children are', BAR_GAP.min, BAR_GAP.max);
 const SHUTTER = oneOf(['none', 'roller', 'venetian', 'awning']);
 
 const p2 = (v: unknown): Pt => roundPt({x: (v as number[])[0]!, y: (v as number[])[1]!});
@@ -642,7 +644,7 @@ export const OPERATIONS: Record<string, Operation> = {
         fields: {
             at: POINT, up_towards: str('where one walks on the first steps: top, right, bottom, left, or degrees clockwise from the top'), shape: oneOf(stairPresets.map(s => s.id)), turns: oneOf(['right', 'left'], 'for shapes with a turn'),
             width: num('', 0.5, 5), steps: int('risers', 2, 60), style: oneOf(['closed', 'open', 'solid'], 'with risers, open between the treads, or a solid block'), railing: oneOf(['none', 'left', 'right', 'both']),
-            treads: FINISH, risers: FINISH, structure: FINISH, railing_color: COLOR, level: LEVEL, as: AS,
+            treads: FINISH, risers: FINISH, structure: FINISH, railing_color: COLOR, bar_gap: BARS, level: LEVEL, as: AS,
         },
         need: ['at', 'up_towards'],
         run(b, a) {
@@ -653,7 +655,7 @@ export const OPERATIONS: Record<string, Operation> = {
                 return {
                     id, levelId, x: p.x, y: p.y, rotation: (rotationIn(a['up_towards']) + (Number.isFinite(Number(a['up_towards'])) ? 0 : 180)) % 360, preset: preset.id, width, segments: a['turns'] === 'left' ? mirrorSegments(segments) : segments,
                     style: (a['style'] ?? 'closed') as Stair['style'], railing: (a['railing'] ?? 'both') as Stair['railing'], treads: finishOr(a, 'treads') ?? {material: 'parquet'},
-                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(has(a, 'railing_color') ? {railingColor: color(a['railing_color'], 'railing_color')} : {}), ...(steps ? {steps} : {}),
+                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(has(a, 'railing_color') ? {railingColor: color(a['railing_color'], 'railing_color')} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(steps ? {steps} : {}),
                 };
             };
             const first = make(a['steps'] as number | undefined), better = has(a, 'steps') ? null : betterStepsFor(first, rise), s = better === null ? first : make(better);
@@ -698,16 +700,27 @@ export const OPERATIONS: Record<string, Operation> = {
     },
     fence: {
         about: 'A fence, hedge, railing or glass balustrade along points.',
-        fields: {kind: oneOf(Object.keys(BARRIER_DEFAULTS)), points: list(POINT, '', 2, 80), closed: bool(), height: num('', 0.1, 6), style: str(`${Object.entries(BARRIER_STYLES).map(([k, v]) => `${k}: ${v.map(s => s.id).join(', ')}`).join('; ')}`), finish: FINISH, level: str('default: on the ground outside'), as: AS}, need: ['kind', 'points'],
+        fields: {kind: oneOf(Object.keys(BARRIER_DEFAULTS)), points: list(POINT, '', 2, 80), closed: bool(), height: num('', 0.1, 6), style: str(`${Object.entries(BARRIER_STYLES).map(([k, v]) => `${k}: ${v.map(s => s.id).join(', ')}`).join('; ')}`), bar_gap: BARS, finish: FINISH, level: str('default: on the ground outside'), as: AS}, need: ['kind', 'points'],
         run(b, a) {
             const kind = a['kind'] as Barrier['kind'], id = newId('barrier'), own = BARRIER_DEFAULTS[kind], f = finishOr(a, 'finish'), ground = !has(a, 'level');
             const style = (a['style'] as string | undefined) ?? own.style;
             if (!BARRIER_STYLES[kind].some(s => s.id === style)) throw new Problem(`a ${kind} has the styles ${BARRIER_STYLES[kind].map(s => s.id).join(', ')}`);
+            if (has(a, 'bar_gap') && !barsOf({kind, style})) throw new Problem(`a ${kind} of the style ${style} has no bars`);
             const levelId = ground ? groundLevel(b.doc)?.id ?? b.levelId : levelIn(b, a), floor = levelOf(b.doc, levelId)!.elevation;
             b.change(d => {
-                d.barriers[id] = {id, levelId, kind, points: (a['points'] as unknown[]).map(p2), ...(a['closed'] ? {closed: true} : {}), height: (a['height'] as number | undefined) ?? own.height, elevation: ground ? r4(d.site.groundElevation - floor) : 0, style, finish: f ?? {...own.finish}};
+                d.barriers[id] = {id, levelId, kind, points: (a['points'] as unknown[]).map(p2), ...(a['closed'] ? {closed: true} : {}), height: (a['height'] as number | undefined) ?? own.height, elevation: ground ? r4(d.site.groundElevation - floor) : 0, style, ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), finish: f ?? {...own.finish}};
             });
             return `${called(b, a, 'barrier', id)} ${kind}`;
+        },
+    },
+    bar_gap: {
+        about: 'Changes the gap between the bars of a railing, a picket fence or the railing of a stair.',
+        fields: {target: str('a railing, fence or stair'), gap: BARS}, need: ['target', 'gap'],
+        run(b, a) {
+            const r = b.refs.find(b.doc, a['target'] as string), x = r.kind === 'barrier' ? b.doc.barriers[r.id] : undefined, s = r.kind === 'stair' ? b.doc.stairs[r.id] : undefined;
+            if (!(x ? barsOf(x) : s && s.railing !== 'none')) throw new Problem(`${String(a['target'])} has no bars`);
+            b.change(d => { (r.kind === 'stair' ? d.stairs[r.id]! : d.barriers[r.id]!).barGap = a['gap'] as number; });
+            return `${b.refs.name(r.kind, r.id)} has gaps of at most ${n(a['gap'] as number)}`;
         },
     },
     paint: {

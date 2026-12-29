@@ -3,7 +3,7 @@ import type {HomeDoc, Stair, StairPreset} from '../src/model/types.ts';
 import {emptyHome, newLevel} from '../src/model/doc.ts';
 import {area, boundsOf, dist} from '../src/geom/vec.ts';
 import {betterSteps, fitStair, layoutStair, stairFactsOf, stairHeadroom, stairPresets} from '../src/geom/stairs.ts';
-import {stairHoles, stairParts} from '../src/build/stairs.ts';
+import {stairGaps, stairHoles, stairParts} from '../src/build/stairs.ts';
 
 function house(preset: StairPreset, more: Partial<Stair> = {}): {doc: HomeDoc; stair: Stair} {
     const doc = emptyHome(), p = stairPresets.find(q => q.id === preset)!;
@@ -113,4 +113,16 @@ test('headroom under a roof: a stair that arrives at the eaves is too low, under
     const high = at(4, 90);
     expect(high.headroom).toBeGreaterThanOrEqual(1.999);
     expect(high.hints).not.toContain('headroom');
+});
+
+test('the bars of a stair\'s railing stand no further apart than wanted, on every form', () => {
+    for (const p of stairPresets) for (const style of ['closed', 'solid'] as const) for (const barGap of [0.05, 0.12, 0.3]) {
+        const {doc, stair} = house(p.id, {style, barGap}), [least, most] = stairGaps(doc, stair)!;
+        expect(most, `${p.id} ${style}`).toBeLessThan(barGap + 1e-6);
+        expect(least).toBeGreaterThanOrEqual(0);
+    }
+    const bars = (more: Partial<Stair>) => stairParts(house('straight', more).stair, 2.75, {id: 'l', elevation: 0}).find(p => p.role === 'railing')!.mesh.indices.length;
+    expect(bars({barGap: 0.05})).toBeGreaterThan(1.7 * bars({}));
+    expect(stairGaps(house('straight').doc, house('straight').stair)![1]).toBeLessThan(0.12);
+    expect(stairGaps(house('straight').doc, house('straight', {railing: 'none'}).stair)).toBeNull();
 });

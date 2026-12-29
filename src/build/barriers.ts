@@ -3,6 +3,7 @@
 import type {Barrier, Finish} from '../model/types.ts';
 import type {V3} from '../geom/mesh.ts';
 import {MeshBuilder} from '../geom/mesh.ts';
+import {gapRange, spreadBars, type GapRange} from '../geom/bars.ts';
 import {offsetRing, runsOf, type Run} from '../geom/outside.ts';
 import {deg, leftOf, mul, add, sub, norm, dot, dist} from '../geom/vec.ts';
 import {Model} from '../catalog/kit/index.ts';
@@ -37,8 +38,56 @@ export function posts(length: number, most: number): number[] {
     return Array.from({length: n + 1}, (_, i) => (length * i) / n);
 }
 
+/** how wide a bar, a horizontal rail and a picket is; the post of a railing; how far down a railing's bars and rails begin */
+const BAR = 0.012, RAIL = 0.014, PICKET = 0.075, POST = 0.04, FOOT = 0.09, HAND = 0.03, FIELD = 1.5;
+
+/** Where the bars of one field begin. Without a wish: about 12 cm from middle to middle, as railings are sold. */
+function barsIn(from: number, to: number, gap: number | undefined): number[] {
+    if (gap !== undefined) return spreadBars(from, to, BAR, gap);
+    const n = Math.ceil((to - from) / 0.122) - 1;
+    return Array.from({length: Math.max(0, n)}, (_, i) => from + ((to - from) * (i + 1)) / (n + 1) - BAR / 2);
+}
+/** Where the horizontal rails of a railing begin, from below. */
+function railsIn(h: number, gap: number | undefined): number[] {
+    if (gap !== undefined) {
+        const low = Math.min(FOOT, gap);
+        return [low, ...spreadBars(low + RAIL, h - HAND, RAIL, gap)];
+    }
+    const n = Math.max(2, Math.round((h - 0.12) / 0.13));
+    return Array.from({length: n}, (_, i) => FOOT + (i * (h - 0.16)) / n);
+}
+function picketsIn(length: number, gap: number | undefined): number[] {
+    if (gap !== undefined) return spreadBars(0, length, PICKET, gap);
+    const n = Math.max(1, Math.round((length - 0.05) / (PICKET + 0.05))), g = (length - n * PICKET) / (n + 1);
+    return Array.from({length: n}, (_, i) => g + i * (PICKET + g));
+}
+const styleOf = (b: Pick<Barrier, 'kind' | 'style'>): string => b.style ?? BARRIER_STYLES[b.kind][0]!.id;
+
+/** What `Barrier.barGap` is the distance of; null where it means nothing. */
+export function barsOf(b: Pick<Barrier, 'kind' | 'style'>): 'bars' | 'rails' | 'pickets' | null {
+    const style = styleOf(b);
+    return b.kind === 'railing' && (style === 'bars' || style === 'rails') ? style : b.kind === 'fence' && style === 'pickets' ? style : null;
+}
+/** The clear gaps as they are built. */
+export function barrierGaps(b: Barrier): GapRange | null {
+    const kind = barsOf(b), out: number[] = [];
+    const between = (from: number, to: number, at: readonly number[], w: number): void => {
+        [...at, to].forEach((x, i) => out.push(Math.max(0, x - (i ? at[i - 1]! + w : from))));
+    };
+    if (!kind) return null;
+    if (kind === 'rails') between(0, Math.max(0.05, b.height) - HAND, railsIn(Math.max(0.05, b.height), b.barGap), RAIL);
+    else for (const {length} of runsOf(b)) {
+        if (kind === 'pickets') between(0, length, picketsIn(length, b.barGap), PICKET);
+        else {
+            const each = length / (posts(length, FIELD).length - 1), to = each - POST / 2;
+            if (to > POST / 2) between(POST / 2, to, barsIn(POST / 2, to, b.barGap), BAR);
+        }
+    }
+    return gapRange(out);
+}
+
 export function barrierParts(b: Barrier, floor: number): Part[] {
-    const y = floor + b.elevation, h = Math.max(0.05, b.height), style = b.style ?? BARRIER_STYLES[b.kind][0]!.id, runs = runsOf(b);
+    const y = floor + b.elevation, h = Math.max(0.05, b.height), style = styleOf(b), runs = runsOf(b);
     if (!runs.length) return [];
     if (b.kind === 'hedge') return hedge(b, y, h, style === 'loose');
     const m = new Model(), sharp = {r: 0};
@@ -104,16 +153,16 @@ export function barrierParts(b: Barrier, floor: number): Part[] {
                         for (const x of posts(L, 1.8)) post(r, x, 'main', 0.08, h - 0.08, -0.05);
                         for (const v of [h * 0.2, h * 0.76]) box('main', [0, L], [v - 0.035, v + 0.035], [0.04, 0.066]);
                         const s = m.slot('main'), t = 0.02;
-                        row(0, L, 0.075, 0.05, (x0, x1) => {
-                            const w = x1 - x0;
-                            s.extrude([(x0 + x1) / 2, 0.05, 0.076], [[-w / 2, 0], [w / 2, 0], [w / 2, h - 0.09], [0, h - 0.05], [-w / 2, h - 0.09]], t, {axis: 'z', r: 0});
-                        });
+                        const w = PICKET;
+                        for (const x of picketsIn(L, b.barGap)) {
+                            s.extrude([x + w / 2, 0.05, 0.076], [[-w / 2, 0], [w / 2, 0], [w / 2, h - 0.09], [0, h - 0.05], [-w / 2, h - 0.09]], t, {axis: 'z', r: 0});
+                        }
                     }
                 }
                 return;
             }
             if (b.kind === 'railing') {
-                const wood = style === 'boards', w = wood ? 0.07 : 0.04, most = style === 'glazed' ? 1.2 : 1.5;
+                const wood = style === 'boards', w = wood ? 0.07 : POST, most = style === 'glazed' ? 1.2 : FIELD;
                 for (const x of posts(L, most)) post(r, x, 'main', w, h - 0.03, 0);
                 // the handrail runs through; at a corner it covers the post
                 box('main', [k || b.closed ? -0.024 : -w / 2, last ? L + w / 2 : L + 0.024], [h - 0.03, h], wood ? [-0.045, 0.045] : [-0.024, 0.024]);
@@ -123,16 +172,13 @@ export function barrierParts(b: Barrier, floor: number): Part[] {
                         box('glass', [x0 + 0.03, x1 - 0.03], [0.08, h - 0.08], [-0.005, 0.005], {glass: true});
                         for (const x of [x0, x1 - 0.045]) for (const v of [0.16, h - 0.2]) box('main', [x, x + 0.045], [v, v + 0.045], [-0.013, 0.013]);
                     } else if (style === 'rails') {
-                        const n = Math.max(2, Math.round((h - 0.12) / 0.13));
-                        for (let i = 0; i < n; i++) { const v = 0.09 + (i * (h - 0.16)) / n; box('main', [x0, x1], [v, v + 0.014], [-0.007, 0.007]); }
+                        for (const v of railsIn(h, b.barGap)) box('main', [x0, x1], [v, v + RAIL], [-0.007, 0.007]);
                     } else if (wood) {
                         for (const v of [0.12, h - 0.16]) box('main', [x0, x1], [v, v + 0.06], [-0.035, -0.008]);
                         row(x0, x1, 0.12, 0.02, (p, q) => box('main', [p, q], [0.07, h - 0.05], [-0.008, 0.012]));
                     } else {
                         box('main', [x0, x1], [0.08, 0.105], [-0.0125, 0.0125]);
-                        // no more than 11 cm between two bars: a child's head must not fit
-                        const n = Math.ceil((x1 - x0) / 0.122) - 1;
-                        for (let i = 1; i <= n; i++) { const x = x0 + ((x1 - x0) * i) / (n + 1); box('main', [x - 0.006, x + 0.006], [0.105, h - 0.03], [-0.006, 0.006]); }
+                        for (const x of barsIn(x0, x1, b.barGap)) box('main', [x, x + BAR], [0.105, h - HAND], [-0.006, 0.006]);
                     }
                 });
                 return;

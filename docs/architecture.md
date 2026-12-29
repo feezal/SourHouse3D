@@ -41,6 +41,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   (a gable's window when the roof is gone) is cut in the picture only (`fitOpening`, `HouseModel.fitted`; the inspector says so). Exports read `fitted` too.
 - **A window that reaches below the ground outside has a light shaft** (`geom/shafts.ts`): derived from window, wall and ground, never stored; `Opening.shaft: false` leaves
   it out. Its parts belong to the window (`ref.part: 'shaft'`), its hole to `groundHoles`.
+- **Bars are spread, their gap is stored** (`geom/bars.ts`): `barGap` of a barrier or a stair is the widest clear gap between two bars, because that is what the building rules ask for. How many
+  there are follows for each field between two posts; `barrierGaps` and `stairGaps` say what came of it. Without `barGap` the older spacing stays, so no house changes its look.
 - **Rooms are found** from the walls after each change (a store reconciler) and matched to the rooms that were there, so names and
   finishes survive. Hand-drawn rooms (`auto: false`) are for terraces and balconies.
 - **A roof is a footprint with settings per edge** (slope, gable, half hip; pitch). The presets (Satteldach, Walmdach…) only fill these in.

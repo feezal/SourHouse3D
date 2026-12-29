@@ -255,6 +255,8 @@ export interface Stair extends EntityBase, OnLevel {
     risers?: Finish;
     structure?: Finish;
     railingColor?: string;
+    /** the widest clear gap between two bars of the railing; undefined = 12 cm from middle to middle (build/stairs.ts) */
+    barGap?: number;
     /** cut the floor above; undefined = true */
     cutsFloor?: boolean;
 }
@@ -301,6 +303,8 @@ export interface Barrier extends EntityBase, OnLevel {
     finish?: Finish;
     /** its look, one of BARRIER_STYLES (build/barriers.ts); undefined = the first */
     style?: string;
+    /** the widest clear gap between two bars, horizontal rails or pickets, which are spread evenly; undefined = what is usual (build/barriers.ts) */
+    barGap?: number;
 }
 
 export interface Dimension extends EntityBase, OnLevel {

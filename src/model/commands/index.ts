@@ -11,6 +11,8 @@
 //   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
 //   hints     hiddenWindows
+//   imported  isRailingModel, railingFromModel
+export * from './railing-model.ts';
 export * from './reshape.ts';
 export * from './walls.ts';
 export * from './house.ts';

@@ -87,6 +87,18 @@ describe('the operations of the assistant', () => {
         expect(r.failed).toBe(0);
         expect(b.doc.stairs[Object.keys(b.doc.stairs)[0]!]!.rotation).toBe(0);
     });
+    it('sets how far apart the bars of railings stand', () => {
+        const {b, refs, go} = bench();
+        const r = go(HOUSE, {op: 'fence', kind: 'railing', points: [[1, 1], [4, 1]], bar_gap: 0.08, as: 'rail'}, {op: 'fence', kind: 'hedge', points: [[-3, -3], [14, -3]], as: 'hedge'},
+            {op: 'stair', at: [2, 6], up_towards: 'top', bar_gap: 0.1, as: 'st'});
+        expect(r.failed).toBe(0);
+        const rail = () => Object.values(b.doc.barriers).find(x => x.kind === 'railing')!, stair = () => Object.values(b.doc.stairs)[0]!;
+        expect([rail().barGap, stair().barGap]).toEqual([0.08, 0.1]);
+        expect(tell(b.doc, refs, b.levelId).match(/bar_gap 0\.\d+/g)).toEqual(['bar_gap 0.1', 'bar_gap 0.08']);
+        expect(go({op: 'bar_gap', target: 'rail', gap: 0.05}, {op: 'bar_gap', target: 'st', gap: 0.05}).failed).toBe(0);
+        expect([rail().barGap, stair().barGap]).toEqual([0.05, 0.05]);
+        expect(go({op: 'bar_gap', target: 'hedge', gap: 0.05}, {op: 'bar_gap', target: 'rail', gap: 0.001}, {op: 'fence', kind: 'glass', points: [[1, 1], [4, 1]], bar_gap: 0.1}).failed).toBe(3);
+    });
     it('has a schema with a text for every operation', () => {
         for (const op of Object.keys(OPERATIONS)) expect(operationSchema(op).required).toContain('op');
     });

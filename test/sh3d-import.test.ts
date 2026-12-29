@@ -12,11 +12,13 @@ import {importModel, readAsset, unitOf} from '../src/io/sh3d-import/read-asset.t
 import {joinWalls} from '../src/io/sh3d-import/structure.ts';
 import {stairHoles} from '../src/build/stairs.ts';
 import {registerItemType, unregisterItemType} from '../src/catalog/index.ts';
+import {isRailingModel, railingFromModel} from '../src/model/commands/index.ts';
 import {openingPlace} from '../src/geom/openings.ts';
 import {signedArea} from '../src/geom/vec.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {Store} from '../src/model/store.ts';
-import type {Wall} from '../src/model/types.ts';
+import {emptyHome} from '../src/model/doc.ts';
+import type {Item, Wall} from '../src/model/types.ts';
 import {HOME, MTL, TABLE, box, library, sh3d} from './sh3d-import-home.ts';
 
 describe('a Sweet Home 3D home', async () => {
@@ -137,6 +139,41 @@ describe('an imported model as a catalogue type', async () => {
     });
 });
 
+describe('an imported railing', async () => {
+    const made = await importModel('Geländer.zip', zipSync({'table.obj': strToU8(`mtllib table.mtl\n${box(4, 1, 0.05, 'oak', 'bars', 0)}`), 'table.mtl': strToU8(MTL)}));
+    const type = itemTypeOf(made.asset, made.model!, made.meta!);
+    const home = (more: Partial<Item> = {}) => {
+        const doc = emptyHome();
+        doc.items['i'] = {id: 'i', levelId: doc.levels[0]!.id, type: type.id, x: 3, y: 2, elevation: 0.06, rotation: 90, w: 3.04, d: 0.05, h: 1.05, name: 'Galerie', props: {device: 'x'}, ...more};
+        return doc;
+    };
+    it('becomes one of ours in the same place, in one step', () => {
+        registerItemType(type);
+        try {
+            const store = new Store(home()), was = store.doc;
+            expect(isRailingModel(was.items['i']!)).toBe(true);
+            store.update('x', d => void railingFromModel(d, 'i'));
+            expect(store.doc.items).toEqual({});
+            expect(Object.values(store.doc.barriers)).toMatchObject([{
+                kind: 'railing', style: 'bars', height: 1.05, elevation: 0.06, name: 'Galerie', props: {device: 'x'}, points: [{x: 3, y: 0.5}, {x: 3, y: 3.5}], finish: {material: 'metal-painted', color: '#996633'},
+            }]);
+            store.undo();
+            expect(store.doc).toEqual(was);
+        } finally {
+            unregisterItemType(type.id);
+        }
+    });
+    it('is long and thin, and a thing of our catalogue is none', () => {
+        registerItemType(type);
+        try {
+            for (const more of [{d: 0.8}, {w: 0.1}, {type: 'sofa-3'}]) expect(isRailingModel(home(more).items['i']!)).toBe(false);
+            expect(railingFromModel(home({locked: true}), 'i')).toBeNull();
+        } finally {
+            unregisterItemType(type.id);
+        }
+    });
+});
+
 describe('readers', () => {
     it('OBJ: negative indices, polygons, texture coordinates, continued lines', () => {
         const {parts} = parseObj('v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl a b\nf -4/-4 -3/-3 \\\n -2/-2 -1/-1\n');
@@ -144,6 +181,28 @@ describe('readers', () => {
         expect(parts[0]).toMatchObject({material: 'a b', normals: null});
         expect([...parts[0]!.indices]).toEqual([0, 1, 2, 0, 2, 3]);
         expect([...parts[0]!.uvs!]).toEqual([0, 0, 1, 0, 1, 1, 0, 1]);
+    });
+    it('OBJ: a face that runs around its holes leaves them open, whichever way it looks', () => {
+        // the front of a railing as modelling programs write it: one outline, cut open from the bottom rail to every hole
+        const outline: [number, number][] = [[0, 0]], holes = [0.2, 1.2, 2.2, 3.2];
+        for (const x of holes) outline.push([x, 0], [x, 0.1], [x, 0.9], [x + 0.6, 0.9], [x + 0.6, 0.1], [x, 0.1], [x, 0]);
+        outline.push([4, 0], [4, 1], [0, 1]);
+        const places: ((x: number, y: number) => number[])[] = [(x, y) => [x, y, 0], (x, y) => [0, x, y], (x, y) => [y, 0, x], (x, y) => [x, y, x], (x, y) => [-x, y, 5]];
+        for (const place of places) for (const pts of [outline, outline.toReversed()]) for (const start of [0, 3, 9]) {
+            const turned = [...pts.slice(start), ...pts.slice(0, start)], scale = Math.hypot(...place(1, 0).map((v, k) => v - place(0, 0)[k]!));
+            const {positions: p, indices} = parseObj(`${turned.map(([x, y]) => `v ${place(x, y).join(' ')}`).join('\n')}\nf ${turned.map((_, i) => i + 1).join(' ')}\n`).parts[0]!;
+            const sum = [0, 0, 0];
+            let all = 0;
+            for (let i = 0; i < indices.length; i += 3) {
+                const [a, b, c] = [0, 1, 2].map(k => [...p.slice(indices[i + k]! * 3, indices[i + k]! * 3 + 3)]) as [number[], number[], number[]];
+                const u = b.map((v, k) => v - a[k]!), w = c.map((v, k) => v - a[k]!), n = [0, 1, 2].map(k => (u[(k + 1) % 3]! * w[(k + 2) % 3]! - u[(k + 2) % 3]! * w[(k + 1) % 3]!) / 2);
+                n.forEach((v, k) => { sum[k]! += v; });
+                all += Math.hypot(...n);
+            }
+            // nothing over the holes, and all triangles look the same way
+            expect(all).toBeCloseTo((4 - 4 * 0.6 * 0.8) * scale, 5);
+            expect(Math.hypot(...sum)).toBeCloseTo(all, 5);
+        }
     });
     it('MTL: options before a file name with spaces', () => {
         const m = parseMtl('newmtl x\nKd 1 0 0\nTr 0.4\nmap_Kd -s 1 1 1 my wood.jpg\n').get('x')!;

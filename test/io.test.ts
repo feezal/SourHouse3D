@@ -41,6 +41,15 @@ test('broken parts are left out, the rest stays; unknown fields are kept', () =>
     expect(r.problems.length).toBe(4);
 });
 
+test('how far the bars of a railing stand apart is kept, and nonsense there costs only itself', () => {
+    const d = JSON.parse(JSON.stringify(house())), levelId = d.levels[0].id, points = [{x: 0, y: 0}, {x: 2, y: 0}];
+    d.barriers = {a: {id: 'a', levelId, kind: 'railing', points, height: 1, elevation: 0, barGap: 0.085}, b: {id: 'b', levelId, kind: 'railing', points, height: 1, elevation: 0, barGap: 'wide'}};
+    d.stairs = {s: {id: 's', levelId, x: 1, y: 1, rotation: 0, preset: 'straight', segments: [{type: 'flight', length: 3}], width: 1, style: 'open', railing: 'both', treads: {material: 'wood'}, barGap: 0.09}};
+    const {doc} = readHome(d);
+    expect([doc.barriers['a']!.barGap, doc.barriers['b']!.barGap, 'b' in doc.barriers]).toEqual([0.085, undefined, true]);
+    expect(doc.stairs['s']!.barGap).toBe(0.09);
+});
+
 test('a kind only a newer version knows is shown as a plain one; ids that every object has are refused', () => {
     const d = JSON.parse(JSON.stringify(house())) as Record<string, Record<string, Record<string, unknown>>>;
     const [wall] = Object.values(d['walls']!), levelId = wall!['levelId'], square = [{x: 0, y: 0}, {x: 2, y: 0}, {x: 2, y: 2}];

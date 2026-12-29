@@ -78,7 +78,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
                 || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
         },
-        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: color, cutsFloor: bool},
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: color, barGap: pos, cutsFloor: bool},
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},
@@ -90,7 +90,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     barriers: {
         need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass'), points: list(point, 2), height: pos, elevation: num},
-        may: {closed: bool, finish, style: str},
+        may: {closed: bool, finish, style: str, barGap: pos},
     },
     dimensions: {need: {levelId: str, a: point, b: point, offset: num}},
     underlays: {

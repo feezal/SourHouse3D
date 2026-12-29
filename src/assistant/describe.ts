@@ -44,7 +44,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
         const b = boundsOf(stairLayoutOf(doc, s).outline);
-        out.push(`- ${refs.name('stair', s.id)} ${s.preset}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, treads ${finishText(s.treads)}`);
+        out.push(`- ${refs.name('stair', s.id)} ${s.preset}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
@@ -60,7 +60,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) out.push(`  - ${refs.name('roofWindow', x.id)} roof window ${n(x.width)}×${n(x.height)}, on edge ${x.edge} at ${n(x.along)}, sill ${n(x.sill)}`);
     }
     for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${z.kind} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}`);
-    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${b.style}` : ''}`);
+    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${b.style}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}`);
     return out.length ? out : ['Nothing on this storey yet.'];
 }
 

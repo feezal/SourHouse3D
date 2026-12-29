@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {HouseBuilder} from '../src/build/house.ts';
-import {BARRIER_STYLES, posts} from '../src/build/barriers.ts';
+import {BARRIER_STYLES, barrierGaps, posts} from '../src/build/barriers.ts';
 import {groundHoles, offsetRing, outlineEdges, standingHeight, zoneSettings, zoneShape, ZONE_DEFAULTS} from '../src/geom/outside.ts';
 import {trianglesArea} from '../src/geom/region.ts';
 import {area} from '../src/geom/vec.ts';
@@ -146,6 +146,49 @@ describe('barriers', () => {
         for (let i = 0; i < p!.mesh.positions.length; i += 3) if (Math.abs(p!.mesh.positions[i + 1]! - 0.105) < 1e-3) xs.add(Math.round(p!.mesh.positions[i]! * 1e3) / 1e3);
         const sorted = [...xs].sort((a, b) => a - b);
         for (let i = 1; i < sorted.length; i++) expect(sorted[i]! - sorted[i - 1]!).toBeLessThan(0.121);
+    });
+    /** the clear gaps along x at a height, read from the mesh */
+    const gapsAt = (p: Part, y: number): number[] => {
+        const {positions: v, indices} = p.mesh, spans: [number, number][] = [];
+        for (let i = 0; i < indices.length; i += 3) {
+            const c = [0, 1, 2].map(k => indices[i + k]! * 3), ys = c.map(k => v[k + 1]!), xs = c.map(k => v[k]!);
+            if (Math.min(...ys) < y && Math.max(...ys) > y) spans.push([Math.min(...xs), Math.max(...xs)]);
+        }
+        const out: number[] = [];
+        let end = Infinity;
+        for (const [a, b] of spans.toSorted((q, r) => q[0] - r[0])) {
+            if (a > end + 1e-4) out.push(a - end);
+            end = end === Infinity ? b : Math.max(end, b);
+        }
+        return out;
+    };
+    it.each([0.03, 0.08, 0.1, 0.12, 0.25])('bars stand evenly and never further apart than %s', gap => {
+        for (const length of [0.9, 1.5, 3.6, 4.37]) {
+            const more = {elevation: 0, barGap: gap}, points = [{x: 0, y: 0}, {x: length, y: 0}], [p] = barrier('railing', 'bars', points, more);
+            const gaps = gapsAt(p!, 0.5), told = barrierGaps({kind: 'railing', style: 'bars', points, height: 1.1, ...more} as Barrier)!;
+            expect(Math.max(...gaps)).toBeLessThan(gap + 1e-4);
+            expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1e-4);
+            expect([told[0], told[1]].map(v => Math.abs(v - gaps[0]!) < 1e-4)).toEqual([true, true]);
+            // no more bars than it takes: with one less in each field the gap would be too wide
+            const fields = posts(length, 1.5).length - 1, bars = (gaps.length + 1 - (fields + 1)) / fields, room = length / fields - 0.04;
+            expect((room - (bars - 1) * 0.012) / bars).toBeGreaterThan(gap);
+        }
+    });
+    it('without a wish a railing is what it was, and says how wide its gaps are', () => {
+        const points = [{x: 0, y: 0}, {x: 3.6, y: 0}], gaps = gapsAt(barrier('railing', 'bars', points, {elevation: 0})[0]!, 0.5), told = barrierGaps({kind: 'railing', points, height: 1.1} as Barrier)!;
+        expect(gaps).toHaveLength(3 * 10);
+        expect(Math.max(...gaps)).toBeCloseTo(told[1], 4);
+        expect(told[1]).toBeLessThan(0.12);
+    });
+    it('the gap holds for horizontal rails and pickets, and for nothing else', () => {
+        const points = [{x: 0, y: 0}, {x: 4, y: 0}];
+        const told = (kind: Barrier['kind'], style: string) => barrierGaps({kind, style, points, height: 1, elevation: 0, barGap: 0.06} as Barrier);
+        expect(told('railing', 'rails')![1]).toBeLessThanOrEqual(0.06 + 1e-6);
+        expect(Math.max(...gapsAt(barrier('fence', 'pickets', points, {elevation: 0, barGap: 0.03})[0]!, 0.6))).toBeLessThan(0.0301);
+        for (const [kind, style] of [['railing', 'glazed'], ['fence', 'mesh'], ['hedge', 'cut'], ['glass', 'clamps']] as const) expect(told(kind, style)).toBeNull();
+    });
+    it('a gap of nothing does not make bars without end', () => {
+        expect(barrier('railing', 'bars', [{x: 0, y: 0}, {x: 3, y: 0}], {barGap: 1e-6})[0]!.mesh.indices.length / 36).toBeLessThan(110);
     });
     it('puts posts at both ends and no further apart than allowed', () => {
         expect(posts(3.6, 1.8)).toEqual([0, 1.8, 3.6]);

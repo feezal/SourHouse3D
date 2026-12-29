@@ -5,6 +5,7 @@ import type {BuildContext} from './house.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
 import {MeshBuilder} from '../geom/mesh.ts';
 import {add, cross, dist, dot, leftOf, lerp, mul, norm, rotate, sub} from '../geom/vec.ts';
+import {gapRange, spreadBars, type GapRange} from '../geom/bars.ts';
 import {itemType} from '../catalog/index.ts';
 import {Path, STAIR, layoutStair, stairHoleOf, stairLayoutOf} from '../geom/stairs.ts';
 import type {StairLayout} from '../geom/stairs.ts';
@@ -46,6 +47,8 @@ export const stairParts = (stair: Stair, rise: number, level: Pick<Level, 'id' |
 const WHITE: Finish = {material: 'lacquer', color: '#f1efea'}, STEEL: Finish = {material: 'metal-painted', color: '#3b3e41'};
 const CONCRETE: Finish = {material: 'plaster', color: '#e9e6df'};
 const RAIL = 0.9, NOSE = 0.03;
+/** a railing's bars and posts */
+const BAR = 0.012, POST = 0.04;
 
 /** What the stair's structure and risers look like when nothing is chosen. */
 export const stairStructure = (s: Stair): Finish => s.structure ?? (s.style === 'solid' ? CONCRETE : s.style === 'open' ? STEEL : WHITE);
@@ -184,11 +187,8 @@ function partsOf(stair: Stair, layout: StairLayout, level: Pick<Level, 'id' | 'e
 
     if (stair.railing !== 'none') {
         const hand = new MeshBuilder();
-        for (const s of sides) {
-            const wanted = stair.railing === 'both' || (stair.railing === 'left') === (s.k === 0);
-            if (!wanted || s.path.length < 0.3) continue;
-            if (spiral && s.k === inner(stair)) continue; // that is where the pole is
-            railing(rails, hand, layout, s, solid || !strings.includes(s));
+        for (const s of railed(stair, sides)) {
+            railing(rails, hand, layout, s, solid || !strings.includes(s), stair.barGap);
         }
         const finish: Finish = stair.railingColor ? {material: 'metal-painted', color: stair.railingColor} : {material: 'metal', color: '#b9bcbf'};
         emit('railing', 'railing', finish, rails);
@@ -196,6 +196,9 @@ function partsOf(stair: Stair, layout: StairLayout, level: Pick<Level, 'id' | 'e
     }
     return parts;
 }
+/** The sides with a railing; a spiral stair has its pole on the inner one. */
+const railed = (stair: Stair, sides: readonly Side[]): Side[] => sides.filter(s =>
+    (stair.railing === 'both' || stair.railing === (s.k === 0 ? 'left' : 'right')) && s.path.length >= 0.3 && !(stair.preset === 'spiral' && s.k === inner(stair)));
 /** Which side a turned stair winds around. */
 const inner = (stair: Stair): 0 | 1 => ((stair.segments.find(s => s.type === 'turn') as {angle: number} | undefined)?.angle ?? 0) < 0 ? 0 : 1;
 /** The middle of an arc given as a polyline. */
@@ -299,9 +302,55 @@ function concrete(b: MeshBuilder, layout: StairLayout, sides: readonly [Side, Si
     });
 }
 
-/** Posts at the ends and corners, thin bars at most 12 cm apart, a round handrail 90 cm over the front edges. */
-function railing(b: MeshBuilder, hand: MeshBuilder, layout: StairLayout, side: Side, onSteps: boolean): void {
-    const d = onSteps ? 0.05 : 0.0225, L = side.path.length, r = 0.021;
+/** how far inside the edge a railing stands */
+const inset = (onSteps: boolean): number => (onSteps ? 0.05 : 0.0225);
+/** Where a railing has a post. */
+function railingCorners({path: {at, pts}}: Side): number[] {
+    return at.filter((_, i) => i === 0 || i === at.length - 1 || dot(norm(sub(pts[i]!, pts[i - 1]!)), norm(sub(pts[i + 1]!, pts[i]!))) < 0.8);
+}
+function clearGaps(side: Side, d: number, posts: readonly number[], bars: readonly number[]): number[] {
+    const all = [...posts.map(at => ({at, w: POST})), ...bars.map(at => ({at, w: BAR}))].toSorted((a, b) => a.at - b.at);
+    return all.slice(1).map((q, i) => Math.max(0, dist(side.in(q.at, d), side.in(all[i]!.at, d)) - (q.w + all[i]!.w) / 2));
+}
+/** Where between them a bar stands. Without a wish they are 12 cm from middle to middle along the edge of the stair. */
+function railingBars(side: Side, d: number, corners: readonly number[], gap: number | undefined): number[] {
+    const out: number[] = [];
+    for (let i = 1; i < corners.length; i++) {
+        const a = corners[i - 1]!, e = corners[i]!;
+        if (gap === undefined) {
+            const n = Math.max(1, Math.ceil((e - a) / 0.12));
+            for (let j = 1; j < n; j++) out.push(a + ((e - a) * j) / n);
+            continue;
+        }
+        // evenly along the line they stand on: beside a curved edge that is longer or shorter than the edge
+        const fine = Math.ceil((e - a) / 0.01), at = [...side.path.at.filter(s => s > a + 1e-5 && s < e - 1e-5), ...Array.from({length: fine + 1}, (_, j) => a + ((e - a) * j) / fine)].toSorted((x, y) => x - y);
+        const run = [0];
+        for (let j = 1; j < at.length; j++) run.push(run[j - 1]! + dist(side.in(at[j - 1]!, d), side.in(at[j]!, d)));
+        const place = (g: number): number[] => spreadBars(POST / 2, run.at(-1)! - POST / 2, BAR, g).map(x => {
+            const m = x + BAR / 2, j = Math.max(1, run.findIndex(v => v >= m)), t = (m - run[j - 1]!) / (run[j]! - run[j - 1]! || 1);
+            return at[j - 1]! + (at[j]! - at[j - 1]!) * t;
+        });
+        let bars = place(gap);
+        // a bend is a chain of short straight bits, whose corners move a bar by a hair: then one more is needed
+        for (let k = 1; k < 8 && clearGaps(side, d, [a, e], bars).some(g => g > gap + 1e-6); k++) bars = place(gap * (1 - k * 0.02));
+        out.push(...bars);
+    }
+    return out;
+}
+/** The clear gaps between the bars of a stair's railing, as they are built. */
+export function stairGaps(doc: HomeDoc, stair: Stair): GapRange | null {
+    const layout = stairLayoutOf(doc, stair), out: number[] = [];
+    if (!layout.steps.length || stair.railing === 'none') return null;
+    for (const s of railed(stair, [new Side(layout, 0), new Side(layout, 1)])) {
+        const d = inset(stair.style === 'solid'), corners = railingCorners(s);
+        out.push(...clearGaps(s, d, corners, railingBars(s, d, corners, stair.barGap)));
+    }
+    return gapRange(out);
+}
+
+/** Posts at the ends and corners, thin bars as far apart as wanted, a round handrail 90 cm over the front edges. */
+function railing(b: MeshBuilder, hand: MeshBuilder, layout: StairLayout, side: Side, onSteps: boolean, gap: number | undefined): void {
+    const d = inset(onSteps), L = side.path.length, r = 0.021;
     const foot = (s: number): number => {
         if (!onSteps) return side.nose(s);
         const i = layout.steps.findLastIndex(q => q.at[side.k] <= s + 1e-6);
@@ -314,20 +363,13 @@ function railing(b: MeshBuilder, hand: MeshBuilder, layout: StairLayout, side: S
     });
     hand.append(sweep(line, r, {sides: 14}));
     const put = (m: MeshData, p: Pt, y: number) => b.append(m, q => [q[0] + p.x, q[1] + y, q[2] + p.y]);
-    const corners = side.path.at.filter((_, i, at) => {
-        if (i === 0 || i === at.length - 1) return true;
-        const {pts} = side.path;
-        return dot(norm(sub(pts[i]!, pts[i - 1]!)), norm(sub(pts[i + 1]!, pts[i]!))) < 0.8;
-    });
+    const corners = railingCorners(side);
     for (const s of corners) {
         const low = s === 0 ? 0 : s === L ? side.nose(s) - 0.25 : foot(s);
-        put(roundedBox([0.04, side.nose(s) + RAIL - r - low, 0.04], 0.003, 1), side.in(s, d), low);
+        put(roundedBox([POST, side.nose(s) + RAIL - r - low, POST], 0.003, 1), side.in(s, d), low);
     }
-    for (let i = 1; i < corners.length; i++) {
-        const a = corners[i - 1]!, e = corners[i]!, n = Math.max(1, Math.ceil((e - a) / 0.12));
-        for (let j = 1; j < n; j++) {
-            const s = a + ((e - a) * j) / n, low = foot(s);
-            put(cylinder(0.006, side.nose(s) + RAIL - r - low, {seg: 8, edge: 0}), side.in(s, d), low);
-        }
+    for (const s of railingBars(side, d, corners, gap)) {
+        const low = foot(s);
+        put(cylinder(BAR / 2, side.nose(s) + RAIL - r - low, {seg: 8, edge: 0}), side.in(s, d), low);
     }
 }

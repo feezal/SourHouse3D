@@ -1,5 +1,6 @@
 // A Wavefront OBJ/MTL reader for whole furniture models: positions, normals, texture coordinates, groups, materials.
 // After the reader of feezal's importer (MIT, same author), with texture coordinates and without a string per line.
+import earcut from 'earcut';
 
 export interface ObjPart {
     group: string;
@@ -95,7 +96,7 @@ export function parseObj(text: string): {parts: ObjPart[]; mtllibs: string[]} {
                 }
                 face.push(k);
             }
-            fan(part.p, face, part.i);
+            triangulate(part.p, face, part.i);
         } else if (tag === 'g' || tag === 'o') {
             group = r.rest();
             part = null;
@@ -115,13 +116,31 @@ export function parseObj(text: string): {parts: ObjPart[]; mtllibs: string[]} {
     return {parts: out, mtllibs};
 }
 
-/** A face as triangles, without those that have a broken or a double corner. */
-function fan(p: number[], face: number[], out: number[]): void {
-    const ok = face.filter(k => Number.isFinite(p[k * 3]! + p[k * 3 + 1]! + p[k * 3 + 2]!));
-    for (let i = 1; i + 1 < ok.length; i++) {
-        const a = ok[0]!, b = ok[i]!, c = ok[i + 1]!;
-        if (a !== b && b !== c && a !== c) out.push(a, b, c);
+/**
+ * A face as triangles, without those that have a broken or a double corner. Many files hold faces that are not convex: the front of a
+ * railing or a window frame is one outline that runs around each of its holes. A fan would lay a sheet across all of them.
+ */
+function triangulate(p: number[], face: number[], out: number[]): void {
+    const ok = face.filter(k => Number.isFinite(p[k * 3]! + p[k * 3 + 1]! + p[k * 3 + 2]!)), n = ok.length;
+    const push = (a: number, b: number, c: number): void => { if (a !== b && b !== c && a !== c) out.push(a, b, c); };
+    if (n > 3) {
+        const at = (i: number, k: number): number => p[ok[i % n]! * 3 + k]! - p[ok[0]! * 3 + k]!;
+        const turn = (a: number, b: number, c: number, u: number, v: number): number => (at(b, u) - at(a, u)) * (at(c, v) - at(b, v)) - (at(b, v) - at(a, v)) * (at(c, u) - at(b, u));
+        // looked at along the axis the face is turned to most (Newell's normal); u × v is that axis
+        const normal = [0, 1, 2].map(k => { const u = (k + 1) % 3, v = (k + 2) % 3; let s = 0; for (let i = 0; i < n; i++) s += at(i, u) * at(i + 1, v) - at(i + 1, u) * at(i, v); return s; });
+        const k = normal.reduce((m, x, i) => (Math.abs(x) > Math.abs(normal[m]!) ? i : m), 0), u = (k + 1) % 3, v = (k + 2) % 3, area = normal[k]!, side = Math.sign(area);
+        // a corner the wrong way round; rounding in the file makes tiny ones on straight lines
+        if (side && ok.some((_, i) => turn(i, i + 1, i + 2, u, v) * side < -1e-6 * Math.abs(area))) {
+            const tris = earcut(ok.flatMap((_, i) => [at(i, u), at(i, v)]));
+            for (let i = 0; i < tris.length; i += 3) {
+                const a = tris[i]!, b = tris[i + 1]!, c = tris[i + 2]!;
+                if (turn(a, b, c, u, v) * side >= 0) push(ok[a]!, ok[b]!, ok[c]!);
+                else push(ok[a]!, ok[c]!, ok[b]!);
+            }
+            if (tris.length) return;
+        }
     }
+    for (let i = 1; i + 1 < n; i++) push(ok[0]!, ok[i]!, ok[i + 1]!);
 }
 
 export interface MtlMaterial {

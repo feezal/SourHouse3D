@@ -13,9 +13,11 @@ import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, measuresOf, outerSide, outsideOf, paintAll, plainWalls, remove, removeUnderlay, roofKindOf, setLevelHeight, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
-import {BARRIER_STYLES} from '../build/barriers.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, removeUnderlay, roofKindOf, setLevelHeight, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
+import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
+import {stairGaps} from '../build/stairs.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
+import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS} from '../geom/outside.ts';
 import {isCovered} from '../geom/overlap.ts';
 import {needsShaft} from '../geom/shafts.ts';
@@ -541,6 +543,7 @@ export class Inspector extends ShElement {
             <section data-section="options"><h4>${t('ui.insp.options')}</h4>
                 ${this.#seg(t('ui.insp.stairStyle'), s.style, (['closed', 'open', 'solid'] as const).map(x => [x, t(`ui.insp.stair.${x}`)] as const), (d, v) => void (get(d).style = v))}
                 ${this.#select(t('ui.insp.railing'), s.railing, (['none', 'left', 'right', 'both'] as const).map(x => [x, t(`ui.insp.railing.${x}`)] as const), (d, v) => void (get(d).railing = v))}
+                ${s.railing === 'none' ? nothing : this.#gap(t('ui.insp.barGap'), s.barGap, stairGaps(doc, s), (d, v) => void (get(d).barGap = v))}
             </section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${this.#finish('treads', t('ui.insp.treads'), s.treads, (d, f) => void (get(d).treads = f), 'floor')}
@@ -623,6 +626,12 @@ export class Inspector extends ShElement {
             ${this.#projection(it, params, setParam)}
             ${trouble ? html`<section data-section="hints"><div class="hint" data-hint=${`roof-${trouble}`}><i class="dot"></i>${t(`ui.insp.roof.${trouble}`)}</div></section>` : nothing}
             ${covers ? html`<section data-section="hints"><div class="hint" data-hint="covers"><i class="dot"></i>${t(covers > 1 ? 'ui.insp.covers.many' : 'ui.insp.covers', {n: covers})}</div></section>` : nothing}
+            ${isRailingModel(it) ? html`<section data-section="railing"><div class="hint muted" data-hint="railing-model">${t('ui.insp.railingModel')}</div>
+                <button class="btn outline" data-field="own-railing" @click=${() => {
+                    let to: EntityRef | null = null;
+                    this.#apply(t('ui.insp.railingModel.do'), d => void (to = railingFromModel(d, it.id)));
+                    if (to) this.editor.store.select([to]);
+                }}><sh-icon name="railing" size="16"></sh-icon>${t('ui.insp.railingModel.do')}</button></section>` : nothing}
             ${type?.sizes?.length ? this.#sizes(it, type.sizes) : nothing}
             ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
@@ -719,9 +728,17 @@ export class Inspector extends ShElement {
             ? html`<section><div class="hint" data-hint="roofwindow-moved"><i class="dot"></i>${t('ui.insp.roofwindow.moved')}</div></section>` : nothing}
             ${this.#measures(ref)}`;
     }
+    /** The clear gap between bars: as wide as it is as long as nobody has said how wide it may be, then that, and what came of it. */
+    #gap(label: string, wanted: number | undefined, real: GapRange | null, set: (d: HomeDoc, v: number) => void, child = true): TemplateResult {
+        const [least, most] = real ?? [0, 0], near = (a: number, b: number) => Math.abs(a - b) < 5e-4;
+        return html`${this.#num(label, wanted ?? Math.round(most * 1e3) / 1e3, 'm', set, {min: BAR_GAP.min, max: BAR_GAP.max, step: 0.01, id: 'bar-gap', decimals: 3})}
+            ${wanted !== undefined && real && !(near(least, wanted) && near(most, wanted)) ? html`<div class="fact"><span title=${t('ui.insp.barGap.why')}>${t('ui.insp.barGap.real')}</span>
+                <span class="num" data-field="bar-gap-real">${near(least, most) ? nothing : `${fmtLength(least, 3)} – `}${fmtLength(most, 3)}</span></div>` : nothing}
+            ${child && most > BAR_GAP.child + 5e-4 ? html`<div class="hint" data-hint="bar-gap"><i class="dot"></i>${t('ui.insp.barGap.child')}</div>` : nothing}`;
+    }
     #barrier(x: Barrier, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.barriers[x.id]!;
-        const styles = BARRIER_STYLES[x.kind];
+        const styles = BARRIER_STYLES[x.kind], bars = barsOf(x);
         const total = x.points.reduce((s, q, i) => (i > 0 || x.closed ? s + Math.hypot(q.x - x.points.at(i - 1)!.x, q.y - x.points.at(i - 1)!.y) : s), 0);
         return html`
             <section data-section="form">
@@ -731,8 +748,10 @@ export class Inspector extends ShElement {
                     b.kind = v;
                     b.style = to.style;
                     b.finish = {...to.finish};
+                    delete b.barGap;
                 })}
                 ${styles.length > 1 ? this.#select(t('ui.insp.style'), x.style ?? styles[0]!.id, styles.map(s => [s.id, tx(s.name)] as const), (d, v) => void (get(d).style = v)) : nothing}
+                ${bars ? this.#gap(t(bars === 'pickets' ? 'ui.insp.barGap.pickets' : 'ui.insp.barGap'), x.barGap, barrierGaps(x), (d, v) => void (get(d).barGap = v), bars !== 'pickets') : nothing}
             </section>
             ${this.#measures(ref, [], {
                 edges: true,
