@@ -1,17 +1,20 @@
 import {describe, expect, it} from 'vitest';
-import {layoutStair, stairPresets} from '../src/geom/stairs.ts';
+import {layoutStair, stairPresets, stripStair, type StairEnd} from '../src/geom/stairs.ts';
 import {dist, pointInPolygon} from '../src/geom/vec.ts';
 import type {Stair} from '../src/model/types.ts';
 import {Flight} from '../src/view3d/climb.ts';
 
 const RISE = 2.8;
 const flight = (id: string): Flight => {
-    const p = stairPresets.find(x => x.id === id)!;
-    const s: Stair = {id: 's', levelId: 'low', x: 3, y: 2, rotation: 30, preset: p.id, segments: p.segments(RISE, p.width), width: p.width, style: 'closed', railing: 'both', treads: {material: 'parquet'}};
+    const [bottom, top] = id.split(' ') as StairEnd[], p = stairPresets.find(x => x.id === id);
+    const form = p ? {x: 3, y: 2, rotation: 30, preset: p.id, segments: p.segments(RISE, p.width), width: p.width}
+        : stripStair({start: {x: 3, y: 2}, rotation: 30, length: 4, width: 0.9, bottom: bottom!, top: top!});
+    const s: Stair = {id: 's', levelId: 'low', ...form, style: 'closed', railing: 'both', treads: {material: 'parquet'}};
     return new Flight('s', 'low', 'high', layoutStair(s, RISE), 1);
 };
 
-describe.each(stairPresets.map(p => p.id))('a stair as one walks it: %s', id => {
+const ENDS = ['left', 'straight', 'right'];
+describe.each([...stairPresets.map(p => p.id), ...ENDS.flatMap(a => ENDS.map(b => `${a} ${b}`))])('a stair as one walks it: %s', id => {
     const f = flight(id), end = f.line.length;
     it('climbs step by step along its walking line', () => {
         let step = -1;

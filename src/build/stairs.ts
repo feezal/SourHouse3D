@@ -61,9 +61,14 @@ class Side {
     readonly k: 0 | 1;
     readonly #z: number[];
     readonly #step: number;
+    /** the stair begins or ends with a turn around this side: here is the newel, and the way in or out lies along the edge */
+    readonly #newel: readonly [boolean, boolean];
     constructor(layout: StairLayout, k: 0 | 1) {
         this.k = k;
         this.path = new Path(k === 0 ? layout.left : layout.right);
+        const {pts} = this.path, along = ([a, b]: readonly [Pt, Pt], p: Pt | undefined, q: Pt | undefined) => !!p && !!q && Math.abs(cross(norm(sub(b, a)), norm(sub(q, p)))) < 0.1;
+        const first = layout.steps[0], last = layout.steps.at(-1);
+        this.#newel = [!!first && along(first.front, pts[0], pts[1]), !!last && along(last.back, pts.at(-2), pts.at(-1))];
         const L = this.path.length, knots: [number, number][] = [];
         layout.steps.forEach((s, i) => {
             knots.push([s.at[k], s.z]);
@@ -95,19 +100,49 @@ class Side {
         const i = Math.min(this.#z.length - 2, Math.max(0, Math.floor(s / (this.#step || 1)))), t = Math.min(1, Math.max(0, s / (this.#step || 1) - i));
         return this.#z[i]! + (this.#z[i + 1]! - this.#z[i]!) * t;
     }
+    /** Is there a newel at this place, where a step reaches the very end of the edge? */
+    newel(s: number): boolean {
+        return (this.#newel[0] && s < 1e-6) || (this.#newel[1] && s > this.path.length - 1e-6);
+    }
     /** `d` inside the edge; at a corner on the mitre */
     in(s: number, d: number): Pt {
         const {pts, at} = this.path, n = pts.length;
         const j = at.findIndex(q => Math.abs(q - s) < 1e-6);
         const normal = (i: number): Pt => mul(leftOf(norm(sub(pts[i + 1]!, pts[i]!))), this.k === 0 ? -1 : 1);
+        const mitre = (k: number): Pt => {
+            const a = normal(Math.max(0, k - 1)), b = normal(Math.min(n - 2, k)), m = add(a, b), l = dot(m, m);
+            // a hairpin has no mitre
+            return add(pts[k]!, l < 0.2 ? mul(a, d) : mul(m, (2 * d) / l));
+        };
         if (n < 2) return pts[0]!;
         if (j < 0) {
             const i = Math.min(n - 2, Math.max(0, at.findIndex(q => q > s) - 1));
-            return add(this.path.point(s), mul(normal(i), d));
+            const p = add(this.path.point(s), mul(normal(i), d)), u = norm(sub(pts[i + 1]!, pts[i]!));
+            // next to an outer corner the inset edge begins or ends only at the mitre: beyond it the line would fold back
+            for (const [k, way] of [[i, 1], [i + 1, -1]] as const) if (k > 0 && k < n - 1) {
+                const q = mitre(k);
+                if (dot(sub(q, p), u) * way > 0) return q;
+            }
+            return p;
         }
-        const a = normal(Math.max(0, j - 1)), b = normal(Math.min(n - 2, j)), m = add(a, b), l = dot(m, m);
-        // a hairpin has no mitre
-        return add(pts[j]!, l < 0.2 ? mul(a, d) : mul(m, (2 * d) / l));
+        return mitre(j);
+    }
+    /**
+     * Where the nose of a step that begins at `s` ends, from the front edge's end: `out` before that edge, and along the side of
+     * the stair, because straight before a slanting step it would come out through the string. `up` is square to the front edge;
+     * `behind`: how far the end lies behind that edge, because it is set in from the side.
+     */
+    noseOf(s: number, up: Pt, out: number, behind: number): Pt {
+        const plain = mul(up, -out), {pts, at} = this.path;
+        if (s < 1e-6 || pts.length < 2) return plain;
+        const i = Math.max(1, at.findIndex(q => q >= s - 1e-6)), d = norm(sub(pts[i]!, pts[i - 1]!)), c = dot(d, up);
+        // not round a corner, and not far along where the edge runs almost like the front does
+        let k = i - 1;
+        while (k > 0 && dot(norm(sub(pts[k]!, pts[k - 1]!)), d) > 0.8) k--;
+        // and no farther than the string beside it, 5 cm over the front edges, still covers it: around a newel that is steep
+        const steep = Math.max(1e-3, (this.nose(s) - this.nose(s - 0.03)) / 0.03);
+        const slant = Math.max(0.35, c);
+        return mul(d, -Math.min(s - at[k]!, Math.max(0, behind) / slant + Math.min(out / slant, 0.03 / steep)));
     }
     /** Lengths along the edge: all its corners and enough in between; nothing so near a corner that an inset would fold. */
     stations(step: number, keep = 0.06): number[] {
@@ -148,11 +183,12 @@ function partsOf(stair: Stair, layout: StairLayout, level: Pick<Level, 'id' | 'e
         const edge = (side: Side, a: number, b: number): Pt[] => {
             const d = strings.includes(side) ? string / 2 : solid ? 0 : 0.002;
             const inside = side.path.at.filter(q => q > a + 1e-5 && q < b - 1e-5);
-            return [a, ...inside, b].map(q => side.in(q, d));
+            return [a, ...inside, b].map(q => side.in(q, side.newel(q) ? 0 : d));
         };
         const l = edge(sides[0], s.at[0], next[0]), r = edge(sides[1], s.at[1], next[1]);
-        const front = norm(sub(r[0]!, l[0]!)), down = leftOf(front), nose = mul(down, -(solid && stair.risers === undefined ? 0 : NOSE));
-        plate(treads, tidy([...l, ...r.toReversed(), add(r[0]!, nose), add(l[0]!, nose)]), s.z - thick, thick, front);
+        const front = norm(sub(r[0]!, l[0]!)), down = leftOf(front), out = solid && stair.risers === undefined ? 0 : NOSE;
+        const nose = [r[0]!, l[0]!].map((p, k) => add(p, sides[k ? 0 : 1].noseOf(s.at[k ? 0 : 1], down, out, dot(sub(p, s.front[k ? 0 : 1]), down))));
+        plate(treads, tidy([...l, ...r.toReversed(), ...nose]), s.z - thick, thick, front);
     });
     emit('treads', 'stair', stair.treads, treads);
 
@@ -253,18 +289,21 @@ function ribbon(out: MeshBuilder, ribs: readonly Rib[], left: boolean): void {
     }
 }
 
+type Rung = [{p: Pt; z: number}, {p: Pt; z: number}];
 /** A stair of concrete: steps on a slab that climbs with them, plastered below. */
 function concrete(b: MeshBuilder, layout: StairLayout, sides: readonly [Side, Side], cover: number): void {
     const each = layout.steps[0]?.z ?? 0.17;
+    const rungs: Rung[] = [];
     const under = (side: Side, s: number) => Math.max(0, side.nose(s) - each - 0.17);
     layout.steps.forEach((s, i) => {
         const next = layout.steps[i + 1]?.at ?? [sides[0].path.length, sides[1].path.length] as [number, number];
         const top = s.z - cover, low = i === 0 ? 0 : layout.steps[i - 1]!.z - cover;
-        const line = (k: 0 | 1): {p: Pt; z: number}[] => {
-            const a = s.at[k], e = next[k], n = Math.max(1, Math.ceil((e - a) / 0.15));
-            const at = [...sides[k].path.at.filter(q => q > a + 1e-5 && q < e - 1e-5), ...Array.from({length: n + 1}, (_, j) => a + ((e - a) * j) / n)].toSorted((x, y) => x - y);
-            return at.filter((q, j) => j === 0 || q - at[j - 1]! > 1e-5).map(q => ({p: sides[k].path.point(q), z: Math.min(top - 0.02, under(sides[k], q))}));
-        };
+        // both edges are divided alike, corners of either among them: so the underside is one ruled surface without folds
+        const n = Math.max(1, Math.ceil(Math.max(next[0] - s.at[0], next[1] - s.at[1]) / 0.08)), corner = ([0, 1] as const).flatMap(k =>
+            sides[k].path.at.map(q => (q - s.at[k]) / (next[k] - s.at[k] || 1)).filter(q => q > 1e-3 && q < 1 - 1e-3));
+        const shares = [...Array.from({length: n + 1}, (_, j) => j / n).filter(q => q === 0 || q === 1 || corner.every(c => Math.abs(c - q) > 1e-3)), ...corner].toSorted((x, y) => x - y);
+        const line = (k: 0 | 1): Rung[0][] => shares.map(t => s.at[k] + (next[k] - s.at[k]) * t)
+            .map(q => ({p: sides[k].path.point(q), z: Math.min(top - 0.02, under(sides[k], q))}));
         const l = line(0), r = line(1), v = (p: Pt, z: number): V3 => [p.x, z, p.y];
         const ring = [...l, ...r.toReversed()].filter((q, j, a) => dist(q.p, a[(j + 1) % a.length]!.p) > 1e-5);
         b.polygon(ring.map(q => v(q.p, top)), {normal: [0, 1, 0]});
@@ -286,20 +325,42 @@ function concrete(b: MeshBuilder, layout: StairLayout, sides: readonly [Side, Si
             face(s.back[0], s.back[1], [l.at(-1)!.z, r.at(-1)!.z], top, 1);
             face(s.back[0], s.back[1], [top, top], layout.rise - 0.002, -1);
         }
-        // the underside is not flat in a turn: a fan of small triangles between the two edges
-        const strip = (p: {p: Pt; z: number}, q: {p: Pt; z: number}, t: {p: Pt; z: number}) => {
-            if (Math.abs(cross(sub(q.p, p.p), sub(t.p, p.p))) < 1e-8) return;
-            const tri = [v(p.p, p.z), v(q.p, q.z), v(t.p, t.z)], e = (x: V3, y: V3): V3 => [y[0] - x[0], y[1] - x[1], y[2] - x[2]];
-            const [f, g] = [e(tri[0]!, tri[1]!), e(tri[0]!, tri[2]!)];
-            const c: V3 = [f[1] * g[2] - f[2] * g[1], f[2] * g[0] - f[0] * g[2], f[0] * g[1] - f[1] * g[0]], m = c[1] > 0 ? -1 : 1;
-            b.polygon(tri, {normal: [c[0] * m, c[1] * m, c[2] * m]});
-        };
-        for (let x = 0, y = 0; x < l.length - 1 || y < r.length - 1;) {
-            const go = y >= r.length - 1 || (x < l.length - 1 && (x + 1) / l.length <= (y + 1) / r.length);
-            if (go) strip(l[x]!, l[++x]!, r[y]!);
-            else strip(l[x]!, r[y]!, r[++y]!);
-        }
+        // the next step begins where this one ends
+        rungs.push(...l.map((p, j): Rung => [p, r[j]!]).slice(i ? 1 : 0));
     });
+    // The underside winds like a screw in a turn: small pieces between the rungs from edge to edge, shaded as one surface.
+    const v = (q: Rung[0]): V3 => [q.p.x, q.z, q.p.y], less = (x: V3, y: V3): V3 => [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
+    const square = (x: V3, y: V3): V3 => {
+        const c: V3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]], h = Math.hypot(...c) * (c[1] > 0 ? -1 : 1);
+        return Math.abs(h) < 1e-9 ? [0, -1, 0] : [c[0] / h, c[1] / h, c[2] / h];
+    };
+    const at = rungs.map((q, j) => {
+        const before = rungs[Math.max(0, j - 1)]!, after = rungs[Math.min(rungs.length - 1, j + 1)]!, across = less(v(q[1]), v(q[0]));
+        return ([0, 1] as const).map(k => {
+            const [own, other] = [k, 1 - k].map(e => less(v(after[e]!), v(before[e]!))) as [V3, V3];
+            // at a newel the edge stands still or runs along the rung: there it is the other end that shows the way
+            const turns = Math.abs(across[0] * own[2] - across[2] * own[0]) > 0.2 * Math.hypot(across[0], across[2]) * Math.hypot(own[0], own[2]);
+            const n = square(across, turns && Math.hypot(...own) > 1e-3 ? own : other);
+            return b.vertex(v(q[k]), n, q[k].p.x, q[k].p.y);
+        }) as [number, number];
+    });
+    for (let j = 1; j < rungs.length; j++) {
+        const [p, q] = [rungs[j - 1]!, rungs[j]!], [m, n] = [at[j - 1]!, at[j]!];
+        // seen from below
+        const put = (x: Rung[0], y: Rung[0], z: Rung[0], i: [number, number, number]) => {
+            const c = cross(sub(y.p, x.p), sub(z.p, x.p));
+            if (Math.abs(c) > 1e-9) b.triangle(i[0], i[c > 0 ? 1 : 2], i[c > 0 ? 2 : 1]);
+        };
+        // where one gets off at the long side the last rung lies along the edge: over the wrong diagonal a slit would stay open there
+        const flat = (x: Rung[0], y: Rung[0], z: Rung[0]) => Math.abs(cross(sub(y.p, x.p), sub(z.p, x.p)));
+        if (Math.min(flat(p[0], p[1], q[0]), flat(p[1], q[1], q[0])) >= Math.min(flat(p[0], p[1], q[1]), flat(p[0], q[1], q[0]))) {
+            put(p[0], p[1], q[0], [m[0], m[1], n[0]]);
+            put(p[1], q[1], q[0], [m[1], n[1], n[0]]);
+        } else {
+            put(p[0], p[1], q[1], [m[0], m[1], n[1]]);
+            put(p[0], q[1], q[0], [m[0], n[1], n[0]]);
+        }
+    }
 }
 
 /** how far inside the edge a railing stands */

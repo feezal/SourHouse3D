@@ -19,7 +19,7 @@ export class ToolRail extends ShElement {
         .tool[aria-pressed='true'] { background: var(--sh-primary-soft); }
         .tool[aria-pressed='true'] span { color: var(--sh-primary-text); font-weight: 500; }
         .sep { width: 28px; height: 1px; background: var(--sh-border); margin: var(--sh-space-1) 0; flex: none; }
-        .fly { position: absolute; left: calc(100% + 8px); padding: var(--sh-space-2); width: 340px; --sh-icon-stroke: 1.25; animation: fly var(--sh-duration) var(--sh-ease); }
+        .fly { position: absolute; left: calc(100% + 8px); padding: var(--sh-space-2); width: min-content; min-width: 340px; --sh-icon-stroke: 1.25; animation: fly var(--sh-duration) var(--sh-ease); }
         @keyframes fly { from { opacity: 0; transform: translateX(-6px); } }
         .fly h4 { margin: var(--sh-space-2) var(--sh-space-1) var(--sh-space-1); font: 500 var(--sh-font-xs) / 1.4 var(--sh-font); color: var(--sh-text-muted); }
         .fly h4:first-child { margin-top: var(--sh-space-1); }
@@ -31,7 +31,7 @@ export class ToolRail extends ShElement {
         .kind[aria-checked='true'] { background: var(--sh-primary-soft); border-color: var(--sh-primary); }
         .kind small { color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
         @media (max-height: 760px) { .tool { height: 46px; } .tool.two { height: 56px; } }
-        @media (max-width: 720px) { .tool, .tool.two { width: 44px; height: 40px; } .tool span { display: none; } .fly { width: min(340px, calc(100vw - 64px)); } .sep { margin: 2px 0; } }
+        @media (max-width: 720px) { .tool, .tool.two { width: 44px; height: 40px; } .tool span { display: none; } .fly { width: min(340px, calc(100vw - 64px)); min-width: 0; } .sep { margin: 2px 0; } }
         @media (max-height: 700px) { .tool { height: 40px; } .tool, .tool.two { height: 40px; } .tool span { display: none; } }
     `];
     protected override watch = ['tool', 'settings', 'lang', 'prefs', 'actions'] as const;
@@ -123,7 +123,7 @@ export class ToolRail extends ShElement {
             })}
             ${open ? html`<div class="fly card" style="top: ${this.#flyTop(open)}px" role="radiogroup" aria-label=${t(open.label)}>
                 ${open.groups!.map(g => html`<h4>${t(g.label)}</h4><div class="kinds">
-                    ${g.kinds.map(kind => html`<button class="kind" role="radio" data-kind=${kind.id} aria-checked=${current?.id === kind.id} @click=${() => this.#pick(open, kind)}>
+                    ${g.kinds.map(kind => html`<button class="kind" role="radio" data-kind=${kind.id} data-tip=${kind.about ? t(kind.about) : nothing} aria-checked=${current?.id === kind.id} @click=${() => this.#pick(open, kind)}>
                         <sh-icon name=${kind.icon} size="36"></sh-icon>
                         <span>${t(kind.label)}${kind.metres ? html`<br><small class="num">${cm(kind.metres)} cm</small>` : nothing}</span>
                     </button>`)}</div>`)}

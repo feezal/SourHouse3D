@@ -2,7 +2,7 @@
 import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
 import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
 import {planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
-import {stairLayoutOf} from '../../geom/stairs.ts';
+import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/stairs.ts';
 import {itemType} from '../../catalog/index.ts';
 import {beamOf} from '../../catalog/projection.ts';
 import {DEFAULTS, floorToFloor, levelOf} from '../doc.ts';
@@ -219,12 +219,13 @@ const SIDE_DIR: Record<ItemSide, Pt> = {left: {x: -1, y: 0}, right: {x: 1, y: 0}
 const REACH = 20;
 
 type Block = Pick<Item, 'id' | 'levelId' | 'x' | 'y' | 'rotation' | 'w' | 'd' | 'elevation' | 'h'>;
-/** The box around a stair, turned with it. */
+/** The box around a stair, turned with it; one that fills a rectangle lies along it, however one gets on. */
 function stairBlock(doc: HomeDoc, s: Stair): Block {
-    const foot = {x: s.x, y: s.y}, {outline, rise} = stairLayoutOf(doc, s), across = rotate({x: 1, y: 0}, s.rotation), down = rotate({x: 0, y: 1}, s.rotation);
+    const rotation = stairStrip(s)?.rotation ?? s.rotation;
+    const foot = {x: s.x, y: s.y}, {outline, rise} = stairLayoutOf(doc, s), across = rotate({x: 1, y: 0}, rotation), down = rotate({x: 0, y: 1}, rotation);
     const [x0, x1] = extentOf(outline, foot, across), [y0, y1] = extentOf(outline, foot, down);
     const c = add(foot, add(mul(across, (x0 + x1) / 2), mul(down, (y0 + y1) / 2)));
-    return {id: s.id, levelId: s.levelId, x: c.x, y: c.y, rotation: s.rotation, w: x1 - x0, d: y1 - y0, elevation: 0, h: rise};
+    return {id: s.id, levelId: s.levelId, x: c.x, y: c.y, rotation, w: x1 - x0, d: y1 - y0, elevation: 0, h: rise};
 }
 
 /** The free distance from a thing's side to the next wall or piece of furniture that stands in the way there. */
@@ -734,10 +735,25 @@ function stairMeasures(doc: HomeDoc, id: Id): Measure[] {
     const s = doc.stairs[id];
     if (!s) return [];
     const p = {x: s.x, y: s.y}, u = rotate({x: s.width / 2, y: 0}, s.rotation), up = rotate({x: 0, y: -1}, s.rotation), out: Measure[] = [];
-    out.push(level('width', 'measure.width', sub(p, u), add(p, u), -0.2, (d, v) => void (d.stairs[id]!.width = Math.min(20, size(v, 0.3))), {value: s.width}));
+    const strip = stairStrip(s), whole = strip && (strip.bottom !== 'straight' || strip.top !== 'straight') ? strip : null;
+    if (whole) {
+        // one rectangle: its own two sides are what one builds with, not the straight piece between the winders
+        const across = rotate({x: whole.width / 2, y: 0}, whole.rotation), end = add(whole.start, rotate({x: 0, y: -whole.length}, whole.rotation));
+        const set = (axis: 'length' | 'width', low: ItemSide, high: ItemSide, free: -1 | 0) => (d: HomeDoc, v: number): void => {
+            const x = d.stairs[id]!, now = stairStrip(x), box = stairBlock(d, x);
+            if (!now) return;
+            // the side that stands against a wall stays there
+            const [a, b] = [low, high].map(q => (itemClearance(d, box, q, false)?.value ?? 1) < 1e-3);
+            Object.assign(x, stripStair(resizeStrip(now, axis, v, a === b ? free : a ? -1 : 1)));
+        };
+        // away from where one gets on, as far as there is such a side
+        const side = whole.bottom === 'left' || (whole.bottom === 'straight' && whole.top === 'left') ? -1 : 1;
+        out.push(level('length', 'measure.length', whole.start, end, side * (s.width / 2 + 0.2), set('length', 'front', 'back', -1), {value: whole.length}));
+        out.push(level('width', 'measure.width', sub(whole.start, across), add(whole.start, across), -0.2, set('width', 'left', 'right', 0), {value: s.width}));
+    } else out.push(level('width', 'measure.width', sub(p, u), add(p, u), -0.2, (d, v) => void (d.stairs[id]!.width = Math.min(20, size(v, 0.3))), {value: s.width}));
     // flights up to the first turn can be drawn here; the later ones are measures all the same, at the stair's foot
     let at = p, dir = up;
-    s.segments.forEach((g, i) => {
+    if (!whole) s.segments.forEach((g, i) => {
         if (g.type === 'turn') {
             dir = rotate(dir, g.angle);
             const inner = g.radius + s.width / 2;
@@ -756,8 +772,8 @@ function stairMeasures(doc: HomeDoc, id: Id): Measure[] {
         const c = itemClearance(doc, block, side, false);
         if (c) out.push(level(`dist-${side}`, 'measure.distance', c.a, c.b, 0, (d, v) => {
             const x = d.stairs[id]!, now = itemClearance(d, stairBlock(d, x), side, false);
-            if (now) Object.assign(x, roundPt(add({x: x.x, y: x.y}, mul(rotate(SIDE_DIR[side], x.rotation), now.value - Math.max(0, v)))));
-        }, {value: c.value, distance: true, away: rotate(SIDE_DIR[side], s.rotation)}));
+            if (now) Object.assign(x, roundPt(add({x: x.x, y: x.y}, mul(rotate(SIDE_DIR[side], block.rotation), now.value - Math.max(0, v)))));
+        }, {value: c.value, distance: true, away: rotate(SIDE_DIR[side], block.rotation)}));
     }
     const rise = s.rise ?? floorToFloor(doc, s.levelId);
     out.push(upright('rise', 'measure.rise', p, 0, rise, (d, v) => void (d.stairs[id]!.rise = size(v, 0.1))));

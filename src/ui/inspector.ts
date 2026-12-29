@@ -21,7 +21,7 @@ import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS} from '../geom/outside.ts';
 import {isCovered} from '../geom/overlap.ts';
 import {needsShaft} from '../geom/shafts.ts';
-import {betterSteps, betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairPreset, stairPresets} from '../geom/stairs.ts';
+import {betterSteps, betterStepsFor, flipStair, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
@@ -492,10 +492,21 @@ export class Inspector extends ShElement {
             </section>`;
     }
 
+    /** How one gets on or off a stair that fills a rectangle; it stays where it is. */
+    #stairEnd(end: 'bottom' | 'top', now: StairStrip, get: (d: HomeDoc) => Stair): TemplateResult {
+        const label = t(`ui.insp.stair.${end}`);
+        return html`<div class="row stack" data-field="stair-${end}"><span>${label}</span><div class="seg fill" role="radiogroup" aria-label=${label} data-tip=${t('ui.insp.stair.sides')}>
+            ${(['left', 'straight', 'right'] as const).map(x => html`<button role="radio" data-end=${x} aria-checked=${now[end] === x} @click=${() => this.#apply(label, d => {
+                const strip = stairStrip(get(d));
+                if (strip) Object.assign(get(d), stripStair(turnEnds(strip, {[end]: x})));
+            })}>${t(`ui.insp.stair.${end}.${x}`)}</button>`)}</div></div>`;
+    }
     #stair(s: Stair, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.stairs[s.id]!;
         const doc = this.editor.store.doc, lang = language();
-        const facts = stairFactsOf(doc, s), better = betterSteps(doc, s);
+        const facts = stairFactsOf(doc, s), better = betterSteps(doc, s), strip = stairStrip(s);
+        // its size is the user's own: other steps share it out anew
+        const sized = s.preset === 'custom' || s.preset === 'winder-ends';
         const cm = (v: number) => `${(v * 100).toLocaleString(lang, {minimumFractionDigits: 1, maximumFractionDigits: 1})} cm`;
         const rise = (d: HomeDoc) => get(d).rise ?? floorToFloor(d, get(d).levelId);
         // the dot stands at the number that is the reason, not at the step rule for everything
@@ -517,16 +528,24 @@ export class Inspector extends ShElement {
                 ${this.#select(t('ui.group.stairs'), s.preset, [...stairPresets.map(p => [p.id, tx(p.name)] as const), ...(s.preset === 'custom' ? [['custom', t('ui.insp.stair.custom')] as const] : [])],
                     (d, v) => {
                         if (v === 'custom') return;
+                        const now = stairStrip(get(d));
+                        // between a straight one and one with turned ends nothing but the ends is another
+                        if (now && (v === 'winder-ends' || v === 'straight')) {
+                            const e: StairEnd = v === 'straight' ? 'straight' : 'right';
+                            Object.assign(get(d), stripStair(turnEnds(now, {bottom: e, top: e})));
+                            return;
+                        }
                         delete get(d).steps;
                         reshape(d, v, undefined);
                     })}
+                ${strip ? html`${this.#stairEnd('bottom', strip, get)}${this.#stairEnd('top', strip, get)}` : nothing}
                 ${stairPreset(s.preset)?.mirrors !== false ? html`<button class="btn outline" data-field="mirror" @click=${() => this.#apply(t('ui.insp.stair.mirror'),
-                    d => void (get(d).segments = mirrorSegments(get(d).segments)))}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.stair.mirror')}</button>` : nothing}
+                    d => void Object.assign(get(d), flipStair(s)))}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.stair.mirror')}</button>` : nothing}
             </section>
             <section data-section="facts" class="facts ${facts.rating}">
                 ${this.#num(t('ui.insp.steps'), facts.steps, '', (d, v) => {
                     get(d).steps = Math.round(v);
-                    if (get(d).preset !== 'custom') reshape(d);
+                    if (!sized) reshape(d);
                 }, {min: 2, max: 40, step: 1, id: 'steps', count: true})}
                 <div class="fact"><span>${t('ui.insp.treads.count')}</span><span class="num">${facts.steps - 1}</span></div>
                 <div class="fact"><span>${t('ui.insp.stair.rise')}</span><span class="num">${warn('rise')}${cm(facts.rise)}</span></div>
@@ -536,7 +555,7 @@ export class Inspector extends ShElement {
                 ${facts.hints.map(h => html`<div class="hint"><i class="dot"></i>${tx(stairHintText[h])}</div>`)}
                 ${better !== null ? html`<button class="btn outline" data-field="better" @click=${() => this.#apply(t('ui.insp.steps'), d => {
                     get(d).steps = better;
-                    if (get(d).preset !== 'custom') reshape(d);
+                    if (!sized) reshape(d);
                 })}>${t('ui.insp.stair.better', {from: facts.steps, to: better})}</button>` : nothing}
             </section>
             ${this.#measures(ref, ['steps'])}

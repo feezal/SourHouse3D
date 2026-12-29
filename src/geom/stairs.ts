@@ -558,6 +558,78 @@ export function fitStair(doc: HomeDoc, stair: Stair, target: Pt): Pick<Stair, 's
     return {segments, preset: stair.preset};
 }
 
+// ---- a stair in one rectangle -------------------------------------------------------------------------------------------
+
+/** How one gets on or off at an end of the rectangle: over its short side, or over its long side at the left or right going up. */
+export type StairEnd = 'left' | 'straight' | 'right';
+/**
+ * A stair whose outline is one rectangle: a flight, and at each end nothing or a quarter turn with winders around a sharp newel.
+ * Derived from the segments, never stored. It is the frame in which one thinks of such a stair: its ends turn within it.
+ */
+export interface StairStrip {
+    /** the middle of the short side at the bottom */
+    start: Pt;
+    /** the way the flight goes, like Stair.rotation */
+    rotation: number;
+    length: number;
+    width: number;
+    bottom: StairEnd;
+    top: StairEnd;
+}
+const SIGN: Record<StairEnd, -1 | 0 | 1> = {left: -1, straight: 0, right: 1};
+const cornersOf = (s: Pick<StairStrip, 'bottom' | 'top'>): number => Math.abs(SIGN[s.bottom]) + Math.abs(SIGN[s.top]);
+/** The shortest rectangle its turns fit in. */
+export const stripLeast = (s: Pick<StairStrip, 'bottom' | 'top' | 'width'>): number => r4(Math.max(0.1, cornersOf(s) * s.width));
+const onAxis = (s: StairStrip): {d: Pt; r: Pt} => ({d: rotate(pt(0, -1), s.rotation), r: rotate(pt(1, 0), s.rotation)});
+
+/** null: this stair is no single rectangle. */
+export function stairStrip(stair: Pick<Stair, 'x' | 'y' | 'rotation' | 'width' | 'segments'>): StairStrip | null {
+    const list = [...stair.segments], w = stair.width;
+    const end = (s: StairSegment | undefined): StairEnd | null =>
+        s?.type === 'turn' && s.steps === 'winder' && s.radius < 1e-6 && Math.abs(Math.abs(s.angle) - 90) < 1e-6 ? (s.angle < 0 ? 'left' : 'right') : null;
+    const bottom = end(list[0]), top = list.length > 1 ? end(list.at(-1)) : null;
+    if (bottom) list.shift();
+    if (top) list.pop();
+    const only = list[0];
+    if (list.length !== 1 || only?.type !== 'flight') return null;
+    const s: StairStrip = {start: pt(stair.x, stair.y), rotation: stair.rotation, length: 0, width: w, bottom: bottom ?? 'straight', top: top ?? 'straight'};
+    s.length = r4(only.length + cornersOf(s) * w);
+    if (bottom) {
+        const f = rotate(pt(0, -1), stair.rotation);
+        s.rotation = turned(stair.rotation + 90 * SIGN[bottom]);
+        s.start = add(s.start, mul(sub(f, onAxis(s).d), w / 2));
+    }
+    return s;
+}
+const turned = (a: number): number => r4(((a % 360) + 360) % 360);
+/** The stair that fills this rectangle. */
+export function stripStair(s: StairStrip): Pick<Stair, 'x' | 'y' | 'rotation' | 'width' | 'segments' | 'preset'> {
+    const w = r4(s.width), rotation = turned(s.rotation - 90 * SIGN[s.bottom]);
+    const p = s.bottom === 'straight' ? s.start : sub(s.start, mul(sub(rotate(pt(0, -1), rotation), onAxis(s).d), w / 2));
+    const end = (e: StairEnd) => (e === 'straight' ? [] : [turn(90 * SIGN[e], 0, 'winder')]);
+    // half a width may end in half a tenth of a millimetre: rounded to that, going there and back would let the rectangle creep
+    const fine = (v: number) => Math.round(v * 1e5) / 1e5;
+    return {
+        x: fine(p.x), y: fine(p.y), rotation, width: w, segments: [...end(s.bottom), flight(Math.max(s.length, stripLeast(s)) - cornersOf(s) * w), ...end(s.top)],
+        preset: cornersOf(s) ? 'winder-ends' : 'straight',
+    };
+}
+/** Other ends in the same rectangle. It only grows when the turns would not fit in. */
+export const turnEnds = (s: StairStrip, ends: Partial<Pick<StairStrip, 'bottom' | 'top'>>): StairStrip => ({...s, ...ends});
+/** Another length or width. `hold` is what stays: -1 the bottom or the left side, 1 the top or the right side, 0 the middle. */
+export function resizeStrip(s: StairStrip, axis: 'length' | 'width', value: number, hold: -1 | 0 | 1): StairStrip {
+    const {d, r} = onAxis(s), most = cornersOf(s) ? s.length / cornersOf(s) : 20;
+    // what was not typed stays as it is: the turns set how short and how wide it can get
+    const v = r4(axis === 'length' ? Math.min(100, Math.max(stripLeast(s), value)) : Math.min(20, most, Math.max(0.3, value)));
+    const by = axis === 'length' ? mul(d, ((s.length - v) * (hold + 1)) / 2) : mul(r, ((s.width - v) * hold) / 2);
+    return {...s, [axis]: v, start: add(s.start, by)};
+}
+/** The mirror image: a rectangle stays where it is and is climbed from its other side, any other stair turns the other way. */
+export function flipStair(stair: Stair): Partial<Stair> {
+    const s = stairStrip(stair), other: Record<StairEnd, StairEnd> = {left: 'right', straight: 'straight', right: 'left'};
+    return s && cornersOf(s) ? stripStair({...s, bottom: other[s.bottom], top: other[s.top]}) : {segments: mirrorSegments(stair.segments)};
+}
+
 // ---- presets ----------------------------------------------------------------------------------------------------------
 
 export interface StairPresetSpec {
@@ -589,6 +661,12 @@ export const stairPresets: StairPresetSpec[] = [
     }},
     {id: 'quarter-winder', name: {de: 'Viertelgewendelt', en: 'Quarter turn, winders'}, width: 0.95, mirrors: true, segments: winders([90], 0)},
     {id: 'half-winder', name: {de: 'Halbgewendelt', en: 'Half turn, winders'}, width: 0.95, mirrors: true, segments: winders([180], 0.05)},
+    {id: 'winder-ends', name: {de: 'Eingedreht', en: 'Turned ends'}, width: 0.95, mirrors: true, segments: (rise, width, steps) => {
+        const {t, g} = plan(rise, steps);
+        // the rectangle is what one measures: whole centimetres
+        const length = Math.round((Math.max(0, t * g - rad(180) * (width / 2)) + 2 * width) * 100) / 100;
+        return [turn(90, 0, 'winder'), flight(length - 2 * width), turn(90, 0, 'winder')];
+    }},
     {id: 'double-quarter', name: {de: 'Zweimal viertelgewendelt', en: 'Two quarter turns'}, width: 0.95, mirrors: true, segments: winders([90, 90], 0)},
     {id: 's-shape', name: {de: 'S-Form', en: 'S-shape'}, width: 0.95, mirrors: true, segments: winders([90, -90], 0)},
     {id: 'quarter-landing', name: {de: 'L mit Podest', en: 'L with landing'}, width: 1, mirrors: true, segments: (rise, _w, steps) => {

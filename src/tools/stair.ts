@@ -1,6 +1,6 @@
 // Stairs: the whole one hangs on the pointer. A click sets it down; pulling before letting go says where it goes up.
 import {rotate, sub, boundsOf, dist, add, pointInPolygon, type Bounds} from '../geom/vec.ts';
-import {betterStepsFor, mirrorSegments, STAIR, stairHeadroom, stairLayoutOf, stairPreset, stairRises} from '../geom/stairs.ts';
+import {betterStepsFor, mirrorSegments, resizeStrip, STAIR, stairHeadroom, stairLayoutOf, stairPreset, stairRises, stairStrip, stripStair} from '../geom/stairs.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {floorToFloor, newId, onLevel} from '../model/doc.ts';
 import type {Id, Pt, Stair, StairPreset} from '../model/types.ts';
@@ -17,6 +17,8 @@ export class StairTool extends BaseTool {
     #rotation = 0;
     #mirrored = false;
     #width: number | undefined;
+    /** typed, of a stair that is one rectangle */
+    #length: number | undefined;
     /** turned by hand: then it stays as it is, whatever is above it */
     #turned = false;
     /** the shape that has headroom where the straight one has none; only as long as no shape was chosen */
@@ -31,6 +33,7 @@ export class StairTool extends BaseTool {
         this.#rotation = 0;
         this.#mirrored = false;
         this.#width = undefined;
+        this.#length = undefined;
         this.#turned = false;
         this.#shape = null;
     }
@@ -50,10 +53,14 @@ export class StairTool extends BaseTool {
     #make(p: Pt): Stair {
         const preset = stairPreset(this.now.preset) ?? stairPreset('straight')!;
         const rise = floorToFloor(this.editor.store.doc, this.levelId), width = this.#width ?? preset.width;
-        const stair = (segments: Stair['segments'], steps?: number): Stair => ({
+        const plain = (segments: Stair['segments'], steps?: number): Stair => ({
             id: this.#newId, levelId: this.levelId, x: p.x, y: p.y, rotation: this.#rotation, preset: preset.id, width, style: 'closed',
             segments: this.#mirrored ? mirrorSegments(segments) : segments, railing: 'both', treads: {material: 'parquet'}, ...(steps ? {steps} : {}),
         });
+        const stair = (segments: Stair['segments'], steps?: number): Stair => {
+            const s = plain(segments, steps), strip = this.#length !== undefined && s.preset === 'winder-ends' ? stairStrip(s) : null;
+            return strip ? {...s, ...stripStair(resizeStrip(strip, 'length', this.#length!, -1)), x: p.x, y: p.y} : s;
+        };
         // a form whose usual step count is not its best here (a spiral) starts with the better one, not with a hint to change it
         const first = stair(preset.segments(rise, width)), better = betterStepsFor(first, rise);
         return better === null ? first : stair(preset.segments(rise, width, better), better);
@@ -83,7 +90,7 @@ export class StairTool extends BaseTool {
         } else {
             this.#settle(e);
             const was = this.#shape;
-            if (!this.#turned && !this.#hasHeadroom()) this.#seekHeadroom(e);
+            if (!this.#turned && !this.#stands()) this.#seekPlace(e);
             if (this.#shape !== was) this.editor.emit('tool');
         }
         if (!this.#at) return;
@@ -105,12 +112,23 @@ export class StairTool extends BaseTool {
         this.#guides = snap.guides;
         this.#at = sub(this.#inRoom(e.p, snap.p, box), m);
     }
+    #stands(): boolean {
+        return this.#entryFree() && this.#hasHeadroom();
+    }
+    /** One gets on at the long side: that must not be the one at the wall. */
+    #entryFree(): boolean {
+        const s = this.#at && this.now.preset === 'winder-ends' ? this.#make(this.#at) : null, strip = s && stairStrip(s);
+        if (!s || !strip) return true;
+        const doc = this.editor.store.doc, middle = add(strip.start, rotate({x: 0, y: -strip.length / 2}, strip.rotation));
+        const room = onLevel(doc.rooms, this.levelId).find(r => pointInPolygon(middle, r.polygon));
+        return !room || pointInPolygon(add(s, rotate({x: 0, y: 0.4}, s.rotation)), room.polygon);
+    }
     #hasHeadroom(): boolean {
         const height = this.#at && stairHeadroom(this.editor.store.doc, this.#make(this.#at))?.height;
         return typeof height !== 'number' || height >= STAIR.headroom - 5e-3;
     }
-    /** Under a slope it turns so that one can walk up it: another way up first, then round a corner. Nothing helps: as it was. */
-    #seekHeadroom(e: PlanPointer): void {
+    /** Under a slope, or with its foot at a wall, it turns so that one can walk up it: another way up first, then round a corner. Nothing helps: as it was. */
+    #seekPlace(e: PlanPointer): void {
         const was = {rotation: this.#rotation, mirrored: this.#mirrored, shape: this.#shape};
         const chosen = (this.options as {preset?: StairPreset} | undefined)?.preset !== undefined;
         const shapes: [StairPreset | null, boolean][] = chosen ? [[null, was.mirrored]] : [[null, was.mirrored], ['quarter-winder', false], ['quarter-winder', true]];
@@ -120,7 +138,7 @@ export class StairTool extends BaseTool {
             this.#rotation = (was.rotation + by) % 360;
             this.#held = undefined;
             this.#settle(e);
-            if (this.#hasHeadroom()) return;
+            if (this.#stands()) return;
         }
         this.#rotation = was.rotation;
         this.#mirrored = was.mirrored;
@@ -181,12 +199,14 @@ export class StairTool extends BaseTool {
         const cm = (rise / n * 100).toLocaleString(language(), {maximumFractionDigits: 1});
         return {
             fields: [
+                ...(s.preset === 'winder-ends' ? [{id: 'length', label: t('hud.length'), value: stairStrip(s)?.length ?? 0, unit: 'm' as const, fixed: this.#length !== undefined}] : []),
                 {id: 'width', label: t('hud.width'), value: s.width, unit: 'm', fixed: this.#width !== undefined},
                 {id: 'rotation', label: t('hud.rotation'), value: this.#rotation, unit: '°'},
             ],
             note: notes(tx(stairPreset(s.preset)!.name), t('tool.stair.steps', {n, cm}), ...this.#words.map(say)),
             set: (id, v) => {
                 if (id === 'width') this.#width = Math.min(3, Math.max(0.4, v));
+                else if (id === 'length') this.#length = v;
                 else {
                     this.#rotation = ((v % 360) + 360) % 360;
                     this.#turned = true;

@@ -53,6 +53,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
+  them, `stripStair` writes it back; sizes, handles and the ends are changed there, so the rectangle stays where it is and `x`, `y`, `rotation` stay the first step's.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.

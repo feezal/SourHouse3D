@@ -11,6 +11,8 @@ export interface Kind {
     options?: Record<string, unknown>;
     /** opens the catalogue at this category instead of starting a tool */
     category?: string;
+    /** i18n key: what the name does not say by itself */
+    about?: string;
     /** a measure shown under the name */
     metres?: number;
 }
@@ -100,6 +102,7 @@ export const RAIL: RailTool[] = [
                 k('stair-straight', 'stair', {preset: 'straight'}),
                 k('stair-quarter-winder', 'stair', {preset: 'quarter-winder'}, {icon: 'stair-quarter'}),
                 k('stair-quarter-landing', 'stair', {preset: 'quarter-landing'}, {icon: 'stair-landing'}),
+                k('stair-winder-ends', 'stair', {preset: 'winder-ends'}, {about: 'ui.kind.stair-winder-ends.about'}),
                 k('stair-half-winder', 'stair', {preset: 'half-winder'}, {icon: 'stair-half'}),
                 k('stair-half-landing', 'stair', {preset: 'half-landing'}, {icon: 'stair-u'}),
                 k('stair-spiral', 'stair', {preset: 'spiral'}),

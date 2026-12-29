@@ -74,7 +74,7 @@ SH_OIDC_CLIENT_SECRET_FILE=/etc/sourhouse3d/oidc-client-secret
 - **Roofs.** Gable, hip, half-hip, pyramid, shed, mansard and flat, also over L, T and U shapes; several roofs run into each other. Walls and
   ceilings below follow the slope. Dormers and roof windows.
 - **Windows and doors.** One to six sashes, glazing bars, sliding and terrace doors, shutters, blinds and awnings.
-- **Stairs.** Straight, quarter and half turns, winders, spirals; the hole in the floor above comes by itself.
+- **Stairs.** Straight, quarter and half turns, winders, a plain rectangle with turned ends, spirals; the hole in the floor above comes by itself.
 - **Furniture.** Sofas, tables, beds, kitchen, bath, screens and projectors, lamps, smart-home devices, and shelving and wardrobes in common sizes.
 - **Finishes.** Parquet and planks with their real width, tiles, stone, plaster, wood, roof tiles; outside lawn, terraces, beds, hedges, trees.
 - **Trace a plan.** Put a picture or a PDF under the drawing and give it its scale with two clicks.

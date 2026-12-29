@@ -325,7 +325,7 @@ test('fanned out one looks from the side, and afterwards as before', async ({pag
     same(before, await eye(page));
 });
 
-for (const preset of ['quarter-landing', 'quarter-winder', 'half-landing', 'spiral'] as const) test(`one click on a stair leads to its other end, and W keeps to it: ${preset}`, async ({page}) => {
+for (const preset of ['quarter-landing', 'quarter-winder', 'winder-ends', 'half-landing', 'spiral'] as const) test(`one click on a stair leads to its other end, and W keeps to it: ${preset}`, async ({page}) => {
     test.setTimeout(90_000);
     const errors = await start(page, '3d');
     await page.evaluate(async preset => {

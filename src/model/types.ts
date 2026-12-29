@@ -232,6 +232,8 @@ export type StairPreset =
     | 'half-winder'
     | 'double-quarter'
     | 's-shape'
+    /** one rectangle: winders at the bottom, the top or both, no flight before or after them */
+    | 'winder-ends'
     | 'curved'
     | 'spiral'
     | 'custom';

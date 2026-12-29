@@ -1,12 +1,13 @@
 // Pulling a whole house into shape by its roof: corners, eaves, ridge. And the bends: a stair's end, a wall's bow.
-import {fitStair, stairLayoutOf, stairPreset} from '../geom/stairs.ts';
-import {add, cross, dist, dot, leftOf, lerp, mul, norm, sub} from '../geom/vec.ts';
+import {fitStair, resizeStrip, stairLayoutOf, stairPreset, stairStrip, stripStair} from '../geom/stairs.ts';
+import {add, cross, dist, dot, leftOf, lerp, mul, norm, rotate, sub} from '../geom/vec.ts';
 import {fmtLength, t, tx} from '../i18n/index.ts';
 import {DEFAULTS, levelOf, wallsOf} from '../model/doc.ts';
 import type {HomeDoc, Id, Pt, Roof, Wall} from '../model/types.ts';
 import {notes, say} from './base.ts';
 import {kneeInside, moveCorner, ridgeOf, setEavesHeight, setRidge, shapeForHeight} from './commands.ts';
 import {travel, type Context, type Drag} from './drags.ts';
+import {freeSpace} from './item.ts';
 import {buildScene, snapPoint, snapValue, type Held, type Mark, type Word} from './snap.ts';
 import type {OverlayShape, PlanPointer} from './types.ts';
 
@@ -167,6 +168,39 @@ export function dragStairEnd(ctx: Context, start: PlanPointer, id: Id): Drag | n
         set(_id, v) { to = add(stair, mul(norm(sub(to, stair)), v)); },
         guides: () => guides,
         note: () => notes(name, say(word)),
+    };
+}
+/** One side of a stair that fills a rectangle is pulled, the opposite one stays. */
+export function sizeStair(ctx: Context, start: PlanPointer, id: Id, axis: 'length' | 'width', side: 1 | -1): Drag | null {
+    const stair = ctx.doc.stairs[id], strip = stair && stairStrip(stair);
+    if (!strip) return null;
+    const dir = rotate(axis === 'length' ? {x: 0, y: -side} : {x: side, y: 0}, strip.rotation), way = travel(start), size = strip[axis];
+    const middle = add(strip.start, rotate({x: 0, y: -strip.length / 2}, strip.rotation));
+    const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false, skip: new Set([id])});
+    const wall = freeSpace(scene, {w: strip.width, d: strip.length, rotation: strip.rotation}, middle, 10).find(f => dot(norm(sub(f.b, f.a)), dir) > 0.99);
+    const marks: Mark[] = wall ? [{at: size + dist(wall.a, wall.b), word: 'touch', rank: 0}] : [];
+    const to = (v: number) => resizeStrip(strip, axis, v, side > 0 ? -1 : 1);
+    let now = strip, held: string | null = null, word: Word | null = null, typed = false;
+    return {
+        label: t('drag.size'),
+        move(e) {
+            if (typed) return;
+            const s = snapValue(size + dot(way(e), dir), marks, {...ctx.options(e), held});
+            now = to(s.v);
+            held = s.key;
+            word = s.word;
+        },
+        recipe(d) {
+            const x = d.stairs[id];
+            if (x) Object.assign(x, stripStair(now));
+        },
+        fields: () => [{id: axis, label: t(axis === 'length' ? 'hud.length' : 'hud.width'), value: now[axis], unit: 'm', fixed: typed}],
+        set(_id, v) {
+            typed = true;
+            now = to(v);
+            word = null;
+        },
+        note: () => say(word),
     };
 }
 /** Where one steps off at the top. */

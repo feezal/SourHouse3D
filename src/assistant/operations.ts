@@ -13,7 +13,7 @@ import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
 import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../geom/roof.ts';
 import {levelRooms} from '../geom/rooms.ts';
-import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets} from '../geom/stairs.ts';
+import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets, stairStrip, stripLeast, stripStair, type StairEnd} from '../geom/stairs.ts';
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, roundPt, signedArea, sub} from '../geom/vec.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
@@ -643,6 +643,8 @@ export const OPERATIONS: Record<string, Operation> = {
         about: 'A stair up to the next storey. `at` is the middle of the front edge of its first step. It cuts its hole by itself; the length follows from the height.',
         fields: {
             at: POINT, up_towards: str('where one walks on the first steps: top, right, bottom, left, or degrees clockwise from the top'), shape: oneOf(stairPresets.map(s => s.id)), turns: oneOf(['right', 'left'], 'for shapes with a turn'),
+            enter: oneOf(['left', 'straight', 'right'], 'winder-ends (a plain rectangle, winders at its ends): over which side of the rectangle one gets on, seen going up along it'),
+            leave: oneOf(['left', 'straight', 'right'], 'the same for getting off at the top'), length: num('of the rectangle of winder-ends or straight', 0.5, 20),
             width: num('', 0.5, 5), steps: int('risers', 2, 60), style: oneOf(['closed', 'open', 'solid'], 'with risers, open between the treads, or a solid block'), railing: oneOf(['none', 'left', 'right', 'both']),
             treads: FINISH, risers: FINISH, structure: FINISH, railing_color: COLOR, bar_gap: BARS, level: LEVEL, as: AS,
         },
@@ -650,19 +652,30 @@ export const OPERATIONS: Record<string, Operation> = {
         run(b, a) {
             const levelId = levelIn(b, a), preset = stairPreset((a['shape'] ?? 'straight') as StairPreset)!, rise = floorToFloor(b.doc, levelId), p = p2(a['at']), id = newId('stair');
             const width = (a['width'] as number | undefined) ?? preset.width, risers = finishOr(a, 'risers'), structure = finishOr(a, 'structure');
+            // the rectangle's own words; its first step stays where it was asked for
+            const ends = (s: Stair): Stair => {
+                const strip = stairStrip(s);
+                if (!strip) return s;
+                const next = {...strip, bottom: (a['enter'] ?? strip.bottom) as StairEnd, top: (a['leave'] ?? strip.top) as StairEnd, length: (a['length'] as number | undefined) ?? strip.length};
+                const {segments, preset: form} = stripStair(next);
+                return {...s, segments, preset: form};
+            };
             const make = (steps?: number): Stair => {
                 const segments = preset.segments(rise, width, steps);
-                return {
+                return ends({
                     id, levelId, x: p.x, y: p.y, rotation: (rotationIn(a['up_towards']) + (Number.isFinite(Number(a['up_towards'])) ? 0 : 180)) % 360, preset: preset.id, width, segments: a['turns'] === 'left' ? mirrorSegments(segments) : segments,
                     style: (a['style'] ?? 'closed') as Stair['style'], railing: (a['railing'] ?? 'both') as Stair['railing'], treads: finishOr(a, 'treads') ?? {material: 'parquet'},
                     ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(has(a, 'railing_color') ? {railingColor: color(a['railing_color'], 'railing_color')} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(steps ? {steps} : {}),
-                };
+                });
             };
             const first = make(a['steps'] as number | undefined), better = has(a, 'steps') ? null : betterStepsFor(first, rise), s = better === null ? first : make(better);
             b.change(d => { d.stairs[id] = s; });
             const box = boundsOf(stairLayoutOf(b.doc, s).outline)!, f = stairFactsOf(b.doc, s);
             if (!levelAbove(b.doc, levelId)) b.note('there is no storey above it yet');
             for (const h of f.hints) b.note(stairHintText[h].en);
+            const strip = stairStrip(s);
+            if (!strip && (has(a, 'enter') || has(a, 'leave') || has(a, 'length'))) b.note('enter, leave and length are only for winder-ends and straight');
+            else if (strip && has(a, 'length') && strip.length > (a['length'] as number) + 1e-3) b.note(`its turns need a rectangle of at least ${n(stripLeast(strip))}`);
             const room = roomAt(b.doc, levelId, p);
             if (room && !stairLayoutOf(b.doc, s).outline.every(q => pointInPolygon(add(q, mul(norm(sub(centroid(room.polygon), q)), 0.03)), room.polygon))) b.note('it goes through a wall of the room it begins in');
             return `${called(b, a, 'stair', id)} takes ${at({x: box.minX, y: box.minY})}–${at({x: box.maxX, y: box.maxY})}`;

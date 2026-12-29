@@ -2,8 +2,8 @@ import {describe, expect, it} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {registerModelActions} from '../src/model/actions.ts';
 import {addHouseBlock, addLevel, itemCorners} from '../src/model/commands/index.ts';
-import {stairFactsOf} from '../src/geom/stairs.ts';
-import {pointInPolygon} from '../src/geom/vec.ts';
+import {stairFactsOf, stairLayoutOf, stairStrip} from '../src/geom/stairs.ts';
+import {boundsOf, pointInPolygon} from '../src/geom/vec.ts';
 import {setLanguage} from '../src/i18n/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {registerTools} from '../src/tools/index.ts';
@@ -181,6 +181,34 @@ describe('set down', () => {
         const was = angles();
         expect(e.tool!.key!({key: 'f'} as KeyboardEvent)).toBe(true);
         expect(angles()).toEqual(was.map(a => -a));
+    });
+    it('a stair with turned ends stands with its back to the wall, and turns its ends in place', () => {
+        for (const [x, y, wall] of [[5, 0.6, 'minY'], [5, 7.4, 'maxY'], [0.6, 4, 'minX'], [9.4, 4, 'maxX']] as const) {
+            const e = start();
+            e.setTool('stair', {preset: 'winder-ends'});
+            click(e, x, y);
+            const s = () => Object.values(e.store.doc.stairs)[0]!, box = () => boundsOf(stairLayoutOf(e.store.doc, s()).outline)!, was = box();
+            const room = boundsOf(Object.values(e.store.doc.rooms).find(r => r.levelId === e.store.levelId)!.polygon)!;
+            expect(Math.abs(was[wall] - room[wall]), wall).toBeLessThan(2e-3);
+            expect(stairFactsOf(e.store.doc, s()).hints).toEqual([]);
+            // the first step is on the side of the room
+            const foot = {x: s().x, y: s().y}, away = wall.endsWith('X') ? Math.abs(foot.x - room[wall]) : Math.abs(foot.y - room[wall]);
+            expect(away, wall).toBeGreaterThan(0.4);
+            expect(e.tool!.key!({key: 'f'} as KeyboardEvent)).toBe(true);
+            expect(stairStrip(s())).toMatchObject({bottom: 'left', top: 'left'});
+            const now = box();
+            for (const k of ['minX', 'minY', 'maxX', 'maxY'] as const) expect(now[k]).toBeCloseTo(was[k], 4);
+        }
+    });
+    it('its length is typed while it is set down', () => {
+        const e = start();
+        e.setTool('stair', {preset: 'winder-ends'});
+        e.pointer('move', at(e, 5, 4));
+        expect(e.hud!.fields!.map(f => f.id)).toEqual(['length', 'width', 'rotation']);
+        e.hud!.set!('length', 4.123);
+        e.hud!.set!('width', 0.9);
+        click(e, 5, 4);
+        expect(stairStrip(Object.values(e.store.doc.stairs)[0]!)).toMatchObject({length: 4.123, width: 0.9, bottom: 'right', top: 'right'});
     });
     it('a stair finds a way up with headroom, and stays as it was turned by hand', () => {
         for (const [x, y] of [[5, 4], [3, 3], [2, 6], [7, 5]] as const) {

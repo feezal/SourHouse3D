@@ -2,9 +2,9 @@
 // what changed by comparing and the export can write them out as they are.
 import {outlineEdges, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {lightShafts} from '../geom/shafts.ts';
-import {stairLayoutOf} from '../geom/stairs.ts';
+import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {countsAsLiving, roomFacts} from '../geom/rooms.ts';
-import {area as polyArea, dist, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {add, area as polyArea, dist, lerp, nearestOnSegment, pointInPolygon, rotate} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import {fmtArea, language, t} from '../i18n/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
@@ -163,8 +163,10 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         const l = stairLayoutOf(doc, s);
         put('stair', `stair:${s.id}`, stairSvg(l, CUT));
         const first = l.steps[0], second = l.steps[2] ?? first, a = first?.front, b = second?.back;
+        // where one gets on over the long side the first steps are a fan with the way in across it: the words go to the straight part
+        const strip = stairStrip(s), free = strip && strip.bottom !== 'straight' ? add(strip.start, rotate({x: 0, y: -0.62 * strip.length}, strip.rotation)) : null;
         if (a && b) texts.push({
-            key: `stair:${s.id}`, p: {x: (a[0].x + a[1].x + b[0].x + b[1].x) / 4, y: (a[0].y + a[1].y + b[0].y + b[1].y) / 4}, space: s.width * 0.95,
+            key: `stair:${s.id}`, p: free ?? {x: (a[0].x + a[1].x + b[0].x + b[1].x) / 4, y: (a[0].y + a[1].y + b[0].y + b[1].y) / 4}, space: s.width * 0.95,
             lines: [{cls: 'note', text: t('plan.steps', {n: l.facts.steps})}, {cls: 'note', text: `${cm(l.facts.rise)}/${cm(l.facts.going)}`}],
         });
     }

@@ -3,7 +3,7 @@ import {allItemTypes, itemType} from '../catalog/index.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {area, boundsOf, dist} from '../geom/vec.ts';
 import {roomFacts} from '../geom/rooms.ts';
-import {stairLayoutOf} from '../geom/stairs.ts';
+import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
 import type {Finish, HomeDoc, Id, Pt} from '../model/types.ts';
@@ -43,8 +43,8 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     const stairs = onLevel(doc.stairs, levelId);
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
-        const b = boundsOf(stairLayoutOf(doc, s).outline);
-        out.push(`- ${refs.name('stair', s.id)} ${s.preset}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
+        const b = boundsOf(stairLayoutOf(doc, s).outline), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
+        out.push(`- ${refs.name('stair', s.id)} ${s.preset}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');

@@ -5,6 +5,7 @@ import {Refs} from '../src/assistant/refs.ts';
 import {followRoofs} from '../src/catalog/on-roofs.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {holdKnees} from '../src/model/commands/index.ts';
+import {stairStrip} from '../src/geom/stairs.ts';
 import {area} from '../src/geom/vec.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
@@ -76,6 +77,16 @@ describe('the operations of the assistant', () => {
         expect(go({op: 'opening', type: 'door-front', at: [5, 8]}, {op: 'item', type: 'sofa-3', at: [5, 7], back_to: 'bottom'}).lines[1]).toMatch(/in front of the door-front/);
         expect(go({op: 'item', type: 'sofa-3', at: [3, 4.6], facing: 'top'}).lines[0]).not.toContain('NOTE');
         expect(go({op: 'item', type: 'sofa-3', at: [0.5, 5], facing: 'top'}).lines[0]).toMatch(/in the wall w4/);
+    });
+    it('builds a stair with turned ends: its first step where it was asked for, its ends and length as said', () => {
+        const {b, go, refs} = bench();
+        const r = go(HOUSE, {op: 'stair', at: [5, 5], up_towards: 'top', shape: 'winder-ends', enter: 'left', leave: 'straight', length: 4, width: 0.9});
+        expect(r.failed).toBe(0);
+        const s = Object.values(b.doc.stairs)[0]!;
+        expect(s).toMatchObject({x: 5, y: 5, rotation: 0, preset: 'winder-ends', width: 0.9});
+        // entered over its left side, going to the top of the plan: it runs to the left
+        expect(stairStrip(s)).toMatchObject({rotation: 270, length: 4, bottom: 'left', top: 'straight'});
+        expect(tell(b.doc, refs, b.levelId)).toContain('a rectangle 4 long, one gets on left and off straight');
     });
     it('puts a roof on any outline, dormers and windows on it, a stair through the storeys, and the outside', () => {
         const {b, go} = bench();

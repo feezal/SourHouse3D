@@ -15,10 +15,10 @@ import {
     carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragVertex, dragWall, floorSeen, outlineOf, pointsOf,
     sizeItem, sizeOpening, type Drag,
 } from './drags.ts';
-import {bendPoint, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, stairEnd, wallUnder} from './shape.ts';
+import {bendPoint, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
 import {angleOf} from './snap.ts';
-import {mirrorSegments} from '../geom/stairs.ts';
+import {flipStair, stairStrip} from '../geom/stairs.ts';
 import {TUNE} from './tuning.ts';
 import type {Hud, OverlayShape, PlanPointer, Tool} from './types.ts';
 import {showMeasure} from './units.ts';
@@ -217,7 +217,8 @@ export class SelectTool extends BaseTool {
             case 'line': return dragWall(ctx, e, arg || one.id);
             case 'front': return dragFront(ctx, e, one.id);
             case 'sill': case 'head': return dragWindowEdge(ctx, e, one.id, what);
-            case 'size': if (one.kind === 'dormer' || one.kind === 'roofWindow') return sizeOnRoof(ctx, e, one as {kind: 'dormer' | 'roofWindow'; id: Id}, arg === '+' ? 1 : -1);
+            case 'size': if (one.kind === 'stair') return sizeStair(ctx, e, one.id, arg[0] === 'l' ? 'length' : 'width', arg[1] === '+' ? 1 : -1);
+                if (one.kind === 'dormer' || one.kind === 'roofWindow') return sizeOnRoof(ctx, e, one as {kind: 'dormer' | 'roofWindow'; id: Id}, arg === '+' ? 1 : -1);
                 return one.kind === 'opening' ? sizeOpening(ctx, e, one.id, arg === '+' ? 1 : -1) : sizeItem(ctx, e, one.id, arg[0] as 'w' | 'd', arg[1] === '+' ? 1 : -1);
             case 'vertex': return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
             case 'edge': return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
@@ -316,7 +317,7 @@ export class SelectTool extends BaseTool {
         }
         // as while it is being set down (tools/stair.ts)
         if (e.key.toLowerCase() === 'f' && !e.shiftKey && one?.kind === 'stair') {
-            this.editor.store.update(t('drag.flip'), d => void (d.stairs[one.id]!.segments = mirrorSegments(d.stairs[one.id]!.segments)));
+            this.editor.store.update(t('drag.flip'), d => void Object.assign(d.stairs[one.id]!, flipStair(this.editor.store.doc.stairs[one.id]!)));
             return true;
         }
         return false;
@@ -538,7 +539,15 @@ export class SelectTool extends BaseTool {
             case 'stair': {
                 const s = doc.stairs[r.id]!;
                 handle('rotate', add(s, rotate({x: 0, y: this.#px(34)}, s.rotation)), 'rotate', s.rotation, 'drag.rotate');
-                handle('top', stairEnd(doc, r.id), 'corner', s.rotation, 'drag.size');
+                const strip = stairStrip(s);
+                if (strip && (strip.bottom !== 'straight' || strip.top !== 'straight')) {
+                    // a rectangle is pulled at its four sides, like furniture
+                    const at = (x: number, y: number) => add(strip.start, rotate({x, y: -y}, strip.rotation));
+                    for (const k of [1, -1] as const) {
+                        handle(`size:l${k > 0 ? '+' : '-'}`, at(0, k > 0 ? strip.length : 0), 'edge', strip.rotation, 'drag.size');
+                        handle(`size:w${k > 0 ? '+' : '-'}`, at(k * strip.width / 2, strip.length / 2), 'edge', strip.rotation + 90, 'drag.size');
+                    }
+                } else handle('top', stairEnd(doc, r.id), 'corner', s.rotation, 'drag.size');
                 break;
             }
             case 'roof': {
