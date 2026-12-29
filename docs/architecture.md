@@ -55,6 +55,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **Downpipes** (`Roof.downpipes`, off when nothing is stored) are looked for, not placed: `build/downpipes.ts` answers for a point of an eave which way a pipe goes
+  down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
   them, `stripStair` writes it back; sizes, handles and the ends are changed there, so the rectangle stays where it is and `x`, `y`, `rotation` stay the first step's.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
@@ -88,6 +90,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size
   and rotation.
+- **What can be edited about a thing is said once** (`ui/properties.ts`): id, name, unit, limits, value and setter, for each kind. The inspector shows a row for it with one thing
+  selected and with several (`sharedProperties`): what at least two of them have, kind by kind, a value only when they agree, a change to all that have it, each
+  within its limits. A new property goes in there and is asked for by its id in the panel of its kind; measures come from `measuresOf`.
+- **Which surfaces a chosen finish is meant for** is decided in `model/commands/surfaces.ts` (`surfacesOf`): of walls both sides or the faces clicked in 3D (`EntityRef.from`), of
+  rooms every wall face that looks into them, no face twice. The inspector's picker, the material panel and the command palette all go through it and through
+  `ui/painting.ts`, which makes everything tried on the same things one step to undo.
 - **The assistant works with operations, not with the document** (`assistant/operations.ts`): house, room, opening, item…, in plan coordinates and sides of
   the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,

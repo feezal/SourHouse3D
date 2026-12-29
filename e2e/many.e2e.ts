@@ -289,3 +289,58 @@ test('faces clicked in 3D are what is painted', async ({page}) => {
     const now = Object.values((await doc(page)).walls).flatMap(w => [w.finishLeft?.color === RED ? [`${w.id} left`] : [], w.finishRight?.color === RED ? [`${w.id} right`] : []].flat());
     expect(now.sort()).toEqual([`${a![0]} ${a![1]}`, `${b![0]} ${b![1]}`].sort());
 });
+
+test('what several things share is edited together, kind by kind, and different values stay until one is typed', async ({page}) => {
+    await rooms(page);
+    await page.evaluate(() => window.sourhouse.editor.store.update('sizes', d => { d.items.i1!.h = 1.2; }));
+    await select(page, 'item');
+    const before = await doc(page), field = (kind: string, id: string) => page.locator(`sh-inspector [data-kind=${kind}] sh-number[data-field="${id}"] input`);
+    const height = field('item', 'height');
+    await expect(height).toHaveValue('');
+    await expect(height).toHaveAttribute('placeholder', 'verschieden');
+    await expect(field('item', 'width')).toHaveValue('0,80');
+    // looked at, stepped at, left again: nothing has changed
+    await height.focus();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Tab');
+    expect(await doc(page)).toEqual(before);
+    await height.fill('1,9');
+    await height.press('Enter');
+    expect(Object.values((await doc(page)).items).map(i => i.h)).toEqual([1.9, 1.9, 1.9]);
+    // pulled at its name: live on all, and one step
+    const name = page.locator('sh-inspector [data-kind=item] sh-number[data-field=width] .label'), at = (await name.boundingBox())!;
+    await page.mouse.move(at.x + 20, at.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, at.y + 10, {steps: 5});
+    const live = Object.values((await doc(page)).items).map(i => i.w);
+    expect(live[0]).toBeGreaterThan(0.85);
+    expect(new Set(live).size).toBe(1);
+    await page.mouse.up();
+    await undo(page);
+    expect(Object.values((await doc(page)).items).map(i => i.w)).toEqual([0.8, 0.8, 0.8]);
+    await undo(page);
+    expect((await doc(page)).items).toEqual(before.items);
+});
+
+test('in a mixed selection each row says for whom it is, and a limit is not kept quiet', async ({page}) => {
+    await rooms(page);
+    await page.evaluate(() => window.sourhouse.editor.store.update('more', d => {
+        const o = d.openings.o!;
+        d.openings.round = {...o, id: 'round', type: 'window-round', pos: 6.5, width: 0.8, height: 0.8};
+        d.openings.o2 = {...o, id: 'o2', wallId: 'p2', pos: 2.4, width: 1};
+    }));
+    await take(page, [...['o', 'round', 'o2'].map(id => ({kind: 'opening', id})), {kind: 'opening', id: 'd'}, {kind: 'wall', id: 'p1'}, {kind: 'wall', id: 'p2'}]);
+    const panel = page.locator('sh-inspector');
+    await expect(panel.locator('[data-kind=window] h4')).toHaveText('3 Fenster');
+    await expect(panel.locator('[data-kind=wall] h4')).toHaveText('2 Wände');
+    // the round one has no shutter
+    await expect(panel.locator('[data-kind=window] .row', {hasText: 'Sonnenschutz'})).toContainText('2 von 3');
+    await expect(panel.locator('[data-kind=all] .row', {hasText: 'Rahmen'})).toContainText('4 von 6');
+    const width = panel.locator('[data-kind=window] sh-number[data-field=window-width] input');
+    await width.fill('4,6');
+    await width.press('Enter');
+    await expect(page.locator('sh-toasts')).toContainText('passt das nicht ganz');
+    const {openings} = await doc(page);
+    expect(Math.min(...['o', 'round', 'o2'].map(id => openings[id]!.width))).toBeLessThan(4.6);
+    expect(openings.d!.width).toBe(0.9);
+});

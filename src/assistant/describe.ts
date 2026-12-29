@@ -68,7 +68,7 @@ function roofText(r: Roof, refs: Refs): string {
     const sides = kind && pitches.length < 2 ? '' : `, sides from the first point on: ${r.edges.map(e => (e.type === 'gable' ? 'gable' : `${id(e.type)} ${n(e.pitch)}°`)).join(', ')}`;
     return `Roof ${refs.name('roof', r.id)} ${kind ?? 'mixed'} over ${box && !sides ? `${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : r.footprint.map(at).join(' ')}, eave ${n(r.eave)} above this floor`
         + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${sides}`
-        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}`;
+        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`;
 }
 
 function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {

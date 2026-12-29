@@ -185,6 +185,8 @@ export interface Roof extends EntityBase, OnLevel {
     /** verge, eave boards */
     fasciaColor?: string;
     gutters?: boolean;
+    /** pipes from the gutters down the walls; undefined = none: nothing is hung on a house unasked */
+    downpipes?: boolean;
 }
 
 export type DormerKind = 'gable' | 'shed' | 'flat' | 'hip';

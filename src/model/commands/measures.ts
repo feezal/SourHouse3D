@@ -422,10 +422,15 @@ const angle = (id: string, p: Pt, value: number, elevation: number, set: Measure
 
 /** Every measure that can be clicked and typed at a thing. The most important ones come first. */
 export function measuresOf(doc: HomeDoc, ref: EntityRef): Measure[] {
+    return measures(doc, ref, false);
+}
+/** Without the ways to its neighbours, which take long to find: for asking many things at once. */
+export const ownMeasuresOf = (doc: HomeDoc, ref: EntityRef): Measure[] => measures(doc, ref, true).filter(m => !m.distance);
+function measures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
     switch (ref.kind) {
-        case 'wall': return wallMeasures(doc, ref);
+        case 'wall': return wallMeasures(doc, ref, own);
         case 'opening': return openingMeasures(doc, ref.id);
-        case 'item': return itemMeasures(doc, ref.id);
+        case 'item': return itemMeasures(doc, ref.id, own);
         case 'room': return roomMeasures(doc, ref.id);
         case 'roof': return roofMeasures(doc, ref.id);
         case 'dormer': return dormerMeasures(doc, ref.id);
@@ -447,7 +452,7 @@ export function measuresOf(doc: HomeDoc, ref: EntityRef): Measure[] {
     }
 }
 
-function wallMeasures(doc: HomeDoc, ref: EntityRef): Measure[] {
+function wallMeasures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
     const id = ref.id, raw = doc.walls[id];
     if (!raw) return [];
     const w = plainWall(raw), out: Measure[] = [];
@@ -461,7 +466,7 @@ function wallMeasures(doc: HomeDoc, ref: EntityRef): Measure[] {
             (d, v) => void setWallLength(d, id, v, {measure: 'inside', side: inner})));
         if (outer || Math.abs(f.length - g.length) > 1e-4) out.push(level('length-out', outer ? 'measure.length.outside' : 'measure.length.other', g.a, g.b, -0.45 * s,
             (d, v) => void setWallLength(d, id, v, {measure: 'outside', side: inner})));
-        for (const side of ['left', 'right'] as const) {
+        for (const side of own ? [] : (['left', 'right'] as const)) {
             const c = outer === side ? null : clearAcross(walls, w, side);
             if (c) out.push(level(`dist-${side}`, 'measure.distance', c.a, c.b, 0, (d, v) => {
                 const me = d.walls[id], now = me && clearAcross(plainWalls(d, me.levelId), plainWall(me), side);
@@ -548,7 +553,7 @@ function openingMeasures(doc: HomeDoc, id: Id): Measure[] {
     ];
 }
 
-function itemMeasures(doc: HomeDoc, id: Id): Measure[] {
+function itemMeasures(doc: HomeDoc, id: Id, own: boolean): Measure[] {
     const i = doc.items[id];
     if (!i) return [];
     const [tl, tr, br, bl] = itemCorners(i) as [Pt, Pt, Pt, Pt];
@@ -560,11 +565,11 @@ function itemMeasures(doc: HomeDoc, id: Id): Measure[] {
         level('depth', 'measure.depth', br, tr, -0.2, (d, v) => void (d.items[id]!.d = size(v)), {value: i.d, elevation: i.elevation}),
     ];
     // what counts in front of a projector is the way from its lens to the screen
-    const beam = beamOf(doc, i);
+    const beam = own ? null : beamOf(doc, i);
     if (beam?.screen) out.push(level('dist-screen', 'measure.distance.screen', beam.hit, beam.lens, 0, (d, v) => {
         Object.assign(d.items[id]!, roundPt(add({x: i.x, y: i.y}, mul(beam.dir, beam.distance - Math.max(0.05, v)))));
     }, {value: beam.distance, distance: true, elevation: beam.up}));
-    for (const side of ['left', 'right', 'back', 'front'] as const) {
+    for (const side of own ? [] : (['left', 'right', 'back', 'front'] as const)) {
         const c = side === 'front' && beam?.screen ? null : itemClearance(doc, i, side);
         if (!c) continue;
         out.push(level(`dist-${side}`, 'measure.distance', c.a, c.b, 0, (d, v) => {

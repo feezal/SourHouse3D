@@ -245,6 +245,34 @@ test('the roof changes its form by a picture', async ({page}) => {
     expect(await ed(page, `return editor.store.doc.roofs['${id}'].edges[0].pitch`)).toBe(45);
 });
 
+test('downpipes are there when they are switched on, and a roof without a place for one says so', async ({page}) => {
+    await start(page);
+    const id = await ed<string>(page, `
+        const r = Object.values(editor.store.doc.roofs)[0];
+        editor.store.update('t', d => { for (const x of Object.values(d.roofs)) delete x.downpipes; });
+        editor.store.setLevel(r.levelId); editor.store.select([{kind: 'roof', id: r.id}]); return r.id`);
+    const drawn = () => ed<boolean>(page, `return editor.model.parts.some(p => p.key === 'roof:${id}:r-downpipes')`);
+    const pipes = page.locator('sh-inspector [data-field=downpipes]'), gutters = page.locator('sh-inspector [data-field=gutters]');
+    await expect(pipes).toHaveAttribute('aria-checked', 'false');
+    expect(await drawn()).toBe(false);
+    await pipes.click();
+    await expect(pipes).toHaveAttribute('aria-checked', 'true');
+    expect(await drawn()).toBe(true);
+    await page.locator('sh-top-bar #undo').click();
+    await expect(pipes).toHaveAttribute('aria-checked', 'false');
+    expect(await drawn()).toBe(false);
+    await pipes.click();
+    // without gutters there is nothing they could begin at
+    await gutters.click();
+    await expect(pipes).toHaveCount(0);
+    expect(await drawn()).toBe(false);
+    await gutters.click();
+    await expect(page.locator('sh-inspector [data-hint=downpipes]')).toHaveCount(0);
+    await ed(page, 'editor.store.update("t", d => { for (const k of Object.keys(d.openings)) delete d.openings[k]; for (const k of Object.keys(d.walls)) delete d.walls[k]; })');
+    await expect(page.locator('sh-inspector [data-hint=downpipes]')).toBeVisible();
+    expect(await drawn()).toBe(false);
+});
+
 test('no two actions want the same key', async ({page}) => {
     await start(page);
     const twice = await ed<string[]>(page, `

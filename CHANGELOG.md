@@ -7,7 +7,8 @@ What changes for those who use SourHouse3D, newest first. How versions are count
 The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
 
 - **Houses:** walls, storeys, cellar, rooms with their living area, doors and windows, stairs, and real roofs (gable, hip, half-hip, pyramid, shed, mansard, flat)
-  with dormers, roof windows and solar panels. Sloped ceilings follow by themselves.
+  with dormers, roof windows and solar panels. Sloped ceilings follow by themselves. Downpipes are drawn when they are switched on at the roof, and only
+  outside on a wall that goes down to the ground or to a lower roof.
 - **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.

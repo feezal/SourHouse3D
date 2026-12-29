@@ -1,0 +1,324 @@
+// What can be edited about a thing, said once: the inspector reads it for one thing and for several, so whatever is added here is offered in
+// both. With several things a row stands for all that have it: it shows a value only when they agree, and what is chosen goes to each of them.
+// Sizes and options are asked for kind by kind, because the height of a wall and that of a cupboard are not one decision; what means the same
+// everywhere (`anywhere`) is one row for all of them.
+import {itemType, resolveParams} from '../catalog/index.ts';
+import type {ParamSpec} from '../catalog/types.ts';
+import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
+import {stairGaps} from '../build/stairs.ts';
+import {BAR_GAP, type GapRange} from '../geom/bars.ts';
+import {openingSpecs, sashesOf} from '../geom/openings.ts';
+import {BARRIER_DEFAULTS} from '../geom/outside.ts';
+import {dormerPitch} from '../geom/roof.ts';
+import {countsAsLiving, floorsOver, isBelowStorey} from '../geom/rooms.ts';
+import {needsShaft} from '../geom/shafts.ts';
+import {stairStrip, stripStair, turnEnds, type StairEnd} from '../geom/stairs.ts';
+import {t, tx} from '../i18n/index.ts';
+import type {MaterialUse} from '../materials/types.ts';
+import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, sharedFinish, sideParam} from '../model/commands/index.ts';
+import type {SharedFinish} from '../model/commands/index.ts';
+import type {Dormer, EntityRef, Finish, HomeDoc, OpeningType} from '../model/types.ts';
+
+interface Common {
+    /** the same property has the same id wherever it occurs; also the `data-field` of its row */
+    id: string;
+    label: string;
+    group: 'measures' | 'options' | 'finishes';
+    /** means the same for whatever has it: one row for all kinds together */
+    anywhere?: boolean;
+    /** only offered with several things selected: a single one has another place for it (its measures) */
+    many?: boolean;
+}
+export type Choice = readonly [value: string, name: string];
+export interface NumberProperty extends Common {
+    type: 'number';
+    value: number;
+    unit: 'm' | '°' | '%' | '';
+    min?: number | undefined;
+    max?: number | undefined;
+    step?: number;
+    decimals?: number;
+    /** a number of things: − and + */
+    count?: boolean;
+    /** a share between nothing and all: pulled, not typed */
+    share?: boolean;
+    set(d: HomeDoc, v: number): void;
+}
+export interface ToggleProperty extends Common { type: 'toggle'; value: boolean; set(d: HomeDoc, on: boolean): void }
+export interface ChoiceProperty extends Common { type: 'choice'; value: string; options: readonly Choice[]; /** few and short: side by side */ row?: boolean; set(d: HomeDoc, v: string): void }
+export interface ColorProperty extends Common { type: 'color'; value: string; set(d: HomeDoc, v: string): void }
+/** `surface`: the part of the thing that wears it, for paintSurface and finishAt */
+export interface FinishProperty extends Common { type: 'finish'; value: Finish; use: MaterialUse; surface: EntityRef }
+export type Property = NumberProperty | ToggleProperty | ChoiceProperty | ColorProperty | FinishProperty;
+
+export const DOORS: readonly OpeningType[] = ['door', 'door-front', 'door-double', 'door-sliding', 'door-glass', 'door-garage', 'passage'];
+export const WINDOWS: readonly OpeningType[] = ['window', 'window-fixed', 'window-round', 'terrace', 'terrace-sliding'];
+
+/** The measures of its own that several things of a kind can share. Lengths of walls and sides of outlines are each one's own business. */
+const MEASURES: Partial<Record<EntityRef['kind'], readonly string[]>> = {
+    wall: ['thickness', 'height'], opening: ['width', 'height', 'sill'], item: ['width', 'depth', 'height', 'elevation', 'rotation'], stair: ['width', 'rise'],
+    roof: ['pitch', 'knee', 'eave', 'overhang', 'overhang-gable'], dormer: ['width', 'eave', 'setback', 'pitch'], roofWindow: ['width', 'height', 'sill'],
+    zone: ['height'], barrier: ['height'], underlay: ['width'],
+};
+
+type Value = number | string | boolean;
+const field = (id: string, label: string, group: Common['group'] = 'options') => ({id, label: t(label), group});
+const names = (prefix: string, ids: readonly string[]): Choice[] => ids.map(x => [x, t(`${prefix}.${x}`)]);
+
+/** All there is to edit about one thing, but for what only makes sense for a single one (its place, its sides, its form). */
+export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
+    const {id} = ref, shared = MEASURES[ref.kind], out: Property[] = [];
+    if (shared) for (const m of ownMeasuresOf(doc, ref)) {
+        if (!shared.includes(m.id)) continue;
+        out.push({id: m.id, label: t(m.label), group: 'measures', many: true, type: 'number', value: m.value, unit: m.unit, set: m.set,
+            ...(m.unit === 'm' ? {min: ['sill', 'elevation', 'overhang', 'overhang-gable', 'setback', 'knee', 'eave'].includes(m.id) || ref.kind === 'zone' ? undefined : 0.01} : {}), ...(m.id === 'rotation' ? {step: 15} : {})});
+    }
+    const finish = (part: string, label: string, use: MaterialUse, name = t(label)): void => {
+        const surface: EntityRef = {kind: ref.kind, id, part}, value = finishAt(doc, surface);
+        if (value) out.push({id: part || 'finish', label: name, group: 'finishes', type: 'finish', value, use, surface});
+    };
+    switch (ref.kind) {
+        case 'wall': {
+            const w = doc.walls[id];
+            if (w) out.push({...field('toRoof', 'ui.insp.toRoof'), type: 'toggle', value: w.toRoof !== false, set: (d, on) => { if (on) delete d.walls[id]!.toRoof; else d.walls[id]!.toRoof = false; }});
+            break;
+        }
+        case 'opening': {
+            const o = doc.openings[id];
+            if (!o) break;
+            const get = (d: HomeDoc) => d.openings[id]!, spec = openingSpecs[o.type], kind = o.shutter?.kind ?? 'none';
+            out.push({...field('type', 'ui.insp.type'), type: 'choice', value: o.type, options: [...DOORS, ...WINDOWS].map(x => [x, tx(openingSpecs[x].name)]), set: (d, v) => setOpeningType(d, id, v as OpeningType)});
+            if (spec.sashRange[1] > spec.sashRange[0]) out.push({...field('sashes', 'ui.insp.sashes'), type: 'number', value: sashesOf(o), unit: '', min: spec.sashRange[0], max: spec.sashRange[1], step: 1, count: true,
+                set: (d, v) => void (get(d).sashes = Math.round(v))});
+            if (spec.sashes > 0) out.push({...field('open', 'ui.insp.open'), type: 'number', value: Math.round((o.open ?? 0) * 100), unit: '%', min: 0, max: 100, step: 5, set: (d, v) => void (get(d).open = v / 100)});
+            if (spec.shutter) {
+                out.push({...field('shutter-kind', 'ui.insp.shutter'), type: 'choice', value: kind, options: names('ui.insp.shutter', ['none', 'roller', 'venetian', 'awning']), set: (d, v) => {
+                    if (v === 'none') delete get(d).shutter;
+                    else get(d).shutter = {...get(d).shutter, kind: v as 'roller'};
+                }});
+                if (o.shutter) out.push({id: 'shutter', label: t('ui.insp.shutter.closed', {what: t(`ui.insp.shutter.${kind}`)}), group: 'options', type: 'number', value: Math.round((o.shutter.closed ?? 0) * 100), unit: '%', min: 0, max: 100, step: 10,
+                    set: (d, v) => { const s = get(d).shutter; if (s) s.closed = v / 100; }});
+            }
+            if (spec.boards) out.push({...field('boards', 'ui.insp.boards'), type: 'toggle', value: o.boards !== false, set: (d, on) => void (get(d).boards = on)});
+            if (needsShaft(doc, o)) out.push({...field('shaft', 'ui.insp.shaft'), type: 'toggle', value: o.shaft !== false, set: (d, on) => { if (on) delete get(d).shaft; else get(d).shaft = false; }});
+            if (spec.kind === 'window') out.push(...panes(o.panes, d => get(d)));
+            if (o.type === 'passage') break;
+            out.push({...field('frame', 'ui.insp.frame', 'finishes'), anywhere: true, type: 'color', value: o.frameColor ?? spec.frameColor, set: (d, v) => void (get(d).frameColor = v)});
+            if (spec.kind !== 'window' || o.type === 'terrace') out.push({...field('leaf', 'ui.insp.leaf', 'finishes'), type: 'color', value: o.leafColor ?? spec.leafColor, set: (d, v) => void (get(d).leafColor = v)});
+            break;
+        }
+        case 'room': {
+            const r = doc.rooms[id];
+            if (!r) break;
+            // under another storey there always is a ceiling
+            if (!isBelowStorey(r, floorsOver(doc, r.levelId))) out.push({...field('openCeiling', 'ui.insp.openCeiling'), type: 'toggle', value: r.openCeiling === true, set: (d, on) => void (d.rooms[id]!.openCeiling = on)});
+            out.push({...field('livingArea', 'ui.insp.livingArea'), type: 'toggle', value: countsAsLiving(doc, r), set: (d, on) => void (d.rooms[id]!.livingArea = on)});
+            break;
+        }
+        case 'roof': {
+            const r = doc.roofs[id];
+            if (!r) break;
+            finish('covering', 'ui.insp.covering', 'roof');
+            const lining: EntityRef = {kind: 'roof', id, part: 'lining'};
+            out.push({...field('lining', 'ui.insp.lining', 'finishes'), type: 'finish', value: r.lining ?? {material: 'paint'}, use: 'ceiling', surface: lining},
+                {...field('thickness', 'ui.insp.roofThickness', 'finishes'), type: 'number', value: r.thickness, unit: 'm', min: 0.05, max: 0.8, set: (d, v) => void (d.roofs[id]!.thickness = v)},
+                {...field('gutters', 'ui.insp.gutters', 'finishes'), type: 'toggle', value: r.gutters !== false, set: (d, on) => void (d.roofs[id]!.gutters = on)});
+            if (r.gutters !== false) out.push({...field('downpipes', 'ui.insp.downpipes', 'finishes'), type: 'toggle', value: r.downpipes === true, set: (d, on) => { if (on) d.roofs[id]!.downpipes = true; else delete d.roofs[id]!.downpipes; }});
+            break;
+        }
+        case 'stair': {
+            const s = doc.stairs[id];
+            if (!s) break;
+            out.push({...field('style', 'ui.insp.stairStyle'), type: 'choice', row: true, value: s.style, options: names('ui.insp.stair', ['closed', 'open', 'solid']), set: (d, v) => void (d.stairs[id]!.style = v as 'closed')},
+                {...field('railing', 'ui.insp.railing'), type: 'choice', value: s.railing, options: names('ui.insp.railing', ['none', 'left', 'right', 'both']), set: (d, v) => void (d.stairs[id]!.railing = v as 'none')});
+            // a single one has buttons for them beside its form
+            const strip = stairStrip(s);
+            if (strip) for (const end of ['bottom', 'top'] as const) out.push({...field(`stair-${end}`, `ui.insp.stair.${end}`), many: true, type: 'choice', value: strip[end],
+                options: names(`ui.insp.stair.${end}`, ['left', 'straight', 'right']), set: (d, v) => setStairEnd(d, id, end, v as StairEnd)});
+            if (s.railing !== 'none') out.push(barGap('ui.insp.barGap', s.barGap, stairGaps(doc, s), (d, v) => void (d.stairs[id]!.barGap = v)));
+            finish('treads', 'ui.insp.treads', 'floor');
+            if (s.style !== 'open') finish('risers', 'ui.insp.risers', 'floor');
+            break;
+        }
+        case 'item': {
+            const it = doc.items[id], type = it && itemType(it.type);
+            if (!it) break;
+            const get = (d: HomeDoc) => d.items[id]!, params = type ? resolveParams(type, it.params) : {};
+            if (!sideParam(it.type) || it.mirrored) out.push({...field('mirrored', 'ui.insp.mirrored', 'measures'), type: 'toggle', value: it.mirrored === true, set: (d, on) => void (get(d).mirrored = on)});
+            if (type?.light) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on !== false, set: (d, on) => void (get(d).light = {...get(d).light, on})});
+            // with pictures of one's own in all frames nothing of the motif is left to choose
+            const motif = type?.frames && type.frames(it, params).every((_, i) => it.pictures?.[i]) ? type.onlyMotif ?? [] : [];
+            for (const p of type?.params ?? []) if (!motif.includes(p.id)) out.push(paramProperty(p, params[p.id] ?? p.default, (d, v) => {
+                const x = get(d), from = resolveParams(type!, x.params);
+                if (type!.resized) resizeItem(x, type!.resized({w: x.w, d: x.d, h: x.h}, from, {...from, [p.id]: v}));
+                x.params = {...x.params, [p.id]: v};
+            }));
+            for (const s of type?.slots ?? []) if (!motif.includes(s.id)) finish(s.id, '', 'furniture', tx(s.label));
+            break;
+        }
+        case 'zone': finish('', 'ui.insp.surface', 'outdoor'); break;
+        case 'dormer': {
+            const x = doc.dormers[id], win = x?.window;
+            if (!x) break;
+            const get = (d: HomeDoc) => d.dormers[id]!;
+            out.push({...field('kind', 'ui.insp.type'), type: 'choice', value: x.kind, options: names('ui.insp.dormer', ['gable', 'shed', 'flat', 'hip']), set: (d, v) => {
+                const y = get(d), upright = (k: string) => k === 'gable' || k === 'hip';
+                // the pitch of a gable on a lean-to roof would never meet the slope
+                if (!(upright(y.kind) && upright(v))) y.pitch = dormerPitch(v as Dormer['kind'], d.roofs[y.roofId]?.edges[y.edge]?.pitch ?? 38);
+                y.kind = v as Dormer['kind'];
+            }});
+            if (win) out.push({...field('frame', 'ui.insp.frame', 'finishes'), anywhere: true, type: 'color', value: win.frameColor ?? '#f4f4f2', set: (d, v) => void (get(d).window!.frameColor = v)},
+                {...field('window-width', 'ui.insp.window.width'), type: 'number', value: win.width, unit: 'm', min: 0.3, max: x.width, set: (d, v) => void (get(d).window!.width = v)},
+                {...field('window-height', 'ui.insp.window.height'), type: 'number', value: win.height, unit: 'm', min: 0.3, set: (d, v) => void (get(d).window!.height = v)}, ...panes(win.panes, d => get(d).window!));
+            break;
+        }
+        case 'barrier': {
+            const b = doc.barriers[id];
+            if (!b) break;
+            const styles = BARRIER_STYLES[b.kind], bars = barsOf(b);
+            out.push({...field('kind', 'ui.insp.type'), type: 'choice', value: b.kind, options: names('ui.kind', ['fence', 'hedge', 'railing', 'glass']), set: (d, v) => {
+                // another kind starts as a new one of that kind would: its look and its material do not carry over
+                const x = d.barriers[id]!, to = BARRIER_DEFAULTS[v as typeof b.kind];
+                x.kind = v as typeof b.kind;
+                x.style = to.style;
+                x.finish = {...to.finish};
+                delete x.barGap;
+            }});
+            if (styles.length > 1) out.push({...field('style', 'ui.insp.style'), type: 'choice', value: b.style ?? styles[0]!.id, options: styles.map(s => [s.id, tx(s.name)]), set: (d, v) => void (d.barriers[id]!.style = v)});
+            if (bars) out.push(barGap(bars === 'pickets' ? 'ui.insp.barGap.pickets' : 'ui.insp.barGap', b.barGap, barrierGaps(b), (d, v) => void (d.barriers[id]!.barGap = v)));
+            out.push({...field('finish', 'ui.insp.material', 'finishes'), type: 'finish', value: b.finish ?? BARRIER_DEFAULTS[b.kind].finish, use: 'outdoor', surface: {kind: 'barrier', id}});
+            break;
+        }
+        case 'underlay': {
+            const u = doc.underlays[id];
+            if (!u) break;
+            const flag = (key: 'locked' | 'hidden' | 'in3d') => (d: HomeDoc, on: boolean): void => { if (on) d.underlays[id]![key] = true; else delete d.underlays[id]![key]; };
+            out.push({...field('opacity', 'ui.insp.opacity'), type: 'number', value: Math.round(u.opacity * 100), unit: '%', min: 5, max: 100, step: 5, set: (d, v) => void (d.underlays[id]!.opacity = v / 100)},
+                {...field('visible', 'ui.insp.visible'), type: 'toggle', value: !u.hidden, set: (d, on) => flag('hidden')(d, !on)},
+                {...field('in3d', 'ui.insp.in3d'), type: 'toggle', value: u.in3d === true, set: flag('in3d')}, {...field('locked', 'ui.insp.locked', 'measures'), type: 'toggle', value: u.locked === true, set: flag('locked')});
+            break;
+        }
+    }
+    return out;
+}
+/** How one gets on or off a stair that fills a rectangle; it stays where it is. */
+export function setStairEnd(d: HomeDoc, id: string, end: 'bottom' | 'top', to: StairEnd): void {
+    const stair = d.stairs[id], strip = stair && stairStrip(stair);
+    if (strip) Object.assign(stair, stripStair(turnEnds(strip, {[end]: to})));
+}
+/** The clear gap between bars: as wide as it is as long as nobody has said how wide it may be, then that. */
+const barGap = (label: string, wanted: number | undefined, real: GapRange | null, set: NumberProperty['set']): NumberProperty =>
+    ({...field('bar-gap', label), type: 'number', value: wanted ?? Math.round((real?.[1] ?? 0) * 1e3) / 1e3, unit: 'm', min: BAR_GAP.min, max: BAR_GAP.max, step: 0.01, decimals: 3, set});
+/** Glazing bars, as the panes they make in each sash. */
+function panes(now: [number, number] | undefined, get: (d: HomeDoc) => {panes?: [number, number]}): Property[] {
+    const put = (i: 0 | 1) => (d: HomeDoc, v: number): void => {
+        const x = get(d), next: [number, number] = [...(x.panes ?? [1, 1])];
+        next[i] = Math.round(v);
+        if (next[0] > 1 || next[1] > 1) x.panes = next;
+        else delete x.panes;
+    };
+    const count = {type: 'number', unit: '', min: 1, max: 8, step: 1, count: true, many: true} as const;
+    return [{...field('panes-x', 'ui.insp.panes.x'), ...count, value: now?.[0] ?? 1, set: put(0)}, {...field('panes-y', 'ui.insp.panes.y'), ...count, value: now?.[1] ?? 1, set: put(1)}];
+}
+function paramProperty(p: ParamSpec, value: Value, set: (d: HomeDoc, v: Value) => void): Property {
+    const base = {id: p.id, label: tx(p.label), group: 'options' as const, set};
+    if (p.type === 'number') return {...base, type: 'number', value: Number(value), unit: p.unit ?? '', min: p.min, max: p.max, step: p.step, count: !p.unit && Number.isInteger(p.step) && p.max - p.min <= 60, share: !p.unit && p.max - p.min <= 1};
+    if (p.type === 'boolean') return {...base, type: 'toggle', value: value === true};
+    return {...base, type: 'choice', value: String(value), options: p.options.map(o => [o.value, tx(o.label)])};
+}
+
+// ---------------------------------------------------------------- several things
+
+/** One row for several things. `of`: those that have the property; the others are left alone. */
+export interface Shared {
+    /** like the property of the first one: type, name, unit; its value counts only when `same` */
+    like: Property;
+    of: Property[];
+    /** they agree: `like.value` may be shown */
+    same: boolean;
+    /** how many things the row could have been about: "3 von 5" */
+    total: number;
+    /** a finish: what they agree on */
+    finish?: SharedFinish;
+}
+export interface SharedGroup {
+    /** what is counted in the heading: 'wall', 'door', 'window', 'item'…; null: various kinds together */
+    kind: string | null;
+    total: number;
+    rows: Shared[];
+}
+
+/** One thing's own property as a row. */
+export const aloneRow = (p: Property): Shared => ({like: p, of: [p], total: 1, same: true, ...(p.type === 'finish' ? {finish: {finish: p.value, differs: new Set<string>()}} : {})});
+
+const kindOf = (doc: HomeDoc, r: EntityRef): string => (r.kind === 'opening' ? doc.openings[r.id]?.kind ?? 'opening' : r.kind);
+/** the same question: asked with the same words, in the same unit */
+const keyOf = (p: Property): string => `${p.type} ${p.id} ${p.label} ${p.type === 'number' ? p.unit : ''}`;
+const alike = (a: Property, b: Property): boolean => a.type === 'number' ? Math.abs(a.value - (b as NumberProperty).value) < 1e-6 : a.type === 'color' ? a.value.toLowerCase() === (b as ColorProperty).value.toLowerCase() : a.value === b.value;
+
+function rowsOf(things: readonly Property[][]): Shared[] {
+    const found = new Map<string, Property[]>();
+    for (const list of things) for (const p of list) {
+        const key = keyOf(p), all = found.get(key);
+        if (all) all.push(p);
+        else found.set(key, [p]);
+    }
+    const out: Shared[] = [];
+    for (const of of found.values()) {
+        let like = of[0]!;
+        if (of.length < 2) continue;
+        if (like.type === 'number') {
+            // the field takes what any of them can take; each keeps to its own limits
+            const all = of as NumberProperty[], some = (k: 'min' | 'max') => all.map(p => p[k]);
+            const min = some('min').includes(undefined) ? undefined : Math.min(...some('min') as number[]), max = some('max').includes(undefined) ? undefined : Math.max(...some('max') as number[]);
+            like = {...like, min, max};
+        } else if (like.type === 'choice') {
+            const all = of as ChoiceProperty[], options = like.options.filter(([v]) => all.every(p => p.options.some(o => o[0] === v)));
+            if (options.length < 2) continue;
+            like = {...like, options};
+        }
+        const finish = like.type === 'finish' ? sharedFinish((of as FinishProperty[]).map(p => p.value)) : undefined;
+        out.push({like, of, total: things.length, same: finish ? finish.differs.size === 0 : of.every(p => alike(p, like)), ...(finish ? {finish} : {})});
+    }
+    return out;
+}
+
+/**
+ * What at least two of the selected things have in common. First what means the same for all kinds, then kind by kind; of kinds that are
+ * there only once, what they share among each other.
+ */
+export function sharedProperties(doc: HomeDoc, sel: readonly EntityRef[]): SharedGroup[] {
+    const kinds = new Map<string, Property[][]>(), anywhere: Property[][] = [];
+    for (const r of sel) {
+        const list = propertiesOf(doc, r), kind = kindOf(doc, r), own = kinds.get(kind) ?? [];
+        kinds.set(kind, own);
+        own.push(list);
+        anywhere.push(list.filter(p => p.anywhere));
+    }
+    // of one kind alone it is a property like any other
+    const mixed = kinds.size > 1, mine = (list: Property[]) => (mixed ? list.filter(p => !p.anywhere) : list);
+    const groups: SharedGroup[] = mixed ? [{kind: null, total: sel.length, rows: rowsOf(anywhere)}] : [];
+    const single: Property[][] = [];
+    for (const [kind, things] of kinds) {
+        if (things.length > 1) groups.push({kind, total: things.length, rows: rowsOf(things.map(mine))});
+        else single.push(mine(things[0]!));
+    }
+    // "type" of a stair and of a door are not one question even when they are asked with the same word: only what is measured or switched
+    if (single.length > 1) groups.push({kind: null, total: single.length, rows: rowsOf(single.map(list => list.filter(p => p.type === 'number' || p.type === 'toggle')))});
+    return groups.filter(g => g.rows.length > 0);
+}
+
+/** Sets it for all that have it, each within its own limits. */
+export function setShared(d: HomeDoc, row: Shared, value: Value): void {
+    for (const p of row.of) {
+        if (p.type === 'number') p.set(d, Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, Number(value))));
+        else if (p.type !== 'finish') (p.set as (d: HomeDoc, v: Value) => void)(d, value);
+    }
+}
+/** How many of them could not take the number that was given. */
+export function shortOf(doc: HomeDoc, sel: readonly EntityRef[], row: Shared, value: number): number {
+    const key = keyOf(row.like), now = sel.flatMap(r => propertiesOf(doc, r)).filter(p => keyOf(p) === key);
+    // a full turn is no turn
+    if (row.like.id === 'rotation') return 0;
+    return now.filter(p => p.type === 'number' && Math.abs(p.value - value) > 5e-4).length;
+}

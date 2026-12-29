@@ -169,12 +169,12 @@ function roofs(d: HomeDoc, attic: Id, porch: Id, garage: Id): void {
         const id = newId('roof');
         d.roofs[id] = {
             id, levelId: attic, footprint, ...roofPreset('gable', footprint, {pitch, gables: more.name === MAIN ? [1, 3] : [0, 2]}),
-            eave: 1, thickness: 0.3, overhang: 0.5, overhangGable: 0.35, covering, lining: paint('#fbfaf7'), fasciaColor: ANTHRACITE, gutters: true, ...more,
+            eave: 1, thickness: 0.3, overhang: 0.5, overhangGable: 0.35, covering, lining: paint('#fbfaf7'), fasciaColor: ANTHRACITE, gutters: true, downpipes: true, ...more,
         };
     };
     add([pt(0, 0), pt(10, 0), pt(10, 9), pt(0, 9)], 40, {name: MAIN});
     add([pt(5.2, 6.2), pt(9.4, 6.2), pt(9.4, 10), pt(5.2, 10)], 45, {name: text('Zwerchgiebel', 'Cross gable')});
-    Object.assign(d.roofs[porch]!, {name: text('Vordach', 'Porch roof'), eave: 2.2, thickness: 0.2, covering, fasciaColor: ANTHRACITE});
+    Object.assign(d.roofs[porch]!, {name: text('Vordach', 'Porch roof'), downpipes: true, eave: 2.2, thickness: 0.2, covering, fasciaColor: ANTHRACITE});
     Object.assign(d.roofs[garage]!, {name: text('Garagendach', 'Garage roof'), eave: 2.5, thickness: 0.25, covering: {material: 'roof-green'}, fasciaColor: ANTHRACITE, gutters: false});
 }
 const MAIN = 'Hauptdach';

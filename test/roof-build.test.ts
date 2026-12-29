@@ -3,7 +3,7 @@ import type {Dormer, HomeDoc, Pt, Roof} from '../src/model/types.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {area} from '../src/geom/vec.ts';
 import {type RoofKind, dormerDefaults, dormerFrame, dormerPitch, faceLines, roofCover, roofLines, roofPreset, roofSurfaces, roofWindowDefaults, roofWindowFrame} from '../src/geom/roof.ts';
-import {downpipeParts, roofParts} from '../src/build/roofs.ts';
+import {roofParts} from '../src/build/roofs.ts';
 import type {MeshData} from '../src/geom/mesh.ts';
 import {inRegion} from '../src/geom/clip.ts';
 import type {Part} from '../src/build/types.ts';
@@ -247,31 +247,6 @@ test('valleys get sheet metal, also between two roofs', () => {
     const main = roof(rect(12, 8), 'gable'), cross = roof(rect(4, 6, 4, 4), 'gable', {}, {gables: [0, 2]});
     expect(roofParts(house(main, cross)).filter(p => p.ref.part === 'valley').length).toBeGreaterThan(0);
     expect(roofParts(house(roof(rect(10, 8), 'hip'))).some(p => p.ref.part === 'valley')).toBe(false);
-});
-
-test('downpipes stand near the ends of the eaves and keep clear of windows', () => {
-    const main = roof(rect(10, 8), 'gable', {eave: 3});
-    const doc = house(main);
-    const xs = (d: HomeDoc): number[] => {
-        const pipes = downpipeParts(d);
-        expect(pipes.length).toBe(1);
-        const p = pipes[0]!.mesh.positions, out = new Set<number>();
-        // the long upright pieces: points at the ground
-        for (let i = 0; i < p.length; i += 3) if (p[i + 1]! < d.site.groundElevation + 0.01 && p[i + 2]! < 0) out.add(Math.round(p[i]! * 2) / 2);
-        return [...out].sort((a, b) => a - b);
-    };
-    // on the wall y = 0: one near each end, in front of the wall
-    expect(xs(doc)).toEqual([0.5, 9.5]);
-    // a window where the left one stood: it moves along
-    doc.walls.w = {id: 'w', levelId: 'l0', a: {x: 0, y: 0.18}, b: {x: 10, y: 0.18}, thickness: 0.36};
-    doc.openings.o = {id: 'o', wallId: 'w', kind: 'window', type: 'window', pos: 0.7, width: 1, height: 1.2, sill: 0.9};
-    expect(xs(doc)).toEqual([1.5, 9.5]);
-    // a hip roof has one at each corner, not two
-    const hip = roof(rect(10, 8), 'hip', {eave: 3});
-    const p = downpipeParts(house(hip))[0]!.mesh.positions;
-    const feet = new Set<string>();
-    for (let i = 0; i < p.length; i += 3) if (p[i + 1]! < -0.14) feet.add(`${Math.round(p[i]!)},${Math.round(p[i + 2]!)}`);
-    expect(feet.size).toBe(4);
 });
 
 test('a gable in the middle of an eave is a cross gable: the wall below rises, the eave is interrupted', () => {

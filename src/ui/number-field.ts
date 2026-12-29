@@ -30,11 +30,13 @@ export class NumberField extends LitElement {
         input { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; background: none; padding: 0 2px 0 var(--sh-space-2); text-align: right;
             color: var(--sh-text); font: 500 var(--sh-font-md) / 1 var(--sh-font); font-variant-numeric: tabular-nums; }
         :host([wide]) input { flex: none; width: 76px; }
+        :host([wide]) input:placeholder-shown { width: 106px; }
         input:focus { box-shadow: none; }
         input::placeholder { color: var(--sh-text-muted); font-family: var(--sh-font); letter-spacing: 0; }
         :host([count]) input { text-align: center; flex: none; width: 40px; padding: 0; }
         :host([count]) .label { flex: 1; cursor: default; }
         .step { flex: none; width: 26px; height: 26px; margin-right: 2px; border-radius: var(--sh-radius-sm); color: var(--sh-text-muted); font-size: var(--sh-font-lg); line-height: 1; }
+        :host([count]) input:placeholder-shown { width: 92px; }
         :host([count]) .step.minus { order: 1; margin-right: 0; }
         :host([count]) input { order: 2; }
         :host([count]) .step:not(.minus) { order: 3; margin-right: 3px; }
@@ -133,7 +135,9 @@ export class NumberField extends LitElement {
             e.stopPropagation();
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
-            const from = (this.draft !== null ? this.#parse(this.draft) : null) ?? this.value ?? 0;
+            // several things that differ: there is nothing to count from
+            const from = (this.draft !== null ? this.#parse(this.draft) : null) ?? this.value;
+            if (from === undefined) return;
             this.draft = null;
             this.#bad = false;
             const next = this.#clamp(from + (e.key === 'ArrowUp' ? 1 : -1) * this.#stepSize(e));
@@ -142,7 +146,8 @@ export class NumberField extends LitElement {
     };
 
     #bump(by: number): void {
-        const next = this.#clamp((this.value ?? 0) + by * (this.step ?? 1));
+        if (this.value === undefined) return;
+        const next = this.#clamp(this.value + by * (this.step ?? 1));
         if (next !== this.value) this.#emit('sh-commit', next);
     }
     #down = (e: PointerEvent) => {
@@ -184,8 +189,8 @@ export class NumberField extends LitElement {
                     @input=${(e: InputEvent) => { this.draft = (e.target as HTMLInputElement).value; this.#bad = false; }}
                     @keydown=${this.#key}
                     @blur=${() => { if (!this.#commitDraft()) { this.draft = null; this.#bad = false; } }}>
-                ${this.count ? html`<button class="step minus" tabindex="-1" aria-label="−" ?disabled=${this.disabled || (this.min !== undefined && (this.value ?? 0) <= this.min)} @click=${() => this.#bump(-1)}>−</button>
-                    <button class="step" tabindex="-1" aria-label="+" ?disabled=${this.disabled || (this.max !== undefined && (this.value ?? 0) >= this.max)} @click=${() => this.#bump(1)}>+</button>`
+                ${this.count ? html`<button class="step minus" tabindex="-1" aria-label="−" ?disabled=${this.disabled || this.value === undefined || (this.min !== undefined && (this.value ?? 0) <= this.min)} @click=${() => this.#bump(-1)}>−</button>
+                    <button class="step" tabindex="-1" aria-label="+" ?disabled=${this.disabled || this.value === undefined || (this.max !== undefined && (this.value ?? 0) >= this.max)} @click=${() => this.#bump(1)}>+</button>`
                     : html`<span class="unit">${unitLabel(this.unit, getPrefs().unit)}</span>`}
             </div>`;
     }

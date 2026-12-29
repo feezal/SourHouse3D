@@ -108,6 +108,12 @@ interface Change {
     mirrored: boolean;
 }
 
+/** Another size from the catalogue: what hangs from its top keeps that in its place. */
+export function resizeItem(x: Item, size: {w: number; d: number; h: number}): void {
+    if (itemType(x.type)?.hangs) x.elevation = Math.round(Math.max(0, x.elevation + x.h - size.h) * 1e4) / 1e4;
+    Object.assign(x, size);
+}
+
 /** Which of a type's parameters says left or right. */
 export const sideParam = (type: string): ParamSpec | undefined =>
     itemType(type)?.params?.find(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));

@@ -125,7 +125,7 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
         const poly = x.yes(0.6) ? c.rectPoints({...x.pt(), w: Math.max(0.5, x.num(2, 12)), h: Math.max(0.5, x.num(2, 12)), rotation: x.one(angles)}) : ring(x), id = newId('roof');
         const roof: Roof = {
             id, levelId: l, footprint: poly.map(p => ({x: r4(p.x), y: r4(p.y)})), ...roofPreset(x.one(KINDS), poly, {pitch: Math.max(1, Math.min(80, x.num(5, 60)))}), eave: Math.max(0, x.num(0, 3)),
-            thickness: 0.28, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles'}, gutters: x.yes(),
+            thickness: 0.28, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles'}, gutters: x.yes(), ...(x.yes() ? {downpipes: true} : {}),
         };
         d.roofs[id] = roof;
     }),

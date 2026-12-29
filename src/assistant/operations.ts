@@ -4,6 +4,7 @@
 // The model speaks in plan coordinates and in sides of the plan (top, right, bottom, left); left and right of a wall, edge numbers and
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
+import {downpipes} from '../build/roofs.ts';
 import {allItemTypes, itemType, resolveParams} from '../catalog/index.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
@@ -396,7 +397,7 @@ function putOpening(b: Bench, o: Opening): void {
 const KINDS: readonly RoofKind[] = ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'];
 const ROOF: Record<string, Schema> = {
     kind: oneOf(KINDS), pitch: num('degrees', 0, 80), ridge: oneOf(['horizontal', 'vertical'], 'direction of the ridge on the plan'), low_side: oneOf(SIDES, 'shed roof: the side of the eave'),
-    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim_color: COLOR, gutters: bool(), thickness: num('', 0.05, 1),
+    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'), thickness: num('', 0.05, 1),
 };
 /** The footprint edge on a side of the plan; the nearest one to a point if there is one. */
 function edgeOf(footprint: readonly Pt[], side: Side | undefined, p?: Pt): number | null {
@@ -427,7 +428,12 @@ function shapeRoof(b: Bench, id: Id, a: Args): void {
         if (lining) r.lining = lining;
         if (has(a, 'trim_color')) r.fasciaColor = color(a['trim_color'], 'trim_color');
         if (has(a, 'gutters')) r.gutters = a['gutters'] as boolean;
+        if (has(a, 'downpipes')) { if (a['downpipes']) r.downpipes = true; else delete r.downpipes; }
     });
+    if (a['downpipes'] === true) {
+        if (b.doc.roofs[id]!.gutters === false) b.note('downpipes are only there with gutters, and this roof has none');
+        else if (!downpipes(b.doc).has(id)) b.note('no downpipe is drawn: no outer wall goes down to the ground or a roof below the eaves of this roof');
+    }
 }
 /** The slope a dormer or a roof window goes into: the one over the place. */
 function slopeAt(b: Bench, a: Args): {roofId: Id; edge: number; along: number} {

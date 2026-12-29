@@ -1,27 +1,30 @@
 // Roofs, dormers and roof windows as parts: covering, lining, the boards at eaves and verges, gutters, ridge tiles.
 // The surfaces come from geom/roof.ts already cut against each other; here they only get thickness and detail.
-import type {Finish, HomeDoc, Opening, Pt, Wall} from '../model/types.ts';
+import type {Finish, HomeDoc, Id, Opening, Pt, Roof, Wall} from '../model/types.ts';
 import type {BuildContext} from './house.ts';
 import type {Part, PartRole} from './types.ts';
 import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {V3} from '../geom/mesh.ts';
 import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, cutter, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
 import {type Region, dissolve, intersectConvex, splitConvex} from '../geom/clip.ts';
-import {openingPlace} from '../geom/openings.ts';
 import {DEFAULTS} from '../model/doc.ts';
+import {GUTTER, PIPE, type PipePoint, pipeStands} from './downpipes.ts';
 import {openingParts} from './openings.ts';
 
 export function buildRoofs({doc, cache, parts}: BuildContext): void {
     parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels], () => roofParts(doc)));
-    // the downpipes look at the walls and windows below; kept apart so that moving a wall does not rebuild the roofs
-    parts.push(...cache.get('roofs:downpipes', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels, doc.walls, doc.openings, doc.site], () => downpipeParts(doc)));
+    // the downpipes look at all that stands around the house: found anew after each change, so compared by where they are
+    for (const [id, pipes] of downpipes(doc)) {
+        const {levelId} = doc.roofs[id]!;
+        parts.push(...cache.get(`roof:${id}:downpipes`, [levelId, JSON.stringify(pipes)], () => pipeParts(id, levelId, pipes)));
+    }
 }
 
 const ZINC: Finish = {material: 'metal', color: '#8f979c'};
 const GLASS: Finish = {material: 'glass'};
 /** sheet metal that lies in the roof: dull and dark, a bright one reads as a white board from afar */
 const SHEET: Finish = {material: 'metal-painted', color: '#4a4f54'};
-const GUTTER = 0.065, RIDGE = 0.095;
+const RIDGE = 0.095;
 
 const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const add3 = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
@@ -143,26 +146,21 @@ function valleys(s: RoofSurfaces): Part[] {
     return parts;
 }
 
-const PIPE = 0.04;
-
 /**
- * A downpipe near each end of every gutter, on the wall: an outlet, a bend back to the wall and the pipe down to the
- * ground or onto a lower roof. It moves along the wall until no door or window is behind it.
+ * The downpipes of the roofs that have them (nobody gets one unasked): one near each end of every gutter, or as near to it
+ * as there is a place for one (build/downpipes.ts).
  */
-export function downpipeParts(doc: HomeDoc): Part[] {
-    const s = roofSurfaces(doc);
-    const parts: Part[] = [];
-    const openings = Object.values(doc.openings).flatMap(o => {
-        const wall = doc.walls[o.wallId];
-        return wall && !wall.sagitta ? [{place: openingPlace(o, wall), thickness: wall.thickness}] : [];
-    });
+export function downpipes(doc: HomeDoc): Map<Id, PipePoint[][]> {
+    const out = new Map<Id, PipePoint[][]>();
+    const wanted = (r: Roof): boolean => r.downpipes === true && r.gutters !== false && !r.hidden;
+    if (!Object.values(doc.roofs).some(wanted)) return out;
+    const s = roofSurfaces(doc), stand = pipeStands(doc);
     s.bodies.forEach((body, bi) => {
-        if (body.dormer || body.cross || body.owner.hidden || body.roof.gutters === false) return;
+        if (body.dormer || body.cross || !wanted(body.owner)) return;
         const others = s.hides.flatMap((h, i) => (i === bi ? [] : h));
-        const base = body.level.elevation, top = solveRoof(body.roof, base, 'top');
+        const top = solveRoof(body.roof, body.level.elevation, 'top');
         if (top.faces.every(f => f.m === 0)) return;
-        const n = top.outline.length, fp = body.roof.footprint;
-        const mb = new MeshBuilder();
+        const n = top.outline.length, fp = body.roof.footprint, pipes: PipePoint[][] = [];
         const eaveAt = (k: number): number | null => {
             const a = top.outline[(k + n) % n]!, b = top.outline[(k + 1 + n) % n]!;
             const upper = profileOn(top, a, b);
@@ -176,49 +174,37 @@ export function downpipeParts(doc: HomeDoc): Part[] {
             const l = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
             // the wall below: the footprint edge, in metres along the outline's edge and inwards from it
             const e = top.outlineEdges[k]!, f0 = fp[e]!, f1 = fp[(e + 1) % fp.length]!;
-            const along = (p: Pt): number => (p.x - a.x) * dx + (p.y - a.y) * dy, inwards = (p: Pt): number => -(p.x - a.x) * dy + (p.y - a.y) * dx;
-            const lo = Math.min(along(f0), along(f1)), hi = Math.max(along(f0), along(f1)), wall = inwards(f0);
-            const blocked = openings.filter(o => Math.abs(inwards(o.place.p) - wall) < o.thickness + 0.05 && Math.abs(o.place.dir.x * dx + o.place.dir.y * dy) > 0.9)
-                .map(o => [along(o.place.p) - o.place.width / 2 - 0.15, along(o.place.p) + o.place.width / 2 + 0.15] as const);
-            const free = (u: number, step: number): number | null => {
-                for (let i = 0; i < 40 && u > lo + 0.1 && u < hi - 0.1; i++) {
-                    const hit = blocked.find(q => u > q[0] && u < q[1]);
-                    if (!hit) return u;
-                    u = step > 0 ? hit[1] + 0.001 : hit[0] - 0.001;
+            const along = (p: Pt): number => (p.x - a.x) * dx + (p.y - a.y) * dy;
+            const lo = Math.min(along(f0), along(f1)), hi = Math.max(along(f0), along(f1)), wall = -(f0.x - a.x) * dy + (f0.y - a.y) * dx;
+            const zg = z - 0.05;
+            const shown = visible(a, b, zg, zg, others);
+            const free = (from: number, step: number): {u: number; pipe: PipePoint[]} | null => {
+                for (let u = from; u > lo + 0.1 && u < hi - 0.1; u += step) {
+                    // only where there is a gutter
+                    if (!shown.some(([t0, t1]) => u > t0 * l + 0.05 && u < t1 * l - 0.05)) continue;
+                    const pipe = stand({body, p: {x: a.x + dx * u, y: a.y + dy * u}, dir: {x: dx, y: dy}, inwards: {x: -dy, y: dx}, wall, z: zg});
+                    if (pipe) return {u, pipe};
                 }
                 return null;
             };
-            const zg = z - 0.05;
-            const shown = visible(a, b, zg, zg, others);
             if (!shown.length) continue;
             // where two eaves meet at a corner one pipe is enough: the edge that arrives there has it
             const shared = eaveAt(k - 1) !== null;
-            const first = shared && shown[0]![0] === 0 ? null : free(Math.max(lo + 0.3, shown[0]![0] * l + 0.2), 1);
-            const last = free(Math.min(hi - 0.3, shown[shown.length - 1]![1] * l - 0.2), -1);
+            const first = shared && shown[0]![0] === 0 ? null : free(Math.max(lo + 0.3, shown[0]![0] * l + 0.2), 0.05);
+            const last = free(Math.min(hi - 0.3, shown[shown.length - 1]![1] * l - 0.2), -0.05);
+            if (last) pipes.push(last.pipe);
             // a short eave has one
-            const places = first !== null && last !== null && last - first < 1.5 ? [last] : [first, last];
-            for (const u of places) {
-                if (u === null) continue;
-                const at = (x: number, y: number): V3 => [a.x + dx * u + -dy * x, y, a.y + dy * u + dx * x];
-                const foot = at(wall - PIPE - 0.03, 0), spot = {x: foot[0], y: foot[2]};
-                // down to the ground, or onto a roof that lies below
-                let end = doc.site.groundElevation;
-                for (const sp of spansUnder({x: spot.x - 1e-4, y: spot.y}, {x: spot.x + 1e-4, y: spot.y}, others)) if (sp.z0 < zg - 0.3) end = Math.max(end, sp.z0);
-                const y0 = zg - GUTTER, y1 = y0 - 0.07, y2 = y1 - Math.max(0.1, (wall + GUTTER) * 0.9);
-                if (y2 - end < 0.2) continue;
-                tube(mb, at(-(GUTTER + 0.012), y0 + 0.01), at(-(GUTTER + 0.012), y1), PIPE);
-                tube(mb, at(-(GUTTER + 0.012), y1), at(wall - PIPE - 0.03, y2), PIPE);
-                tube(mb, at(wall - PIPE - 0.03, y2), at(wall - PIPE - 0.03, end), PIPE);
-            }
+            if (first && !(last && last.u - first.u < 1.5)) pipes.push(first.pipe);
         }
-        if (!mb.empty) {
-            parts.push({
-                key: `roof:${body.owner.id}:r-downpipes`, ref: {kind: 'roof', id: body.owner.id, part: 'gutter'}, levelId: body.level.id, role: 'roof-trim',
-                mesh: mb.build(), finish: ZINC,
-            });
-        }
+        if (pipes.length) out.set(body.owner.id, pipes);
     });
-    return parts;
+    return out;
+}
+
+function pipeParts(id: Id, levelId: Id, pipes: readonly PipePoint[][]): Part[] {
+    const mb = new MeshBuilder(), at = (q: PipePoint): V3 => [q.p.x, q.z, q.p.y];
+    for (const pipe of pipes) for (let i = 0; i + 1 < pipe.length; i++) tube(mb, at(pipe[i]!), at(pipe[i + 1]!), PIPE);
+    return [{key: `roof:${id}:r-downpipes`, ref: {kind: 'roof', id, part: 'gutter'}, levelId, role: 'roof-trim', mesh: mb.build(), finish: ZINC}];
 }
 
 /** A round pipe from a to b. */

@@ -61,7 +61,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             levelId: str, footprint: list(point, 3), edges: list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num}), 3),
             eave: num, thickness: pos, overhang: num, overhangGable: num, covering: finish,
         },
-        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: color, gutters: bool},
+        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: color, gutters: bool, downpipes: bool},
     },
     dormers: {
         need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
