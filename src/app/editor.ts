@@ -76,6 +76,8 @@ export class Editor {
     #listeners = new Set<(e: EditorEvent) => void>();
     /** what the user chose by hand: the view following the work leaves it alone */
     #chosen = new Set<keyof Settings>();
+    /** how the storeys were shown before they were lifted apart, and whether by hand */
+    #together: {levels: Settings['levels']; chosen: boolean} = {levels: 'current', chosen: false};
     /** the last toast, for the shell */
     toast: Toast | null = null;
     /** asks the 3D view (and the plan) to move there; set, then emitted as 'camera' */
@@ -122,12 +124,25 @@ export class Editor {
         });
     }
 
-    /** The current storey, cut open, whatever was chosen before (storeys lifted apart stay so: there every storey can be seen). */
-    lookInto(): void {
+    /** The current storey, cut open, whatever was chosen before (storeys lifted apart stay so: there every storey can be seen). True when that opened the house. */
+    lookInto(): boolean {
         // on foot one sees every storey anyway, and outside again it is as it was
-        if (this.#settings.levels !== 'all' || this.#settings.camera === 'walk') return;
+        if (this.#settings.levels !== 'all' || this.#settings.camera === 'walk') return false;
         this.#chosen.delete('levels');
         this.#follow('storey');
+        return this.#settings.levels !== 'all';
+    }
+    /** The whole house from outside, with its roof. A look at it, no decision: the view goes on following the work. */
+    showWhole(): void {
+        for (const k of FOLLOWING) this.#chosen.delete(k);
+        this.#apply({levels: 'all', showRoof: true, camera: 'orbit'});
+    }
+    /** Lifts the storeys apart, or puts them together again as they were before. */
+    fan(): void {
+        if (this.#settings.levels !== 'exploded') return this.set({levels: 'exploded', camera: 'orbit'});
+        const {levels, chosen} = this.#together;
+        if (!chosen) this.#chosen.delete('levels');
+        this.#apply({levels, camera: 'orbit'});
     }
     /** The 3D view shows what one works on, unless the user has decided otherwise. */
     #follow(what: 'house' | 'storey' | undefined): void {
@@ -188,6 +203,7 @@ export class Editor {
     /** By the user, or in the user's name. */
     set(patch: Partial<Settings>): void {
         if ('quality' in patch) this.eased = false;
+        if (patch.levels === 'exploded' && this.#settings.levels !== 'exploded') this.#together = {levels: this.#settings.levels, chosen: this.#chosen.has('levels')};
         for (const k of FOLLOWING) if (k in patch) this.#chosen.add(k);
         this.#apply(patch);
     }

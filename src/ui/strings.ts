@@ -151,6 +151,8 @@ register({
     'ui.view.quality.high': {de: 'Schön', en: 'Fine'},
     'ui.view.eased': {de: 'In Bewegung wird gröber gezeichnet, damit es auf diesem Rechner flüssig bleibt.', en: 'Drawn coarser while something moves, to stay smooth on this computer.'},
     'ui.view.fit': {de: 'Haus zeigen, noch einmal: alles', en: 'Show the house, again: everything'},
+    'ui.view.whole': {de: 'Ganzes Haus mit Dach', en: 'Whole house with its roof'},
+    'ui.view.whole.words': {de: 'gesamtes gesamt außen von außen dach komplett alles alle geschosse außenansicht zusammensetzen', en: 'entire complete outside exterior all storeys everything'},
     // storeys
     'ui.level.above': {de: 'Geschoss darüber', en: 'Storey above'},
     'ui.level.below': {de: 'Geschoss darunter', en: 'Storey below'},
@@ -160,6 +162,7 @@ register({
     'ui.level.elevation': {de: 'Fußboden auf', en: 'Floor at'},
     'ui.level.slab': {de: 'Decke', en: 'Slab'},
     'ui.level.roof': {de: 'Dach zeigen', en: 'Show the roof'},
+    'ui.level.roof.off': {de: 'Dach ausblenden', en: 'Hide the roof'},
     'ui.level.name.ground': {de: 'Erdgeschoss', en: 'Ground floor'},
     'ui.level.name.upper': {de: 'Obergeschoss', en: 'Upper floor'},
     'ui.level.name.upperN': {de: '{n}. Obergeschoss', en: 'Floor {n}'},

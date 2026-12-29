@@ -4,8 +4,8 @@ import {language, t} from '../i18n/index.ts';
 import {goToStorey} from '../model/actions.ts';
 import {setLevelHeight} from '../model/commands/index.ts';
 import type {Level} from '../model/types.ts';
-import {addLevelHere, removeLevelHere} from './actions.ts';
-import {ShElement, controls, dismissable} from './base.ts';
+import {addLevelHere, removeLevelHere, sees3d, seesWhole} from './actions.ts';
+import {ShElement, controls, dismissable, shortcutLabel} from './base.ts';
 import './icons.ts';
 import './number-field.ts';
 
@@ -43,9 +43,10 @@ export class LevelBar extends ShElement {
             transition: background var(--sh-duration) var(--sh-ease), color var(--sh-duration) var(--sh-ease); }
         .level:hover { background: var(--sh-hover); color: var(--sh-text); }
         .level[aria-checked='true'] { background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); z-index: 1; }
-        .fan { height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
-        .fan:hover { background: var(--sh-hover); color: var(--sh-text); }
-        .fan[aria-pressed='true'] { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
+        .whole, .fan { height: 28px; display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
+        .whole { margin-top: var(--sh-space-1); }
+        .whole:hover, .fan:hover { background: var(--sh-hover); color: var(--sh-text); }
+        .whole[aria-pressed='true'], .fan[aria-pressed='true'] { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
         .ground { height: 5px; margin: 0 -1px; border-top: 1.5px solid var(--sh-text);
             background: repeating-linear-gradient(135deg, var(--sh-text-muted) 0 1px, transparent 1px 5px); opacity: 0.7; }
         .add { height: 20px; display: grid; place-items: center; color: var(--sh-text-muted); border-radius: var(--sh-radius-sm); opacity: 0;
@@ -80,8 +81,9 @@ export class LevelBar extends ShElement {
             this.#close();
             return goToStorey(store, level.id);
         }
-        this.editor.lookInto();
-        if (this.open) return this.#close();
+        // the house was closed: the click opened it. The next one asks for the storey's measures
+        const opened = this.editor.lookInto();
+        if (this.open || (opened && sees3d(this.editor))) return this.#close();
         this.#top = (e.currentTarget as HTMLElement).offsetTop;
         this.open = true;
         this.toggleAttribute('open', true);
@@ -96,10 +98,11 @@ export class LevelBar extends ShElement {
         const {store, settings} = this.editor;
         const levels = [...store.doc.levels].reverse();
         const current = levels.find(l => l.id === store.levelId);
-        const lang = language();
+        const lang = language(), d = store.doc, whole = seesWhole(this.editor);
+        const built = [d.walls, d.roofs, d.items].some(x => Object.keys(x).length > 0);
         const fmt = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toLocaleString(lang, {minimumFractionDigits: 2, maximumFractionDigits: 2})} m`;
         return html`
-            <button class="roof" aria-pressed=${settings.showRoof} data-tip=${t('ui.level.roof')} data-tip-side="left" aria-label=${t('ui.level.roof')}
+            <button class="roof" aria-pressed=${settings.showRoof} data-tip=${t(settings.showRoof ? 'ui.level.roof.off' : 'ui.level.roof')} data-tip-side="left" aria-label=${t('ui.level.roof')}
                 @click=${() => this.editor.set({showRoof: !settings.showRoof})}>
                 <svg viewBox="0 0 36 16"><path class="a" d="M1.5 13.500h4.500L18 3l12 10.500h4.500"/></svg></button>
             <button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side="left" aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
@@ -113,8 +116,10 @@ export class LevelBar extends ShElement {
             </div>
             <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side="left" aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
                 <sh-icon name="plus" size="16"></sh-icon></button>
+            ${built ? html`<button class="whole" aria-pressed=${whole} aria-label=${t('ui.view.whole')} data-tip="${t('ui.view.whole')}  ${shortcutLabel('Shift+Home', lang)}" data-tip-side="left"
+                @click=${() => { this.#close(); this.editor.run('view.whole'); }}><sh-icon name="whole" size="20"></sh-icon></button>` : nothing}
             ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side="left"
-                @click=${() => this.editor.set({levels: settings.levels === 'exploded' ? 'current' : 'exploded', camera: 'orbit'})}><sh-icon name="layers" size="18"></sh-icon></button>` : nothing}
+                @click=${() => this.editor.fan()}><sh-icon name="layers" size="18"></sh-icon></button>` : nothing}
             ${this.open && current ? html`<div class="pop card" style="top: ${Math.max(0, this.#top - 12)}px">
                 <input type="text" id="level-name" aria-label=${t('ui.level.rename')} .value=${current.name} @change=${(e: Event) => this.#rename(current, e)}
                     @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}>

@@ -4,7 +4,7 @@ import {levelOf} from '../model/doc.ts';
 import {addLevel, removeLevel} from '../model/commands/index.ts';
 import {language, setLanguage, t} from '../i18n/index.ts';
 import {planSvg} from '../plan2d/export.ts';
-import {getPrefs, setPrefs} from './base.ts';
+import {PHONE, getPrefs, setPrefs} from './base.ts';
 
 const SETTINGS_KEY = 'sh.settings';
 /** How one house is looked at, as opposed to how this person likes to work. */
@@ -41,6 +41,20 @@ export function removeLevelHere(editor: Editor): void {
     if (!level || store.doc.levels.length < 2) return;
     store.update(t('ui.level.delete'), d => void removeLevel(d, level.id));
     editor.notify(t('ui.level.deleted', {name: level.name}), 'info', {label: t('ui.undo'), run: () => store.undo()});
+}
+
+/** Is the 3D view on the screen? A phone has no room for two views and shows the plan of them. */
+export const sees3d = (editor: Editor): boolean => editor.settings.layout === '3d' || (editor.settings.layout === 'split' && !PHONE?.matches);
+/** Is the whole house to be seen from outside, with its roof? */
+export const seesWhole = (editor: Editor): boolean => {
+    const {levels, showRoof, camera} = editor.settings;
+    return levels === 'all' && showRoof && camera === 'orbit' && sees3d(editor);
+};
+export function showWholeHouse(editor: Editor): void {
+    editor.showWhole();
+    // only now: a walk begun from the plan has just led back to it. The house takes the plan's place, as with Tab, which leads back
+    if (!sees3d(editor)) editor.set({layout: '3d'});
+    editor.lookAt({to: 'fit'});
 }
 
 export function registerUiActions(editor: Editor, host: ShellHost): void {
@@ -81,6 +95,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         toggle('view.dimensions', 'showDimensions', 'ui.view.dimensions', 'Shift+M'), toggle('view.snap', 'snap', 'ui.view.snap', 'Shift+S'),
         {id: 'view.walk', label: 'ui.view.walk', words: 'ui.view.walk.words', icon: 'walk', group: 'view', shortcut: 'N', checked: () => s().camera === 'walk', run: () => editor.walk()},
         {id: 'view.fit', label: 'ui.view.fit', group: 'view', shortcut: 'Home', run: () => editor.lookAt({to: 'fit', press: true})},
+        {id: 'view.whole', label: 'ui.view.whole', words: 'ui.view.whole.words', icon: 'whole', group: 'view', shortcut: 'Shift+Home', checked: () => seesWhole(editor), run: () => showWholeHouse(editor)},
         {id: 'view.inspector', label: 'ui.inspector.toggle', group: 'view', shortcut: 'Ctrl+.', checked: () => getPrefs().inspector, run: () => setPrefs({inspector: !getPrefs().inspector})},
         {id: 'view.assistant', label: 'ai.name', words: 'ai.open', icon: 'assistant', group: 'view', shortcut: 'Ctrl+I', checked: () => host.assistant, run: () => host.toggleAssistant()},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},

@@ -46,4 +46,41 @@ describe('the 3D view follows the work', () => {
         e.store.setLevel(e.store.doc.levels[0]!.id);
         expect(e.settings.levels).toBe('exploded');
     });
+    it('shows the whole house whatever was chosen before, and goes on following', () => {
+        const e = start(), [low, high] = e.store.doc.levels;
+        e.set({levels: 'exploded', showRoof: false, camera: 'walk'});
+        e.showWhole();
+        expect(e.settings).toMatchObject({levels: 'all', showRoof: true, camera: 'orbit'});
+        // a storey picked leads into it, the current one as well
+        e.store.setLevel(high!.id);
+        expect(e.settings.levels).toBe('current');
+        e.showWhole();
+        expect(e.lookInto()).toBe(true);
+        expect(e.settings.levels).toBe('current');
+        expect(e.lookInto()).toBe(false);
+        e.showWhole();
+        e.setTool('wall');
+        expect(e.settings.levels).toBe('current');
+        e.store.setLevel(low!.id);
+    });
+    it('puts storeys lifted apart together again as they were', () => {
+        const e = start();
+        e.fan();
+        expect(e.settings.levels).toBe('exploded');
+        e.fan();
+        expect(e.settings.levels).toBe('current');
+        // from the view menu as well; what was a look before is one again
+        e.showWhole();
+        e.set({levels: 'exploded'});
+        e.fan();
+        expect(e.settings.levels).toBe('all');
+        e.setTool('wall');
+        expect(e.settings.levels).toBe('current');
+        // chosen by hand stays chosen
+        e.set({levels: 'all'});
+        e.fan();
+        e.fan();
+        e.setTool('stair');
+        expect(e.settings.levels).toBe('all');
+    });
 });

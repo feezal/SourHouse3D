@@ -61,6 +61,7 @@ const idOf = (m: MeshData): number => {
 };
 
 /** By the light of a day a ceiling is a little lighter than the walls, a slope a little darker. */
+const isRoof = ({role, ref}: Part): boolean => role === 'roof' || role === 'roof-trim' || role === 'roof-lining' || ref.kind === 'roofWindow' || ref.kind === 'dormer';
 const TONE: Partial<Record<Part['role'], number>> = {ceiling: 1.05, 'roof-lining': 0.96};
 
 export class HouseScene {
@@ -387,7 +388,7 @@ export class HouseScene {
         for (const x of this.#entries.values()) {
             const {role, ref} = x.part;
             let on = true;
-            if (role === 'roof' || role === 'roof-trim' || role === 'roof-lining' || ref.kind === 'roofWindow' || ref.kind === 'dormer') {
+            if (isRoof(x.part)) {
                 on = this.#roof.now > 0.02 && !(role === 'roof-lining' && this.#roof.now < 0.98);
                 // a dormer and a roof window are the attic's windows: they stay, to be seen and taken, when the roof is out of the way
                 this.#veil(x, s.showRoof && (ref.kind === 'roofWindow' || ref.kind === 'dormer') ? 1 : this.#roof.now);
@@ -695,7 +696,9 @@ export class HouseScene {
         this.root.updateMatrixWorld(true);
         for (const e of this.#entries.values()) {
             const {role, ref, mesh} = e.part;
-            if (!e.mesh.visible || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (ref.kind === 'zone' || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
+            // a roof on its way in belongs to the picture already, one on its way out no longer
+            const seen = isRoof(e.part) ? this.#roof.goal > 0.02 : e.mesh.visible;
+            if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (ref.kind === 'zone' || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
             const p = e.shape.positions, still = lifts.get(e.mesh.parent) ?? 0, from = out.length;
             if (p.length < 1200 && ref.kind !== 'item') {
                 for (let i = 0; i < p.length; i += 3) out.push(new Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(e.mesh.matrixWorld));
