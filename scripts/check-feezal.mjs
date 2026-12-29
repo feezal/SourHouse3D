@@ -5,12 +5,13 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
+import {restsOnRoof} from '../src/geom/on-roof.ts';
 import {HouseBuilder} from '../src/build/house.ts';
 import {feezalGlb} from '../src/io/feezal.ts';
 import {sh3dFile} from '../src/io/sh3d-export.ts';
 import {importHome} from '../src/io/sh3d-import/import.ts';
 import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
-import {registerItemType} from '../src/catalog/index.ts';
+import {itemType, registerItemType} from '../src/catalog/index.ts';
 import {unpackProject} from '../src/io/project-file.ts';
 import {demoHome} from '../src/model/demo.ts';
 import {exportHouse} from '../test/io-house.ts';
@@ -20,6 +21,9 @@ const www = `${values.feezal}/www`, element = `${www}/packages/@feezal/feezal-el
 const {readPlan} = await import(`${element}/runtime/plan.js`);
 const {HouseView} = await import(`${element}/runtime/house-view.js`);
 const {StateLayer} = await import(`${element}/runtime/state-layer.js`);
+const {laying} = await import(`${element}/runtime/laying.js`);
+const {roomFloor} = await import(`${element}/runtime/floors.js`);
+const {partOfRoof} = await import(`${element}/runtime/roofs.js`);
 const {GLTFLoader} = await import(`${www}/node_modules/three/examples/jsm/loaders/GLTFLoader.js`);
 const {Box3} = await import(`${www}/node_modules/three/build/three.module.js`);
 globalThis.self ??= globalThis;
@@ -60,6 +64,17 @@ const pieces = plan.levels.flatMap(l => l.pieces), kinds = k => pieces.filter(p 
 const doors = Object.values(doc.openings).filter(o => shown(o) && o.kind !== 'opening').length;
 check('doors and windows', kinds('door').length + kinds('window').length >= doors, `${kinds('door').length} + ${kinds('window').length}`);
 check('lamps', kinds('light').length === new Set(model.lights.filter(l => shown(doc.items[l.ref.id])).map(l => l.ref.id)).size);
+check('names are words', [...pieces, ...plan.index.rooms].every(p => !/^io\./.test(p.name)));
+// what is laid in pieces is laid in ours, and not in feezal's usual ones
+const floors = plan.levels.flatMap(l => l.rooms).map(r => ({r, f: roomFloor(r)})).filter(({r, f}) => r.floor?.size && ['wood', 'planks', 'tile', 'stone', 'paving'].includes(f.kind));
+check('floors are laid as drawn', floors.every(({f}) => laying(f.kind, f.laid)), floors.map(({f}) => laying(f.kind, f.laid)?.key).join(', '));
+const lying = Object.values(doc.zones).filter(z => z.name && shown(z)).filter(z => {
+    const {mesh} = model.parts.find(p => p.key === `zone:${z.id}:surface`) ?? {}, up = mesh?.normals.findIndex((v, i) => i % 3 === 1 && v > 0.9);
+    return mesh && Math.abs(mesh.positions[up] - plan.index.rooms.find(r => r.id === z.id).floorElevation) > 0.002;
+});
+check('areas of the garden lie where they are drawn', lying.length === 0, lying.map(z => z.name).join(', '));
+const panels = Object.values(doc.items).filter(i => shown(i) && itemType(i.type)?.onRoof && restsOnRoof(doc, i));
+check('what lies on a roof goes with it', panels.every(i => partOfRoof(pieces.find(p => p.id === i.id), Infinity)), String(panels.length));
 check('unique ids', new Set(pieces.map(p => p.id)).size === pieces.length);
 
 const {scene} = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');

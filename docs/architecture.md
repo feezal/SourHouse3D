@@ -74,7 +74,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   `io/validate.ts` would otherwise leave out the whole wall or roof when the house is opened again.
 - **Exports read the built parts**, not the document's geometry: `io/feezal.ts` (merged, thinned, moving parts as nodes), `io/model-glb.ts` (with textures),
   `io/sh3d-export.ts` (walls and rooms as such, everything else as pieces with their mesh). `node scripts/check-feezal.mjs` reads the results with the
-  code of a feezal checkout next to this one; what feezal should do with them: [feezal-importer-prompt.md](feezal-importer-prompt.md).
+  code of a feezal checkout next to this one; what the file for feezal says beyond feezal's own format: [feezal-format.md](feezal-format.md).
 - **Materials are painted, not photographed.** A material = parameters (`materials/sets/`) + a painter (`materials/painters.ts` →
   `materials/paint/`): layouts say which piece lies where, surfaces colour one piece, loose things are thrown on one by one. A sheet
   repeats after 1–6 m, at most 1024² pixels, and must be seamless (`test/materials-paint.test.ts`). Read a finish through
@@ -85,7 +85,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
-  GLB and Sweet Home 3D get the picture itself, feezal's format has no textures and gets coloured points (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
+  GLB and Sweet Home 3D get the picture itself, feezal's format has no textures yet and gets coloured points (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
 - **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size

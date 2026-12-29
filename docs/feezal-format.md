@@ -1,0 +1,111 @@
+# What a house from SourHouse3D adds to `feezal-house/1`
+
+For developers of both programs. [feezal](https://github.com/feezal/feezal)'s 3D house element (`www/packages/@feezal/feezal-element-basic-house-3d`) reads houses in its
+runtime format `feezal-house/1`: a GLB whose node tree says what everything is. Its importer for `.sh3d` files writes that format, and so does SourHouse3D
+(`src/io/feezal.ts`), which knows more about a house and says it in **optional extras**. This page describes those extras as the exporter writes them now. The tree itself,
+the pieces and their vertex ranges are described at the head of feezal's `format.js` and in
+[research/sh3d-and-feezal.md](research/sh3d-and-feezal.md), part 4.
+
+**State:** feezal reads what is on this page from **6.1.0** on (element 0.6.0), unless a line says otherwise. Older versions skip the extras and show the house plainer.
+A reader takes the format's name as it is and must not ask for an extra: a file without it is shown as a file of the `.sh3d` importer is.
+
+**Trying it:** `node scripts/check-feezal.mjs --demo` (or `--all`, or a file) exports a house and reads it with the code of a feezal checkout next to this one;
+`--out <folder>` keeps `feezal.glb` and `house.sh3d`. `test/feezal.test.ts` guards what is promised here. Whoever changes a form changes this page, the test and, in feezal,
+`format.js`.
+
+## In general
+
+- Uncompressed GLB with `KHR_mesh_quantization`, metres, Y up, the vertices in the world's coordinates; angles in radians, on the plan clockwise; colours `#rrggbb` in sRGB, `COLOR_0` linear.
+- `house.source.app` is `"SourHouse3D"`. feezal then takes the look *natural* for `auto` and believes `roof` and `staircase` instead of guessing from names.
+- **Ids are those of the drawing** and survive every new export, so bindings, saved views and floors chosen in feezal stay valid. Names are for people: what has none gets a word in the
+  language of the program ("Dachfenster").
+- What is deactivated or hidden is not in the file, neither its mesh nor a piece, nor a room for a deactivated area.
+- Furniture and garden are thinned out until they keep to about 100,000 triangles. Railings and fences are not: their bars can be counted.
+- **There are no pictures (textures) in the file.** A material is its average colour. See the end of this page.
+
+## House, rooms, surfaces
+
+| Where | Extra | Meaning |
+|---|---|---|
+| house | `ground: {elevation, color, kind}` | the ground outside: how high it lies (a cellar is below it) and its look |
+| walls, floors, slabs, ceilings | `COLOR_0` on the merged mesh | the colour of every wall side, façade, floor and ceiling |
+| room | `floor: {kind, color, angle, material, size?, pattern?}` | the floor as it is drawn, see below |
+| room | `holes: [[[x, z], …], …]` | rings cut out of `polygon`: an island of walls, a room around another |
+| room | `outdoor` | `true`: a terrace, a balcony, or an area of the garden that has a name; no walls, no ceiling |
+| room | `floorElevation` | as ever, the height of the floor. For an area of the garden it is the height its surface is drawn at, usually below the storey's floor |
+
+A named area of the garden is in the file twice, with one id: as a piece (`zone`) with its mesh, and as a room, so that lamps and sensors can be bound to it.
+
+**`floor`**
+
+- `kind`: `wood` `planks` (16 cm and wider) `tile` `stone` `paving` `concrete` `carpet` `grass` `gravel` `soil` `water` `plain`.
+- `size: [length, width]` of one plank, tile or slab in metres. The length runs in the direction of `angle`. Pieces with one measure (hexagons, squares on their corner) have it twice; for loose
+  stones it is the size of a stone.
+- `pattern`: how the pieces are laid. Boards: `plank` `deck` `strip` `english` `herringbone` `chevron` `basket` `mosaic`. Tiles, slabs, pavers and bricks: `straight` `half` `third` `wild`
+  `diagonal` `herringbone` `basket`. These feezal draws. It lays the following as a straight grid of the given size: `hexagon` `penny` `octagon` (tiles), `roman` (slabs), `mixed` `bone` `grid`
+  (pavers), `arcs` (setts), `block` `flemish` (bricks). A name one does not know is to be taken as `plank` or `straight`.
+- `material`: our own id of the material, for information.
+
+## Pieces
+
+| Where | Extra | Meaning |
+|---|---|---|
+| roof | `roof: true`, `eave`, `color` | `eave`: height of the eave (absolute); `color` of the covering. `position[1]` is where a storey view cuts: the eave of a roof over a knee wall, the *floor* for a flat roof or a porch. A carport or a pavilion also has `roof`, without `eave` |
+| solar panels | `onRoof: true` | they lie on a roof and go with it. In the garden or on a wall they do not have it |
+| stairs | `staircase: true` | one piece with its railing, whatever its shape (turned ends, too); the hole above is in the mesh of the floor |
+| area, fence | `zone`, `barrier` | what it is: `lawn` `meadow` `soil` `flowerbed` `paving` `gravel` `deck` `water` `pool`; `fence` `hedge` `railing` `glass` |
+| light shaft | `catalogId: SourHouse3D#light-shaft` | the pit in front of a cellar window, an outdoor piece with the id `<window>~shaft`; it reaches below the lawn, which is to be cut there |
+| lamp | `lightSources` | one per bulb: a tall paper lamp has three above each other. `power` is that of the strongest, not the sum |
+| door, window | `openingType` | `window` `terrace-sliding` `door` `door-front` `door-garage` …; for information. The leaves have the colour of their finish, wood its average |
+| roof window | `tilt` | its pitch from the horizontal; `angle` is the direction its front looks: into the room |
+| door, window | `shutter` | see below |
+| projector | `projector: {screen, throw, distance, lens, picture: {position, size, angle}}` | `screen`: id of the screen the picture lands on, `null` for a bare wall; `lens` and `position` (the middle of the picture) absolute, `size: [width, height]`; `angle` as for pieces: the way the picture looks into the room |
+| screen | `screen: {position, size, projectors}` | its white area when it is lowered (the cloth itself is a `moving` node, `roll`), and the ids of the projectors that throw on it |
+
+A fence or railing is in `furniture` with the id of its `room` when most of it runs through or along that room, else in `outdoor`; a hedge around the house is outdoors. Areas are always in `outdoor`,
+furniture and stairs go by where they stand.
+
+**`shutter: {kind, color, closed, outside, position, size, motion}`** — `kind`: `roller` (roller shutter), `venetian` (slats), `awning` (cloth). `closed`: 0…1 as drawn. `position` (centre, bottom) and
+`size: [width, height, depth]` are those of the **closed** curtain, which hangs outside in its guide rails; `motion` (`roll`) points to where it is wound up. The curtain has no mesh in the file, the
+reader draws it; box and rails are in the opening's frame.
+
+## Parts that move
+
+Leaves of doors and windows are nodes `leaf` as ever, with two extras: `motion`, and `open` (0…1, as drawn). Moving parts of furniture are children of a node
+`moving` in their level, each with `kind: 'moving'`, `piece` (the id of the furniture; its still parts are in that piece's `ranges`), `part`, `motion` and `state` (0…1, as drawn). The node around them has
+`kind: 'furniture'` and **no** `pieces`; it is a sibling of the merged nodes, because pieces are cut out of every mesh below those. At present curtains (`gather`) and projection screens
+(`roll`, and `slide` for the bar below the cloth) are such furniture.
+
+**`motion`** goes from state 0, closed, to 1, fully open; directions are those of the house, not of the piece.
+
+| `type` | |
+|---|---|
+| `hinge` | `axis: [0, 1, 0]`, `turn`: turned by `turn · state` about the node |
+| `tilt` | `axis`, `turn`: the same about a horizontal axis (a garage door, a tilted window) |
+| `slide` | `by: [x, y, z]`: moved by `by · state` |
+| `roll` | `by`: wound up by this much; the mesh has a **morph target** (`morph: true`), its weight is the state |
+| `gather` | `axis`, `to`: gathered along the axis to the share `to` of its width; also a morph target |
+
+**The pose in the file.** The mesh is always the closed one, relative to the node. How the *node* stands differs:
+
+- A `leaf` stands closed, whatever `open` says: its translation is the pivot, it is not turned.
+- A `moving` node with `hinge` or `slide` stands **in the pose of its `state`**, so that a viewer that knows no `motion` shows it as drawn: a hinge has its translation at the pivot and is turned by
+  `turn · state`; a slide has its translation at the pivot **plus `by · state`**. To move it, take that back first.
+- A `moving` node with `tilt` stands closed, at its pivot.
+- `roll` and `gather`: the translation is the pivot, and the weight of the morph target is `state`.
+
+## Pictures
+
+**Today:** a picture of the person's own, in a frame on the wall, is a grid of coloured points (`COLOR_0`, at most 40 on the longer side, fewer when many hang in the house, at most about 40,000 triangles together).
+It is part of its frame's piece like any other mesh, and a reader has nothing to do for it. It can be recognised from across the room, not more.
+
+**Not in our files yet:** real pictures as textures. No released feezal reads them; its next version is to (element 0.7.0), and the form below is the one agreed for it.
+**The exporter must not write it before that feezal is released**, because older versions take `ranges` for ranges of the one opaque and the one glass primitive. Until then this is a proposal and may change; feezal's `format.js` decides.
+
+- On a merged mesh of pieces, on a leaf or on a moving part: further primitives after those of today, one per image, each with a material of its own that has a `baseColorTexture` and nothing else that counts
+  (opaque, and not called `glass`). `TEXCOORD_0` from 0 to 1, (0, 0) is the upper left corner; no repeats; `COLOR_0` is not read.
+- The image is a JPEG or PNG in a `bufferView`, sRGB, up to 512 px on the longer side. At most 8 different ones in a house, in the order of the node tree; further ones become plates in their average colour. A
+  picture that hangs twice is one image.
+- A piece says which vertices are its own: `ranges.textured: [[primitive, first, count], …]`, beside `opaque` and `glass`. Leaves and moving parts need no range.
+- Walls, floors, slabs and ceilings have no pictures.
+- Where a picture is written like this its grid of coloured points is left out: both would lie in one plane.

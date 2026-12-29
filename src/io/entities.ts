@@ -6,6 +6,7 @@ import {openingSpecs} from '../geom/openings.ts';
 import {pointInPolygon} from '../geom/vec.ts';
 import type {EntityKind, Finish, HomeDoc, Id, Item, Opening, Pt, Room} from '../model/types.ts';
 import {t} from '../i18n/index.ts';
+import './strings.ts';
 
 export const openingName = (o: Opening): string => o.name || tx(openingSpecs[o.type].name);
 export const itemName = (i: Item): string => i.name || tx(itemType(i.type)?.name ?? {de: i.type, en: i.type});
@@ -51,6 +52,25 @@ export function floorKind(f: Finish): FloorKind {
     if (def.category === 'carpet' || def.category === 'fabric') return 'carpet';
     if (def.category === 'wood') return ['cork', 'linoleum'].includes(id) ? 'plain' : Number(finishParams(f)['width'] ?? 0) >= 0.16 ? 'planks' : 'wood';
     return 'plain';
+}
+// one word for one thing: a bricklayer's and a paver's names for the ways tiles are laid, too
+const SAME: Record<string, string> = {stretcher: 'half', stack: 'straight', rows: 'wild'};
+/** How long and how high a brick is (materials/paint/stone.ts). */
+const BRICKS: Record<string, [number, number]> = {df: [0.24, 0.052], nf: [0.24, 0.071], '2df': [0.24, 0.113], long: [0.49, 0.04]};
+/** Length and width of one piece of a floor in metres, and how the pieces are laid, as the material is painted. */
+export function floorLaid(f: Finish): {size?: [number, number]; pattern?: string} {
+    const p = finishParams(f), id = materialDef(f.material).id, n = (k: string): number => (typeof p[k] === 'number' ? p[k] : 0);
+    const shape = typeof p['format'] === 'string' && !BRICKS[p['format']] && p['format'] !== 'rect' ? p['format'] : undefined;
+    const laid = shape ?? p['pattern'] ?? p['bond'], pattern = typeof laid === 'string' ? (SAME[laid] ?? laid) : undefined;
+    let size: [number, number] = [n('length') || n('width') || n('size'), n('length') ? n('width') : n('height') || n('width') || n('size')];
+    if (id === 'paving-clinker') size = [0.2, 0.1];
+    // half as wide as long
+    else if (id === 'paving-concrete') size = [n('width'), n('width') / 2];
+    else if (BRICKS[String(p['format'])]) size = BRICKS[String(p['format'])]!;
+    else if (shape === 'herringbone' || shape === 'basket') size = [Math.max(...size, 2 * Math.min(...size)), Math.min(...size)];
+    // round ones, those with many corners and squares on their corner have one measure
+    else if (shape || pattern === 'diagonal') size = [size[0], size[0]];
+    return {...(size[0] > 0 && size[1] > 0 ? {size} : {}), ...(pattern ? {pattern} : {})};
 }
 /** The name of a texture, in a word Sweet Home 3D users and feezal's importer know. */
 export const floorTexture: Record<FloorKind, string | undefined> = {

@@ -88,7 +88,7 @@ SH_OIDC_CLIENT_SECRET_FILE=/etc/sourhouse3d/oidc-client-secret
 | SourHouse3D's own file | ✓ | ✓ |
 | Sweet Home 3D (`.sh3d`) | ✓ | ✓ |
 | Furniture (`.sh3f`, OBJ, GLB) | ✓ | |
-| House for feezal (GLB) | | ✓ |
+| House for feezal (GLB, [its format](docs/feezal-format.md)) | | ✓ |
 | 3D model (GLB) | | ✓ |
 | Floor plan (SVG 1:100, PNG) | | ✓ |
 

@@ -91,16 +91,19 @@ const minus = (keep: Rings, holes: readonly Rings[], cut: Rings): Triangles =>
 
 export interface ZoneSetting { exteriors: Rings; levelElevation: number; ground: number | null; above: readonly Zone[]; pits?: Rings }
 
+/** What a zone lies on, and how high its surface is. */
+export function zoneHeight(z: Zone, s: Pick<ZoneSetting, 'exteriors' | 'ground' | 'levelElevation'>): Pick<ZoneShape, 'base' | 'ground' | 'top'> {
+    const ground = s.ground !== null && !mostlyInside(z.polygon, s.exteriors), base = ground ? s.ground! : s.levelElevation;
+    return {base, ground, top: base + (z.height < 0 && ground ? z.height : Math.max(LIFT, z.height))};
+}
 /** One zone among the others: `above` = the zones of its level that come later. */
 export function zoneShape(z: Zone, s: ZoneSetting): ZoneShape {
     const {outer, inner} = zoneRings(z), inside = mostlyInside(z.polygon, s.exteriors), box = boundsOf(outer)!;
     const cut: Pt[][] = s.above.map(a => zoneRings(a).outer).filter(r => overlap(boundsOf(r)!, box));
     if (!inside) cut.push(...s.exteriors.filter(r => overlap(boundsOf(r)!, box)).map(r => [...r]));
     if (s.pits) cut.push(...s.pits.map(r => [...r]));
-    const ground = s.ground !== null && !inside, base = ground ? s.ground! : s.levelElevation;
-    const lift = z.height < 0 && ground ? z.height : Math.max(LIFT, z.height);
     return {
-        zone: z, base, ground, top: base + lift,
+        zone: z, ...zoneHeight(z, s),
         surface: minus([inner], [], cut),
         rim: inner === outer ? null : minus([outer], [[inner]], cut),
     };

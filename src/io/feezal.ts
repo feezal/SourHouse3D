@@ -1,5 +1,5 @@
 // The house for feezal's 3D element: a GLB in its runtime format `feezal-house/1` (docs/research/sh3d-and-feezal.md, part 4).
-// What feezal does not know yet is written as additional extras, which it skips; docs/feezal-importer-prompt.md explains them.
+// The extras beyond what feezal's own importer writes, and what feezal does with them: docs/feezal-format.md.
 import {t} from '../i18n/index.ts';
 import {itemType} from '../catalog/index.ts';
 import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
@@ -7,10 +7,12 @@ import type {HouseModel, Motion, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
-import {add, area, dot, mul, rad, sub} from '../geom/vec.ts';
-import {finishLook, finishParams} from '../materials/index.ts';
-import type {EntityKind, Finish, HomeDoc, Id, Item, Pt, Shutter} from '../model/types.ts';
-import {colorOf, floorKind, floorTexture, innerPoint, itemName, nameOf, openingName, roomAt} from './entities.ts';
+import {runsOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
+import {restsOnRoof} from '../geom/on-roof.ts';
+import {add, area, dot, leftOf, mul, rad, sub} from '../geom/vec.ts';
+import {finishLook} from '../materials/index.ts';
+import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} from '../model/types.ts';
+import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, itemName, nameOf, openingName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
 import {mosaics, type OwnSource} from './own-export.ts';
@@ -78,14 +80,12 @@ class Group {
 }
 
 const floorOf = (f: Finish): object => {
-    const kind = floorKind(f), p = finishParams(f), n = (k: string): number | undefined => (typeof p[k] === 'number' ? (p[k] as number) : undefined);
-    const laid = p['pattern'] ?? p['bond'];
-    const size = [n('length') ?? n('size') ?? n('width'), n('width') ?? n('size')];
+    const kind = floorKind(f), {size, pattern} = floorLaid(f);
     return {
         floorColor: colorOf(f), ...(floorTexture[kind] ? {floorTexture: floorTexture[kind]} : {}),
         floor: {
             kind, color: colorOf(f), angle: rad(f.rotation ?? 0), material: f.material,
-            ...(size[0] && size[1] ? {size: size.map(v => mm(v!))} : {}), ...(typeof laid === 'string' ? {pattern: laid} : {}),
+            ...(size ? {size: size.map(mm)} : {}), ...(pattern ? {pattern} : {}),
         },
     };
 };
@@ -105,6 +105,26 @@ function projection(doc: HomeDoc, it: Item, floor: number): object {
     if (!itemType(it.type)?.picture) return {};
     const w = whiteOf(it);
     return {screen: {position: mm3([w.c.x, floor + w.y, w.c.y]), size: [mm(w.w), mm(w.h)], projectors: beamsOn(doc, it).map(x => x.projector.id)}};
+}
+
+/**
+ * The room a railing or a fence belongs to: the one most of it runs through or along. Its middle says nothing: that of a hedge
+ * around the garden is in the living room.
+ */
+function roomAlong(doc: HomeDoc, b: Barrier): Room | null {
+    const seen = new Map<Room, number>();
+    let all = 0;
+    for (const r of runsOf(b)) {
+        const n = Math.max(1, Math.ceil(r.length / 0.5));
+        for (let i = 0; i < n; i++) {
+            const p = add(r.a, mul(r.u, (r.length * (i + 0.5)) / n)), side = mul(leftOf(r.u), 0.05);
+            all++;
+            // it may stand right on the edge of its room
+            for (const room of new Set([add(p, side), sub(p, side)].map(q => roomAt(doc, b.levelId, q)))) if (room) seen.set(room, (seen.get(room) ?? 0) + 1);
+        }
+    }
+    const [room, share] = [...seen].toSorted((x, y) => y[1] - x[1])[0] ?? [null, 0];
+    return share > all / 2 ? room : null;
 }
 
 /** A motion in world directions: what a leaf's node needs that is not turned itself. */
@@ -183,7 +203,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const place = {position: mm3(box.position), size: mm3(box.size), angle: mm(box.angle)};
             // feezal lowers a pane of its own; the extra tells it where the curtain hangs
             const curtain = shutter && {
-                kind: shutter.kind, ...(shutter.color ? {color: shutter.color} : {}), closed: shutter.closed ?? 0, outside: true, ...hanging(list),
+                kind: shutter.kind, closed: shutter.closed ?? 0, outside: true, ...hanging(list), ...(shutter.color ? {color: shutter.color} : {}),
             };
             const names: string[] = [], nodesOf = leaves.map((g, i): GlbNode => {
                 const m = g[0]!.motion!, index = Number(/leaf(\d+)/.exec(g[0]!.key)?.[1] ?? i + 1), hinge = m.type === 'hinge';
@@ -252,7 +272,8 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         for (const st of Object.values(doc.stairs)) {
             if (st.levelId !== level.id || st.hidden) continue;
             const meshes = world(of('stair', st.id)), angle = rad(st.rotation), box = turnedBox(meshes.map(m => m.mesh), angle);
-            const room = roomAt(doc, level.id, {x: st.x, y: st.y});
+            // its first step may lie in a doorway
+            const room = roomAt(doc, level.id, {x: st.x, y: st.y}) ?? (box && roomAt(doc, level.id, {x: box.centre[0], y: box.centre[2]}));
             if (box) (room ? furniture : outdoor).piece(piece('furniture', st.id, nameOf('stair', st), 'stairs', {staircase: true, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(angle), ...props(st)}), meshes);
         }
         for (const it of Object.values(doc.items)) {
@@ -263,7 +284,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const to = lamps.length ? lights : room?.auto ? furniture : outdoor;
             const extras = piece(lamps.length ? 'light' : 'furniture', it.id, itemName(it), it.type, {
                 room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
-                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...props(it),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...props(it),
                 ...(lamps.length ? {
                     power: mm(Math.min(1, 0.5 * Math.max(...lamps.map(l => l.power)))),
                     lightSources: lamps.map(l => ({position: mm3(l.position), color: rgb(l.color).map(mm), diameter: mm(Math.min(0.15, it.w / 2)), type: l.kind})),
@@ -281,7 +302,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
                 if (e.levelId !== level.id || e.hidden) continue;
                 const meshes = world(of(kind, e.id)), box = turnedBox(meshes.map(m => m.mesh), 0);
                 // the railing of a gallery belongs to its room
-                const room = box && kind === 'barrier' ? roomAt(doc, level.id, {x: box.centre[0], y: box.centre[2]}) : null;
+                const room = 'points' in e ? roomAlong(doc, e) : null;
                 if (box) (room?.auto ? furniture : outdoor).piece(piece('furniture', e.id, nameOf(kind, e), `${kind}-${e.kind}`, {[kind]: e.kind, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(e)}), meshes);
             }
         }
@@ -299,9 +320,12 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             if (r.levelId !== level.id || r.hidden) continue;
             nodes.push(room(r.id, r.name, r, level.elevation, r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !isOpenAbove(doc, r), outdoor: !r.auto, ...props(r)}));
         }
+        const lie = zoneSettings(doc, level.id);
         for (const z of Object.values(doc.zones)) {
             if (z.levelId !== level.id || z.hidden || !z.name) continue;
-            nodes.push(room(z.id, z.name, z, level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
+            const s = lie.get(z.id);
+            // where its surface is drawn: on the ground, which lies lower than the storey's floor
+            nodes.push(room(z.id, z.name, z, s ? zoneHeight(z, s).top : level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
         }
 
         const walls = own.filter(p => p.ref.kind === 'wall');
@@ -353,13 +377,15 @@ function hanging(list: readonly Part[]): object {
     const curtain = list.filter(p => p.role === 'shutter' && p.motion);
     if (curtain.length === 0) return {};
     const angle = -(curtain[0]!.node?.rotationY ?? 0), box = turnedBox(curtain.map(p => worldMesh(p, 0)), angle);
-    return box ? {position: mm3(box.centre), size: mm3(box.size), motion: motionOf(curtain[0]!)} : {};
+    return {color: colorOf(curtain[0]!.finish), ...(box ? {position: mm3(box.centre), size: mm3(box.size), motion: motionOf(curtain[0]!)} : {})};
 }
 
 /** The parts with furniture and garden thinned as little as the budget allows, and doors and windows by what nobody sees. */
 async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Promise<readonly Part[]> {
     const many = parts.filter(p => ['item', 'zone', 'barrier'].includes(p.ref.kind)), count = (m: MeshData): number => m.indices.length / 3;
     if (many.reduce((s, p) => s + count(p.mesh), 0) <= budget) return parts;
+    // A railing or a fence stays as it is: its bars are few triangles, and one can count them.
+    const barred = (p: Part): boolean => p.ref.kind === 'barrier' && doc.barriers[p.ref.id]?.kind !== 'hedge';
     // only what grows: the tiles of an imported roof are small and loose too, and must not go
     const leafy = (p: Part): boolean => p.ref.kind !== 'item' || itemType(doc.items[p.ref.id]?.type ?? '')?.category === 'plants';
     const simplify = await simplifier(), now = new Map<MeshData, MeshData>();
@@ -369,7 +395,7 @@ async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Pr
         for (const p of many) {
             const {mesh} = p;
             // from the original each time: errors do not add up
-            const m = now.get(mesh) ?? (leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, error);
+            const m = now.get(mesh) ?? (barred(p) ? mesh : leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, error);
             now.set(mesh, m);
             total += count(m);
         }

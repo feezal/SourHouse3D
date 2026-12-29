@@ -251,6 +251,8 @@ piece in our `Asset` and write them back on export.
 
 ## 4. `feezal-house/1`
 
+As feezal read it before 6.1.0. What SourHouse3D writes beyond this, and feezal reads since: [../feezal-format.md](../feezal-format.md).
+
 ### 4.1 Does feezal take our GLB directly?
 
 **Yes.** The element loads whatever `src` points to with three's `GLTFLoader` and looks for a node with `extras.kind === 'house'` and a `format` starting with
@@ -424,6 +426,8 @@ Test the `.sh3d` with feezal's `importSh3d(bytes)` in Node (`import/import.js`, 
 ---
 
 ## 6. What feezal would need to change
+
+**Done in feezal 6.1.0**, but for the textures (3); kept as the record of what was found. The extras as they are now: [../feezal-format.md](../feezal-format.md).
 
 Findings for the prompt to another session. Files are in `www/packages/@feezal/feezal-element-basic-house-3d/`. "In the file" = what SourHouse3D could write.
 New extras are optional, so `feezal-house/1` can stay.
