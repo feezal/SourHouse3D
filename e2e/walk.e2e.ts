@@ -406,3 +406,78 @@ test('on foot one sees at least 70 degrees to the sides, also in half a window',
     await settled(page);
     expect(await page.locator('sh-view3d').evaluate((v: View) => v.rig.camera.fov)).toBe(38);
 });
+
+/** a house on a slope: its garden is drawn one storey over the street and is bigger than the kitchen behind the garden door */
+const onSlope = (page: Page) => page.evaluate(async () => {
+    const {editor} = window.sourhouse, {emptyHome} = await import(/* @vite-ignore */ '/src/model/doc.ts' as string) as typeof import('../src/model/doc.ts');
+    const {reconcileRooms} = await import(/* @vite-ignore */ '/src/geom/rooms.ts' as string) as typeof import('../src/geom/rooms.ts');
+    const doc = emptyHome(), c = [[0, 0], [7, 0], [7, 8], [0, 8]].map(([x, y]) => ({x: x!, y: y!}));
+    doc.site.groundElevation = -0.02;
+    doc.levels = [{id: 'low', name: 'Untergeschoss', elevation: 0, height: 2.4, slab: 0.2}, {id: 'mid', name: 'Erdgeschoss', elevation: 2.6, height: 2.4, slab: 0.2}];
+    for (const levelId of ['low', 'mid']) c.forEach((a, i) => { doc.walls[levelId + i] = {id: levelId + i, levelId, a, b: c[(i + 1) % 4]!, thickness: 0.075}; });
+    doc.openings.door = {id: 'door', wallId: 'mid0', kind: 'window', type: 'terrace', pos: 4.5, width: 2, height: 2.1, sill: 0.1, sashes: 2};
+    reconcileRooms(doc, emptyHome());
+    doc.rooms.garden = {id: 'garden', levelId: 'mid', name: 'Garten', auto: false, floor: {material: 'grass'}, ceiling: {material: 'paint'}, polygon: [{x: -0.1, y: -0.05}, {x: -0.1, y: -10}, {x: 7.1, y: -10}, {x: 7.1, y: -0.08}]};
+    editor.store.load(doc);
+    editor.store.setLevel('mid');
+});
+const storey = (page: Page) => page.evaluate(() => window.sourhouse.editor.store.levelId);
+
+test('from the garden through the big door into the kitchen, not into the cellar under it', async ({page}) => {
+    const errors = await start(page, '3d');
+    await onSlope(page);
+    await page.keyboard.press('n');
+    await settled(page);
+    expect((await eye(page))[2]).toBeGreaterThan(0);
+    for (const x of [4.2, 4.6, 5]) {
+        await page.evaluate(x => window.sourhouse.editor.eye!.steer({p: {x, y: -1.2}, yaw: Math.PI}), x);
+        await settled(page);
+        await page.keyboard.down('w');
+        await expect.poll(async () => (await eye(page))[2], {timeout: 15_000}).toBeGreaterThan(0.8);
+        await page.keyboard.up('w');
+        await settled(page);
+        expect(await storey(page)).toBe('mid');
+        expect((await eye(page))[1]).toBeCloseTo(2.6 + 1.65, 1);
+    }
+    // whoever is lost gets back into the house, and a storey button changes the storey
+    await page.evaluate(() => window.sourhouse.editor.eye!.steer({p: {x: 2, y: -8}}));
+    await settled(page);
+    await page.locator('sh-view3d .home').click();
+    await settled(page);
+    expect((await eye(page))[2]).toBeGreaterThan(0);
+    await page.locator('sh-level-bar [data-level=low]').click();
+    await settled(page);
+    expect(await storey(page)).toBe('low');
+    expect((await eye(page))[1]).toBeCloseTo(1.65, 1);
+    expect(errors).toEqual([]);
+});
+
+test.describe('on a phone', () => {
+    test.use({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+    test('a tap leads through the door, and the way back into the house is under the thumb', async ({page}) => {
+        await start(page, '3d');
+        await onSlope(page);
+        await page.locator('sh-app nav [data-tab="3d"]').click();
+        await page.evaluate(() => window.sourhouse.editor.walk({p: {x: 4.5, y: -4}}));
+        await settled(page);
+        const at = await page.locator('sh-view3d').evaluate(async (v: View) => {
+            v.rig.yaw = Math.PI;
+            v.rig.pitch = -0.2;
+            v.invalidate();
+            await new Promise(r => setTimeout(r, 400));
+            const q = v.rig.camera.position.clone().set(4.5, 2.6, 2).project(v.rig.camera), b = v.getBoundingClientRect();
+            return {x: b.x + ((q.x + 1) / 2) * b.width, y: b.y + ((1 - q.y) / 2) * b.height};
+        });
+        await page.touchscreen.tap(at.x, at.y);
+        await expect.poll(async () => (await eye(page))[2], {timeout: 15_000}).toBeGreaterThan(1);
+        await settled(page);
+        expect(await storey(page)).toBe('mid');
+        const home = (await page.locator('sh-view3d .home').boundingBox())!, bar = (await page.locator('sh-level-bar').boundingBox())!;
+        expect(Math.min(home.width, home.height)).toBeGreaterThanOrEqual(40);
+        expect(home.x + home.width).toBeLessThan(390);
+        expect(home.x + home.width <= bar.x || home.y >= bar.y + bar.height).toBe(true);
+        await page.locator('sh-view3d .home').tap();
+        await settled(page);
+        expect(await setting(page, 'camera')).toBe('walk');
+    });
+});

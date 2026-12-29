@@ -16,6 +16,7 @@ import type {Pane} from './daylight.ts';
 import {isDoor} from './arrive.ts';
 import {cornersOf} from './camera.ts';
 import type {Standing} from './contact.ts';
+import {Ground} from './ground.ts';
 import {BODY, covers, footprint, type Print} from './nav.ts';
 import {Crowd, Geometries, geometryOf, refill} from './crowd.ts';
 import {capOf, clipBelow, topOf, type Segment} from './cut.ts';
@@ -50,7 +51,7 @@ export interface Hit { ref: EntityRef; point: Vector3; /** of the surface, in th
 /** The building itself, without furniture and garden. */
 export const isHouse = (p: Part): boolean => !['item', 'zone', 'barrier'].includes(p.ref.kind);
 
-export interface Obstacle { kind: 'item' | 'stair' | 'house'; /** with a body's width around it */ box: Box3; /** is there no room for a body at this place? */ hit(x: number, z: number): boolean }
+export interface Obstacle { kind: 'item' | 'stair' | 'house'; id: Id; /** with a body's width around it */ box: Box3; /** is there no room for a body at this place? */ hit(x: number, z: number): boolean }
 /** worked out when somebody comes near, and kept with the form */
 const prints = new WeakMap<MeshData, Map<string, Print | null>>();
 const ids = new WeakMap<MeshData, number>();
@@ -616,13 +617,13 @@ export class HouseScene {
         }
         return undefined;
     }
-    #room: {model: HouseModel | null; lists: Map<Id, Obstacle[]>} = {model: null, lists: new Map()};
-    /** What stands in the way on a storey: walls, panes, railings, furniture. Doors that open do not. */
-    obstacles(levelId: Id): readonly Obstacle[] {
+    #room: {model: HouseModel | null; lists: Map<number, Obstacle[]>; ground?: Ground} = {model: null, lists: new Map()};
+    /** What stands in the way of somebody whose feet are at a height: walls, panes, railings, furniture. Doors that open do not. */
+    obstacles(floor: number): readonly Obstacle[] {
         if (this.#room.model !== this.#model) this.#room = {model: this.#model, lists: new Map()};
-        const known = this.#room.lists.get(levelId);
+        const at = Math.round(floor * 1000), known = this.#room.lists.get(at);
         if (known) return known;
-        const {doc} = this.#editor.store, floor = doc.levels.find(l => l.id === levelId)?.elevation ?? 0, list: Obstacle[] = [];
+        const {doc} = this.#editor.store, list: Obstacle[] = [];
         this.root.updateMatrixWorld();
         // a wardrobe is closed only with its doors: the parts of a thing count together
         const things = new Map<string, Entry[]>();
@@ -661,10 +662,15 @@ export class HouseScene {
                 const dx = x - m[12]!, dz = z - m[14]!;
                 return !!p && covers(p, dx * m[0]! + dz * m[2]!, dx * m[8]! + dz * m[10]!);
             };
-            list.push({kind: item ? 'item' : role === 'stair' ? 'stair' : 'house', box, hit});
+            list.push({kind: item ? 'item' : role === 'stair' ? 'stair' : 'house', id: ref.id, box, hit});
         }
-        this.#room.lists.set(levelId, list);
+        this.#room.lists.set(at, list);
         return list;
+    }
+    /** What one can stand on. */
+    ground(): Ground {
+        if (this.#room.model !== this.#model) this.#room = {model: this.#model, lists: new Map()};
+        return this.#room.ground ??= new Ground(this.#editor.store.doc, this.#model?.parts ?? []);
     }
     /** All visible meshes of an entity (and the caps of a cut wall). */
     meshesOf(ref: EntityRef): Mesh[] {

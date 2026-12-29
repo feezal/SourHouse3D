@@ -11,6 +11,8 @@ The first version with a number. A development version: the file format may stil
   outside on a wall that goes down to the ground or to a lower roof.
 - **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
+- **Wood and metal for doors, windows and garage doors**, and for handles, railings and the boards along the roof's edge: light and dark wood and the usual
+  colours come first, by name; every other material and any colour of your own are there too.
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.
 - **A menu on right click**, or with the menu key, on everything in the plan and in 3D and in the lists. It only doubles what the panels, the tools and the search
   offer, so nothing depends on a right mouse button.

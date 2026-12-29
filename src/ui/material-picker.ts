@@ -4,6 +4,7 @@ import {LitElement, css, html, nothing} from 'lit';
 import type {ParamSpec} from '../catalog/types.ts';
 import {language, onLanguage, t, tx} from '../i18n/index.ts';
 import {allMaterials, carriedColor, finishLook, finishParams, materialDef} from '../materials/index.ts';
+import type {Offer} from '../materials/offers.ts';
 import type {MaterialDef, MaterialUse} from '../materials/types.ts';
 import {patchFinish} from '../model/commands/index.ts';
 import type {FinishPatch} from '../model/commands/index.ts';
@@ -109,7 +110,7 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export class MaterialPicker extends LitElement {
     static override properties = {
-        finish: {attribute: false}, differs: {attribute: false}, use: {}, uses: {type: Boolean}, room: {type: Boolean}, all: {}, category: {state: true}, query: {state: true},
+        finish: {attribute: false}, differs: {attribute: false}, offers: {attribute: false}, use: {}, uses: {type: Boolean}, room: {type: Boolean}, all: {}, category: {state: true}, query: {state: true},
     };
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; min-height: 0; }
@@ -129,6 +130,9 @@ export class MaterialPicker extends LitElement {
         .switch[aria-checked='mixed']::after { transform: translateX(7px); }
         h4 { margin: var(--sh-space-3) 0 var(--sh-space-1); font: 500 var(--sh-font-xs) / 1.4 var(--sh-font); color: var(--sh-text-muted); }
         .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: var(--sh-space-2) var(--sh-space-1); }
+        /* room for the ring of the chosen one */
+        .offers { padding-top: 4px; }
+        @media (max-width: 720px) { .detail { max-height: 40%; } }
         .mat { display: flex; flex-direction: column; align-items: center; gap: var(--sh-space-1); font-size: var(--sh-font-xs); line-height: 1.2; text-align: center;
             color: var(--sh-text-muted); padding: 2px 0; border-radius: var(--sh-radius-md); min-width: 0; }
         .mat i { width: 52px; height: 52px; border-radius: var(--sh-radius-md); border: 1px solid var(--sh-border); display: block;
@@ -162,6 +166,8 @@ export class MaterialPicker extends LitElement {
     declare finish: Finish | undefined;
     /** 'color', 'rotation', ids of parameters */
     declare differs: ReadonlySet<string>;
+    /** ready-made finishes for the thing it was opened for, by name, before everything else */
+    declare offers: readonly Offer[];
     /** which materials come first */
     declare use: MaterialUse | '';
     /** offer every use as a chip (the paint panel) instead of the one it was opened for */
@@ -179,6 +185,7 @@ export class MaterialPicker extends LitElement {
         super();
         this.use = '';
         this.differs = NONE;
+        this.offers = [];
         this.room = false;
         this.all = '';
         this.uses = false;
@@ -243,7 +250,7 @@ export class MaterialPicker extends LitElement {
         const lang = language();
         const def = this.finish ? materialDef(this.finish.material) : undefined;
         const q = this.query.trim().toLowerCase();
-        const USES: MaterialUse[] = ['wall', 'floor', 'ceiling', 'facade', 'roof', 'furniture', 'outdoor'];
+        const USES: MaterialUse[] = ['wall', 'floor', 'ceiling', 'facade', 'roof', 'joinery', 'furniture', 'outdoor'];
         const chips = (this.uses ? USES : this.use ? [this.use as MaterialUse] : []).filter(u => all.some(m => m.uses.includes(u)));
         // opened for a floor it shows floors; "all" is one press away
         const category = this.#touched ? this.category : chips.includes(this.use as MaterialUse) ? this.use as MaterialUse : 'all';
@@ -273,6 +280,9 @@ export class MaterialPicker extends LitElement {
             </div>
             <div class="body scroll">
                 ${all.length === 0 ? html`<div class="empty">${t('ui.materials.none')}</div>` : nothing}
+                ${this.offers.length && !q && category === this.use ? html`<div class="grid offers" role="radiogroup" aria-label=${t('ui.materials.offers')}>
+                    ${this.offers.map(o => html`<button class="mat" role="radio" data-offer=${o.id} aria-checked=${!this.differs.size && sameFinish(o.finish, this.finish)} title=${tx(o.name)} @click=${() => this.#emit(o.finish)}>
+                        <i style=${swatchStyle(o.finish, 0.6)}></i><span>${tx(o.name)}</span></button>`)}</div><h4>${t('ui.materials.more')}</h4>` : nothing}
                 ${recent.length && !q ? html`<div class="dots" style="margin-bottom: var(--sh-space-3)" aria-label=${t('ui.catalog.recent')}>
                     ${recent.map(f => html`<button class="dot" data-recent=${f.material} title=${tx(materialDef(f.material).name)} aria-label=${tx(materialDef(f.material).name)}
                         aria-checked=${!this.differs.size && sameFinish(f, this.finish)} style=${swatchStyle(f)} @click=${() => this.#emit(f)}></button>`)}</div>` : nothing}

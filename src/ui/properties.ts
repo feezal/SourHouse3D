@@ -3,7 +3,7 @@
 // Sizes and options are asked for kind by kind, because the height of a wall and that of a cupboard are not one decision; what means the same
 // everywhere (`anywhere`) is one row for all of them.
 import {itemType, resolveParams} from '../catalog/index.ts';
-import type {ParamSpec} from '../catalog/types.ts';
+import type {ParamSpec, Text} from '../catalog/types.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
@@ -14,10 +14,13 @@ import {countsAsLiving, floorsOver, isBelowStorey} from '../geom/rooms.ts';
 import {needsShaft} from '../geom/shafts.ts';
 import {stairStrip, stripStair, turnEnds, type StairEnd} from '../geom/stairs.ts';
 import {t, tx} from '../i18n/index.ts';
+import {shutterColors} from '../materials/offers.ts';
+import type {OfferSet} from '../materials/offers.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, sharedFinish, sideParam} from '../model/commands/index.ts';
 import type {SharedFinish} from '../model/commands/index.ts';
-import type {Dormer, EntityRef, Finish, HomeDoc, OpeningType} from '../model/types.ts';
+import {openingSet, shutterColor} from '../model/coats.ts';
+import type {Dormer, EntityRef, Finish, HomeDoc, OpeningType, Shutter} from '../model/types.ts';
 
 interface Common {
     /** the same property has the same id wherever it occurs; also the `data-field` of its row */
@@ -46,9 +49,10 @@ export interface NumberProperty extends Common {
 }
 export interface ToggleProperty extends Common { type: 'toggle'; value: boolean; set(d: HomeDoc, on: boolean): void }
 export interface ChoiceProperty extends Common { type: 'choice'; value: string; options: readonly Choice[]; /** few and short: side by side */ row?: boolean; set(d: HomeDoc, v: string): void }
-export interface ColorProperty extends Common { type: 'color'; value: string; set(d: HomeDoc, v: string): void }
-/** `surface`: the part of the thing that wears it, for paintSurface and finishAt */
-export interface FinishProperty extends Common { type: 'finish'; value: Finish; use: MaterialUse; surface: EntityRef }
+/** where there is only a colour, no material; `swatches`: the usual ones */
+export interface ColorProperty extends Common { type: 'color'; value: string; swatches: readonly {name: Text; color: string}[]; set(d: HomeDoc, v: string): void }
+/** `surface`: the part of the thing that wears it, for paintSurface and finishAt; `offers`: what such a thing is usually made of, shown first */
+export interface FinishProperty extends Common { type: 'finish'; value: Finish; use: MaterialUse; surface: EntityRef; offers?: OfferSet }
 export type Property = NumberProperty | ToggleProperty | ChoiceProperty | ColorProperty | FinishProperty;
 
 export const DOORS: readonly OpeningType[] = ['door', 'door-front', 'door-double', 'door-sliding', 'door-glass', 'door-garage', 'passage'];
@@ -77,6 +81,14 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
         const surface: EntityRef = {kind: ref.kind, id, part}, value = finishAt(doc, surface);
         if (value) out.push({id: part || 'finish', label: name, group: 'finishes', type: 'finish', value, use, surface});
     };
+    /** a frame, a leaf, a railing: `id` is also the name of the part */
+    const coat = (id_: string, label: string, offers: OfferSet, more: {id?: string; anywhere?: boolean} = {}): void => {
+        const surface: EntityRef = {kind: ref.kind, id, part: id_}, value = finishAt(doc, surface);
+        if (value) out.push({...field(id_, label, 'finishes'), ...more, type: 'finish', value, use: 'joinery', surface, offers});
+    };
+    const slats = (s: Shutter | undefined, get: (d: HomeDoc) => {shutter?: Shutter}): void => {
+        if (s) out.push({...field('shutter-color', `ui.insp.shutter.${s.kind}`, 'finishes'), type: 'color', value: shutterColor(s), swatches: shutterColors(s.kind), set: (d, v) => { const x = get(d).shutter; if (x) x.color = v; }});
+    };
     switch (ref.kind) {
         case 'wall': {
             const w = doc.walls[id];
@@ -103,8 +115,11 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             if (needsShaft(doc, o)) out.push({...field('shaft', 'ui.insp.shaft'), type: 'toggle', value: o.shaft !== false, set: (d, on) => { if (on) delete get(d).shaft; else get(d).shaft = false; }});
             if (spec.kind === 'window') out.push(...panes(o.panes, d => get(d)));
             if (o.type === 'passage') break;
-            out.push({...field('frame', 'ui.insp.frame', 'finishes'), anywhere: true, type: 'color', value: o.frameColor ?? spec.frameColor, set: (d, v) => void (get(d).frameColor = v)});
-            if (spec.kind !== 'window' || o.type === 'terrace') out.push({...field('leaf', 'ui.insp.leaf', 'finishes'), type: 'color', value: o.leafColor ?? spec.leafColor, set: (d, v) => void (get(d).leafColor = v)});
+            coat('frame', 'ui.insp.frame', openingSet(o.type), {anywhere: true});
+            // a pane that is fixed has no sash, a glass door no leaf but the glass
+            if (!['window-fixed', 'window-round', 'door-glass'].includes(o.type)) coat('leaf', spec.kind === 'window' ? 'ui.insp.sash' : 'ui.insp.leaf', openingSet(o.type));
+            if (!['window-fixed', 'window-round'].includes(o.type)) coat('handle', 'ui.insp.handle', 'handle');
+            slats(o.shutter, get);
             break;
         }
         case 'room': {
@@ -124,6 +139,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 {...field('thickness', 'ui.insp.roofThickness', 'finishes'), type: 'number', value: r.thickness, unit: 'm', min: 0.05, max: 0.8, set: (d, v) => void (d.roofs[id]!.thickness = v)},
                 {...field('gutters', 'ui.insp.gutters', 'finishes'), type: 'toggle', value: r.gutters !== false, set: (d, on) => void (d.roofs[id]!.gutters = on)});
             if (r.gutters !== false) out.push({...field('downpipes', 'ui.insp.downpipes', 'finishes'), type: 'toggle', value: r.downpipes === true, set: (d, on) => { if (on) d.roofs[id]!.downpipes = true; else delete d.roofs[id]!.downpipes; }});
+            coat('fascia', 'ui.insp.fascia', 'fascia');
             break;
         }
         case 'stair': {
@@ -138,6 +154,8 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             if (s.railing !== 'none') out.push(barGap('ui.insp.barGap', s.barGap, stairGaps(doc, s), (d, v) => void (d.stairs[id]!.barGap = v)));
             finish('treads', 'ui.insp.treads', 'floor');
             if (s.style !== 'open') finish('risers', 'ui.insp.risers', 'floor');
+            // `railing` is on which side there is one
+            if (s.railing !== 'none') coat('railing', 'ui.insp.railing', 'railing', {id: 'railing-finish'});
             break;
         }
         case 'item': {
@@ -167,9 +185,17 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 if (!(upright(y.kind) && upright(v))) y.pitch = dormerPitch(v as Dormer['kind'], d.roofs[y.roofId]?.edges[y.edge]?.pitch ?? 38);
                 y.kind = v as Dormer['kind'];
             }});
-            if (win) out.push({...field('frame', 'ui.insp.frame', 'finishes'), anywhere: true, type: 'color', value: win.frameColor ?? '#f4f4f2', set: (d, v) => void (get(d).window!.frameColor = v)},
-                {...field('window-width', 'ui.insp.window.width'), type: 'number', value: win.width, unit: 'm', min: 0.3, max: x.width, set: (d, v) => void (get(d).window!.width = v)},
+            if (win) coat('frame', 'ui.insp.frame', 'window', {anywhere: true});
+            if (win) slats(win.shutter, d => get(d).window ?? {});
+            if (win) out.push({...field('window-width', 'ui.insp.window.width'), type: 'number', value: win.width, unit: 'm', min: 0.3, max: x.width, set: (d, v) => void (get(d).window!.width = v)},
                 {...field('window-height', 'ui.insp.window.height'), type: 'number', value: win.height, unit: 'm', min: 0.3, set: (d, v) => void (get(d).window!.height = v)}, ...panes(win.panes, d => get(d).window!));
+            break;
+        }
+        case 'roofWindow': {
+            const x = doc.roofWindows[id];
+            if (!x) break;
+            coat('frame', 'ui.insp.frame', 'roof-window', {anywhere: true});
+            slats(x.shutter, d => d.roofWindows[id]!);
             break;
         }
         case 'barrier': {

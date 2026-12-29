@@ -36,6 +36,8 @@ const scalar: Check = v => num(v) || str(v) || bool(v);
 
 const color: Check = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const finish = shape({material: str}, {color, rotation: num, params: record(scalar)});
+/** a colour, or a finish: model/coats.ts */
+const coat: Check = v => color(v) || finish(v);
 const shutter = shape({kind: one('roller', 'venetian', 'awning')}, {color, closed: num});
 
 /** Required fields: without them the entity goes. Optional ones: a broken value is dropped, the entity stays. */
@@ -48,7 +50,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     openings: {
         need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},
         may: {
-            sashes: nonNeg, flipHinge: bool, flipSide: bool, open: num, frameColor: color, leafColor: color, handleColor: color, shutter,
+            sashes: nonNeg, flipHinge: bool, flipSide: bool, open: num, frameColor: coat, leafColor: coat, handleColor: coat, shutter,
             panes, boards: bool, shaft: bool,
         },
     },
@@ -61,7 +63,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             levelId: str, footprint: list(point, 3), edges: list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num}), 3),
             eave: num, thickness: pos, overhang: num, overhangGable: num, covering: finish,
         },
-        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: color, gutters: bool, downpipes: bool},
+        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: coat, gutters: bool, downpipes: bool},
     },
     dormers: {
         need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
@@ -69,7 +71,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     roofWindows: {
         need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},
-        may: {open: num, frameColor: color, shutter},
+        may: {open: num, frameColor: coat, shutter},
     },
     stairs: {
         need: {
@@ -78,7 +80,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
                 || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
         },
-        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: color, barGap: pos, cutsFloor: bool},
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, barGap: pos, cutsFloor: bool},
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},
@@ -169,6 +171,12 @@ export function readHome(input: unknown): ReadHome {
                     problems.push(`${key}.${id}.${k}`);
                     delete copy[k];
                 }
+            }
+            const win = copy['window'];
+            if (key === 'dormers' && isObj(win) && win['frameColor'] !== undefined && !coat(win['frameColor'])) {
+                problems.push(`${key}.${id}.window.frameColor`);
+                const {frameColor: _, ...rest} = win;
+                copy['window'] = rest;
             }
             out[id] = copy;
         }

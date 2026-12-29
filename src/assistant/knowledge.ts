@@ -108,6 +108,7 @@ id|name|width×depth×height, and where it is mounted if not on the floor|slots 
 ${catalogueText()}
 
 # Materials
+Frames, leaves, handles, railings and trim take what is used for joinery, or a colour alone (frame_color…). A garage door in light oak: leaf {material: "wood", params: {species: "oak-white"}}; golden oak: {material: "wood", color: "#a8692f"}.
 id|name|used for|own colour ("fixed": cannot be coloured)|params|presets
 ${materialText()}
 `;

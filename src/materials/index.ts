@@ -1,6 +1,7 @@
 // The material library.
 import type {Finish} from '../model/types.ts';
 import type {Look, MaterialDef} from './types.ts';
+import {isOffered} from './offers.ts';
 import {painters} from './painters.ts';
 import {paramsOf, type Params} from './params.ts';
 import {walls} from './sets/walls.ts';
@@ -44,5 +45,5 @@ export function carriedColor(finish: Finish, to: MaterialDef): string | undefine
     const from = materialDef(finish.material), color = finish.color?.toLowerCase();
     if (!color || !from.tintable || !to.tintable) return undefined;
     const usual = (m: MaterialDef) => [m.color, ...(m.swatches ?? []).map(s => s.color)].some(c => c.toLowerCase() === color);
-    return (PAINTED.has(from.category) && PAINTED.has(to.category)) || !usual(from) || usual(to) ? finish.color : undefined;
+    return (PAINTED.has(from.category) && PAINTED.has(to.category)) || !(usual(from) || isOffered(color)) || usual(to) ? finish.color : undefined;
 }

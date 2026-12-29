@@ -122,71 +122,113 @@ export function clear(a: Pt, b: Pt, free: Free): boolean {
     return true;
 }
 
+/** On what one would stand at a place, coming from the height y: another height, or null when there is no way there. */
+export type Tread = (x: number, z: number, y: number) => number | null;
+/** a place and how high it is */
+export interface Spot extends Pt { h: number }
+/** a floor and the next one over it are never nearer than this */
+const STOREY = 1.2;
+
+/** Along the straight line: the height at its end; null when it is not free. */
+export function treadLine(a: Spot, b: Pt, tread: Tread): number | null {
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.05);
+    let h = a.h;
+    for (let i = 1; i <= n; i++) {
+        const next = tread(a.x + ((b.x - a.x) * i) / n, a.y + ((b.y - a.y) * i) / n, h);
+        if (next === null) return null;
+        h = next;
+    }
+    return h;
+}
+
 /** The corners of the shortest way from a to b, b last; null when there is none within reach. */
 export function wayTo(a: Pt, b: Pt, free: Free, most = 25_000): Pt[] | null {
-    if (clear(a, b, free)) return [b];
-    // cells around a, numbered
-    const key = (i: number, j: number) => (i + 2048) * 4096 + j + 2048;
-    const gi = Math.round((b.x - a.x) / STEP), gj = Math.round((b.y - a.y) / STEP), goal = key(gi, gj);
-    const cost = new Map<number, number>([[key(0, 0), 0]]), from = new Map<number, number>(), known = new Map<number, boolean>(), done = new Set<number>();
-    const heap: [number, number, number][] = [[0, 0, 0]];
-    const push = (e: [number, number, number]): void => {
+    return wayOver({...a, h: 0}, {p: b}, (x, y) => (free(x, y) ? 0 : null), most)?.map(({x, y}) => ({x, y})) ?? null;
+}
+
+/**
+ * The same over steps and stairs, from storey to storey: to a place (`h`: at this height), or to the first one that is `there`.
+ */
+export function wayOver(a: Spot, goal: {p: Pt; h?: number} | {there(x: number, z: number, h: number): boolean}, tread: Tread, most = 25_000): Spot[] | null {
+    const b = 'p' in goal ? goal.p : null, right = (h: number): boolean => !('p' in goal) || goal.h === undefined || Math.abs(h - goal.h) < STOREY / 2;
+    if (b) {
+        const h = treadLine(a, b, tread);
+        if (h !== null && right(h)) return [{...b, h}];
+    }
+    // cells around a, numbered, and one over the other where there are several floors
+    const cell = (i: number, j: number) => (i + 2048) * 4096 + j + 2048, key = (i: number, j: number, h: number) => cell(i, j) * 256 + Math.round((h - a.h) / STOREY) + 128;
+    const gi = b ? Math.round((b.x - a.x) / STEP) : NaN, gj = b ? Math.round((b.y - a.y) / STEP) : NaN;
+    const place = (i: number, j: number): Pt => (b && i === gi && j === gj ? b : {x: a.x + i * STEP, y: a.y + j * STEP});
+    interface Node { f: number; i: number; j: number; h: number; k: number }
+    const start = key(0, 0, a.h), cost = new Map<number, number>([[start, 0]]), from = new Map<number, Node>(), known = new Map<number, number | null>(), done = new Set<number>();
+    const heap: Node[] = [{f: 0, i: 0, j: 0, h: a.h, k: start}];
+    const push = (e: Node): void => {
         let i = heap.push(e) - 1;
         while (i > 0) {
             const up = (i - 1) >> 1;
-            if (heap[up]![0] <= heap[i]![0]) break;
+            if (heap[up]!.f <= heap[i]!.f) break;
             [heap[up], heap[i]] = [heap[i]!, heap[up]!];
             i = up;
         }
     };
-    const pop = (): [number, number, number] => {
+    const pop = (): Node => {
         const top = heap[0]!, last = heap.pop()!;
         if (heap.length) {
             heap[0] = last;
             for (let i = 0; ;) {
                 let k = 2 * i + 1;
                 if (k >= heap.length) break;
-                if (k + 1 < heap.length && heap[k + 1]![0] < heap[k]![0]) k++;
-                if (heap[i]![0] <= heap[k]![0]) break;
+                if (k + 1 < heap.length && heap[k + 1]!.f < heap[k]!.f) k++;
+                if (heap[i]!.f <= heap[k]!.f) break;
                 [heap[k], heap[i]] = [heap[i]!, heap[k]!];
                 i = k;
             }
         }
         return top;
     };
-    const open = (i: number, j: number): boolean => {
-        const k = key(i, j);
+    const open = (i: number, j: number, h: number): number | null => {
+        const k = cell(i, j) * 4096 + Math.round((h - a.h) * 40) + 2048;
         let v = known.get(k);
-        if (v === undefined) known.set(k, v = k === goal || free(a.x + i * STEP, a.y + j * STEP));
+        if (v === undefined) {
+            const p = place(i, j);
+            known.set(k, v = tread(p.x, p.y, h));
+        }
         return v;
     };
     while (heap.length && done.size < most) {
-        const [, i, j] = pop(), k = key(i, j);
+        const n = pop(), {i, j, h, k} = n;
         if (done.has(k)) continue;
         done.add(k);
-        if (k === goal) {
-            const cells: Pt[] = [b];
-            for (let c = from.get(k); c !== undefined; c = from.get(c)) cells.push({x: a.x + (Math.floor(c / 4096) - 2048) * STEP, y: a.y + ((c % 4096) - 2048) * STEP});
+        const p = place(i, j);
+        if ('p' in goal ? i === gi && j === gj && right(h) : goal.there(p.x, p.y, h)) {
+            const cells: Spot[] = [];
+            for (let c: Node | undefined = n; c; c = from.get(c.k)) cells.push({...place(c.i, c.j), h: c.h});
             cells.reverse();
             // only the corners
-            const way: Pt[] = [];
+            const way: Spot[] = [];
             for (let at = 0; at < cells.length - 1;) {
                 let to = cells.length - 1;
-                while (to > at + 1 && !clear(cells[at]!, cells[to]!, free)) to--;
+                while (to > at + 1) {
+                    const end = treadLine(cells[at]!, cells[to]!, tread);
+                    if (end !== null && Math.abs(end - cells[to]!.h) < 0.05) break;
+                    to--;
+                }
                 way.push(cells[to]!);
                 at = to;
             }
             return way;
         }
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-            if ((!di && !dj) || Math.abs(i + di) > 2000 || Math.abs(j + dj) > 2000 || !open(i + di, j + dj)) continue;
+            if ((!di && !dj) || Math.abs(i + di) > 2000 || Math.abs(j + dj) > 2000) continue;
+            // what lies between two cells counts as well: an edge may be narrower than they are
+            const half = tread(p.x + di * STEP / 2, p.y + dj * STEP / 2, h), to = half === null ? null : open(i + di, j + dj, half);
             // not across a corner
-            if (di && dj && (!open(i + di, j) || !open(i, j + dj))) continue;
-            const n = key(i + di, j + dj), c = cost.get(k)! + (di && dj ? Math.SQRT2 : 1);
-            if (c >= (cost.get(n) ?? Infinity)) continue;
-            cost.set(n, c);
-            from.set(n, k);
-            push([c + Math.hypot(gi - i - di, gj - j - dj), i + di, j + dj]);
+            if (to === null || (di && dj && (open(i + di, j, h) === null || open(i, j + dj, h) === null))) continue;
+            const m = key(i + di, j + dj, to), c = cost.get(k)! + (di && dj ? Math.SQRT2 : 1);
+            if (done.has(m) || c >= (cost.get(m) ?? Infinity)) continue;
+            cost.set(m, c);
+            from.set(m, n);
+            push({f: c + (b ? Math.hypot(gi - i - di, gj - j - dj) : 0), i: i + di, j: j + dj, h: to, k: m});
         }
     }
     return null;

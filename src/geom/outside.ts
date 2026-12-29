@@ -63,7 +63,7 @@ export function groundLevel(doc: HomeDoc): Level | undefined {
     }
     return best;
 }
-const inHouse = (p: Pt, exteriors: Rings): boolean => exteriors.some(r => pointInPolygon(p, r));
+export const inHouse = (p: Pt, exteriors: Rings): boolean => exteriors.some(r => pointInPolygon(p, r));
 
 /** Most of it lies in the house (a planted bed in an atrium, a roof terrace with walls around it). */
 function mostlyInside(poly: readonly Pt[], exteriors: Rings): boolean {

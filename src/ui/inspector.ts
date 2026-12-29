@@ -25,14 +25,16 @@ import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
 import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
-import {ShElement, controls, dismissable, getPrefs, rememberFinish, shortcutLabel} from './base.ts';
+import {ShElement, controls, dismissable, getPrefs, rememberFinish, sameFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
 import type {FinishEvent} from './material-picker.ts';
 import {Painting, counted, putOn, surfaceLabel, wornBy} from './painting.ts';
 import type {Put} from './painting.ts';
 import {aloneRow, propertiesOf, setShared, setStairEnd, sharedProperties, shortOf} from './properties.ts';
-import type {NumberProperty, Shared} from './properties.ts';
+import type {ColorProperty, NumberProperty, Shared} from './properties.ts';
+import {offersFor} from '../materials/offers.ts';
+import type {Offer} from '../materials/offers.ts';
 import {ICONS} from './icons.ts';
 import {rowMenu} from './context-menu.ts';
 import {menuOf, turnable} from './menus.ts';
@@ -88,9 +90,13 @@ export class Inspector extends ShElement {
         select { font: inherit; color: inherit; height: var(--sh-control-md); border: 1px solid transparent; border-radius: var(--sh-radius-md); background: var(--sh-surface-sub);
             padding: 0 var(--sh-space-2); max-width: 168px; min-width: 0; }
         select:hover { border-color: var(--sh-border-strong); }
-        .color { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--sh-border-strong); position: relative; overflow: hidden; flex: none; }
-        .color input { position: absolute; inset: -4px; width: 40px; height: 40px; opacity: 0; cursor: pointer; }
-        .color.mixed { border-style: dashed; background: linear-gradient(135deg, transparent 47%, var(--sh-border-strong) 47% 53%, transparent 53%); }
+        .colors { display: flex; flex-direction: column; gap: var(--sh-space-1); padding: var(--sh-space-1) 0; }
+        .colors > span { color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+        .swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--sh-border-strong); position: relative; flex: none; }
+        .swatch[aria-checked='true'], .swatch.own.on { box-shadow: 0 0 0 2px var(--sh-surface), 0 0 0 4px var(--sh-primary); }
+        .swatch.own { display: grid; place-items: center; overflow: hidden; color: var(--sh-text-muted); background: var(--sh-surface-sub); }
+        .swatch.own input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
         .switch[aria-checked='mixed']::after { transform: translateX(7px); }
         .differ { flex: 1; text-align: right; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
         .chips { display: flex; flex-wrap: wrap; gap: var(--sh-space-1); }
@@ -143,6 +149,8 @@ export class Inspector extends ShElement {
         .picker { position: fixed; right: var(--sh-beside, calc(var(--sh-panel) + 8px)); width: 304px; height: min(620px, calc(100vh - 96px)); z-index: 40; display: flex; flex-direction: column;
             overflow: hidden; animation: pop var(--sh-duration) var(--sh-ease); }
         .picker sh-material-picker { flex: 1; min-height: 0; }
+        /* a phone has no room beside the panel: over it, and the house stays in sight above */
+        @media (max-width: 720px) { .picker { top: auto !important; left: 8px !important; right: 8px !important; bottom: 64px; width: auto; height: 56%; } }
         header input.name { height: 24px; margin: 0 0 0 -5px; padding: 0 4px; width: calc(100% + 5px); background: none; font: 600 var(--sh-font-lg) / 1.3 var(--sh-font);
             border-radius: var(--sh-radius-sm); text-overflow: ellipsis; }
         header .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: left; width: calc(100% + 5px);
@@ -271,15 +279,18 @@ export class Inspector extends ShElement {
             this.#apply(label, d => set(d, v));
         }}>${value === undefined ? html`<option value="" disabled .selected=${true}>${t('ui.insp.mixed')}</option>` : nothing}${options.map(([v, name]) => html`<option value=${v} .selected=${v === value}>${name}</option>`)}</select></div>`;
     }
-    #color(label: string, value: string | undefined, set: (d: HomeDoc, v: string) => void, id = label): TemplateResult {
-        return html`<div class="row"><span>${label}</span>${value === undefined ? html`<span class="differ">${t('ui.insp.mixed')}</span>` : nothing}
-            <label class="color ${value === undefined ? 'mixed' : ''}" style=${value === undefined ? nothing : `background: ${value}`}>
-            <input type="color" data-field=${id} aria-label=${label} .value=${value ?? '#808080'}
-                @input=${(e: Event) => {
-                    const v = (e.target as HTMLInputElement).value;
-                    this.#slide(label, d => set(d, v));
-                }}
-                @change=${() => this.#slid()}></label></div>`;
+    /** Where a thing has a colour but no material: the usual ones, and any other. */
+    #color(label: string, value: string | undefined, swatches: ColorProperty['swatches'], set: (d: HomeDoc, v: string) => void, id = label): TemplateResult {
+        const is = (c: string) => value?.toLowerCase() === c.toLowerCase(), own = value !== undefined && !swatches.some(s => is(s.color));
+        return html`<div class="colors" data-field=${id}><span>${label}${value === undefined ? ` · ${t('ui.insp.mixed')}` : ''}</span><div class="swatches" role="radiogroup" aria-label=${label}>
+            ${swatches.map(s => html`<button class="swatch" role="radio" title=${tx(s.name)} aria-label=${tx(s.name)} aria-checked=${is(s.color)} style="background: ${s.color}" @click=${() => this.#apply(label, d => set(d, s.color))}></button>`)}
+            <label class="swatch own ${own ? 'on' : ''}" title=${t('ui.materials.custom')} style=${own ? `background: ${value}` : nothing}>${own ? nothing : html`<sh-icon name="plus" size="16"></sh-icon>`}
+                <input type="color" aria-label=${`${label}: ${t('ui.materials.custom')}`} .value=${value ?? '#808080'}
+                    @input=${(e: Event) => {
+                        const v = (e.target as HTMLInputElement).value;
+                        this.#slide(label, d => set(d, v));
+                    }}
+                    @change=${() => this.#slid()}></label></div></div>`;
     }
 
     // ---------------------------------------------------------------- properties
@@ -288,9 +299,9 @@ export class Inspector extends ShElement {
         const {like: p, of, same} = row, id = `${o.prefix ?? ''}${p.id}`, change = <V extends string | number | boolean>(d: HomeDoc, v: V) => setShared(d, row, v);
         const label = (o.name ?? p.label) + (of.length < row.total ? ` · ${t('ui.insp.nOf', {n: of.length, of: row.total})}` : '');
         switch (p.type) {
-            case 'finish': return this.#finish(id, label, row.finish, putOn(of.flatMap(x => (x.type === 'finish' ? [x.surface] : []))), p.use);
+            case 'finish': return this.#finish(id, label, row.finish, putOn(of.flatMap(x => (x.type === 'finish' ? [x.surface] : []))), p.use, undefined, undefined, p.offers ? offersFor(p.offers) : []);
             case 'toggle': return this.#toggle(label, same ? p.value : undefined, change, id);
-            case 'color': return this.#color(label, same ? p.value : undefined, change, id);
+            case 'color': return this.#color(label, same ? p.value : undefined, p.swatches, change, id);
             case 'choice': return p.row ? this.#seg(label, same ? p.value : undefined, p.options, change, id) : this.#select(label, same ? p.value : undefined, p.options, change, id);
             case 'number': {
                 if (p.share) return this.#share(p, label, id, same, change);
@@ -323,17 +334,17 @@ export class Inspector extends ShElement {
     }
 
     // ---------------------------------------------------------------- finishes
-    #finish(key: string, label: string, worn: Finish | SharedFinish | undefined, put: Put, use: MaterialUse, room?: (d: HomeDoc, f: Finish) => void, all = t('ui.materials.room')): TemplateResult {
+    #finish(key: string, label: string, worn: Finish | SharedFinish | undefined, put: Put, use: MaterialUse, room?: (d: HomeDoc, f: Finish) => void, all = t('ui.materials.room'), offers: readonly Offer[] = []): TemplateResult {
         const {finish, differs}: SharedFinish = worn && 'differs' in worn ? worn : {finish: worn ?? {material: 'paint'}, differs: SAME};
         const open = this.picking?.key === key, mixed = differs.size > 0;
         // of different things it says what they have in common, and that the rest differs
-        const name = finish ? tx(materialDef(finish.material).name) : '';
+        const offer = mixed ? undefined : offers.find(x => sameFinish(x.finish, finish)), name = offer ? tx(offer.name) : finish ? tx(materialDef(finish.material).name) : '';
         return html`<button class="fin ${open ? 'on' : ''}" data-finish=${key} aria-expanded=${open} @click=${(e: Event) => this.#openPicker(key, e, put, room)}>
             <i class=${mixed ? 'mixed' : ''} style=${mixed || !finish ? nothing : swatchStyle(finish)}></i>
             <span class="what"><small>${label}</small><span>${mixed ? (name ? `${name}, ${t('ui.insp.mixed')}` : t('ui.insp.mixed')) : name}</span></span>
             <sh-icon name="chevron-right" size="16"></sh-icon></button>
             ${open ? html`<div class="picker card" style="top: ${this.picking!.top}px; ${this.picking!.left === null ? '' : `left: ${this.picking!.left}px; right: auto`}">
-                <sh-material-picker .finish=${finish} .differs=${differs} use=${use} ?room=${!!room && !!finish} all=${all}
+                <sh-material-picker .finish=${finish} .differs=${differs} .offers=${offers} use=${use} ?room=${!!room && !!finish} all=${all}
                     @sh-finish=${(e: FinishEvent) => this.#pick?.painting.choose(e.detail, e.patch)} @sh-room=${() => finish && this.#wholeRoom(finish)}></sh-material-picker></div>` : nothing}`;
     }
     #openPicker(key: string, e: Event, put: Put, room?: (d: HomeDoc, f: Finish) => void): void {
@@ -442,7 +453,7 @@ export class Inspector extends ShElement {
                 ${row('open')}${row('shutter-kind')}${row('shutter')}${row('boards')}${row('shaft')}
             </section>
             ${o.type === 'passage' ? nothing : html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${row('frame')}${row('leaf')}
+                ${row('frame')}${row('leaf', o.type === 'door-garage' ? {name: t('ui.insp.leaf.garage')} : {})}${row('handle')}${row('shutter-color')}
             </section>`}`;
     }
 
@@ -525,7 +536,7 @@ export class Inspector extends ShElement {
                 </div>`)}
             </section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${['covering', 'lining', 'thickness', 'gutters', 'downpipes'].map(x => row(x))}
+                ${['covering', 'lining', 'fascia', 'thickness', 'gutters', 'downpipes'].map(x => row(x))}
                 ${r.gutters !== false && r.downpipes && !r.hidden && !downpipes(this.editor.store.doc).has(r.id) ? html`<div class="hint" data-hint="downpipes"><i class="dot"></i>${t('ui.insp.downpipes.none')}</div>` : nothing}
             </section>`;
     }
@@ -597,7 +608,7 @@ export class Inspector extends ShElement {
                 ${row('style')}${row('railing')}${row('bar-gap')}${s.railing === 'none' ? nothing : this.#gapNotes(s.barGap, stairGaps(doc, s))}
             </section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${row('treads')}${row('risers')}
+                ${row('treads')}${row('risers')}${row('railing-finish')}
             </section>`;
     }
 
@@ -729,7 +740,7 @@ export class Inspector extends ShElement {
         const frame = roof && level ? dormerFrame(x, roof, level.elevation) : null, row = this.#rows(ref);
         return html`
             <section data-section="form">
-                ${row('kind')}${row('frame')}
+                ${row('kind')}${row('frame')}${row('shutter-color')}
                 ${frame?.low ? html`<div class="hint" data-hint="dormer-low"><i class="dot"></i>${t('ui.insp.dormer.low', {height: fmtLength(Math.ceil(frame.minEave * 100) / 100)})}</div>` : nothing}
                 ${frame?.over ? html`<div class="hint" data-hint="dormer-over"><i class="dot"></i>${t('ui.insp.dormer.over', {by: fmtLength(Math.max(0.01, frame.over))})}</div>` : nothing}
             </section>
@@ -739,10 +750,11 @@ export class Inspector extends ShElement {
             </section>${this.#panes(x.window, x.window.sashes, d => get(d).window!)}` : nothing}`;
     }
     #roofWindow(x: RoofWindow, ref: EntityRef): TemplateResult {
-        const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId);
+        const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId), row = this.#rows(ref);
         return html`${roof && level && roofWindowFrame(x, roof, level.elevation)?.moved
             ? html`<section><div class="hint" data-hint="roofwindow-moved"><i class="dot"></i>${t('ui.insp.roofwindow.moved')}</div></section>` : nothing}
-            ${this.#measures(ref)}`;
+            ${this.#measures(ref)}
+            <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${row('frame')}${row('shutter-color')}</section>`;
     }
     /** What came of the gap somebody asked for, and when it is too wide for a child. */
     #gapNotes(wanted: number | undefined, real: GapRange | null, child = true): TemplateResult {

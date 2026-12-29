@@ -107,7 +107,7 @@ export const wood: MaterialDef[] = [
         swatches: [swatch('Grau', 'Grey', '#a8a698'), swatch('Beige', 'Beige', '#cbb995'), swatch('Rot', 'Red', '#a34f3f'), swatch('Grün', 'Green', '#7c9273'), swatch('Blau', 'Blue', '#64819a'), swatch('Anthrazit', 'Anthracite', '#4b4b4a')],
     },
     {
-        id: 'wood', name: t('Holz', 'Wood'), category: 'wood', uses: ['furniture', 'ceiling', 'wall'], keywords: ['holz', 'massivholz', 'furnier', 'eiche', 'buche', 'veneer', 'solid wood'],
+        id: 'wood', name: t('Holz', 'Wood'), category: 'wood', uses: ['furniture', 'ceiling', 'wall', 'joinery'], keywords: ['holz', 'massivholz', 'furnier', 'eiche', 'buche', 'veneer', 'solid wood'],
         color: species.oak!.color, tintable: true, swatches: stains, roughness: 0.6, relief: 0.0004,
         params: [speciesParam('oak'), select('cut', t('Aufbau', 'Make-up'), 'veneer', [['veneer', 'Durchgehend', 'Continuous'], ['staves', 'Verleimte Lamellen', 'Glued staves'], ['butcher', 'Kurze Stäbe', 'Butcher block']]), variation(0.4)],
         look: woodLook('oak'),

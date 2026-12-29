@@ -5,6 +5,7 @@ import {HouseBuilder} from '../src/build/house.ts';
 import {feezalGlb} from '../src/io/feezal.ts';
 import {modelGlb} from '../src/io/model-glb.ts';
 import {sh3dFile} from '../src/io/sh3d-export.ts';
+import {importHome} from '../src/io/sh3d-import/import.ts';
 import {keyhole} from '../src/io/sh3d-walls.ts';
 import {area} from '../src/geom/vec.ts';
 import {exportHouse} from './io-house.ts';
@@ -104,4 +105,19 @@ test('a hole in a room becomes a cut in its outline', () => {
     const ring = keyhole(square(0, 10), [square(4, 6), square(1, 2)]);
     expect(ring).toHaveLength(4 + 6 + 6);
     expect(area(ring)).toBeCloseTo(100 - 4 - 1);
+});
+
+test('a wooden front door: with its grain in the .sh3d and the GLB, as its colour in feezal and when it comes back', async () => {
+    const oak = {material: 'wood', params: {species: 'oak-white'}}, wooden = {...doc, openings: structuredClone(doc.openings)};
+    Object.assign(wooden.openings['o-door']!, {leafColor: oak, frameColor: oak});
+    const house = new HouseBuilder().build(wooden), png = async () => ({bytes: new Uint8Array(8), mime: 'image/png' as const});
+    const bytes = await sh3dFile(wooden, house, png), files = unzipSync(bytes), xml = strFromU8(files['Home.xml']!);
+    const entry = /model='([^']+)'/.exec(/<doorOrWindow [^>]*id='o-door'[^>]*>/.exec(xml.replaceAll('"', "'"))![0])![1]!;
+    expect(strFromU8(files[entry.replace('.obj', '.mtl')]!)).toMatch(/newmtl wood_\d+[^]*map_Kd wood_\d+\.png/);
+    const names = (glb: Uint8Array) => (json(glb) as unknown as {materials: {name: string}[]}).materials.map(m => m.name);
+    expect(names((await modelGlb(wooden, house, png)).glb)).toContain('Wood');
+    expect((await feezalGlb(wooden, house)).glb.length).toBeGreaterThan(1000);
+    const back = Object.values((await importHome(bytes)).doc.openings).filter(o => o.kind === 'door' && o.leafColor === '#cdb491');
+    expect(back).toHaveLength(1);
+    expect(back[0]!.frameColor).toBe('#cdb491');
 });

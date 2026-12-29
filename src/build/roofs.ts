@@ -7,6 +7,7 @@ import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {V3} from '../geom/mesh.ts';
 import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, cutter, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
 import {type Region, dissolve, intersectConvex, splitConvex} from '../geom/clip.ts';
+import {coatColor, fasciaCoat, roofWindowCoat} from '../model/coats.ts';
 import {DEFAULTS} from '../model/doc.ts';
 import {GUTTER, PIPE, type PipePoint, pipeStands} from './downpipes.ts';
 import {openingParts} from './openings.ts';
@@ -73,7 +74,7 @@ export function roofParts(doc: HomeDoc): Part[] {
             const level = upper.length > 0 && upper.every(q => Math.abs(q.z0 - upper[0]!.z0) < 1e-6 && Math.abs(q.z1 - upper[0]!.z0) < 1e-6);
             eaves.push(!flat && !body.dormer && !body.cross && kind === 'slope' && level ? {z: upper[0]!.z0} : null);
         }
-        put('trim', 'trim', 'roof-trim', trim, {material: 'lacquer', color: body.roof.fasciaColor ?? '#f1efe9'});
+        put('trim', 'trim', 'roof-trim', trim, fasciaCoat(body.roof));
         if (body.roof.gutters !== false) {
             for (let k = 0; k < n; k++) {
                 const e = eaves[k];
@@ -302,7 +303,12 @@ function band(mb: MeshBuilder, a: Pt, b: Pt, lower: Span[], upper: Span[], other
         polys.push([{x: u0, y: zAt(lo, u0)}, {x: u1, y: zAt(lo, u1)}, {x: u1, y: zAt(hi, u1)}, {x: u0, y: zAt(hi, u0)}]);
     }
     polys = unhidden(polys, a, b, others);
-    for (const poly of polys) mb.polygon(poly.map(p => [a.x + dx * p.x, p.y, a.y + dy * p.x] as V3), {normal: [dy, 0, -dx]});
+    for (const poly of polys) {
+        // a verge board climbs with the roof, and its grain with it: along the longest side
+        const [p, q] = poly.map((s, i) => [s, poly[(i + 1) % poly.length]!] as const).reduce((m, e) => (Math.hypot(e[1].x - e[0].x, e[1].y - e[0].y) > Math.hypot(m[1].x - m[0].x, m[1].y - m[0].y) ? e : m));
+        const s = Math.hypot(q.x - p.x, q.y - p.y) || 1, c = (q.x - p.x) / s, z = (q.y - p.y) / s;
+        mb.polygon(poly.map(p => [a.x + dx * p.x, p.y, a.y + dy * p.x] as V3), {normal: [dy, 0, -dx], axes: {u: [dx * c, z, dy * c], v: [-dx * z, c, -dy * z]}});
+    }
 }
 
 /** The stretches (0…1) of a line in space that no other roof covers. */
@@ -496,21 +502,23 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
     type Basis = {o: V3; x: V3; y: V3; z: V3};
     const world: Basis = {o, x: ex, y: ey, z: ez};
     const neg = (v: V3): V3 => [-v[0], -v[1], -v[2]];
-    const box = (mb: MeshBuilder, b: Basis, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
+    /** `grain`: the texture runs along that side of the box */
+    const box = (mb: MeshBuilder, b: Basis, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, grain?: 'x' | 'y'): void => {
         const at = (x: number, y: number, z: number): V3 => add3(add3(add3(b.o, b.x, x), b.y, y), b.z, z);
         const c = (i: number): V3 => at(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0);
-        mb.polygon([c(4), c(5), c(7), c(6)], {normal: b.z});
-        mb.polygon([c(0), c(1), c(3), c(2)], {normal: neg(b.z)});
-        mb.polygon([c(0), c(1), c(5), c(4)], {normal: neg(b.y)});
-        mb.polygon([c(2), c(3), c(7), c(6)], {normal: b.y});
-        mb.polygon([c(0), c(2), c(6), c(4)], {normal: neg(b.x)});
-        mb.polygon([c(1), c(3), c(7), c(5)], {normal: b.x});
+        const face = (normal: V3, v: V3, ...at: number[]) => mb.polygon(at.map(c), {normal, ...(grain ? {axes: {u: b[grain], v}, uvOrigin: c(0)} : {})}), side = grain === 'x' ? b.y : b.x;
+        face(b.z, side, 4, 5, 7, 6);
+        face(neg(b.z), side, 0, 1, 3, 2);
+        face(neg(b.y), b.z, 0, 1, 5, 4);
+        face(b.y, b.z, 2, 3, 7, 6);
+        face(neg(b.x), b.z, 0, 2, 6, 4);
+        face(b.x, b.z, 1, 3, 7, 5);
     };
     const ring = (mb: MeshBuilder, b: Basis, x0: number, y0: number, x1: number, y1: number, bar: number, z0: number, z1: number): void => {
-        box(mb, b, x0, y0, z0, x1, y0 + bar, z1);
-        box(mb, b, x0, y1 - bar, z0, x1, y1, z1);
-        box(mb, b, x0, y0 + bar, z0, x0 + bar, y1 - bar, z1);
-        box(mb, b, x1 - bar, y0 + bar, z0, x1, y1 - bar, z1);
+        box(mb, b, x0, y0, z0, x1, y0 + bar, z1, 'x');
+        box(mb, b, x0, y1 - bar, z0, x1, y1, z1, 'x');
+        box(mb, b, x0, y0 + bar, z0, x0 + bar, y1 - bar, z1, 'y');
+        box(mb, b, x1 - bar, y0 + bar, z0, x1, y1 - bar, z1, 'y');
     };
     const W = win.width, H = win.height, OUT = 0.03, FIX = 0.04, SASH = 0.05;
     const frame = new MeshBuilder(), sash = new MeshBuilder(), glass = new MeshBuilder(), shaft = new MeshBuilder();
@@ -536,7 +544,7 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
         shaft.polygon([on(fr.plane, p), on(fr.plane, q), on(topPlane, q), on(topPlane, p)], {normal: [centre.x - m.x, 0, centre.y - m.y]});
     });
     const ref = {kind: 'roofWindow' as const, id: win.id}, levelId = body.level.id;
-    const dark = {material: 'metal-painted', color: win.frameColor ?? '#4b4f53'};
+    const dark = roofWindowCoat(win);
     const parts: Part[] = [
         {key: `roofWindow:${win.id}:frame`, ref: {...ref, part: 'frame'}, levelId, role: 'frame', mesh: frame.build(), finish: dark},
         {key: `roofWindow:${win.id}:leaf1`, ref: {...ref, part: 'leaf'}, levelId, role: 'leaf', mesh: sash.build(), finish: dark, ...swing},
@@ -556,7 +564,7 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
         for (let i = 0; i < slats; i++) box(curtain, hang, 0, (run * i) / slats + (slats > 1 ? 0.002 : 0), 0, W, (run * (i + 1)) / slats, 0.012);
         const color = sh.color ?? '#5a5f63';
         parts.push(
-            {key: `roofWindow:${win.id}:shutter-box`, ref: {...ref, part: 'shutter'}, levelId, role: 'frame', mesh: housing.build(), finish: {material: 'metal-painted', color: win.frameColor ?? color}},
+            {key: `roofWindow:${win.id}:shutter-box`, ref: {...ref, part: 'shutter'}, levelId, role: 'frame', mesh: housing.build(), finish: {material: 'metal-painted', color: win.frameColor ? coatColor(win.frameColor) : color}},
             {
                 key: `roofWindow:${win.id}:shutter`, ref: {...ref, part: 'shutter'}, levelId, role: 'shutter', mesh: curtain.build(),
                 finish: sh.kind === 'awning' ? {material: 'fabric', color} : {material: 'metal-painted', color},

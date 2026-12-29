@@ -66,6 +66,10 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
   tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
+- **On foot one always stands on something** (`view3d/ground.ts`): floors, the ground outside, doorways, imported stairs, asked for from the height one is at. A place further up or down than a
+  step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
+  the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of
+  their mesh; ways are searched over all of it (`wayOver`). Where it does not go on, a line says why, and the storey buttons put one into a room of another storey.
 - **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.
 - **Nothing gets lost** (`io/session.ts`, `io/db.ts`): each change is in IndexedDB within half a second, document and dated versions in one transaction,
   and only over the state this window knows (`rev`), so two windows never overwrite each other. A page that is left puts the document into localStorage first.
@@ -86,6 +90,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
   GLB and Sweet Home 3D get the picture itself, feezal's format has no textures yet and gets coloured points (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
+- **A frame, a leaf, a handle, a railing wears a `Coat`**: a colour alone (`'#rrggbb'`, in the material such a thing is usually made of) or a finish. One field, read and written through
+  `model/coats.ts`, so files from before stay as they are, letter for letter. What such things are usually made of here (`materials/offers.ts`) is offered first by the picker, by name. Wooden frames
+  are built of four boards, so the grain runs along each. Shutters have a colour only.
 - **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size

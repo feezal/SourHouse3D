@@ -8,7 +8,7 @@ import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
-import type {Finish, HomeDoc, Id, Pt, Roof, Room} from '../model/types.ts';
+import type {Coat, HomeDoc, Id, Pt, Roof, Room} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -22,8 +22,9 @@ export const at = (p: Pt): string => `(${n(p.x)},${n(p.y)})`;
 export const id = (v: unknown): string => String(v).replace(/[^\w:.#+-]+/g, '_').slice(0, 60);
 const params = (p: Record<string, number | string | boolean> | undefined): string[] => Object.entries(p ?? {}).map(([k, v]) => `${id(k)}=${id(v)}`);
 
-export function finishText(f: Finish | undefined): string {
+export function finishText(f: Coat | undefined): string {
     if (!f) return 'default';
+    if (typeof f === 'string') return id(f);
     return [id(f.material), f.color, ...params(f.params), f.rotation ? `laid at ${n(f.rotation)}°` : ''].filter(Boolean).join(' ');
 }
 /** Names come from the person or from files: one line, no quotes that could end the text around them. */
@@ -68,7 +69,7 @@ function roofText(r: Roof, refs: Refs): string {
     const sides = kind && pitches.length < 2 ? '' : `, sides from the first point on: ${r.edges.map(e => (e.type === 'gable' ? 'gable' : `${id(e.type)} ${n(e.pitch)}°`)).join(', ')}`;
     return `Roof ${refs.name('roof', r.id)} ${kind ?? 'mixed'} over ${box && !sides ? `${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : r.footprint.map(at).join(' ')}, eave ${n(r.eave)} above this floor`
         + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${sides}`
-        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`;
+        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.fasciaColor ? `, trim ${finishText(r.fasciaColor)}` : ''}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`;
 }
 
 function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
@@ -81,7 +82,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         for (const o of Object.values(doc.openings)) {
             if (o.wallId !== w.id) continue;
             const s = sashesOf(o);
-            out.push(`  - ${refs.name('opening', o.id)} ${id(o.type)} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${o.frameColor ? `, frame ${o.frameColor}` : ''}${o.leafColor ? `, leaf ${o.leafColor}` : ''}${o.shutter ? `, shutter ${o.shutter.kind}` : ''}`);
+            out.push(`  - ${refs.name('opening', o.id)} ${id(o.type)} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${o.frameColor ? `, frame ${finishText(o.frameColor)}` : ''}${o.leafColor ? `, leaf ${finishText(o.leafColor)}` : ''}${o.handleColor ? `, handle ${finishText(o.handleColor)}` : ''}${o.shutter ? `, shutter ${o.shutter.kind}${o.shutter.color ? ` ${id(o.shutter.color)}` : ''}` : ''}`);
         }
     }
     const rooms = onLevel(doc.rooms, levelId);
@@ -93,7 +94,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
         const {outline: shape, facts} = stairLayoutOf(doc, s), b = boundsOf(shape), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
-        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
+        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
@@ -107,11 +108,11 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         out.push(roofText(r, refs));
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) {
             const w = x.window;
-            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${w ? `, window ${n(w.width)}×${n(w.height)}, ${w.sashes} sashes` : ''}`);
+            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${w ? `, window ${n(w.width)}×${n(w.height)}, ${w.sashes} sashes${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}` : ''}`);
         }
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) {
             const up = (x.sill - r.eave) / Math.tan(rad(Math.max(1, r.edges[x.edge]?.pitch ?? 45)));
-            out.push(`  - ${refs.name('roofWindow', x.id)} roof window at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill)}`);
+            out.push(`  - ${refs.name('roofWindow', x.id)} roof window at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill)}${x.frameColor ? `, frame ${finishText(x.frameColor)}` : ''}`);
         }
     }
     for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}${off(z)}`);

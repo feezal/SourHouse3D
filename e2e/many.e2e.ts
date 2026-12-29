@@ -335,7 +335,7 @@ test('in a mixed selection each row says for whom it is, and a limit is not kept
     await expect(panel.locator('[data-kind=wall] h4')).toHaveText('2 Wände');
     // the round one has no shutter
     await expect(panel.locator('[data-kind=window] .row', {hasText: 'Sonnenschutz'})).toContainText('2 von 3');
-    await expect(panel.locator('[data-kind=all] .row', {hasText: 'Rahmen'})).toContainText('4 von 6');
+    await expect(panel.locator('[data-kind=all] [data-finish=frame]')).toContainText('4 von 6');
     const width = panel.locator('[data-kind=window] sh-number[data-field=window-width] input');
     await width.fill('4,6');
     await width.press('Enter');

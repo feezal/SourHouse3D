@@ -20,12 +20,14 @@ import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnS
 import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, partsOn, PARTS, plainWalls, remove, removeLevel, ridersOf,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, ridersOf,
     setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, takeOver, wallsCollide, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
+import type {OfferSet} from '../materials/offers.ts';
+import {coatOf, openingSet} from '../model/coats.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
+import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
 import {areaText, at, facing, finishText, modelNamed, n, said, surfacesText, typeName} from './describe.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
@@ -119,6 +121,8 @@ export function finishIn(v: unknown): Finish {
         ...(has(a, 'rotation') ? {rotation: a['rotation'] as number} : {}),
     };
 }
+/** Of a frame, a railing…: `frame` is a finish, `frame_color` a colour alone. */
+const coatIn = (a: Args, k: string, set: OfferSet): Coat | undefined => (has(a, k) ? coatOf(finishIn(a[k]), set) : has(a, `${k}_color`) ? color(a[`${k}_color`], `${k}_color`) : undefined);
 const finishOr = (a: Args, k: string): Finish | undefined => (has(a, k) ? finishIn(a[k]) : undefined);
 
 // ---- finding things -----------------------------------------------------------------------------------------------------
@@ -349,7 +353,7 @@ const OPENING: Record<string, Schema> = {
     width: num('', 0.2, 12), height: num('', 0.2, 8), sill: num('height of its lower edge above the floor', 0, 12), sashes: int('leaves', 1, 6),
     panes: list(int('', 1, 12), 'glazing bars: panes [across, up] in each sash; [1,1] = none', 2, 2),
     opens_towards: POINT, hinge_near: POINT,
-    frame_color: COLOR, leaf_color: COLOR, handle_color: COLOR, shutter: SHUTTER, shutter_color: COLOR, open: num('how far it is shown open', 0, 1), name: str(),
+    frame: FINISH, leaf: FINISH, handle: FINISH, frame_color: COLOR, leaf_color: COLOR, handle_color: COLOR, shutter: SHUTTER, shutter_color: COLOR, open: num('how far it is shown open', 0, 1), name: str(),
 };
 function shapeOpening(b: Bench, o: Opening, a: Args): Opening {
     const out = {...o}, w = b.doc.walls[o.wallId]!, spec = openingSpecs[o.type], v = norm(sub(w.b, w.a));
@@ -365,9 +369,10 @@ function shapeOpening(b: Bench, o: Opening, a: Args): Opening {
     }
     if (has(a, 'opens_towards')) out.flipSide = cross(v, sub(p2(a['opens_towards']), w.a)) > 0;
     if (has(a, 'hinge_near')) out.flipHinge = dot(v, sub(p2(a['hinge_near']), w.a)) < o.pos;
-    if (has(a, 'frame_color')) out.frameColor = color(a['frame_color'], 'frame_color');
-    if (has(a, 'leaf_color')) out.leafColor = color(a['leaf_color'], 'leaf_color');
-    if (has(a, 'handle_color')) out.handleColor = color(a['handle_color'], 'handle_color');
+    const set = openingSet(o.type), frame = coatIn(a, 'frame', set), leaf = coatIn(a, 'leaf', set), handle = coatIn(a, 'handle', 'handle');
+    if (frame) out.frameColor = frame;
+    if (leaf) out.leafColor = leaf;
+    if (handle) out.handleColor = handle;
     if (has(a, 'shutter')) {
         if (a['shutter'] === 'none') delete out.shutter;
         else if (!spec.shutter) throw new Problem(`a ${o.type} takes no shutter`);
@@ -397,7 +402,7 @@ function putOpening(b: Bench, o: Opening): void {
 const KINDS: readonly RoofKind[] = ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'];
 const ROOF: Record<string, Schema> = {
     kind: oneOf(KINDS), pitch: num('degrees', 0, 80), ridge: oneOf(['horizontal', 'vertical'], 'direction of the ridge on the plan'), low_side: oneOf(SIDES, 'shed roof: the side of the eave'),
-    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'), thickness: num('', 0.05, 1),
+    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'), thickness: num('', 0.05, 1),
 };
 /** The footprint edge on a side of the plan; the nearest one to a point if there is one. */
 function edgeOf(footprint: readonly Pt[], side: Side | undefined, p?: Pt): number | null {
@@ -412,7 +417,7 @@ function edgeOf(footprint: readonly Pt[], side: Side | undefined, p?: Pt): numbe
     return best < 0 ? null : best;
 }
 function shapeRoof(b: Bench, id: Id, a: Args): void {
-    const roof = b.doc.roofs[id]!, covering = finishOr(a, 'covering'), lining = finishOr(a, 'lining');
+    const roof = b.doc.roofs[id]!, trim = coatIn(a, 'trim', 'fascia'), covering = finishOr(a, 'covering'), lining = finishOr(a, 'lining');
     b.change(d => {
         const r = d.roofs[id]!;
         if (has(a, 'kind') || has(a, 'ridge') || has(a, 'low_side')) {
@@ -426,7 +431,7 @@ function shapeRoof(b: Bench, id: Id, a: Args): void {
         if (has(a, 'thickness')) r.thickness = r4(a['thickness'] as number);
         if (covering) r.covering = covering;
         if (lining) r.lining = lining;
-        if (has(a, 'trim_color')) r.fasciaColor = color(a['trim_color'], 'trim_color');
+        if (trim) r.fasciaColor = trim;
         if (has(a, 'gutters')) r.gutters = a['gutters'] as boolean;
         if (has(a, 'downpipes')) { if (a['downpipes']) r.downpipes = true; else delete r.downpipes; }
     });
@@ -661,19 +666,19 @@ export const OPERATIONS: Record<string, Operation> = {
         about: 'A dormer on the slope over `at`.',
         fields: {
             at: POINT, roof: str(), kind: oneOf(['gable', 'shed', 'flat', 'hip']), width: num('', 0.6, 20), setback: num('front wall behind the outer wall', 0, 10), front_height: num('of its eave above the floor', 0.5, 10), pitch: num('', 0, 70),
-            window_width: num('', 0.2, 10), window_height: num('', 0.2, 4), window_sashes: int('', 1, 6), window_panes: OPENING['panes']!, frame_color: COLOR, covering: FINISH, cheeks: FINISH, as: AS,
+            window_width: num('', 0.2, 10), window_height: num('', 0.2, 4), window_sashes: int('', 1, 6), window_panes: OPENING['panes']!, frame: FINISH, frame_color: COLOR, covering: FINISH, cheeks: FINISH, as: AS,
         },
         need: ['at'],
         run(b, a) {
             const s = slopeAt(b, a), base = dormerDefaults(b.doc.roofs[s.roofId]!, s.edge, s.along, (a['kind'] ?? 'gable') as 'gable'), id = newId('dormer');
             if (!base) throw new Problem('no dormer fits there');
-            const covering = finishOr(a, 'covering'), cheeks = finishOr(a, 'cheeks'), width = (a['width'] as number | undefined) ?? base.width, win = base.window!, panes = a['window_panes'] as [number, number] | undefined;
+            const frame = coatIn(a, 'frame', 'window'), covering = finishOr(a, 'covering'), cheeks = finishOr(a, 'cheeks'), width = (a['width'] as number | undefined) ?? base.width, win = base.window!, panes = a['window_panes'] as [number, number] | undefined;
             b.change(d => {
                 d.dormers[id] = {
                     ...base, id, width, setback: (a['setback'] as number | undefined) ?? base.setback, eave: (a['front_height'] as number | undefined) ?? base.eave, pitch: (a['pitch'] as number | undefined) ?? base.pitch,
                     window: {
                         width: (a['window_width'] as number | undefined) ?? Math.max(0.3, r4(width - 0.5)), height: (a['window_height'] as number | undefined) ?? win.height,
-                        sashes: (a['window_sashes'] as number | undefined) ?? (width > 2 ? 2 : win.sashes), ...(has(a, 'frame_color') ? {frameColor: color(a['frame_color'], 'frame_color')} : {}), ...(panes ? {panes} : {}),
+                        sashes: (a['window_sashes'] as number | undefined) ?? (width > 2 ? 2 : win.sashes), ...(frame ? {frameColor: frame} : {}), ...(panes ? {panes} : {}),
                     },
                     ...(covering ? {covering} : {}), ...(cheeks ? {cheeks} : {}),
                 };
@@ -682,14 +687,15 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     roof_window: {
-        about: 'A window in the slope over `at`.', fields: {at: POINT, roof: str(), width: num('', 0.3, 3), height: num('along the slope', 0.3, 4), sill: num('lower edge above the floor', 0, 8), frame_color: COLOR, as: AS}, need: ['at'],
+        about: 'A window in the slope over `at`.', fields: {at: POINT, roof: str(), width: num('', 0.3, 3), height: num('along the slope', 0.3, 4), sill: num('lower edge above the floor', 0, 8), frame: FINISH, frame_color: COLOR, as: AS}, need: ['at'],
         run(b, a) {
             const s = slopeAt(b, a), base = roofWindowDefaults(b.doc.roofs[s.roofId]!, s.edge, s.along), id = newId('roofWindow');
             if (!base) throw new Problem('no window fits there');
+            const frame = coatIn(a, 'frame', 'roof-window');
             b.change(d => {
                 d.roofWindows[id] = {...base, id};
                 for (const k of ['width', 'height', 'sill'] as const) if (has(a, k)) d.roofWindows[id]![k] = r4(a[k] as number);
-                if (has(a, 'frame_color')) d.roofWindows[id]!.frameColor = color(a['frame_color'], 'frame_color');
+                if (frame) d.roofWindows[id]!.frameColor = frame;
             });
             const w = b.doc.roofWindows[id]!;
             return `${called(b, a, 'roofWindow', id)} ${n(w.width)}×${n(w.height)}`;
@@ -702,12 +708,13 @@ export const OPERATIONS: Record<string, Operation> = {
             enter: oneOf(['left', 'straight', 'right'], 'winder-ends (a plain rectangle, winders at its ends): over which side of the rectangle one gets on, seen going up along it'),
             leave: oneOf(['left', 'straight', 'right'], 'the same for getting off at the top'), length: num('of the rectangle of winder-ends or straight', 0.5, 20),
             width: num('', 0.5, 5), steps: int('risers', 2, 60), style: oneOf(['closed', 'open', 'solid'], 'with risers, open between the treads, or a solid block'), railing: oneOf(['none', 'left', 'right', 'both']),
-            treads: FINISH, risers: FINISH, structure: FINISH, railing_color: COLOR, bar_gap: BARS, level: LEVEL, as: AS,
+            treads: FINISH, risers: FINISH, structure: FINISH, railing_finish: FINISH, railing_color: COLOR, bar_gap: BARS, level: LEVEL, as: AS,
         },
         need: ['at', 'up_towards'],
         run(b, a) {
             const levelId = levelIn(b, a), preset = stairPreset((a['shape'] ?? 'straight') as StairPreset)!, rise = floorToFloor(b.doc, levelId), p = p2(a['at']), id = newId('stair');
             const width = (a['width'] as number | undefined) ?? preset.width, risers = finishOr(a, 'risers'), structure = finishOr(a, 'structure');
+            const rail = has(a, 'railing_finish') ? coatOf(finishIn(a['railing_finish']), 'railing') : has(a, 'railing_color') ? color(a['railing_color'], 'railing_color') : undefined;
             // the rectangle's own words; its first step stays where it was asked for
             const ends = (s: Stair): Stair => {
                 const strip = stairStrip(s);
@@ -721,7 +728,7 @@ export const OPERATIONS: Record<string, Operation> = {
                 return ends({
                     id, levelId, x: p.x, y: p.y, rotation: (rotationIn(a['up_towards']) + (Number.isFinite(Number(a['up_towards'])) ? 0 : 180)) % 360, preset: preset.id, width, segments: a['turns'] === 'left' ? mirrorSegments(segments) : segments,
                     style: (a['style'] ?? 'closed') as Stair['style'], railing: (a['railing'] ?? 'both') as Stair['railing'], treads: finishOr(a, 'treads') ?? {material: 'parquet'},
-                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(has(a, 'railing_color') ? {railingColor: color(a['railing_color'], 'railing_color')} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(steps ? {steps} : {}),
+                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(rail ? {railingColor: rail} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(steps ? {steps} : {}),
                 });
             };
             const first = make(a['steps'] as number | undefined), better = has(a, 'steps') ? null : betterStepsFor(first, rise), s = better === null ? first : make(better);
@@ -805,18 +812,17 @@ export const OPERATIONS: Record<string, Operation> = {
         run: (b, a) => copyFrom(b, a),
     },
     paint: {
-        about: 'Finish of a stair, roof, ground area or fence that is there. (Things: set_item finishes. Rooms: set_room. Outside: facade.)',
-        fields: {target: str(), surface: oneOf(['treads', 'risers', 'structure', 'covering', 'lining', 'cheeks'], 'of a stair, roof or dormer'), finish: FINISH}, need: ['target', 'finish'],
+        about: 'Finish of a stair, roof, dormer, roof window, ground area or fence that is there. (Things: set_item finishes. Doors and windows: set_opening frame, leaf. Rooms: set_room. Outside: facade.)',
+        fields: {target: str(), surface: oneOf(['treads', 'risers', 'structure', 'railing', 'covering', 'lining', 'trim', 'cheeks', 'frame'], 'of a stair, roof (trim: verge and eaves boards), dormer or roof window'), finish: FINISH}, need: ['target', 'finish'],
         run(b, a) {
             const r = b.refs.find(b.doc, a['target'] as string), f = finishIn(a['finish']), part = a['surface'] as string | undefined;
-            const fields: Record<string, string[]> = {stair: ['treads', 'risers', 'structure'], roof: ['covering', 'lining'], dormer: ['covering', 'cheeks'], zone: ['finish'], barrier: ['finish']};
+            const fields: Record<string, string[]> = {stair: ['treads', 'risers', 'structure', 'railing'], roof: ['covering', 'lining', 'trim'], dormer: ['covering', 'cheeks', 'frame'], roofWindow: ['frame'], zone: ['finish'], barrier: ['finish']};
             const may = fields[r.kind];
             if (!may) throw new Problem(`a ${r.kind} is not painted with this operation`);
-            const field = may.length === 1 ? 'finish' : part ?? may[0]!;
+            const field = may.length === 1 ? may[0]! : part ?? may[0]!;
             if (!may.includes(field)) throw new Problem(`a ${r.kind} has the surfaces ${may.join(', ')}`);
             b.change(d => {
-                const x = r.kind === 'stair' ? d.stairs[r.id] : r.kind === 'roof' ? d.roofs[r.id] : r.kind === 'dormer' ? d.dormers[r.id] : r.kind === 'zone' ? d.zones[r.id] : d.barriers[r.id];
-                (x as unknown as Record<string, Finish>)[field] = f;
+                if (!paintSurface(d, {kind: r.kind as EntityKind, id: r.id, part: field === 'trim' ? 'fascia' : field}, f)) throw new Problem(`${a['target'] as string} has no ${field}`);
             });
             return `${a['target'] as string} ${finishText(f)}`;
         },

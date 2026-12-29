@@ -10,9 +10,12 @@ import type {MeshData, V3} from '../geom/mesh.ts';
 import {MeshBuilder} from '../geom/mesh.ts';
 import type {Leaf} from '../geom/openings.ts';
 import {awningSize, openingDepths, openingLeaves, openingPlace, openingSpecs, wallArc} from '../geom/openings.ts';
-import {Model, ellipseOutline, rectOutline} from '../catalog/kit/index.ts';
+import {Model, ellipseOutline, rectOutline, roundedBox} from '../catalog/kit/index.ts';
+import {alongGrain} from '../catalog/kit/shapes.ts';
 import type {P2, Shaper} from '../catalog/kit/index.ts';
+import {coatColor, openingCoats, shutterColor} from '../model/coats.ts';
 import {levelOf} from '../model/doc.ts';
+import {materialDef} from '../materials/index.ts';
 
 export function buildOpenings({doc, cache, parts, fitted}: BuildContext): void {
     for (const o of Object.values(doc.openings)) {
@@ -23,10 +26,9 @@ export function buildOpenings({doc, cache, parts, fitted}: BuildContext): void {
     }
 }
 
-const STEEL = '#b9bcbf', ALU = '#a9adb1', DARK = '#3a3d40';
+const ALU = '#a9adb1', DARK = '#3a3d40';
 const paint = (color: string): Finish => ({material: 'lacquer', color});
 const coated = (color: string): Finish => ({material: 'metal-painted', color});
-const metal = (color: string): Finish => ({material: 'metal', color});
 const GLASS: Finish = {material: 'glass'};
 const FRAME = 0.06, SASH = 0.075;
 
@@ -82,9 +84,10 @@ class OpeningModel {
         this.t = wall.thickness / 2;
         this.fz = d.frame * s;
         this.fd = d.frameDepth / 2;
-        this.frameFinish = paint(o.frameColor ?? spec.frameColor);
-        this.leafFinish = paint(o.leafColor ?? o.frameColor ?? spec.leafColor);
-        this.handleFinish = metal(o.handleColor ?? STEEL);
+        const {frame, leaf, handle} = openingCoats(o);
+        this.frameFinish = frame;
+        this.leafFinish = leaf;
+        this.handleFinish = handle;
         this.#flip = -s;
         const base = level.elevation + o.sill, dx: Pt = {x: -s * pl.dir.x, y: -s * pl.dir.y};
         const put = (q: Pt, y: number): V3 => [q.x, base + y, q.y];
@@ -229,7 +232,7 @@ class OpeningModel {
         const node: Node = {at: [0, top, z], motion: {type: 'tilt', turn: -Math.PI / 2}};
         const n = Math.max(3, Math.round(h / 0.5)), each = (top - 0.01) / n;
         this.part('leaf1', 'leaf', this.leafFinish, s => {
-            for (let i = 0; i < n; i++) s.box([0, 0.01 + i * each + 0.002, z - 0.01], [w - 2 * fr + 0.02, each - 0.004, 0.042], {r: 0.006, seg: 2});
+            for (let i = 0; i < n; i++) s.add(board([w - 2 * fr + 0.02, each - 0.004, 0.042], 0.006, 2, i), [0, 0.01 + i * each + 0.002, z - 0.01]);
             s.box([0, 0.012, z - 0.008], [w - 2 * fr, top - 0.02, 0.03], {r: 0});
         }, {node});
         this.part('leaf1-handle', 'leaf', this.handleFinish, s => {
@@ -248,7 +251,7 @@ class OpeningModel {
             else {
                 // a door has a flat threshold to walk over
                 const low = threshold ? 0.02 : fr;
-                s.add(ring(rect(-w / 2, 0, w / 2, h), rect(-w / 2 + fr, low, w / 2 - fr, h - fr), 2 * fd, 0.003), [0, 0, fz]);
+                s.add((grained(this.frameFinish) ? joined : ring)(rect(-w / 2, 0, w / 2, h), rect(-w / 2 + fr, low, w / 2 - fr, h - fr), 2 * fd, 0.003), [0, 0, fz]);
             }
             if (fixed) for (const q of leaves.slice(0, -1)) s.box([q.x1, fr, fz], [FRAME, h - 2 * fr, 2 * fd], {r: 0.003, seg: 1});
         });
@@ -276,7 +279,7 @@ class OpeningModel {
             }
             const sash = Math.min(slides ? 0.085 : SASH, (b - a) / 4);
             const opts = node ? {node} : {};
-            this.part(name, 'leaf', this.leafFinish, s => s.add(ring(rect(a, y0, b, y1), rect(a + sash, y0 + sash, b - sash, y1 - sash), thick, 0.004), [0, 0, z]), opts);
+            this.part(name, 'leaf', this.leafFinish, s => s.add((grained(this.leafFinish) ? joined : ring)(rect(a, y0, b, y1), rect(a + sash, y0 + sash, b - sash, y1 - sash), thick, 0.004, q.l.index), [0, 0, z]), opts);
             this.part(`${name}-glass`, 'glass', GLASS, s => s.box([(a + b) / 2, y0 + sash - 0.01, z], [b - a - 2 * sash + 0.02, y1 - y0 - 2 * sash + 0.02, 0.024], {r: 0}), {...opts, part: 'glass'});
             this.bars(a + sash, b - sash, y0 + sash, y1 - sash, z, name, node);
             if (q.l.index !== 1 || !node) continue;
@@ -322,7 +325,7 @@ class OpeningModel {
         const light = w > 0.6 && g1 - g0 > 0.6;
         this.part(name, 'leaf', this.leafFinish, s => {
             const hole = rect(gx - gw / 2, g0, gx + gw / 2, g1);
-            s.add(light ? ring(rect(a, y0, b, y1), hole, thick, 0.004) : ring(rect(a, y0, b, y1), null, thick, 0.004), [0, 0, z]);
+            s.add(upright(ring(rect(a, y0, b, y1), light ? hole : null, thick, 0.004)), [0, 0, z]);
         }, {node});
         if (light) this.part(`${name}-glass`, 'glass', {material: 'glass-frosted'}, s => s.box([gx, g0 - 0.005, z], [gw + 0.01, g1 - g0 + 0.01, 0.03], {r: 0}), {node, part: 'glass'});
         if (!active) return;
@@ -367,8 +370,8 @@ class OpeningModel {
         // in the reveal, or, in a thin wall, on the facade and over the opening
         const z = inside ? front - Math.min(room / 2, 0.06) : -t - 0.05, wide = inside ? w : w + 0.1;
         const box = Math.min(0.15, h * 0.2), y1 = inside ? h - box : h, depth = inside ? Math.max(0.09, room - 0.002) : 0.11;
-        const zb = inside ? front - 0.001 - depth / 2 : -t - depth / 2, color = sh.color ?? (sh.kind === 'roller' ? '#d9dad8' : ALU);
-        this.part('shutter-box', 'frame', coated(this.o.frameColor ?? (sh.color || '#d9dad8')), s => {
+        const zb = inside ? front - 0.001 - depth / 2 : -t - depth / 2, color = shutterColor(sh);
+        this.part('shutter-box', 'frame', coated(this.o.frameColor ? coatColor(this.o.frameColor) : sh.color || '#d9dad8'), s => {
             s.box([0, y1, zb], [wide, box, depth], {r: 0.006, seg: 2});
             for (const e of [-1, 1]) {
                 const x = e * (wide / 2 - 0.0175);
@@ -403,8 +406,8 @@ class OpeningModel {
     awning(sh: Shutter, state: number): void {
         const {w, h, t} = this, terrace = this.o.type.startsWith('terrace');
         const {over, reach, fall} = awningSize(this.o), wide = w + 2 * over, y = h + 0.1;
-        const z = -t - 0.07, len = Math.hypot(1, fall) * reach, color = sh.color ?? '#c9b48c';
-        this.part('shutter-box', 'frame', coated(this.o.frameColor ?? '#e4e4e1'), s => {
+        const z = -t - 0.07, len = Math.hypot(1, fall) * reach, color = shutterColor(sh);
+        this.part('shutter-box', 'frame', coated(this.o.frameColor ? coatColor(this.o.frameColor) : '#e4e4e1'), s => {
             s.box([0, y, z], [wide + 0.08, 0.12, 0.13], {r: 0.03, seg: 4});
         }, {part: 'shutter'});
         // out along the fall; wound up it comes back the same way
@@ -435,6 +438,26 @@ const rect = (x0: number, y0: number, x1: number, y1: number): P2[] => {
 /** A flat frame facing ±z with softened edges. */
 function ring(outer: P2[], inner: P2[] | null, depth: number, r: number): MeshData {
     return new Model().slot('x').extrude([0, 0, 0], outer, depth, {axis: 'z', r, seg: 1, ...(inner ? {holes: [inner]} : {})}).mesh.build();
+}
+/** Does one see how the pieces are put together? */
+const grained = (f: Finish): boolean => materialDef(f.material).category === 'wood';
+/** A board with the grain along it. `n`: which one of several; each is cut from another place of the wood. */
+function board(size: V3, r: number, seg: number, n: number): MeshData {
+    const m = alongGrain(roundedBox(size, r, seg), ...size);
+    return {...m, uvs: m.uvs.map((x, i) => x + n * (i % 2 ? 0.385 : 0.61))};
+}
+/** The same frame of four boards: the stiles run through, the rails stand between them. */
+function joined(outer: P2[], inner: P2[] | null, depth: number, r: number, n = 0): MeshData {
+    const s = new Model().slot('x'), box = (p: P2[]) => [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))] as const;
+    const [x0, y0, x1, y1] = box(outer), [a, b, c, d] = box(inner!);
+    [[x0, y0, a, y1], [c, y0, x1, y1], [a, y0, c, b], [a, d, c, y1]].forEach(([l, u, e, o], i) => s.add(board([e! - l!, o! - u!, depth], r, 1, n * 4 + i), [(l! + e!) / 2, u!, 0]));
+    return s.mesh.build();
+}
+/** A sheet whose grain runs up. */
+function upright(m: MeshData): MeshData {
+    const uvs = m.uvs.slice();
+    for (let i = 0; i < uvs.length; i += 2) if (Math.abs(m.normals[(i / 2) * 3 + 2]!) > 0.7) [uvs[i], uvs[i + 1]] = [m.uvs[i + 1]!, -m.uvs[i]!];
+    return {...m, uvs};
 }
 function moved(m: MeshData, point: (p: V3) => V3, normal?: (n: V3) => V3): MeshData {
     const b = new MeshBuilder();

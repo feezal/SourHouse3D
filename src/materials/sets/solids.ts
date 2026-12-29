@@ -28,15 +28,15 @@ const gloss = (def: string) => select('gloss', t('Glanz', 'Gloss'), def, [['matt
 
 export const solids: MaterialDef[] = [
     {
-        id: 'lacquer', name: t('Lack', 'Lacquer'), category: 'paint', uses: ['furniture'], keywords: ['lack', 'möbel', 'mdf', 'hochglanz', 'folie', 'weiß', 'lacquer', 'gloss'],
+        id: 'lacquer', name: t('Lack', 'Lacquer'), category: 'paint', uses: ['furniture', 'joinery'], keywords: ['lack', 'möbel', 'mdf', 'hochglanz', 'folie', 'weiß', 'lacquer', 'gloss'],
         color: '#f2f1ed', tintable: true, swatches: furniture, roughness: 0.42, params: [gloss('satin')], look: glossLook({matt: 0.7, satin: 0.42, high: 0.08}, 'satin'),
     },
     {
-        id: 'plastic', name: t('Kunststoff', 'Plastic'), category: 'plastic', uses: ['furniture', 'outdoor'], keywords: ['kunststoff', 'plastik', 'fenster', 'rahmen', 'pvc', 'plastic', 'upvc'],
+        id: 'plastic', name: t('Kunststoff', 'Plastic'), category: 'plastic', uses: ['furniture', 'outdoor', 'joinery'], keywords: ['kunststoff', 'plastik', 'fenster', 'rahmen', 'pvc', 'plastic', 'upvc'],
         color: '#f1f0ea', tintable: true, swatches: [...ral, ...furniture.slice(4)], roughness: 0.4, params: [gloss('satin')], look: glossLook({matt: 0.65, satin: 0.4, high: 0.12}, 'satin'),
     },
     {
-        id: 'metal', name: t('Metall', 'Metal'), category: 'metal', uses: ['furniture', 'outdoor', 'facade'], keywords: ['metall', 'edelstahl', 'chrom', 'messing', 'kupfer', 'alu', 'steel', 'brass', 'chrome'],
+        id: 'metal', name: t('Metall', 'Metal'), category: 'metal', uses: ['furniture', 'outdoor', 'facade', 'joinery'], keywords: ['metall', 'edelstahl', 'chrom', 'messing', 'kupfer', 'alu', 'steel', 'brass', 'chrome'],
         color: metalKinds.steel!.color, tintable: true, swatches: ral, roughness: 0.38, metalness: 0.9,
         params: [select('kind', t('Metall', 'Metal'), 'steel', Object.entries(metalKinds).map(([id, m]) => [id, m.de, m.en]))],
         look: f => {
@@ -46,7 +46,7 @@ export const solids: MaterialDef[] = [
         presets: Object.entries(metalKinds).map(([id, m]) => ({id, name: t(m.de, m.en), params: {kind: id}})),
     },
     {
-        id: 'metal-painted', name: t('Metall lackiert', 'Painted metal'), category: 'metal', uses: ['furniture', 'outdoor', 'facade'], keywords: ['pulverbeschichtet', 'lackiert', 'geländer', 'ral', 'powder coated'],
+        id: 'metal-painted', name: t('Metall lackiert', 'Painted metal'), category: 'metal', uses: ['furniture', 'outdoor', 'facade', 'joinery'], keywords: ['pulverbeschichtet', 'lackiert', 'geländer', 'ral', 'powder coated'],
         color: '#383e42', tintable: true, swatches: ral, roughness: 0.5, metalness: 0.1, params: [gloss('satin')], look: glossLook({matt: 0.7, satin: 0.5, high: 0.15}, 'satin'),
     },
     {

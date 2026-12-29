@@ -8,7 +8,9 @@ export type MaterialCategory =
     | 'roofing' | 'metal' | 'glass' | 'fabric' | 'plastic' | 'ground' | 'plants';
 
 /** Where a material is offered first. */
-export type MaterialUse = 'wall' | 'floor' | 'ceiling' | 'roof' | 'furniture' | 'outdoor' | 'facade';
+export type MaterialUse = 'wall' | 'floor' | 'ceiling' | 'roof' | 'furniture' | 'outdoor' | 'facade'
+    /** doors, windows, railings, eaves boards */
+    | 'joinery';
 
 /**
  * One repeat of a material, as a picture: row 0 is the TOP of a wall or the upper end of a roof (v = metres[1]), so it goes

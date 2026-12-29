@@ -4,8 +4,9 @@ import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
 import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
 import {levelGraph} from '../../geom/walls.ts';
-import {finishParams, materialDef} from '../../materials/index.ts';
+import {finishLook, finishParams, materialDef} from '../../materials/index.ts';
 import type {MaterialUse} from '../../materials/types.ts';
+import {coatOf, dormerFrameCoat, fasciaCoat, openingCoats, openingSet, railingCoat, roofWindowCoat, shutterColor} from '../coats.ts';
 import {DEFAULTS, onLevel} from '../doc.ts';
 import type {EntityKind, EntityRef, Finish, HomeDoc, Id, Room, Wall} from '../types.ts';
 import {axisAt, axisLength, axisSegments, outerSide, plainWalls} from './lines.ts';
@@ -25,6 +26,9 @@ export function outsideOf(doc: HomeDoc, w: Wall): Side | null {
     return all.get(w.id) ?? null;
 }
 
+/** what is painted of a dormer's window is all of it */
+const WINDOW_PARTS = ['frame', 'leaf', 'glass', 'handle', 'shutter'];
+
 /** What a surface wears now, for the eyedropper. */
 export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
     const part = r.part ?? '';
@@ -36,7 +40,8 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
             return own ?? {...((room ?? 0) < 0 ? DEFAULTS.wallOutside : DEFAULTS.wallInside)};
         }
         case 'room': return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
-        case 'roof': return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
+        case 'roof': if (part === 'fascia' && doc.roofs[r.id]) return fasciaCoat(doc.roofs[r.id]!);
+            return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
         case 'zone': return doc.zones[r.id]?.finish ?? null;
         case 'barrier': return doc.barriers[r.id]?.finish ?? null;
         case 'item': {
@@ -45,13 +50,22 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
         }
         case 'stair': {
             const s = doc.stairs[r.id];
+            if (s && part === 'railing') return railingCoat(s);
             return (part === 'risers' ? s?.risers : part === 'structure' ? s?.structure : undefined) ?? s?.treads ?? null;
         }
-        case 'dormer': return (part === 'cheeks' ? doc.dormers[r.id]?.cheeks : doc.dormers[r.id]?.covering) ?? null;
-        case 'opening': {
-            const o = doc.openings[r.id], color = part === 'handle' ? o?.handleColor : part === 'leaf' ? o?.leafColor : o?.frameColor;
-            return color ? {material: 'paint', color} : null;
+        case 'dormer': {
+            const win = doc.dormers[r.id]?.window;
+            if (win && WINDOW_PARTS.includes(part)) return dormerFrameCoat(win);
+            return (part === 'cheeks' ? doc.dormers[r.id]?.cheeks : doc.dormers[r.id]?.covering) ?? null;
         }
+        case 'opening': {
+            const o = doc.openings[r.id];
+            if (!o || o.type === 'passage') return null;
+            if (part === 'shutter') return o.shutter ? {material: 'metal-painted', color: shutterColor(o.shutter)} : null;
+            const {frame, leaf, handle} = openingCoats(o);
+            return part === 'handle' ? handle : part === 'leaf' || (part === '' && o.kind === 'door') ? leaf : frame;
+        }
+        case 'roofWindow': return doc.roofWindows[r.id] ? roofWindowCoat(doc.roofWindows[r.id]!) : null;
         default: return null;
     }
 }
@@ -75,10 +89,8 @@ export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
         case 'roof': {
             const x = d.roofs[r.id];
             if (!x) return false;
-            if (part === 'fascia' || part === 'gutter') {
-                if (!f.color) return false;
-                x.fasciaColor = f.color;
-            } else x[part === 'lining' ? 'lining' : 'covering'] = own();
+            if (part === 'fascia' || part === 'gutter') x.fasciaColor = coatOf(f, 'fascia');
+            else x[part === 'lining' ? 'lining' : 'covering'] = own();
             return true;
         }
         case 'zone': case 'barrier': {
@@ -95,19 +107,16 @@ export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
         case 'stair': {
             const s = d.stairs[r.id];
             if (!s) return false;
-            if (part === 'railing') {
-                if (!f.color) return false;
-                s.railingColor = f.color;
-            } else s[part === 'risers' ? 'risers' : part === 'structure' ? 'structure' : 'treads'] = own();
+            if (part === 'railing') s.railingColor = coatOf(f, 'railing');
+            else s[part === 'risers' ? 'risers' : part === 'structure' ? 'structure' : 'treads'] = own();
             return true;
         }
         case 'dormer': {
             const x = d.dormers[r.id];
             if (!x) return false;
-            if (['frame', 'leaf', 'glass', 'handle', 'shutter'].includes(part)) {
-                // its window knows a colour only, like every window
-                if (!x.window || !f.color) return false;
-                x.window.frameColor = f.color;
+            if (WINDOW_PARTS.includes(part)) {
+                if (!x.window) return false;
+                x.window.frameColor = coatOf(f, 'window');
             } else if (part === 'inside') {
                 // the inside of a dormer is the roof's lining
                 const roof = d.roofs[x.roofId];
@@ -117,21 +126,26 @@ export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
             return true;
         }
         case 'opening': {
-            // doors and windows know colours only
             const o = d.openings[r.id];
-            if (!o || !f.color) return false;
-            if (part === 'handle') o.handleColor = f.color;
+            if (!o) return false;
+            const set = openingSet(o.type);
+            if (part === 'handle') o.handleColor = coatOf(f, 'handle');
             else if (part === 'shutter') {
                 if (!o.shutter) return false;
-                o.shutter.color = f.color;
-            } else if (part === 'leaf' || (part === '' && o.kind === 'door')) o.leafColor = f.color;
-            else o.frameColor = f.color;
+                o.shutter.color = finishLook(f).color;
+            } else if (part === 'leaf' || (part === '' && o.kind === 'door')) o.leafColor = coatOf(f, set);
+            else {
+                // sashes that look like their frame go on doing so: a window that was brought along has a colour for each
+                const now = openingCoats(o);
+                if (o.kind === 'window' && JSON.stringify(now.leaf) === JSON.stringify(now.frame)) delete o.leafColor;
+                o.frameColor = coatOf(f, set);
+            }
             return true;
         }
         case 'roofWindow': {
             const x = d.roofWindows[r.id];
-            if (!x || !f.color) return false;
-            x.frameColor = f.color;
+            if (!x) return false;
+            x.frameColor = coatOf(f, 'roof-window');
             return true;
         }
         default: return false;

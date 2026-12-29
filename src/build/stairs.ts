@@ -11,6 +11,7 @@ import {Path, STAIR, layoutStair, stairHoleOf, stairLayoutOf} from '../geom/stai
 import type {StairLayout} from '../geom/stairs.ts';
 import {cylinder, extrude, roundedBox, sweep} from '../catalog/kit/index.ts';
 import type {P2} from '../catalog/kit/index.ts';
+import {railingCoat} from '../model/coats.ts';
 import {floorToFloor, levelOf} from '../model/doc.ts';
 
 export function buildStairs({doc, cache, parts}: BuildContext): void {
@@ -226,7 +227,7 @@ function partsOf(stair: Stair, layout: StairLayout, level: Pick<Level, 'id' | 'e
         for (const s of railed(stair, sides)) {
             railing(rails, hand, layout, s, solid || !strings.includes(s), stair.barGap);
         }
-        const finish: Finish = stair.railingColor ? {material: 'metal-painted', color: stair.railingColor} : {material: 'metal', color: '#b9bcbf'};
+        const finish = railingCoat(stair);
         emit('railing', 'railing', finish, rails);
         emit('handrail', 'railing', stair.railingColor ? finish : {...stair.treads, rotation: 0}, hand);
     }
@@ -423,7 +424,8 @@ function railing(b: MeshBuilder, hand: MeshBuilder, layout: StairLayout, side: S
         return [p.x, side.nose(s) + RAIL - r, p.y];
     });
     hand.append(sweep(line, r, {sides: 14}));
-    const put = (m: MeshData, p: Pt, y: number) => b.append(m, q => [q[0] + p.x, q[1] + y, q[2] + p.y]);
+    // upright, and so is the grain of wooden ones
+    const put = (m: MeshData, p: Pt, y: number) => b.append({...m, uvs: m.uvs.map((_, i) => m.uvs[i ^ 1]!)}, q => [q[0] + p.x, q[1] + y, q[2] + p.y]);
     const corners = railingCorners(side);
     for (const s of corners) {
         const low = s === 0 ? 0 : s === L ? side.nose(s) - 0.25 : foot(s);

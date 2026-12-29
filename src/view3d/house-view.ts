@@ -66,11 +66,14 @@ export class HouseView extends LitElement {
         .compass .needle { fill: var(--sh-danger); }
         .compass .tail { fill: var(--sh-border-strong); }
         sh-sun { position: absolute; left: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
-        .walk { position: absolute; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); height: 40px; min-width: 40px; box-sizing: border-box;
+        .feet { position: absolute; display: flex; gap: var(--sh-space-2); left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
+        @media (max-width: 720px) { .feet { flex-direction: column-reverse; } }
+        .walk, .home { height: 40px; min-width: 40px; box-sizing: border-box;
             display: inline-flex; align-items: center; justify-content: center; gap: var(--sh-space-2); border-radius: var(--sh-radius-full); cursor: pointer; outline: none;
             background: var(--sh-surface); color: var(--sh-text); border: 1px solid var(--sh-border); box-shadow: var(--sh-shadow-1); font: 500 var(--sh-font-sm) var(--sh-font); white-space: nowrap; }
-        .walk:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
-        .walk:focus-visible { box-shadow: var(--sh-focus); }
+        .walk:hover, .home:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
+        .home { width: 40px; }
+        .walk:focus-visible, .home:focus-visible { box-shadow: var(--sh-focus); }
         .walk[aria-pressed='true'], .walk[aria-pressed='true']:hover { padding: 0 var(--sh-space-4) 0 var(--sh-space-3); background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
         .line, .dim { fill: none; stroke-width: 1.5px; stroke-linejoin: round; stroke-linecap: round; stroke: var(--c); }
         .line.dash { stroke-dasharray: 5 4; }
@@ -180,8 +183,13 @@ export class HouseView extends LitElement {
             (e.currentTarget as HTMLElement).blur();
             this.editor.walk();
         };
+        const home = (e: Event) => {
+            (e.currentTarget as HTMLElement).blur();
+            this.#walker!.visit();
+            this.invalidate();
+        };
         const stop = (e: Event) => e.stopPropagation();
-        return html`<div class="walk" role="button" tabindex="0" aria-pressed=${on} aria-label=${t(on ? 'view3d.walk.leave' : 'view3d.walk')} draggable=${on ? 'false' : 'true'}
+        return html`<div class="feet"><div class="walk" role="button" tabindex="0" aria-pressed=${on} aria-label=${t(on ? 'view3d.walk.leave' : 'view3d.walk')} draggable=${on ? 'false' : 'true'}
             data-tip=${on ? `${t('view3d.walk.leave')}  Esc` : `${t('view3d.walk.tip')}  N`} data-tip-side="up"
             @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${stop} @pointerdown=${stop} @pointerup=${stop} @dblclick=${stop} @click=${go}
             @keydown=${(e: KeyboardEvent) => {
@@ -198,7 +206,14 @@ export class HouseView extends LitElement {
             }}
             @dragend=${() => {
                 if (this.editor.tool?.id === 'walkin') this.editor.setTool('select');
-            }}><sh-icon name="walk"></sh-icon>${on ? html`<span>${t('view3d.walk.leave')}</span>` : nothing}</div>`;
+            }}><sh-icon name="walk"></sh-icon>${on ? html`<span>${t('view3d.walk.leave')}</span>` : nothing}</div>
+            ${on ? html`<div class="home" role="button" tabindex="0" aria-label=${t('view3d.walk.home')} data-tip=${t('view3d.walk.home.tip')} data-tip-side="up"
+                @pointermove=${stop} @pointerdown=${stop} @pointerup=${stop} @dblclick=${stop} @click=${home} @keydown=${(e: KeyboardEvent) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    home(e);
+                }}><sh-icon name="house"></sh-icon></div>` : nothing}</div>`;
     }
 
     override firstUpdated(): void {

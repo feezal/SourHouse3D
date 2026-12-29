@@ -28,6 +28,12 @@ export interface Finish {
     params?: Record<string, number | string | boolean>;
 }
 
+/**
+ * What a frame, a leaf, a handle, a railing wears. '#rrggbb': painted in that colour, in the material such a thing is usually made of.
+ * A finish: anything else, wood or another metal. One field for both, so they cannot contradict; read and written through model/coats.ts.
+ */
+export type Coat = string | Finish;
+
 /** What every thing in the house has. */
 export interface EntityBase {
     id: Id;
@@ -118,9 +124,10 @@ export interface Opening extends EntityBase {
     flipSide?: boolean;
     /** 0…1, how far it is shown open in the editor */
     open?: number;
-    frameColor?: string;
-    leafColor?: string;
-    handleColor?: string;
+    frameColor?: Coat;
+    /** undefined = like the frame */
+    leafColor?: Coat;
+    handleColor?: Coat;
     shutter?: Shutter;
     /** glazing bars: panes across and up in each leaf */
     panes?: [number, number];
@@ -183,7 +190,7 @@ export interface Roof extends EntityBase, OnLevel {
     /** the underside where it is a room's ceiling */
     lining?: Finish;
     /** verge, eave boards */
-    fasciaColor?: string;
+    fasciaColor?: Coat;
     gutters?: boolean;
     /** pipes from the gutters down the walls; undefined = none: nothing is hung on a house unasked */
     downpipes?: boolean;
@@ -204,7 +211,7 @@ export interface Dormer extends EntityBase {
     eave: number;
     kind: DormerKind;
     pitch: number;
-    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: string; panes?: [number, number]};
+    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: Coat; panes?: [number, number]};
     covering?: Finish;
     cheeks?: Finish;
 }
@@ -220,7 +227,7 @@ export interface RoofWindow extends EntityBase {
     /** along the slope */
     height: number;
     open?: number;
-    frameColor?: string;
+    frameColor?: Coat;
     shutter?: Shutter;
 }
 
@@ -262,7 +269,7 @@ export interface Stair extends EntityBase, OnLevel {
     treads: Finish;
     risers?: Finish;
     structure?: Finish;
-    railingColor?: string;
+    railingColor?: Coat;
     /** the widest clear gap between two bars of the railing; undefined = 12 cm from middle to middle (build/stairs.ts) */
     barGap?: number;
     /** cut the floor above; undefined = true */

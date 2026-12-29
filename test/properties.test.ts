@@ -1,10 +1,10 @@
 import {beforeEach, describe, expect, it} from 'vitest';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {stairStrip} from '../src/geom/stairs.ts';
-import {addHouseBlock, plainWalls} from '../src/model/commands/index.ts';
+import {addHouseBlock, paintAll, plainWalls} from '../src/model/commands/index.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
-import type {EntityRef, Item} from '../src/model/types.ts';
+import type {EntityRef, Finish, Item} from '../src/model/types.ts';
 import '../src/ui/strings.ts';
 import {propertiesOf, setShared, sharedProperties, shortOf, type Shared} from '../src/ui/properties.ts';
 
@@ -71,8 +71,12 @@ describe('what several things share', () => {
     it('the colour of frames is one question for windows and doors', () => {
         const r = row('frame', opening('w1'), opening('w2'), opening('d1'), item('shelf'));
         expect([r.of.length, r.total, r.same]).toEqual([3, 4, false]);
-        set(r, '#333333');
-        expect(['w1', 'w2', 'd1'].map(id => store.doc.openings[id]!.frameColor)).toEqual(['#333333', '#333333', '#333333']);
+        const paint = (f: Finish) => store.update('paint', d => paintAll(d, store.doc, r.of.flatMap(p => (p.type === 'finish' ? [p.surface] : [])), f)), frames = () => ['w1', 'w2', 'd1'].map(id => store.doc.openings[id]!.frameColor);
+        paint({material: 'lacquer', color: '#333333'});
+        expect(frames()).toEqual(['#333333', '#333333', '#333333']);
+        paint({material: 'wood', params: {species: 'oak-white'}});
+        expect(frames()).toEqual(Array(3).fill({material: 'wood', params: {species: 'oak-white'}}));
+        expect(row('frame', opening('w1'), opening('d1')).finish).toEqual({finish: {material: 'wood', params: {species: 'oak-white'}}, differs: new Set()});
     });
     it('the gap between bars is one row for several railings, and pickets are another question', () => {
         const points = [{x: 0, y: 0}, {x: 3, y: 0}], bar = (id: string, kind: 'railing' | 'fence', style: string) => ({id, levelId: L, kind, style, points, height: 1, elevation: 0});

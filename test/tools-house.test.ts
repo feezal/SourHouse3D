@@ -47,10 +47,11 @@ describe('paint', () => {
         expect(facade).toHaveLength(4);
         expect(facade.some(x => room.some(y => key(x) === key(y)))).toBe(false);
     });
-    it('a window takes colours only', () => {
+    it('a window takes colours and wood', () => {
         const {doc} = house(), w = plainWalls(doc, doc.levels[0]!.id)[0]!;
         doc.openings.o = {id: 'o', wallId: w.id, kind: 'window', type: 'window', pos: 2, width: 1, height: 1, sill: 1} as HomeDoc['openings'][string];
-        expect(paintSurface(doc, {kind: 'opening', id: 'o'}, {material: 'parquet'})).toBe(false);
+        expect(paintSurface(doc, {kind: 'opening', id: 'o'}, {material: 'parquet'})).toBe(true);
+        expect(doc.openings.o!.frameColor).toEqual({material: 'wood', params: {species: 'oak'}});
         expect(paintSurface(doc, {kind: 'opening', id: 'o'}, red)).toBe(true);
         expect(doc.openings.o!.frameColor).toBe('#aa2222');
     });

@@ -89,6 +89,9 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
         return i.elevation + i.h > top && Math.abs(q.x) < i.w / 2 && Math.abs(q.y) < i.d / 2;
     });
     const stairs = Object.values(doc.stairs).filter(x => x.levelId === room.levelId).map(x => stairLayoutOf(doc, x).outline);
+    // a thin partition that ends in the room is part of its outline and slips between the places that are looked at
+    const walls = Object.values(doc.walls).filter(w => w.levelId === room.levelId && !w.hidden && !w.sagitta && (w.height ?? EYE) >= EYE);
+    const walled = (p: Pt) => walls.some(w => nearestOnSegment(p, w.a, w.b).d < Math.max(w.thickness / 2, 0.6 * CELL));
     const doors = Object.values(doc.openings).filter(isDoor).flatMap(o => {
         const w = doc.walls[o.wallId];
         if (w?.levelId !== room.levelId) return [];
@@ -97,7 +100,7 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
     });
     for (const head of [EYE + 0.15, 1.5, 1.2, 0.9, 0.7]) {
         const a = arriveIn(room.polygon,
-            p => (cover.at(p) ?? Infinity) - floor < head || under(p, 1.35) || stairs.some(x => pointInPolygon(p, x)),
+            p => (cover.at(p) ?? Infinity) - floor < head || under(p, 1.35) || walled(p) || stairs.some(x => pointInPolygon(p, x)),
             p => under(p, 0.05), doors, near);
         if (a) return a;
     }

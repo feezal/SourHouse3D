@@ -115,6 +115,19 @@ describe('the operations of the assistant', () => {
         expect([rail().barGap, stair().barGap]).toEqual([0.05, 0.05]);
         expect(go({op: 'bar_gap', target: 'hedge', gap: 0.05}, {op: 'bar_gap', target: 'rail', gap: 0.001}, {op: 'fence', kind: 'glass', points: [[1, 1], [4, 1]], bar_gap: 0.1}).failed).toBe(3);
     });
+    it('gives doors, windows, railings and eaves boards a material, or a colour alone as before', () => {
+        const {b, go} = bench(), oak = {material: 'wood', params: {species: 'oak-white'}};
+        const r = go(HOUSE, {op: 'opening', type: 'door-garage', at: [3, 8], leaf: oak, frame_color: '#FFFFFF', as: 'gate'}, {op: 'set_opening', opening: 'gate', handle: {material: 'metal', preset: 'brass'}});
+        expect(r.lines.join('\n')).not.toContain('NOT DONE');
+        const target = b.refs.name('roof', Object.keys(b.doc.roofs)[0]!);
+        expect(go({op: 'paint', target, surface: 'trim', finish: {material: 'wood', preset: 'larch'}}).lines.join('\n')).not.toContain('NOT DONE');
+        expect(go({op: 'paint', target, surface: 'cheeks', finish: oak}).lines.join('\n')).toContain('NOT DONE');
+        expect(Object.values(b.doc.openings)[0]).toMatchObject({leafColor: oak, frameColor: '#ffffff', handleColor: {material: 'metal', params: {kind: 'brass'}}});
+        expect(Object.values(b.doc.roofs)[0]!.fasciaColor).toEqual({material: 'wood', params: {species: 'larch'}});
+        const text = tell(b.doc, b.refs, b.levelId);
+        expect(text).toContain('frame #ffffff, leaf wood species=oak-white, handle metal kind=brass');
+        expect(text).toContain('trim wood species=larch');
+    });
     it('has a schema with a text for every operation', () => {
         for (const op of Object.keys(OPERATIONS)) expect(operationSchema(op).required).toContain('op');
     });
