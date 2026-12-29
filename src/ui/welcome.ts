@@ -17,6 +17,8 @@ export class Welcome extends ShElement {
         /* only the buttons catch the pointer: the first drag may well begin on the card that asks for it */
         .ways .btn { pointer-events: auto; padding: 0 var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); height: var(--sh-control-sm); }
         .ways .btn:hover { color: var(--sh-text); }
+        /* on a phone the storeys stand beside it, not on it */
+        @media (max-width: 720px) { :host { left: var(--sh-space-2); right: 72px; width: auto; max-width: 400px; transform: none; padding-inline: var(--sh-space-2); } h1 { font-size: 22px; } }
     `];
     protected override watch = ['lang', 'actions'] as const;
 

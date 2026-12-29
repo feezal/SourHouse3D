@@ -1,7 +1,7 @@
 // The bar at the top: the house's name, undo, the layout, and the few menus.
 import {css, html, nothing} from 'lit';
 import {language, t} from '../i18n/index.ts';
-import {NARROW, PHONE, ShElement, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
+import {NARROW, PHONE, ShElement, TOUCH, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
 import type {LengthUnit} from './parse.ts';
 import {LICENCES, SOURCE, VERSION} from '../app/version.ts';
 import {session, sync} from '../io/index.ts';
@@ -28,9 +28,12 @@ const FILE_ICONS: Record<string, string> = {
 };
 
 type Menu = 'view' | 'share' | 'more' | null;
+/** the parts of a phone's menu, one open at a time */
+type Part = 'house' | 'file' | 'view' | 'settings' | null;
+const OF_HOUSE = ['file.projects', 'file.new', 'file.duplicate', 'file.demo'];
 
 export class TopBar extends ShElement {
-    static override properties = {menu: {state: true}};
+    static override properties = {menu: {state: true}, group: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; align-items: center; gap: var(--sh-space-1); height: var(--sh-bar); padding: 0 var(--sh-space-2) 0 0;
             background: var(--sh-surface); border-bottom: 1px solid var(--sh-border); position: relative; z-index: 20; }
@@ -61,7 +64,10 @@ export class TopBar extends ShElement {
         .state { margin: 0; padding: 0 var(--sh-space-3) var(--sh-space-2); max-width: 240px; color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .about { display: flex; flex-wrap: wrap; gap: 0 var(--sh-space-3); padding: var(--sh-space-2) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.6; user-select: text; }
         .about a { color: inherit; }
+        @media (max-width: 720px) and (pointer: coarse) { .about { align-items: center; } .about a { display: inline-flex; min-width: var(--sh-control-lg); height: var(--sh-control-lg); align-items: center; } }
         .menu.more { max-height: calc(100vh - 64px); }
+        .part { font-weight: 600; }
+        .within { padding-left: var(--sh-space-3); }
         @media (max-width: 1100px) { .search span, .search kbd { display: none; } .search { padding: 0; border: 0; color: var(--sh-text); } .search sh-icon { --s: 20px !important; }
             .mid .word { display: none; } }
         @media (max-width: 720px) {
@@ -69,18 +75,20 @@ export class TopBar extends ShElement {
             .anchor:has(#view), .anchor:has(#share) { display: none; }
             /* the tabs at the bottom do that */
             .mid, #assistant { display: none; }
-            .menu.more { position: fixed; top: var(--sh-bar); right: 4px; left: auto; width: min(320px, calc(100vw - 8px)); }
-            input.name { max-width: 210px; }
+            .menu.more { position: fixed; top: calc(var(--sh-bar) + env(safe-area-inset-top)); right: 4px; left: auto; width: min(340px, calc(100vw - 8px)); max-height: calc(100dvh - var(--sh-bar) - 64px); }
+            input.name { max-width: 210px; height: var(--sh-control-lg); }
             .brand { width: var(--sh-rail); }
         }
     `];
     protected override watch = ['store:history', 'store:doc', 'store:selection', 'settings', 'lang', 'prefs', 'actions'] as const;
     declare menu: Menu;
+    declare group: Part;
     #off: (() => void) | null = null;
 
     constructor() {
         super();
         this.menu = null;
+        this.group = 'house';
     }
     /** for the shell's Esc */
     closeMenu(): boolean {
@@ -112,6 +120,7 @@ export class TopBar extends ShElement {
         this.#off?.();
         this.#off = null;
         this.menu = this.menu === m ? null : m;
+        this.group = 'house';
         if (this.menu) this.#off = dismissable(this, () => this.#toggle(null));
     }
     #rename(e: Event): void {
@@ -127,8 +136,14 @@ export class TopBar extends ShElement {
         return html`<button class="item" role=${checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked=${checked ?? nothing}
             ?disabled=${!(a.enabled?.() ?? true)} @click=${() => { this.#toggle(null); this.editor.run(id); }}>
             ${icon ? html`<sh-icon name=${icon}></sh-icon>` : nothing}<span class="grow">${label}</span>
-            ${checked ? html`<sh-icon name="check" size="16"></sh-icon>` : a.shortcut ? html`<kbd>${shortcutLabel(a.shortcut, language())}</kbd>` : nothing}
+            ${checked ? html`<sh-icon name="check" size="16"></sh-icon>` : a.shortcut && !TOUCH?.matches ? html`<kbd>${shortcutLabel(a.shortcut, language())}</kbd>` : nothing}
         </button>`;
+    }
+
+    #part(id: Exclude<Part, null>, icon: string, body: () => unknown) {
+        const open = this.group === id;
+        return html`<button class="item part" data-part=${id} aria-expanded=${open} @click=${() => (this.group = open ? null : id)}><sh-icon name=${icon}></sh-icon><span class="grow">${t(`ui.menu.${id}`)}</span>
+            <sh-icon name=${open ? 'chevron-up' : 'chevron-down'} size="16"></sh-icon></button>${open ? html`<div class="within">${body()}</div>` : nothing}`;
     }
 
     override render() {
@@ -142,6 +157,19 @@ export class TopBar extends ShElement {
         // first whether it is safe here, then whether the other devices can have it
         const state = here !== 'saved' || there === 'none' ? here : there;
         const phone = PHONE?.matches ?? false, user = knownServer()?.user;
+        const how = html`
+                    <div class="head">${t('ui.theme')}</div>
+                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="theme">
+                        ${(['light', 'dark', 'auto'] as const).map(x => html`<button role="radio" data-value=${x} aria-checked=${settings.theme === x}
+                            @click=${() => this.editor.set({theme: x})}>${t(`ui.theme.${x}`)}</button>`)}</div></div>
+                    <div class="head">${t('ui.units')}</div>
+                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="unit">
+                        ${(['m', 'cm', 'mm'] as LengthUnit[]).map(x => html`<button role="radio" data-value=${x} aria-checked=${getPrefs().unit === x}
+                            @click=${() => setPrefs({unit: x})}>${x}</button>`)}</div></div>
+                    <div class="head">${t('ui.language')}</div>
+                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="language">
+                        ${(['de', 'en'] as const).map(x => html`<button role="radio" data-value=${x} aria-checked=${lang === x}
+                            @click=${() => this.editor.run(`view.language.${x}`)}>${x === 'de' ? 'Deutsch' : 'English'}</button>`)}</div></div>`;
         const shown = phone && settings.layout === 'split' ? '2d' : settings.layout;
         return html`
             <div class="brand" aria-hidden="true"><sh-icon name="house" size="24"></sh-icon></div>
@@ -187,23 +215,12 @@ export class TopBar extends ShElement {
                 <button class="btn" id="more" data-tip=${t('ui.more')} data-tip-side="end" aria-expanded=${this.menu === 'more'} aria-label=${t('ui.more')} aria-haspopup="true" @click=${() => this.#toggle('more')}>
                     <sh-icon name="more"></sh-icon></button>
                 ${this.menu === 'more' ? html`<div class="menu scroll more" role="menu" style="min-width: 248px">
-                    ${phone ? html`${this.#item('view.palette', t('ui.search'), 'search')}
-                        ${files.map(a => this.#item(a.id, t(a.label), FILE_ICONS[a.id] ?? 'file'))}<hr>
-                        <sh-view-options .editor=${this.editor} style="padding: var(--sh-space-2)"></sh-view-options><hr>` : nothing}
-                    <div class="head">${t('ui.theme')}</div>
-                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="theme">
-                        ${(['light', 'dark', 'auto'] as const).map(x => html`<button role="radio" data-value=${x} aria-checked=${settings.theme === x}
-                            @click=${() => this.editor.set({theme: x})}>${t(`ui.theme.${x}`)}</button>`)}</div></div>
-                    <div class="head">${t('ui.units')}</div>
-                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="unit">
-                        ${(['m', 'cm', 'mm'] as LengthUnit[]).map(x => html`<button role="radio" data-value=${x} aria-checked=${getPrefs().unit === x}
-                            @click=${() => setPrefs({unit: x})}>${x}</button>`)}</div></div>
-                    <div class="head">${t('ui.language')}</div>
-                    <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="language">
-                        ${(['de', 'en'] as const).map(x => html`<button role="radio" data-value=${x} aria-checked=${lang === x}
-                            @click=${() => this.editor.run(`view.language.${x}`)}>${x === 'de' ? 'Deutsch' : 'English'}</button>`)}</div></div>
-                    <hr>
-                    ${this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}
+                    ${phone ? html`${this.#item('view.palette', t('ui.search'), 'search')}<hr>
+                        ${this.#part('house', 'house', () => OF_HOUSE.map(id => this.#item(id, t(id), FILE_ICONS[id])))}
+                        ${this.#part('file', 'folder', () => files.filter(a => !OF_HOUSE.includes(a.id)).map(a => this.#item(a.id, t(a.label), FILE_ICONS[a.id] ?? 'file')))}
+                        ${this.#part('view', 'eye', () => html`<sh-view-options .editor=${this.editor} style="padding: var(--sh-space-2)"></sh-view-options>`)}
+                        ${this.#part('settings', 'gear', () => how)}` : html`${how}<hr>`}
+                    ${TOUCH?.matches ? nothing : this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}
                     ${user ? html`<hr><div class="head" id="who">${t('sign.who', {name: user.name})}</div>
                         ${there === 'none' ? nothing : html`<p class="state">${t(`ui.save.${state}`)}</p>`}
                         <button class="item" role="menuitem" id="sign-out" @click=${() => { this.#toggle(null); void leave().catch(() => this.editor.notify(t('sign.out.failed'), 'error')); }}><sh-icon name="back"></sh-icon><span class="grow">${t('sign.out')}</span></button>` : nothing}

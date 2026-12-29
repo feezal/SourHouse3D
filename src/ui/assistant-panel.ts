@@ -5,6 +5,7 @@ import {language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
 import {findServer, knownServer, letIn, onServer, removeKey, storeKey, type Server} from '../io/server.ts';
+import {session} from '../io/index.ts';
 import {signIn} from './sign-in.ts';
 import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
@@ -119,13 +120,13 @@ export class AssistantPanel extends ShElement {
         :host([phone]) .shot img { height: 132px; }
         :host([phone]) .shot.large img { height: auto; }
         :host([phone]) .thumb { width: 72px; height: 72px; }
-        :host([phone]) .thumb button { right: 0; top: 0; width: 36px; height: 36px; background: none; box-shadow: none; }
+        :host([phone]) .thumb button { right: 0; top: 0; width: var(--sh-control-lg); height: var(--sh-control-lg); background: none; box-shadow: none; }
         :host([phone]) .thumb button sh-icon { background: var(--sh-surface); border-radius: 50%; padding: 2px; --s: 20px !important; box-shadow: var(--sh-shadow-1); }
         :host([phone]) textarea { min-height: 28px; max-height: 30vh; }
         :host([phone]) footer { padding: var(--sh-space-1) var(--sh-space-2) var(--sh-space-2); }
         :host([phone]) .setup input, :host([phone]) .setup .seg button { height: var(--sh-touch); }
         :host([phone]) .setup .links { gap: 0; }
-        :host([phone]) .setup .links > * { min-height: 36px; display: inline-flex; align-items: center; }
+        :host([phone]) .setup .links > * { min-height: var(--sh-control-lg); display: inline-flex; align-items: center; }
     `];
     protected override watch = ['lang'] as const;
     declare chat: Chat;
@@ -211,7 +212,14 @@ export class AssistantPanel extends ShElement {
     };
     #listen(): void {
         this.#off?.();
-        this.#off = this.chat.subscribe(() => this.requestUpdate());
+        const house = () => session()?.projectId;
+        let was = house();
+        this.#off = this.chat.subscribe(() => {
+            // a new house begins with its conversation, not with the settings that happened to be open
+            if (house() !== was && this.#ready) this.setup = false;
+            was = house();
+            this.requestUpdate();
+        });
     }
     protected override firstUpdated(): void {
         // on a phone the keyboard comes when it is wanted
@@ -334,7 +342,7 @@ export class AssistantPanel extends ShElement {
             ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
             ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
             ${a.end === 'login' && !letIn(this.server) ? html`<button class="btn primary go" id="sign-again" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button>` : goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
-            ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
+            ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true, detail: this.chat.canUndo(a) ? a.steps : 0}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
             ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
         </div>`;

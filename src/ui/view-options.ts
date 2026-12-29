@@ -21,6 +21,7 @@ export class ViewOptions extends ShElement {
         .chip { height: 28px; padding: 0 var(--sh-space-3) 0 var(--sh-space-2); border-radius: var(--sh-radius-full); border: 1px solid var(--sh-border);
             display: inline-flex; align-items: center; gap: var(--sh-space-1); color: var(--sh-text-muted);
             transition: background var(--sh-duration) var(--sh-ease), color var(--sh-duration) var(--sh-ease); }
+        @media (max-width: 720px) and (pointer: coarse) { .chip { height: var(--sh-control-lg); } }
         .chip:hover { background: var(--sh-hover); }
         .chip[aria-pressed='true'] { background: var(--sh-primary-soft); border-color: transparent; color: var(--sh-primary-text); }
     `];

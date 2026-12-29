@@ -19,6 +19,7 @@ export class KindStrip extends ShElement {
         button { flex: none; width: 38px; height: 38px; border-radius: var(--sh-radius-md); display: grid; place-items: center; border: 1px solid transparent; color: var(--sh-text); }
         button:hover { background: var(--sh-hover); }
         button[aria-checked='true'] { background: var(--sh-primary-soft); border-color: var(--sh-primary); }
+        @media (max-width: 720px) and (pointer: coarse) { button { width: var(--sh-control-lg); height: var(--sh-control-lg); } }
         .sep { flex: none; width: 1px; height: 22px; background: var(--sh-border); margin: 0 3px; }
         .name { flex: none; padding: 0 var(--sh-space-3) 0 var(--sh-space-2); font-size: var(--sh-font-sm); color: var(--sh-text-muted); white-space: nowrap; min-width: 96px; }
         .name kbd { margin-left: var(--sh-space-2); }

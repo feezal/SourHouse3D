@@ -1,18 +1,17 @@
 // The line at the bottom: what the tool expects now, and the few switches one wants while drawing.
 import {css, html, nothing} from 'lit';
 import {t} from '../i18n/index.ts';
-import {ShElement, controls, getPrefs, setPrefs} from './base.ts';
+import {ShElement, TOUCH, controls, getPrefs, setPrefs} from './base.ts';
 import type {LengthUnit} from './parse.ts';
+import {KEY, touchHint} from './touch-hints.ts';
 import './icons.ts';
-
-/** Does the head of a hint name keys ("Alt", "Umschalt+F", "R", "Pfeil hoch/runter", "4,2 ↵") and not a gesture? */
-const KEY = /^(?:(?:Alt|Pos1|Home|Umschalt|Shift|Strg|Ctrl|Esc|Enter|Eingabe|Tab|Entf|Del|Leertaste|Space|Zahl|Number|Pfeile?|Arrows?|[A-Z]|F\d+|[↵⇥⇧←→↑↓]|\d[\d.,]*)(?:[ +/]|$)|.*[↵⇥])/;
 
 export class StatusBar extends ShElement {
     static override styles = [controls, css`
         :host { display: flex; align-items: center; gap: var(--sh-space-2); height: var(--sh-status); padding: 0 var(--sh-space-2) 0 var(--sh-space-3);
             background: var(--sh-surface); border-top: 1px solid var(--sh-border); font-size: var(--sh-font-sm); color: var(--sh-text-muted); }
         @media (max-width: 720px) { #snap { font-size: 0; gap: 0; } }
+        @media (max-width: 720px) and (pointer: coarse) { :host { height: var(--sh-control-lg); padding-right: 0; } .hint { white-space: normal !important; line-height: 1.25; max-height: 2.5em; } .sw { height: var(--sh-control-lg) !important; min-width: var(--sh-control-lg); justify-content: center; } }
         .hint { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .hint kbd { padding: 2px 4px; }
         .hint b { font-weight: 500; color: var(--sh-text); }
@@ -39,7 +38,8 @@ export class StatusBar extends ShElement {
         this.#hint = this.#now();
         const units: LengthUnit[] = ['m', 'cm', 'mm'];
         // "Klick: nächste Ecke · 4,2 ↵: Länge" — the part before a colon is the key, set off from what it does
-        const parts = (s.camera === 'walk' ? t('ui.status.walk') : this.#hint || t('ui.status.ready')).split(' · ').map(x => {
+        const said = s.camera === 'walk' ? t('ui.status.walk') : this.#hint || t('ui.status.ready');
+        const parts = (TOUCH?.matches ? touchHint(said) || touchHint(t('ui.status.ready')) : said).split(' · ').map(x => {
             const i = x.indexOf(': ');
             if (i <= 0 || i >= 24) return html`${x}`;
             const key = x.slice(0, i);

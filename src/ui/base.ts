@@ -61,6 +61,14 @@ export const controls = css`
     .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--sh-border-strong) transparent; }
     /* smaller type in a field makes an iPhone zoom in on it */
     @media (max-width: 720px) and (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
+    /* on a phone everything is for thumbs, and there are no keys to press */
+    @media (max-width: 720px) and (pointer: coarse) {
+        .btn, .btn.sm { min-height: var(--sh-control-lg); min-width: var(--sh-control-lg); }
+        .seg button { height: var(--sh-control-lg); min-width: var(--sh-control-lg); }
+        .menu .item { height: var(--sh-touch); font-size: var(--sh-font-lg); }
+        input[type='text'], input[type='search'] { height: var(--sh-control-lg); }
+        kbd { display: none; }
+    }
     @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
     @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 `;
@@ -106,6 +114,8 @@ export class ShElement extends LitElement {
 /** Window widths at which the frame changes: the inspector comes with the selection; a phone gets one view and a sheet. */
 export const NARROW = typeof matchMedia === 'function' ? matchMedia('(max-width: 1180px)') : null;
 export const PHONE = typeof matchMedia === 'function' ? matchMedia('(max-width: 720px)') : null;
+/** Where a finger points: other words, and no shortcuts. */
+export const TOUCH = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
 /** Is the inspector on screen? Asked for, and either there is room or there is something to show. */
 /** Below this width there is no room for a side panel, two views and the inspector at once. */
 export const TIGHT = typeof matchMedia === 'function' ? matchMedia('(max-width: 1500px)') : null;

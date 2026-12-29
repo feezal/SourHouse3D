@@ -53,6 +53,11 @@ export class LevelBar extends ShElement {
             transition: opacity var(--sh-duration) var(--sh-ease); }
         :host(:hover) .add, .add:focus-visible, :host([open]) .add { opacity: 1; }
         .add:hover { background: var(--sh-hover); color: var(--sh-primary-text); }
+        @media (max-width: 720px) and (pointer: coarse) {
+            .roof, .level, .whole, .fan, .add { height: var(--sh-control-lg); }
+            /* nothing hovers here */
+            .add { opacity: 1; }
+        }
         .pop { position: absolute; right: calc(100% + 8px); width: 248px; padding: var(--sh-space-3); display: flex; flex-direction: column; gap: var(--sh-space-2);
             animation: pop var(--sh-duration) var(--sh-ease); }
         .pop .row { display: flex; gap: var(--sh-space-1); }

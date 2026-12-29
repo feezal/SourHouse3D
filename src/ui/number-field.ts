@@ -19,6 +19,7 @@ export class NumberField extends LitElement {
         :host { display: block; min-width: 0; }
         .box { display: flex; align-items: center; height: var(--sh-control-md); background: var(--sh-surface-sub); border: 1px solid transparent;
             border-radius: var(--sh-radius-md); transition: border-color var(--sh-duration) var(--sh-ease), background var(--sh-duration) var(--sh-ease); }
+        @media (max-width: 720px) and (pointer: coarse) { .box { height: var(--sh-control-lg); } }
         .box:hover { border-color: var(--sh-border-strong); }
         .box:focus-within { border-color: var(--sh-primary); background: var(--sh-surface); }
         .box.bad { border-color: var(--sh-danger); }

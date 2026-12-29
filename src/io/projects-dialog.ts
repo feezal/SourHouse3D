@@ -3,7 +3,7 @@ import {css, html, nothing} from 'lit';
 import {ref} from 'lit/directives/ref.js';
 import {fmtWhen as when, t} from '../i18n/index.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
-import {ShElement, controls} from '../ui/base.ts';
+import {PHONE, ShElement, controls} from '../ui/base.ts';
 import '../ui/icons.ts';
 import {storeyArea} from '../geom/rooms.ts';
 import {listProjects, listVersions, loadProject, loadVersion, type ProjectInfo, type VersionInfo} from './db.ts';
@@ -20,7 +20,7 @@ interface State { time: number; rev?: number; by?: string }
 
 export class ProjectsDialog extends ShElement {
     static override properties = {
-        list: {state: true}, question: {state: true}, versions: {state: true}, of: {state: true}, bin: {state: true}, picked: {state: true}, renaming: {state: true}, deleting: {state: true}, busy: {state: true},
+        list: {state: true}, question: {state: true}, versions: {state: true}, of: {state: true}, bin: {state: true}, picked: {state: true}, renaming: {state: true}, deleting: {state: true}, more: {state: true}, busy: {state: true},
     };
     static override styles = [controls, css`
         dialog { width: min(860px, calc(100vw - 32px)); height: min(620px, calc(100vh - 48px)); padding: 0; color: inherit; overflow: hidden; }
@@ -81,7 +81,28 @@ export class ProjectsDialog extends ShElement {
         @media (max-width: 720px) {
             dialog.card { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
                 padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-            .states { grid-template-columns: 150px 1fr; }
+            header { padding: var(--sh-space-1) var(--sh-space-1) var(--sh-space-1) var(--sh-space-4); }
+            header.sub { padding-left: var(--sh-space-1); }
+            .btn { min-height: var(--sh-touch); min-width: var(--sh-touch); }
+            /* the picture above, the times below it, each on one line */
+            .states { grid-template-columns: 1fr; grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
+            .states .paper { order: -1; padding: var(--sh-space-3); border-bottom: 1px solid var(--sh-border); }
+            .times { border: 0; }
+            .times button { height: var(--sh-touch); font-size: var(--sh-font-lg); }
+            #restore { flex: 1; }
+            .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+            .row .open { display: grid; grid-template-columns: 104px minmax(0, 1fr); min-height: 96px; }
+            .row .open:focus-visible { border-radius: var(--sh-radius-lg); }
+            .row .paper { height: 100%; min-height: 96px; border: 0; padding: var(--sh-space-2); }
+            .row .about { display: block; padding-bottom: var(--sh-space-2); font-size: var(--sh-font-md); }
+            .row .acts, .row .sure { grid-column: 1 / -1; border-top: 1px solid var(--sh-border); }
+            .act { display: flex; align-items: center; gap: var(--sh-space-3); width: 100%; height: 48px; padding: 0 var(--sh-space-4); font-size: var(--sh-font-lg); text-align: left; }
+            .act:active { background: var(--sh-active); }
+            /* what deletes stands apart */
+            .act.danger { color: var(--sh-danger); border-top: 1px solid var(--sh-border); margin-top: var(--sh-space-2); height: 52px; }
+            .sure { display: flex; flex-wrap: wrap; gap: var(--sh-space-3); padding: var(--sh-space-4); }
+            .sure p { margin: 0; flex: 1 0 100%; font-size: var(--sh-font-lg); line-height: 1.45; }
+            .sure .btn { flex: 1; font-size: var(--sh-font-lg); }
             footer { flex-wrap: wrap; justify-content: center; }
             footer p { flex: 1 0 100%; font-size: var(--sh-font-sm); }
             .grid { padding: var(--sh-space-4); }
@@ -109,6 +130,8 @@ export class ProjectsDialog extends ShElement {
     declare picked: number | null;
     declare renaming: Id | null;
     declare deleting: Id | null;
+    /** on a phone: the house whose actions are shown */
+    declare more: Id | null;
     declare busy: boolean;
     /** the deleted ones are shown */
     declare bin: boolean;
@@ -127,12 +150,16 @@ export class ProjectsDialog extends ShElement {
         this.picked = null;
         this.renaming = null;
         this.deleting = null;
+        this.more = null;
         this.busy = false;
         this.bin = false;
     }
     override connectedCallback(): void {
         super.connectedCallback();
         const offs = [this.session.subscribe(() => void this.#read()), this.sync.subscribe(() => { this.#asked(); this.requestUpdate(); })];
+        const turned = () => this.requestUpdate();
+        PHONE?.addEventListener('change', turned);
+        offs.push(() => PHONE?.removeEventListener('change', turned));
         this.#off = () => offs.forEach(f => f());
         this.#asked();
         void this.sync.renew();
@@ -252,7 +279,33 @@ export class ProjectsDialog extends ShElement {
             }}></div>`;
     }
 
+    /** On a phone: one house per row, and what can be done to it behind one button, each with its word. */
+    #row(p: House, tag: string | undefined) {
+        const called = tag ? t('io.tagged', {name: p.name, tag}) : p.name, more = this.more === p.id, there = this.sync.remotes.some(r => r.id === p.id);
+        const act = (name: string, label: string, run: () => void, danger = false) =>
+            html`<button class="act ${danger ? 'danger' : ''}" @click=${run}><sh-icon name=${name}></sh-icon>${label}</button>`;
+        return html`<article class="house row ${p.id === this.session.projectId ? 'current' : ''}" data-id=${p.id}>
+            ${this.renaming === p.id ? html`<div class="open">${this.#plan(p)}<div>${this.#renamer(p)}</div></div>`
+                : html`<button class="open" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${this.#plan(p)}<span>${this.#name(p, tag)}<span class="about">${this.#about(p)}</span></span></button>
+                    <button class="btn more" aria-expanded=${more} aria-label=${t('io.projects.more', {name: called})} @click=${() => { this.more = more ? null : p.id; this.deleting = null; }}><sh-icon name="more"></sh-icon></button>`}
+            ${!more ? nothing : this.deleting === p.id ? html`<div class="sure" role="alertdialog" aria-label=${t('io.projects.delete')}>
+                    <p>${t(there && knownServer()?.login ? 'io.projects.delete.sure.all' : there ? 'io.projects.delete.sure.back' : 'io.projects.delete.sure', {name: called})}</p>
+                    <button class="btn outline" @click=${() => (this.deleting = null)}>${t('io.projects.keep')}</button>
+                    <button class="btn outline danger" id="delete" @click=${() => void this.#do(async () => {
+                        await this.sync.remove(p.id);
+                        this.deleting = null;
+                        this.more = null;
+                    })}>${t('io.projects.delete')}</button></div>`
+                : html`<div class="acts">
+                    ${act('edit', t('io.projects.rename'), () => { this.renaming = p.id; this.more = null; })}
+                    ${act('copy', t('file.duplicate'), () => { this.more = null; void this.#do(() => this.#with(p, () => this.session.copy(p.id))); })}
+                    ${act('history', t('io.versions'), () => void this.#states(p))}
+                    ${act('trash', t('io.projects.delete.this'), () => (this.deleting = p.id), true)}</div>`}
+        </article>`;
+    }
+
     #house(p: House, tag: string | undefined) {
+        if (PHONE?.matches) return this.#row(p, tag);
         const current = p.id === this.session.projectId, plan = this.#plan(p), called = tag ? t('io.tagged', {name: p.name, tag}) : p.name;
         const icon = (name: string, label: string, run: () => void) =>
             html`<button class="btn sm" data-tip=${label} data-tip-side="end" aria-label="${label}: ${called}" @click=${run}><sh-icon name=${name} size="16"></sh-icon></button>`;

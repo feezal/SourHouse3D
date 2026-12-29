@@ -17,6 +17,7 @@ export class Daylight extends ShElement {
             background: var(--sh-surface); border: 1px solid var(--sh-border-strong); box-shadow: var(--sh-shadow-1); }
         input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--sh-surface);
             border: 1px solid var(--sh-border-strong); box-shadow: var(--sh-shadow-1); }
+        @media (max-width: 720px) and (pointer: coarse) { input[type='range'] { height: var(--sh-control-lg); } }
         input[type='range']:focus-visible { box-shadow: none; }
         input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: var(--sh-focus); }
     `];

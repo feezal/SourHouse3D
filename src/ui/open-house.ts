@@ -35,6 +35,7 @@ export class OpenHouse extends OfHouses {
         .btn { min-width: 0; gap: var(--sh-space-1); }
         .btn b { font: 600 var(--sh-font-xl) / 1.2 var(--sh-font); overflow: hidden; text-overflow: ellipsis; }
         .tag { flex: 0 1 auto; min-width: 48px; max-width: 200px; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-full); background: var(--sh-hover); font: 500 var(--sh-font-sm) / 20px var(--sh-font); overflow: hidden; text-overflow: ellipsis; }
+        @media (max-width: 720px) and (pointer: coarse) { .btn { min-width: var(--sh-control-lg); } }
         :host(:not([short])) .btn { min-height: var(--sh-touch); }
         sh-icon { color: var(--sh-text-muted); }
         @media (max-width: 720px) { :host([short]) .tag { max-width: 84px; } }

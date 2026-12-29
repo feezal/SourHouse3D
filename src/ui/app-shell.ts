@@ -13,6 +13,7 @@ import './strings.ts';
 import './tokens.ts';
 import './sign-in.ts';
 import './open-house.ts';
+import {showBuilt} from './show-built.ts';
 import './top-bar.ts';
 import './tool-rail.ts';
 import './level-bar.ts';
@@ -266,7 +267,7 @@ export class AppShell extends ShElement {
                     ${this.#empty && !this.panel ? html`<sh-welcome .editor=${editor}></sh-welcome>` : nothing}
                     <sh-toasts .editor=${editor}></sh-toasts>
                 </div>
-                ${this.assistant && this.#chat ? html`<sh-assistant-panel ?phone=${phone} .editor=${editor} .chat=${this.#chat} @sh-assistant=${() => this.#toggleAssistant()} @sh-show=${() => this.#go('3d')}></sh-assistant-panel>` : nothing}
+                ${this.assistant && this.#chat ? html`<sh-assistant-panel ?phone=${phone} .editor=${editor} .chat=${this.#chat} @sh-assistant=${() => this.#toggleAssistant()} @sh-show=${(e: CustomEvent<number>) => { this.#go('3d'); showBuilt(editor, e.detail); }}></sh-assistant-panel>` : nothing}
                 ${inspectorShown(editor) ? html`<sh-inspector .editor=${editor}></sh-inspector>` : nothing}
             </div>
             <sh-status-bar .editor=${editor}></sh-status-bar>

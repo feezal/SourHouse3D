@@ -99,5 +99,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   An answer that broke off can be resumed.
 - **A phone gets the assistant first** (`ui/app-shell.ts`, `ui/phone.ts`; the `PHONE` media query): chat, 3D and plan are three tabs of the same application,
   not a second one. The height follows the visual viewport, because Safari lays its keyboard over the page.
+  Everything on it is 40 px or more (`ui/base.ts`, checked by `e2e/phone.e2e.ts`), and where a finger points the hints say so in a finger's words (`ui/touch-hints.ts`):
+  tools go on writing them for mouse and keys.
 - **It looks at its own work** (`HouseView.photograph`): the camera is lent out for one synchronous task, by day and with the whole house shown, and is back
   before the browser paints. Photos of the person are drawn anew before they are sent (size, no metadata); the originals stay here for `zoom_photo`.

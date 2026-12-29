@@ -156,6 +156,116 @@ test('goes on after a reload in the middle, and after the line broke', async ({p
     expect(errors).toEqual([]);
 });
 
+/** What a thumb would miss: every button and field on the screen under 40 px, but for the letters on the compass. */
+const small = (page: Page) => page.evaluate(() => {
+    const out: string[] = [], look = (root: ParentNode) => {
+        for (const e of root.querySelectorAll('*')) {
+            if (e.shadowRoot) look(e.shadowRoot);
+            if (!e.matches('button, a, select, textarea, input:not([type=file]), [role=button]') || e instanceof SVGElement || !e.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+            // a field within a frame is as high as the frame
+            const r = e.getBoundingClientRect(), high = (e.closest('.box:has(> input), .box:has(textarea)') ?? e).getBoundingClientRect().height, c = (e.closest('dialog, .menu') ?? document.documentElement).getBoundingClientRect();
+            if (r.width && r.bottom > c.top && r.top < c.bottom && r.right > 0 && r.left < innerWidth && (r.width < 40 || high < 40)) out.push(`${e.id || e.className || e.tagName} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 30)}" ${Math.round(r.width)}×${Math.round(high)}`);
+        }
+    };
+    look(document.querySelector('sh-projects')?.shadowRoot ?? document);
+    return out;
+});
+const themes = async (page: Page, name: string) => {
+    if (!process.env['SH_SHOTS']) return;
+    for (const theme of ['dark', 'light'] as const) {
+        await page.evaluate(x => window.sourhouse.editor.set({theme: x}), theme);
+        await page.waitForTimeout(400);
+        await shot(page, `${name}-${theme}`);
+    }
+};
+const HOUSE = {id: 'h1', name: 'change_house', input: {summary: 'Haus bauen', operations: [{op: 'house', x: 0, y: 0, width: 10, depth: 8}]}};
+
+test('everything is made for thumbs: the tabs, the menu, the houses', async ({page}) => {
+    test.setTimeout(120_000);
+    await model(page, [[HOUSE], [{text: 'Das Haus steht.'}]]);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel'), list = page.locator('sh-projects');
+    await panel.locator('textarea').fill('Bau ein Haus');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text')).toHaveText('Das Haus steht.', {timeout: 40_000});
+    expect.soft(await small(page), 'chat').toEqual([]);
+    // it has a roof: that is what one wants to see
+    await panel.locator('.show').tap();
+    await expect(page.locator('sh-view3d')).toBeVisible();
+    expect(await page.evaluate(() => [window.sourhouse.editor.settings.levels, window.sourhouse.editor.settings.showRoof])).toEqual(['all', true]);
+    await expect(page.locator('#hint')).toContainText('Zwei Finger');
+    await expect(page.locator('#hint')).not.toContainText(/Klick|Rad/);
+    await page.waitForTimeout(1500);
+    await themes(page, 'thumbs-3d');
+    expect.soft(await small(page), '3d').toEqual([]);
+    await page.locator('[data-tab="2d"]').tap();
+    await expect(page.locator('#hint')).toContainText('Tippen');
+    await page.waitForTimeout(300);
+    await themes(page, 'thumbs-plan');
+    expect.soft(await small(page), 'plan').toEqual([]);
+    const menu = page.locator('sh-top-bar .menu.more');
+    await page.locator('#more').tap();
+    await expect(menu.getByText('Meine Häuser')).toBeInViewport();
+    await expect(menu.locator('kbd')).toHaveCount(0);
+    // the whole menu at one glance
+    await expect(menu.locator('[data-part=settings]')).toBeInViewport({ratio: 1});
+    await themes(page, 'thumbs-menu');
+    for (const part of ['file', 'view', 'settings']) {
+        await menu.locator(`[data-part=${part}]`).tap();
+        await page.waitForTimeout(150);
+        await shot(page, `thumbs-menu-${part}`);
+        expect.soft(await small(page), part).toEqual([]);
+    }
+    await menu.locator('[data-part=house]').tap();
+    await menu.getByText('Meine Häuser').tap();
+    await expect(list.locator('dialog')).toBeVisible();
+    await list.locator('.more').first().tap();
+    await list.getByText('Kopie anlegen').tap();
+    await expect(list.locator('article')).toHaveCount(2);
+    await page.waitForTimeout(500);
+    expect(await list.locator('dialog').evaluate(e => [e.getBoundingClientRect().width, e.getBoundingClientRect().height])).toEqual([430, 932]);
+    await themes(page, 'thumbs-list');
+    expect.soft(await small(page), 'list').toEqual([]);
+    const copy = list.locator('article').filter({hasText: 'Kopie)'});
+    await copy.locator('.more').tap();
+    await themes(page, 'thumbs-acts');
+    expect.soft(await small(page), 'actions').toEqual([]);
+    await copy.getByRole('button', {name: 'Haus löschen'}).tap();
+    await expect(copy.locator('.sure')).toContainText('(Kopie)“ endgültig löschen?');
+    await themes(page, 'thumbs-sure');
+    expect.soft(await small(page), 'sure').toEqual([]);
+    await copy.getByRole('button', {name: 'Behalten'}).tap();
+    await expect(list.locator('article')).toHaveCount(2);
+    await copy.getByRole('button', {name: 'Haus löschen'}).tap();
+    await copy.locator('#delete').tap();
+    await expect(list.locator('article')).toHaveCount(1);
+    await list.locator('.more').tap();
+    await list.getByText('Frühere Stände').tap();
+    await page.waitForTimeout(300);
+    await shot(page, 'thumbs-states');
+    expect.soft(await small(page), 'states').toEqual([]);
+    await list.locator('#back').tap();
+    await list.getByRole('button', {name: 'Schließen'}).tap();
+    // a new house begins with its conversation, whatever was open before
+    await page.locator('[data-tab="chat"]').tap();
+    await panel.locator('#setup').tap();
+    await expect(panel.locator('#start')).toBeVisible();
+    expect.soft(await small(page), 'settings of the assistant').toEqual([]);
+    await panel.locator('#my-houses').tap();
+    await list.locator('#new').tap();
+    await expect(list).toHaveCount(0);
+    await expect(panel.locator('textarea')).toBeVisible();
+    expect(errors).toEqual([]);
+});
+
+test('the storeys stand beside the card of an empty house', async ({page}) => {
+    await page.goto('/');
+    await page.locator('[data-tab="3d"]').tap();
+    const card = (await page.locator('sh-welcome').boundingBox())!, bar = (await page.locator('sh-level-bar').boundingBox())!;
+    expect(card.x + card.width).toBeLessThan(bar.x);
+    expect(card.width).toBeGreaterThan(260);
+    await shot(page, 'start');
+});
+
 test('passes the project on over the share sheet', async ({page}) => {
     await page.addInitScript(() => {
         Object.assign(navigator, {canShare: () => true, share: async (d: ShareData) => void Object.assign(window, {shared: [d.files![0]!.name, d.files![0]!.size]})});
