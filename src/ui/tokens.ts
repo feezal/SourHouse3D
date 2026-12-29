@@ -9,7 +9,7 @@ export const tokens = css`
     /* the system's own face: none is shipped, so none is promised */
     --sh-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
     --sh-font-xs: 11px; --sh-font-sm: 12px; --sh-font-md: 13px; --sh-font-lg: 14px; --sh-font-xl: 16px;
-    --sh-control-sm: 24px; --sh-control-md: 32px; --sh-control-lg: 40px; --sh-bar: 48px;
+    --sh-control-sm: 24px; --sh-control-md: 32px; --sh-control-lg: 40px; --sh-touch: 44px; --sh-bar: 48px;
     --sh-surface: #ffffff; --sh-surface-sub: #f5f5f4; --sh-canvas: #eeeeec;
     --sh-border: #e4e4e7; --sh-border-strong: #c8c8cc;
     --sh-text: #27272a; --sh-text-muted: #63636b;

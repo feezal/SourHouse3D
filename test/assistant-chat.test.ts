@@ -1,9 +1,10 @@
 import {describe, expect, it, vi} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
-import {kept} from '../src/assistant/anthropic.ts';
+import {anthropic, kept} from '../src/assistant/anthropic.ts';
 import {Chat, type Answer} from '../src/assistant/chat.ts';
+import type {Draft, Kept, Keeper} from '../src/assistant/keep.ts';
 import {operationText, systemText} from '../src/assistant/knowledge.ts';
-import {ProviderError, type Call, type Content, type Hearing, type Provider, type Result, type Turn} from '../src/assistant/provider.ts';
+import {ProviderError, type Call, type Content, type Dump, type Hearing, type Provider, type Result, type Turn} from '../src/assistant/provider.ts';
 import {allItemTypes} from '../src/catalog/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {emptyHome} from '../src/model/doc.ts';
@@ -19,9 +20,10 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     const editor = new Editor(new Store(emptyHome('Test')));
     editor.store.addReconciler(reconcileRooms);
     const log: ({say: Content[]} | {answer: Result[]})[] = [];
+    const opened: (Dump | undefined)[] = [];
     const provider: Provider = {
-        open: () => ({
-            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, back: n => void log.splice(n),
+        open: (_, dump) => (opened.push(dump), {
+            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, back: n => void log.splice(n), dump: () => ({head: 'head', said: log}),
             turn: async (hear, signal) => {
                 const next = script.shift();
                 if (!next) throw new Error('the script is over');
@@ -35,7 +37,7 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     const last = () => chat.entries.at(-1) as Answer;
     const words = (i: number) => (log[i] as {say: Content[]}).say.map(c => (c.kind === 'text' ? c.text : c.kind)).join('\n');
     const results = (i: number) => (log[i] as {answer: Result[]}).answer;
-    return {editor, store: editor.store, chat, log, last, words, results};
+    return {opened, provider, editor, store: editor.store, chat, log, last, words, results};
 }
 
 describe('the conversation', () => {
@@ -96,16 +98,64 @@ describe('the conversation', () => {
         expect(s.results(1)[0]).toMatchObject({failed: true});
         expect(Object.keys(s.store.doc.walls)).toHaveLength(0);
     });
-    it('forgets what was refused or never arrived', async () => {
-        const s = setup(() => turn('refused'), () => { throw new ProviderError('key', 'invalid x-api-key'); }, () => turn('done'));
+    it('takes back what was refused, and puts it into the field again', async () => {
+        const s = setup(() => turn('refused'), () => { throw new ProviderError('large', 'too much'); });
         await s.chat.send('x');
         expect(s.last().end).toBe('refused');
         expect(s.log).toHaveLength(0);
+        expect(s.chat.draft.text).toBe('x');
         await s.chat.send('y');
-        expect(s.last()).toMatchObject({end: 'key', detail: 'invalid x-api-key'});
-        await s.chat.send('z');
-        expect(s.log).toHaveLength(1);
-        expect(s.words(0)).toContain('House "Test"');
+        expect(s.last()).toMatchObject({end: 'large', detail: 'too much'});
+        expect(s.log).toHaveLength(0);
+        expect(s.chat.canResume(s.last())).toBe(false);
+    });
+    it('goes on where the line broke, without saying again what was built', async () => {
+        const broken = (hear: Hearing): Turn => { hear.text('Jetzt das'); throw new ProviderError('offline', 'gone'); };
+        const s = setup(() => turn('tools', build('a', 'Haus', HOUSE)), broken, hear => { hear.text('Fertig.'); return turn('done'); });
+        await s.chat.send('x');
+        const a = s.last();
+        expect(a).toMatchObject({end: 'offline', pieces: [{summary: 'Haus', state: 'done'}]});
+        expect(s.chat.canResume(a)).toBe(true);
+        await s.chat.resume(a);
+        expect(s.chat.entries).toHaveLength(2);
+        expect(a).toMatchObject({end: 'done', pieces: [{summary: 'Haus'}, {text: 'Fertig.'}]});
+        // nothing had happened in between: no further word was needed
+        expect(s.log).toHaveLength(2);
+        s.chat.undo(a);
+        expect(Object.keys(s.store.doc.walls)).toHaveLength(0);
+    });
+    it('is there again after the page was thrown away, in the middle of a step too', async () => {
+        let stored: Kept | null = null, draft: Draft | null = null;
+        const keeper: Keeper = {
+            load: async () => structuredClone({kept: stored, draft}), save: async k => void (stored = structuredClone(k)), draft: async d => void (draft = structuredClone(d)), clear: async () => void (stored = null),
+        };
+        const s = setup(() => turn('tools', build('a', 'Haus', HOUSE)), () => new Promise(() => undefined));
+        const chat = new Chat(s.editor, s.provider, async () => null, keeper);
+        void chat.send('Bau');
+        await vi.waitFor(() => expect(s.log).toHaveLength(2));
+        chat.draft = {text: 'und dann', photos: []};
+        chat.keepDraft();
+        const again = new Chat(s.editor, s.provider, async () => null, keeper);
+        await again.wake();
+        const a = again.entries.at(-1) as Answer;
+        expect(a).toMatchObject({end: 'lost', pieces: [{summary: 'Haus', state: 'done'}]});
+        expect(again.draft.text).toBe('und dann');
+        expect(again.canResume(a)).toBe(true);
+        expect(again.canUndo(a)).toBe(true);
+        expect(s.opened.at(-1)).toMatchObject({head: 'head', said: [{say: expect.anything()}, {answer: expect.anything()}]});
+        again.reset();
+        await vi.waitFor(() => expect(stored).toBeNull());
+    });
+    it('does not go on with a conversation about another house', async () => {
+        const s = setup(() => turn('done'));
+        let stored: Kept | null = null;
+        const keeper: Keeper = {load: async () => ({kept: stored, draft: null}), save: async k => void (stored = k), draft: async () => undefined, clear: async () => void (stored = null)};
+        await new Chat(s.editor, s.provider, async () => null, keeper).send('x');
+        s.store.load(emptyHome('Anderes'));
+        const again = new Chat(s.editor, s.provider, async () => null, keeper);
+        await again.wake();
+        expect(again.entries).toEqual([]);
+        await vi.waitFor(() => expect(stored).toBeNull());
     });
     it('tells the model what was wrong with its input', async () => {
         const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -136,5 +186,42 @@ describe('what goes to the model', () => {
         expect(systemText()).toBe(text);
         expect(operationText()).toContain('at: Point');
         expect(text).not.toContain('undefined');
+    });
+});
+
+describe('the way to Claude', () => {
+    it('asks again when the page was frozen and the line is dead, though nobody says so', async () => {
+        const events = [['message_start', {message: {id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 1, output_tokens: 1}}}],
+            ['content_block_start', {index: 0, content_block: {type: 'text', text: ''}}], ['content_block_delta', {index: 0, delta: {type: 'text_delta', text: 'Da.'}}], ['content_block_stop', {index: 0}],
+            ['message_delta', {delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 2}}], ['message_stop', {}]].map(([type, e]) => `event: ${type as string}\ndata: ${JSON.stringify({type, ...(e as object)})}\n\n`);
+        let calls = 0;
+        vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => new Response(new ReadableStream({
+            start(c) {
+                const dead = ++calls === 1;
+                for (const e of dead ? events.slice(0, 3) : events) c.enqueue(new TextEncoder().encode(e));
+                if (!dead) c.close();
+                init.signal?.addEventListener('abort', () => { try { c.error(new DOMException('', 'AbortError')); } catch { /* over already */ } });
+            },
+        }), {headers: {'content-type': 'text/event-stream'}}));
+        await import('@anthropic-ai/sdk');
+        vi.useFakeTimers();
+        try {
+            const session = anthropic(() => ({key: 'k', model: 'claude-opus-5-6', effort: 'low'})).open({system: 's', tools: []}), heard: string[] = [];
+            session.say([{kind: 'text', text: 'x'}]);
+            const answer = session.turn({text: x => void heard.push(x), note: () => undefined, call: () => undefined, again: () => void heard.push('again')}, new AbortController().signal);
+            await vi.advanceTimersByTimeAsync(6000);
+            expect(heard).toEqual(['Da.']);
+            // the phone is locked for five minutes
+            vi.setSystemTime(Date.now() + 300_000);
+            await vi.advanceTimersByTimeAsync(50_000);
+            expect((await answer).stop).toBe('done');
+            expect(heard).toEqual(['Da.', 'again', 'Da.']);
+            const {head, said} = session.dump();
+            expect(said).toHaveLength(2);
+            expect(JSON.stringify(head)).not.toContain('"k"');
+        } finally {
+            vi.useRealTimers();
+            vi.unstubAllGlobals();
+        }
     });
 });

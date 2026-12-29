@@ -4,8 +4,9 @@ import type {HomeDoc, Id} from '../model/types.ts';
 import {levelOf} from '../model/doc.ts';
 import {said, selectionText} from './describe.ts';
 import {systemText} from './knowledge.ts';
+import type {Draft, Keeper} from './keep.ts';
 import type {Photo} from './photos.ts';
-import {ProviderError, type Content, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
+import {ProviderError, type Content, type Dump, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
 import {Refs} from './refs.ts';
 import {readHouse, TOOLS, useTool, type Photograph, type Workplace} from './tools.ts';
 
@@ -14,7 +15,12 @@ export type Piece =
     | {kind: 'text'; text: string}
     | {kind: 'note'; text: string}
     | {kind: 'step'; id: string; tool: string; /** the model's own words for it, if it has any */ summary: string; state: StepState; picture?: string};
-export type End = 'done' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | Trouble;
+/** `lost`: the page was thrown away in the middle of it */
+export type End = 'done' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
+/** nothing is wrong with what was said, only the way was blocked: it can go on from there */
+const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'rate', 'busy', 'key', 'credit'];
+/** what was said is itself the trouble: it is taken back and put into the field again */
+const TAKEN_BACK: readonly (End | undefined)[] = ['refused', 'large', 'model', 'other'];
 
 export interface Mine { who: 'me'; id: number; text: string; photos: {id: string; name: string; thumb: string}[] }
 export interface Answer {
@@ -30,11 +36,24 @@ export interface Answer {
     after: HomeDoc | null;
     undone: boolean;
     usage: Usage;
+    /** so many pieces belong to turns the model knows it has finished */
+    solid: number;
 }
 export type Entry = Mine | Answer;
 
 /** more rounds than any house needs; it is there so that a model that goes in circles does not do it on the person's bill */
 const ROUNDS = 60;
+
+/** What is kept over a reload. Documents are not in here, only what they are recognised by. */
+interface Memory { docId: Id; entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; after: string; session: Dump['head'] }
+/** Is it the same house as before the reload? */
+function mark(doc: HomeDoc | null): string {
+    if (!doc) return '';
+    const s = JSON.stringify(doc);
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+    return `${s.length}:${h}`;
+}
 const NOTHING: Usage = {in: 0, out: 0, read: 0, write: 0};
 const sum = (a: Usage, b: Usage): Usage => ({in: a.in + b.in, out: a.out + b.out, read: a.read + b.read, write: a.write + b.write});
 
@@ -42,6 +61,9 @@ export class Chat {
     entries: Entry[] = [];
     usage: Usage = NOTHING;
     readonly photos = new Map<string, Photo>();
+    /** what is being written and has not been sent */
+    draft: Draft = {text: '', photos: []};
+    #keeper: Keeper | null;
     #editor: Editor;
     #provider: Provider;
     #photograph: Photograph;
@@ -55,7 +77,8 @@ export class Chat {
     #listeners = new Set<() => void>();
     #off: () => void;
 
-    constructor(editor: Editor, provider: Provider, photograph: Photograph) {
+    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null) {
+        this.#keeper = keeper;
         this.#editor = editor;
         this.#provider = provider;
         this.#photograph = photograph;
@@ -65,6 +88,48 @@ export class Chat {
             if (e === 'doc' && editor.store.doc.id !== this.#docId) this.reset();
             else if (e === 'doc' || e === 'history') this.#tell();
         });
+    }
+    /** Goes on where the page was left. */
+    async wake(): Promise<void> {
+        const found = await this.#keeper?.load();
+        if (!found) return;
+        // whoever was quicker than the database keeps what they have written
+        if (found.draft && !this.draft.text && !this.draft.photos.length) this.draft = found.draft;
+        const m = found.kept?.head as Memory | undefined, doc = this.#editor.store.doc;
+        if (found.kept && m && m.docId === doc.id && !this.entries.length) {
+            const now = mark(doc);
+            this.entries = m.entries;
+            this.usage = m.usage;
+            this.#count = m.count;
+            this.#refs = Refs.from(m.refs);
+            this.#known = m.known === now ? doc : null;
+            for (const p of found.kept.photos) this.photos.set(p.id, p);
+            this.#session = this.#provider.open({system: '', tools: []}, {head: m.session, said: found.kept.said});
+            const last = this.entries.at(-1);
+            if (last?.who === 'it') {
+                if (m.after && m.after === now) last.after = doc;
+                if (!last.end) this.#close(last, 'lost');
+            }
+        } else if (found.kept && !this.entries.length) void this.#keeper?.clear().then(() => this.keepDraft());
+        this.#tell();
+    }
+    keepDraft(): void {
+        void this.#keeper?.draft({...this.draft});
+    }
+    #keep(): void {
+        if (!this.#keeper || !this.#session) return;
+        const {head, said: words} = this.#session.dump(), last = this.entries.at(-1);
+        const memory: Memory = {
+            docId: this.#docId, usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), after: mark(last?.who === 'it' ? last.after : null), session: head,
+            entries: this.entries.map(e => (e.who === 'it' ? {...e, after: null, pieces: e.pieces.map(p => ({...p}))} : e)),
+        };
+        void this.#keeper.save({head: memory, said: [...words], photos: [...this.photos.values()]});
+    }
+    /** photo1, photo2, …: the model calls them by these names, so none is given twice */
+    nextPhoto(): string {
+        let n = 0;
+        for (const p of [...this.photos.values(), ...this.draft.photos]) n = Math.max(n, Number(p.id.slice(5)) || 0);
+        return `photo${n + 1}`;
     }
     dispose(): void {
         this.stop();
@@ -87,6 +152,7 @@ export class Chat {
     /** A new conversation. */
     reset(): void {
         this.stop();
+        if (this.entries.length) void this.#keeper?.clear().then(() => this.keepDraft());
         this.#running = null;
         this.#session = null;
         this.#refs = new Refs();
@@ -106,40 +172,81 @@ export class Chat {
         if (!this.canUndo(a)) return;
         for (let i = 0; i < a.steps && this.#editor.store.canUndo; i++) this.#editor.store.undo();
         a.undone = true;
+        this.#keep();
         this.#tell();
     }
 
     async send(text: string, photos: readonly Photo[] = []): Promise<void> {
         if (this.#running) return;
-        const run = this.#running = new AbortController(), {store} = this.#editor;
-        const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING};
+        const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING, solid: 0};
         this.entries = [...this.entries, {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb}))}, answer];
         for (const p of photos) this.photos.set(p.id, p);
-        const session = this.#session ??= this.#provider.open({system: systemText(), tools: TOOLS}), mark = session.mark();
-        const place: Workplace = {editor: this.#editor, refs: this.#refs, levelId: store.levelId, photos: this.photos, photograph: this.#photograph};
-        this.#tell();
-        try {
-            session.say(this.#words(text, photos, place));
-            answer.end = await this.#loop(session, place, answer, run.signal);
-            // what was not answered is not dragged along: it would be refused again with every word that follows
-            if (answer.end === 'refused') this.#forget(session, mark);
-        } catch (e) {
-            if (run.signal.aborted) answer.end = 'stopped';
-            else {
-                answer.end = e instanceof ProviderError ? e.why : 'other';
-                answer.detail = e instanceof Error ? e.message : String(e);
-                if (!(e instanceof ProviderError)) console.error('assistant', e);
-                this.#forget(session, mark);
-            }
-        }
-        for (const p of answer.pieces) if (p.kind === 'step' && (p.state === 'coming' || p.state === 'running')) p.state = 'failed';
-        if (this.#running === run) this.#running = null;
-        this.#tell();
-    }
-    #forget(session: Session, mark: number): void {
-        session.back(mark);
+        const session = this.#session ??= this.#provider.open({system: systemText(), tools: TOOLS}), from = session.mark();
+        this.draft = {text: '', photos: []};
+        this.keepDraft();
+        session.say(this.#words(text, photos, this.#place()));
+        await this.#run(session, answer);
+        // what was not answered is not dragged along: it would be refused again with every word that follows
+        if (!TAKEN_BACK.includes(answer.end) || this.#session !== session) return;
+        session.back(from);
         // the house may have been changed in the part that is forgotten
         this.#known = null;
+        if (!this.draft.text && !this.draft.photos.length) {
+            this.draft = {text, photos: [...photos]};
+            this.keepDraft();
+        }
+        this.#keep();
+        this.#tell();
+    }
+
+    canResume(a: Answer): boolean {
+        return !this.#running && a === this.entries.at(-1) && RESUMABLE.includes(a.end);
+    }
+    /** The same answer, from where the way was blocked. */
+    async resume(a: Answer): Promise<void> {
+        const session = this.#session;
+        if (!this.canResume(a) || !session) return;
+        // with a house that is not as the model knows it, it has to look first: a step may have been taken whose result it never got
+        if (this.#known !== this.#editor.store.doc) {
+            session.say([{kind: 'text', text: '<state>\nThe connection broke while you were working. The house may contain more than you were told. Use read_house, then go on where you were.\n</state>'}]);
+            this.#known = this.#editor.store.doc;
+        }
+        delete a.end;
+        delete a.detail;
+        await this.#run(session, a);
+    }
+
+    #place(): Workplace {
+        return {editor: this.#editor, refs: this.#refs, levelId: this.#editor.store.levelId, photos: this.photos, photograph: this.#photograph};
+    }
+    /** What is left hanging is no longer going on. */
+    #close(a: Answer, end: End): void {
+        a.end = end;
+        // what broke off in the middle will be said again; what was built stands
+        if (RESUMABLE.includes(end)) a.pieces = a.pieces.filter((p, i) => i < a.solid || (p.kind === 'step' && (p.state === 'done' || p.state === 'partly')));
+        for (const p of a.pieces) if (p.kind === 'step' && (p.state === 'coming' || p.state === 'running')) p.state = 'failed';
+    }
+    async #run(session: Session, answer: Answer): Promise<void> {
+        const run = this.#running = new AbortController();
+        let end: End;
+        this.#keep();
+        this.#tell();
+        try {
+            end = await this.#loop(session, this.#place(), answer, run.signal);
+        } catch (e) {
+            if (run.signal.aborted) end = 'stopped';
+            else {
+                end = e instanceof ProviderError ? e.why : 'other';
+                answer.detail = e instanceof Error ? e.message : String(e);
+                if (!(e instanceof ProviderError)) console.error('assistant', e);
+            }
+        }
+        this.#close(answer, end);
+        // another conversation has begun meanwhile: this one is not kept any more
+        if (this.#running !== run) return;
+        this.#running = null;
+        this.#keep();
+        this.#tell();
     }
 
     /** What the person says, with what they see while they say it. */
@@ -202,6 +309,8 @@ export class Chat {
                 }
             }
             session.answer(results);
+            answer.solid = answer.pieces.length;
+            this.#keep();
             if (signal.aborted) return 'stopped';
         }
         return 'long';

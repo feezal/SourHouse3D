@@ -1,0 +1,172 @@
+import {expect, test, type Page, type Route} from '@playwright/test';
+
+// An iPhone 15 Pro Max, as far as Chromium can play one. The model is played by this file.
+test.use({viewport: {width: 430, height: 932}, deviceScaleFactor: 3, hasTouch: true, isMobile: true});
+
+const sse = (blocks: ({text: string} | {id: string; name: string; input: unknown})[]): string => {
+    const events: [string, object][] = [['message_start', {message: {id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 1200, output_tokens: 1}}}]];
+    blocks.forEach((b, index) => {
+        if ('text' in b) events.push(['content_block_start', {index, content_block: {type: 'text', text: ''}}], ['content_block_delta', {index, delta: {type: 'text_delta', text: b.text}}]);
+        else events.push(['content_block_start', {index, content_block: {type: 'tool_use', id: b.id, name: b.name, input: {}}}], ['content_block_delta', {index, delta: {type: 'input_json_delta', partial_json: JSON.stringify(b.input)}}]);
+        events.push(['content_block_stop', {index}]);
+    });
+    events.push(['message_delta', {delta: {stop_reason: blocks.some(b => 'id' in b) ? 'tool_use' : 'end_turn', stop_sequence: null}, usage: {output_tokens: 900}}], ['message_stop', {}]);
+    return events.map(([type, e]) => `event: ${type}\ndata: ${JSON.stringify({type, ...e})}\n\n`).join('');
+};
+const ROOM = {id: 't1', name: 'change_house', input: {summary: 'Wohnzimmer bauen', operations: [
+    {op: 'room', x: 0.365, y: 0.365, width: 4.6, depth: 3.8, thickness: 0.365, name: 'Wohnzimmer', floor: {material: 'parquet', color: '#b07f4c'}}, {op: 'opening', type: 'window', at: [2.6, 4.35], width: 1.8},
+    {op: 'item', type: 'sofa-3', at: [2.6, 1], back_to: 'top'}, {op: 'item', type: 'rug', at: [2.6, 2.4], facing: 'top'}]}};
+const LOOK = {id: 't2', name: 'look', input: {view: 'eye', at: [2.6, 3.8], towards: [2.6, 0.4]}};
+
+type Said = {role: string; content: unknown}[];
+/** null: the line is dead; 'wait': nothing comes any more */
+async function model(page: Page, script: (Parameters<typeof sse>[0] | null | 'wait')[]): Promise<Said[]> {
+    const sent: Said[] = [];
+    await page.route('https://api.anthropic.com/**', async (route: Route) => {
+        const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
+        if (route.request().method() === 'OPTIONS') return route.fulfill({status: 204, headers});
+        const next = script.shift();
+        if (next === 'wait') return;
+        if (!next) return route.abort();
+        sent.push((route.request().postDataJSON() as {messages: Said}).messages);
+        return route.fulfill({status: 200, headers, contentType: 'text/event-stream', body: sse(next)});
+    });
+    return sent;
+}
+async function open(page: Page): Promise<string[]> {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.addInitScript(() => localStorage.setItem('sh.assistant', JSON.stringify({key: 'sk-ant-test'})));
+    await page.goto('/');
+    await expect(page.locator('sh-assistant-panel textarea')).toBeVisible();
+    return errors;
+}
+const shot = async (page: Page, name: string) => { if (process.env['SH_SHOTS']) await page.screenshot({path: `${process.env['SH_SHOTS']}/phone-${name}.png`}); };
+const photo = async (page: Page) => ({name: 'image.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await page.evaluate(() => {
+    const c = Object.assign(document.createElement('canvas'), {width: 5712, height: 4284}), g = c.getContext('2d')!;
+    g.fillStyle = '#5b7a78';
+    g.fillRect(0, 0, 5712, 2600);
+    g.fillStyle = '#b07f4c';
+    g.fillRect(0, 2600, 5712, 1684);
+    return c.toDataURL('image/jpeg', 0.6).split(',')[1]!;
+}), 'base64')});
+const walls = (page: Page) => page.evaluate(() => Object.keys(window.sourhouse.editor.store.doc.walls).length);
+
+test('begins with the assistant, takes a photo, builds, and shows it', async ({page}) => {
+    const sent = await model(page, [[ROOM], [LOOK], [{text: 'Das Zimmer steht: **4,60 × 3,80 m**, geschätzt nach dem Sofa.'}]]), errors = await open(page), panel = page.locator('sh-assistant-panel');
+    await expect(page.locator('sh-top-bar')).toBeHidden();
+    await shot(page, 'empty');
+    // everything one taps is big enough, and no field makes the browser zoom
+    for (const b of await panel.locator('button:visible').all()) expect((await b.boundingBox())!.height, await b.getAttribute('id') ?? '').toBeGreaterThanOrEqual(36);
+    for (const id of ['#shoot', '#attach', '#send', '#setup']) expect((await panel.locator(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await panel.locator('textarea').evaluate(e => getComputedStyle(e).fontSize)).toBe('16px');
+    expect(await panel.locator('#camera').getAttribute('capture')).toBe('environment');
+    const chosen = page.waitForEvent('filechooser');
+    await panel.locator('#shoot').tap();
+    await (await chosen).setFiles(await photo(page));
+    await expect(panel.locator('.box .thumb img')).toBeVisible({timeout: 20_000});
+    await panel.locator('textarea').fill('Bau das Zimmer nach');
+    await shot(page, 'draft');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text')).toContainText('4,60', {timeout: 50_000});
+    await expect(panel.locator('.step.done')).toHaveCount(2);
+    expect(JSON.stringify(sent[2])).not.toContain('look at the plan instead');
+    await shot(page, 'done');
+    await page.evaluate(() => window.sourhouse.editor.set({theme: 'dark'}));
+    await page.waitForTimeout(300);
+    await shot(page, 'done-dark');
+    await page.evaluate(() => window.sourhouse.editor.set({theme: 'light'}));
+    await panel.locator('.show').tap();
+    await expect(page.locator('sh-view3d')).toBeVisible();
+    await expect(page.locator('sh-top-bar')).toBeVisible();
+    await page.waitForTimeout(1500);
+    await shot(page, '3d');
+    await page.locator('[data-tab="2d"]').tap();
+    await expect(page.locator('sh-plan')).toBeVisible();
+    await page.waitForTimeout(500);
+    await shot(page, 'plan');
+    await page.locator('[data-tab="chat"]').tap();
+    await expect(panel.locator('.it .text')).toBeVisible();
+    await panel.locator('#setup').tap();
+    await shot(page, 'setup');
+    expect(errors).toEqual([]);
+});
+
+test('keeps the photo, the words and the conversation when the browser throws the page away', async ({page}) => {
+    test.setTimeout(120_000);
+    const sent = await model(page, [[ROOM], [{text: 'Fertig.'}], [{text: 'Noch da.'}]]), errors = await open(page), panel = page.locator('sh-assistant-panel');
+    await panel.locator('#files').setInputFiles([await photo(page), await photo(page)]);
+    await expect(panel.locator('.box .thumb img')).toHaveCount(2, {timeout: 30_000});
+    await panel.locator('textarea').fill('Bau das');
+    await page.waitForTimeout(900);
+    await page.reload();
+    await expect(panel.locator('.box .thumb img')).toHaveCount(2);
+    await expect(panel.locator('textarea')).toHaveValue('Bau das');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text')).toHaveText('Fertig.', {timeout: 40_000});
+    await expect(panel.locator('.thumb')).toHaveCount(2);
+    // the house is saved on its own time
+    await expect.poll(() => page.locator('sh-top-bar #save-state').getAttribute('class')).toContain('saved');
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(panel.locator('.it .text')).toHaveText('Fertig.');
+    await expect(panel.locator('.box .thumb')).toHaveCount(0);
+    await panel.locator('textarea').fill('Bist du noch da?');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text').last()).toHaveText('Noch da.');
+    // word for word what was said before, or the model's own thoughts would not count any more
+    expect(sent[2]!.slice(0, 3)).toEqual(sent[1]);
+    expect(JSON.stringify(sent[2]!.at(-1))).not.toContain('has changed the house');
+    expect(await walls(page)).toBeGreaterThan(0);
+    await panel.locator('#new').tap();
+    await page.waitForTimeout(500);
+    const left = await page.evaluate(() => new Promise<number[]>((ok, no) => {
+        const r = indexedDB.open('sourhouse-assistant');
+        r.addEventListener('error', () => no(r.error!));
+        r.addEventListener('success', () => {
+            const tx = r.result.transaction(['said', 'photos']), counts = ['said', 'photos'].map(s => tx.objectStore(s).count());
+            tx.addEventListener('complete', () => ok(counts.map(c => c.result)));
+        });
+    }));
+    expect(left).toEqual([0, 0]);
+    expect(errors).toEqual([]);
+});
+
+test('goes on after a reload in the middle, and after the line broke', async ({page}) => {
+    test.setTimeout(120_000);
+    const script: Parameters<typeof model>[1] = [[ROOM], 'wait'];
+    await model(page, script);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel');
+    await panel.locator('textarea').fill('Bau das');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.step.done')).toHaveCount(1, {timeout: 40_000});
+    await page.waitForTimeout(1500);
+    await page.reload();
+    await expect(panel.locator('.end')).toContainText('unterbrochen');
+    await shot(page, 'lost');
+    // no line: the SDK tries a few times before it gives up
+    await panel.locator('.go').first().tap();
+    await expect(panel.locator('.end')).toContainText('abgerissen', {timeout: 40_000});
+    script.push([{text: 'Jetzt fertig.'}]);
+    await panel.locator('.go').first().tap();
+    await expect(panel.locator('.it .text')).toHaveText('Jetzt fertig.', {timeout: 20_000});
+    await expect(panel.locator('.it')).toHaveCount(1);
+    await panel.locator('.undo').tap();
+    expect(await walls(page)).toBe(0);
+    expect(errors).toEqual([]);
+});
+
+test('passes the project on over the share sheet', async ({page}) => {
+    await page.addInitScript(() => {
+        Object.assign(navigator, {canShare: () => true, share: async (d: ShareData) => void Object.assign(window, {shared: [d.files![0]!.name, d.files![0]!.size]})});
+    });
+    await model(page, [[ROOM], [{text: 'Ja.'}]]);
+    await open(page);
+    const panel = page.locator('sh-assistant-panel');
+    await expect(panel.locator('#pass')).toHaveCount(0);
+    await panel.locator('textarea').fill('x');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text')).toHaveText('Ja.', {timeout: 40_000});
+    await panel.locator('#pass').tap();
+    await expect.poll(() => page.evaluate(() => (window as unknown as {shared?: unknown[]}).shared?.[0])).toBe('Mein Haus.sourhouse');
+});

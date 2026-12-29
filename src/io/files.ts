@@ -126,6 +126,32 @@ export class Files {
         }
     }
 
+    /** To another device, over whatever the phone offers for that: AirDrop, mail, a cloud folder. A download where there is nothing. */
+    async share(): Promise<void> {
+        const {doc} = this.editor.store, name = fileName(doc, EXTENSION);
+        try {
+            const {data, missing} = await this.pack(doc);
+            const file = new File([data], name, {type: MIME});
+            if (!navigator.canShare?.({files: [file]})) download(name, file);
+            else {
+                try {
+                    await navigator.share({files: [file]});
+                } catch (e) {
+                    if (aborted(e)) return;
+                    if (!(e instanceof DOMException && e.name === 'NotAllowedError')) throw e;
+                    // packing took longer than a tap counts: another one is needed, and now it is quick
+                    this.editor.notify(t('io.share.ready'), 'info', {label: t('io.share.go'), run: () => void navigator.share({files: [file]}).catch((x: unknown) => { if (!aborted(x)) download(name, file); })});
+                    return;
+                }
+            }
+            this.session.savedAsFile(doc);
+            if (missing) this.editor.notify(t('io.saved.incomplete', {name, n: missing}), 'error');
+        } catch (e) {
+            console.error(e);
+            this.editor.notify(t('io.export.failed', {why: whyNot(e)}), 'error');
+        }
+    }
+
     async pick(): Promise<void> {
         const known = [EXTENSION, '.json', ...types.flatMap(x => x.ext.map(e => `.${e}`))];
         try {

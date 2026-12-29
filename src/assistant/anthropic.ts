@@ -1,6 +1,6 @@
 // Claude, straight from the browser: there is no server in between, so the person's own key goes to Anthropic and nowhere else.
 import type Anthropic from '@anthropic-ai/sdk';
-import type {Content, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
+import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
 import {ProviderError} from './provider.ts';
 import type {AssistantSettings} from './settings.ts';
 
@@ -12,6 +12,11 @@ type Stream = Anthropic.Beta.Messages.MessageCreateParams;
 const ROOM = 64_000;
 /** a tool input that is no JSON at all, or a line that broke in the middle of an answer: asked again this often */
 const AGAIN = 2;
+/** a phone that was locked: so long after waking up nothing need come before the line counts as dead (ms) */
+const SILENCE = 30_000, TICK = 5000;
+
+/** what a conversation is held with from its first word to its last: changed in between, the model's own thoughts would no longer be valid */
+interface Head { system: string; tools: ToolSpec[]; model: AssistantSettings['model']; effort: AssistantSettings['effort'] }
 
 const part = (c: Content): Part =>
     c.kind === 'text' ? {type: 'text', text: c.text}
@@ -29,10 +34,11 @@ export function kept(content: readonly Block[]): Block[] {
 
 export function anthropic(settings: () => AssistantSettings): Provider {
     return {
-        open({system, tools}): Session {
-            const history: Beta[] = [];
+        open(o, dump?: Dump): Session {
+            const history = [...(dump?.said ?? [])] as Beta[], now = settings();
             // the model is held for a conversation: what it thought is readable to itself only
-            const {model, effort} = settings(), small = model.includes('haiku');
+            const head = (dump?.head as Head | undefined) ?? {...o, model: now.model, effort: now.effort};
+            const {system, tools, model, effort} = head, small = model.includes('haiku');
             const body = (): Stream => ({
                 model, max_tokens: ROOM, system, messages: history,
                 tools: tools.map(({name, description, input}: ToolSpec) => ({name, description, input_schema: input as unknown as Anthropic.Beta.Messages.BetaTool.InputSchema, eager_input_streaming: true})),
@@ -51,15 +57,18 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                 }),
                 mark: () => history.length,
                 back: to => void history.splice(to),
+                dump: () => ({head, said: history}),
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
-                    const client = new Claude({apiKey: settings().key, dangerouslyAllowBrowser: true});
+                    const line = new Line(), client = new Claude({apiKey: settings().key, dangerouslyAllowBrowser: true, fetch: line.fetch});
                     for (let tried = 0; ; tried++) {
                         try {
-                            return await once(client, body(), history, hear, signal);
+                            return await line.watched(signal, s => once(client, body(), history, hear, s));
                         } catch (e) {
-                            if (signal.aborted || e instanceof Claude.APIUserAbortError) throw new DOMException('stopped', 'AbortError');
-                            if (e instanceof Claude.APIError || tried >= AGAIN) throw explained(Claude, e);
+                            if (signal.aborted) throw new DOMException('stopped', 'AbortError');
+                            // an abort that is not the person's: the line was dead
+                            const dead = e instanceof Claude.APIUserAbortError;
+                            if ((e instanceof Claude.APIError && !dead) || tried >= AGAIN) throw explained(Claude, e);
                             hear.again();
                         }
                     }
@@ -67,6 +76,46 @@ export function anthropic(settings: () => AssistantSettings): Provider {
             };
         },
     };
+}
+
+/**
+ * A locked phone, or another app in front, freezes the page: the connection dies, and not every browser says so. The bytes tell,
+ * also those the SDK keeps to itself (the server's signs of life while the model thinks).
+ */
+class Line {
+    #heard = 0;
+    fetch: typeof fetch = async (input, init) => {
+        const r = await fetch(input, init);
+        this.#heard = Date.now();
+        if (!r.body) return r;
+        const body = r.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+            transform: (piece, to) => {
+                this.#heard = Date.now();
+                to.enqueue(piece);
+            },
+        }));
+        return new Response(body, {status: r.status, statusText: r.statusText, headers: r.headers});
+    };
+    async watched<T>(signal: AbortSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+        const own = new AbortController(), stop = () => own.abort();
+        let tick = Date.now(), woke = 0;
+        const timer = setInterval(() => {
+            const now = Date.now();
+            // the clock stood still: the page did too
+            if (now - tick > 3 * TICK) woke = now;
+            tick = now;
+            if (woke && this.#heard > woke) woke = 0;
+            if (woke && now - woke > SILENCE) stop();
+        }, TICK);
+        signal.addEventListener('abort', stop);
+        if (signal.aborted) stop();
+        try {
+            return await work(own.signal);
+        } finally {
+            clearInterval(timer);
+            signal.removeEventListener('abort', stop);
+        }
+    }
 }
 
 async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hearing, signal: AbortSignal): Promise<Turn> {
@@ -96,7 +145,7 @@ async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hear
 
 function explained(Claude: typeof Anthropic, e: unknown): ProviderError {
     const text = e instanceof Error ? e.message : String(e);
-    if (e instanceof Claude.APIConnectionError || e instanceof TypeError) return new ProviderError('offline', text);
+    if (e instanceof Claude.APIConnectionError || e instanceof Claude.APIUserAbortError || e instanceof TypeError) return new ProviderError('offline', text);
     if (e instanceof Claude.AuthenticationError || e instanceof Claude.PermissionDeniedError) return new ProviderError('key', text);
     if (e instanceof Claude.RateLimitError) return new ProviderError('rate', text);
     if (e instanceof Claude.NotFoundError) return new ProviderError('model', text);

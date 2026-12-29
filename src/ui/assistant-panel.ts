@@ -3,11 +3,14 @@ import {css, html, nothing, type TemplateResult} from 'lit';
 import type {PropertyValues} from 'lit';
 import {language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
-import {ACCEPT, MAX_FILES, PhotoError, readPhoto, type Photo} from '../assistant/photos.ts';
+import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
 import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
 import {ShElement, controls} from './base.ts';
 import './icons.ts';
+
+/** the field grows with its text by itself; Safari has learnt that late */
+const GROWS = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
 
 /** `photos`: it begins with choosing them */
 const TRIES = [{id: 'room', photos: true}, {id: 'house', photos: true}, {id: 'plan', photos: true}, {id: 'words', photos: false}] as const;
@@ -25,7 +28,7 @@ function prose(text: string): TemplateResult[] {
 }
 
 export class AssistantPanel extends ShElement {
-    static override properties = {chat: {attribute: false}, setup: {state: true}, photos: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}};
+    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; width: 372px; flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
@@ -61,7 +64,7 @@ export class AssistantPanel extends ShElement {
         .end.bad { color: var(--sh-danger); }
         details { font-size: var(--sh-font-sm); color: var(--sh-text-muted); }
         summary { cursor: pointer; }
-        .take { align-self: flex-start; font-size: var(--sh-font-md); height: var(--sh-control-md); }
+        .take, .go { align-self: flex-start; font-size: var(--sh-font-md); height: var(--sh-control-md); }
         .intro { margin: auto 0; display: flex; flex-direction: column; gap: var(--sh-space-3); }
         .intro p { margin: 0; }
         .tries { display: flex; flex-direction: column; gap: var(--sh-space-1); }
@@ -74,6 +77,7 @@ export class AssistantPanel extends ShElement {
         textarea:focus-visible { box-shadow: none; }
         textarea::placeholder { color: var(--sh-text-muted); }
         .bar { display: flex; align-items: center; justify-content: space-between; }
+        .ways { display: flex; gap: var(--sh-space-1); }
         .bar .btn.primary { padding: 0; width: var(--sh-control-md); }
         .fine { display: flex; justify-content: space-between; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding: var(--sh-space-2) var(--sh-space-1) 0; }
         .fault { color: var(--sh-danger); font-size: var(--sh-font-sm); }
@@ -93,12 +97,33 @@ export class AssistantPanel extends ShElement {
         .model small { grid-column: 1 / -1; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
         .private { font-size: var(--sh-font-sm); color: var(--sh-text-muted); display: flex; flex-direction: column; gap: var(--sh-space-2); }
         .private .label { color: var(--sh-text); margin: 0; }
-        @media (max-width: 720px) { :host { position: absolute; inset: 0; width: auto; z-index: 12; border: 0; } }
+        /* a phone: the whole screen, for thumbs */
+        :host([phone]) { flex: 1; width: auto; min-width: 0; border: 0; }
+        :host([phone]) header { padding: var(--sh-space-1) var(--sh-space-1) var(--sh-space-1) var(--sh-space-4); }
+        :host([phone]) h2 { font-size: var(--sh-font-xl); }
+        :host([phone]) .btn { min-height: var(--sh-touch); min-width: var(--sh-touch); }
+        :host([phone]) .bar .btn.primary { width: var(--sh-touch); border-radius: var(--sh-radius-full); }
+        :host([phone]) .bar .btn.text { border-radius: var(--sh-radius-full); }
+        :host([phone]) .talk, :host([phone]) .setup { font-size: var(--sh-font-xl); overscroll-behavior: contain; }
+        :host([phone]) .note, :host([phone]) .step, :host([phone]) .end, :host([phone]) .take { font-size: var(--sh-font-lg); }
+        :host([phone]) .shot img { height: 132px; }
+        :host([phone]) .shot.large img { height: auto; }
+        :host([phone]) .thumb { width: 72px; height: 72px; }
+        :host([phone]) .thumb button { right: 0; top: 0; width: 36px; height: 36px; background: none; box-shadow: none; }
+        :host([phone]) .thumb button sh-icon { background: var(--sh-surface); border-radius: 50%; padding: 2px; --s: 20px !important; box-shadow: var(--sh-shadow-1); }
+        :host([phone]) textarea { min-height: 28px; max-height: 30vh; }
+        :host([phone]) footer { padding: var(--sh-space-1) var(--sh-space-2) var(--sh-space-2); }
+        :host([phone]) .setup input, :host([phone]) .setup .seg button { height: var(--sh-touch); }
+        :host([phone]) .setup .links { gap: 0; }
+        :host([phone]) .setup .links > * { min-height: 36px; display: inline-flex; align-items: center; }
     `];
     protected override watch = ['lang'] as const;
     declare chat: Chat;
+    /** it has a phone's screen to itself; the shell says so */
+    declare phone: boolean;
+    /** pictures being opened */
+    declare reading: number;
     declare setup: boolean;
-    declare photos: Photo[];
     declare faults: string[];
     declare settings: AssistantSettings;
     declare large: string | null;
@@ -108,13 +133,13 @@ export class AssistantPanel extends ShElement {
     #follow = true;
     /** what this conversation is billed as */
     #model: ModelId = readSettings().model;
-    #number = 0;
 
     constructor() {
         super();
         this.settings = readSettings();
         this.setup = !this.settings.key;
-        this.photos = [];
+        this.phone = false;
+        this.reading = 0;
         this.faults = [];
         this.large = null;
         this.over = false;
@@ -125,21 +150,36 @@ export class AssistantPanel extends ShElement {
     }
     override connectedCallback(): void {
         super.connectedCallback();
+        document.addEventListener('visibilitychange', this.#keep);
         if (this.chat) this.#listen();
     }
     override disconnectedCallback(): void {
         super.disconnectedCallback();
         this.#off?.();
         this.#off = null;
+        document.removeEventListener('visibilitychange', this.#keep);
+        this.#keep();
     }
+    #later: ReturnType<typeof setTimeout> | undefined;
+    /** what is written stays, whatever becomes of the page */
+    #keep = () => {
+        clearTimeout(this.#later);
+        this.chat?.keepDraft();
+    };
     #listen(): void {
         this.#off?.();
         this.#off = this.chat.subscribe(() => this.requestUpdate());
     }
     protected override firstUpdated(): void {
-        this.focusField();
+        // on a phone the keyboard comes when it is wanted
+        if (!this.phone) this.focusField();
     }
     protected override updated(): void {
+        const field = this.#field();
+        if (field && !GROWS) {
+            field.style.height = 'auto';
+            field.style.height = `${field.scrollHeight}px`;
+        }
         const talk = this.renderRoot.querySelector('.talk');
         if (talk && this.#follow && this.chat.entries.length) talk.scrollTop = talk.scrollHeight;
     }
@@ -153,19 +193,24 @@ export class AssistantPanel extends ShElement {
     // --- photos --------------------------------------------------------------------------------------------------
     async #add(files: Iterable<File>): Promise<void> {
         this.faults = [];
-        for (const f of files) {
-            if (this.photos.length >= MAX_FILES) {
+        const {chat} = this, list = [...files];
+        this.reading += list.length;
+        // one after the other: several large ones at once are more than a phone has room for
+        for (const [i, f] of list.entries()) {
+            if (chat.draft.photos.length >= MAX_FILES) {
+                this.reading -= list.length - i;
                 this.faults = [...this.faults, t('ai.photo.many', {n: MAX_FILES})];
                 break;
             }
-            // counted on over the whole conversation: the model calls them by these names
-            const id = `photo${++this.#number}`;
             try {
-                this.photos = [...this.photos, await readPhoto(f, id)];
+                const p = await readPhoto(f, '');
+                chat.draft.photos = [...chat.draft.photos, {...p, id: chat.nextPhoto()}];
+                chat.keepDraft();
             } catch (e) {
                 if (!(e instanceof PhotoError)) console.error(e);
                 this.faults = [...this.faults, t(`ai.photo.${e instanceof PhotoError ? e.why : 'broken'}`, {name: f.name})];
             }
+            this.reading--;
         }
     }
     #drag = (e: DragEvent) => {
@@ -186,28 +231,29 @@ export class AssistantPanel extends ShElement {
     // --- talking -------------------------------------------------------------------------------------------------
     #send(): void {
         const field = this.#field(), text = field?.value.trim() ?? '';
-        if (this.chat.busy || (!text && !this.photos.length)) return;
+        if (this.chat.busy || this.reading || (!text && !this.chat.draft.photos.length)) return;
         if (!this.settings.key) {
             this.setup = true;
             return;
         }
         if (!this.chat.entries.length) this.#model = this.settings.model;
-        const photos = this.photos;
-        this.photos = [];
+        clearTimeout(this.#later);
+        if (this.phone) field?.blur();
         this.faults = [];
         this.#follow = true;
-        if (field) field.value = '';
-        void this.chat.send(text, photos);
+        void this.chat.send(text, this.chat.draft.photos);
     }
     #try(id: string, photos: boolean): void {
-        const field = this.#field()!;
-        field.value = t(`ai.try.${id}.text`);
-        field.focus();
-        if (photos && !this.photos.length) this.#pick();
+        this.chat.draft.text = t(`ai.try.${id}.text`);
+        this.#keep();
+        if (!this.phone) this.#field()?.focus();
+        if (photos && !this.chat.draft.photos.length) this.#pick();
         this.requestUpdate();
     }
-    #pick(): void {
-        this.renderRoot.querySelector<HTMLInputElement>('#files')!.click();
+    #pick(from: 'files' | 'camera' = 'files'): void {
+        // the page may be gone when the camera closes
+        this.#keep();
+        this.renderRoot.querySelector<HTMLInputElement>(`#${from}`)!.click();
     }
     #set(patch: Partial<AssistantSettings>): void {
         this.settings = writeSettings(patch);
@@ -236,12 +282,14 @@ export class AssistantPanel extends ShElement {
             </div></div>`;
     }
     #answer(a: Answer) {
-        const last = a.pieces.at(-1), quiet = !a.end && !(last?.kind === 'step' && (last.state === 'coming' || last.state === 'running')) && last?.kind !== 'text';
+        const goOn = this.chat.canResume(a), last = a.pieces.at(-1), quiet = !a.end && !(last?.kind === 'step' && (last.state === 'coming' || last.state === 'running')) && last?.kind !== 'text';
         return html`<div class="it">
             ${a.pieces.map(p => this.#piece(p))}
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
-            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
+            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
             ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => (this.setup = true)}>${t('ai.settings')}</button>` : nothing}
+            ${goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
+            ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
             ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
         </div>`;
@@ -265,16 +313,16 @@ export class AssistantPanel extends ShElement {
                 ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
             <button class="btn primary" id="start" ?disabled=${!s.key} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
             <div class="private"><span class="label">${t('ai.setup.private')}</span>
-                ${['sent', 'key', 'kept'].map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
+                ${['sent', 'key', 'here', 'kept'].map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
         </div>`;
     }
     #leaveSetup(): void {
         this.setup = false;
-        void this.updateComplete.then(() => this.focusField());
+        if (!this.phone) void this.updateComplete.then(() => this.focusField());
     }
 
     #talk() {
-        const {chat} = this;
+        const {chat} = this, {photos, text} = chat.draft;
         return html`
             <div class="talk scroll" aria-live="polite" @scroll=${(e: Event) => { const x = e.target as HTMLElement; this.#follow = x.scrollHeight - x.scrollTop - x.clientHeight < 40; }}>
                 ${chat.entries.length ? chat.entries.map(e => (e.who === 'me' ? this.#mine(e) : this.#answer(e))) : html`<div class="intro">
@@ -286,18 +334,21 @@ export class AssistantPanel extends ShElement {
             <footer>
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
                 <div class="box">
-                    ${this.photos.length ? html`<div class="thumbs">${this.photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
-                        <button aria-label=${t('ai.detach', {name: p.name})} @click=${() => (this.photos = this.photos.filter(x => x !== p))}><sh-icon name="close" size="16"></sh-icon></button></div>`)}</div>` : nothing}
-                    <textarea rows="2" aria-label=${t('ai.write')} placeholder=${t('ai.write')} @input=${() => this.requestUpdate()} @paste=${this.#paste}
-                        @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(); } }}></textarea>
+                    ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
+                        <button aria-label=${t('ai.detach', {name: p.name})} @click=${() => { chat.draft.photos = chat.draft.photos.filter(x => x !== p); this.#keep(); this.requestUpdate(); }}><sh-icon name="close" size="16"></sh-icon></button></div>`)}
+                        ${Array.from({length: this.reading}, () => html`<div class="thumb" role="status" aria-label=${t('ai.reading')}><span class="spin"></span></div>`)}</div>` : nothing}
+                    <textarea rows=${this.phone ? 1 : 2} .value=${text} aria-label=${t('ai.write')} placeholder=${t('ai.write')} @input=${(e: Event) => { chat.draft.text = (e.target as HTMLTextAreaElement).value; clearTimeout(this.#later); this.#later = setTimeout(this.#keep, 400); this.requestUpdate(); }} @paste=${this.#paste}
+                        @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !this.phone) { e.preventDefault(); this.#send(); } }}></textarea>
                     <div class="bar">
-                        <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button>
+                        <div class="ways">${this.phone ? html`<button class="btn text" id="shoot" @click=${() => this.#pick('camera')}><sh-icon name="camera"></sh-icon>${t('ai.camera')}</button>` : nothing}
+                        <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button></div>
                         ${chat.busy ? html`<button class="btn primary" id="stop" data-tip=${t('ai.stop')} data-tip-side="end" aria-label=${t('ai.stop')} @click=${() => chat.stop()}><sh-icon name="stop" size="16"></sh-icon></button>`
-                            : html`<button class="btn primary" id="send" data-tip=${t('ai.send')} data-tip-side="end" aria-label=${t('ai.send')} ?disabled=${!this.photos.length && !this.#field()?.value.trim()} @click=${() => this.#send()}><sh-icon name="send"></sh-icon></button>`}
+                            : html`<button class="btn primary" id="send" data-tip=${t('ai.send')} data-tip-side="end" aria-label=${t('ai.send')} ?disabled=${this.reading > 0 || (!photos.length && !text.trim())} @click=${() => this.#send()}><sh-icon name="send"></sh-icon></button>`}
                     </div>
                 </div>
                 <div class="fine"><span>${t('ai.hint')}</span><span class="num" data-tip=${t('ai.cost.tip')} data-tip-side="end">${this.#cost()}</span></div>
                 <input id="files" type="file" multiple accept=${ACCEPT} hidden @change=${(e: Event) => { const i = e.target as HTMLInputElement; void this.#add([...i.files ?? []]); i.value = ''; }}>
+                <input id="camera" type="file" accept="image/jpeg" capture="environment" hidden @change=${(e: Event) => { const i = e.target as HTMLInputElement; void this.#add([...i.files ?? []]); i.value = ''; }}>
             </footer>`;
     }
 
@@ -306,9 +357,10 @@ export class AssistantPanel extends ShElement {
         const {chat} = this;
         return html`<div style="display: contents" @dragenter=${this.#drag} @dragover=${this.#drag} @dragleave=${this.#drag} @drop=${this.#drag}>
             <header><h2>${t('ai.name')}</h2>
+                ${this.phone && this.editor.actions.get('file.share')?.enabled?.() ? html`<button class="btn" id="pass" aria-label=${t('file.share')} @click=${() => this.editor.run('file.share')}><sh-icon name="share"></sh-icon></button>` : nothing}
                 ${chat.entries.length ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.settings.key; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
                 <button class="btn" id="setup" data-tip=${t(this.setup && this.settings.key ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup = !this.setup)}><sh-icon name="gear"></sh-icon></button>
-                <button class="btn" id="close" data-tip=${t('ui.close')} data-tip-side="end" aria-label=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-assistant', {bubbles: true, composed: true}))}><sh-icon name="close"></sh-icon></button></header>
+                ${this.phone ? nothing : html`<button class="btn" id="close" data-tip=${t('ui.close')} data-tip-side="end" aria-label=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-assistant', {bubbles: true, composed: true}))}><sh-icon name="close"></sh-icon></button>`}</header>
             ${this.setup ? this.#setup() : this.#talk()}
             ${this.over && !this.setup ? html`<div class="drop"></div>` : nothing}</div>`;
     }

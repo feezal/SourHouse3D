@@ -8,7 +8,9 @@ blinds and doors come to life. Everything runs in your browser; there is no serv
 
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
 your own: only then do your messages, the photos you attach and a description of the house (with pictures of it) go from your browser to Anthropic.
-Without a key nothing leaves the browser.
+Without a key nothing leaves the browser. The conversation and its photos are kept in your browser until you start a new conversation.
+
+On a phone the assistant comes first: take photos right in the chat, and switch to the 3D view or the plan at the bottom.
 
 **Status:** a first prototype. The file format may still change; keep an exported copy of anything you care about.
 

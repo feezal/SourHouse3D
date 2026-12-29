@@ -59,6 +59,8 @@ export const controls = css`
     input[type='text']:focus, input[type='search']:focus { border-color: var(--sh-primary); background: var(--sh-surface); box-shadow: none; }
     input::placeholder { color: var(--sh-text-muted); }
     .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--sh-border-strong) transparent; }
+    /* smaller type in a field makes an iPhone zoom in on it */
+    @media (max-width: 720px) and (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
     @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
     @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 `;

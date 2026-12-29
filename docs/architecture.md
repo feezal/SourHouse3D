@@ -77,6 +77,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
 - **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
   lives in localStorage only. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
-  refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message. It is not kept over a reload.
+  refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
+- **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation",
+  because a phone throws pages away as soon as the camera or another app needs the memory. The history is replayed exactly as it was; the key is never in it.
+  An answer that broke off can be resumed.
+- **A phone gets the assistant first** (`ui/app-shell.ts`, `ui/phone.ts`; the `PHONE` media query): chat, 3D and plan are three tabs of the same application,
+  not a second one. The height follows the visual viewport, because Safari lays its keyboard over the page.
 - **It looks at its own work** (`HouseView.photograph`): the camera is lent out for one synchronous task, by day and with the whole house shown, and is back
   before the browser paints. Photos of the person are drawn anew before they are sent (size, no metadata); the originals stay here for `zoom_photo`.

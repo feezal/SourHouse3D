@@ -46,7 +46,11 @@ export interface Session {
     /** how much has been said, and back to that point: for what the model would not answer */
     mark(): number;
     back(to: number): void;
+    /** What it takes to go on after a reload, as plain data. `said` only grows at its end, and its entries never change. */
+    dump(): Dump;
 }
+export interface Dump { head: unknown; said: readonly unknown[] }
 export interface Provider {
-    open(o: {system: string; tools: ToolSpec[]}): Session;
+    /** With a dump it goes on where that one was: with the same words, tools and model, whatever they are now. */
+    open(o: {system: string; tools: ToolSpec[]}, dump?: Dump): Session;
 }

@@ -15,6 +15,18 @@ export class Refs {
     #things = new Map<string, {kind: Kind; id: Id}>();
     #count = new Map<string, number>();
 
+    /** as plain data, to go on after a reload */
+    dump(): unknown {
+        return [[...this.#names], [...this.#things], [...this.#count]];
+    }
+    static from(dump: unknown): Refs {
+        const [names, things, count] = dump as [[Id, string][], [string, {kind: Kind; id: Id}][], [string, number][]], r = new Refs();
+        r.#names = new Map(names);
+        r.#things = new Map(things);
+        r.#count = new Map(count);
+        return r;
+    }
+
     name(kind: Kind, id: Id): string {
         const known = this.#names.get(id);
         if (known) return known;

@@ -41,6 +41,8 @@ export function fileActions(editor: Editor, session: Session, files: Files): Act
         act('file.demo', 'house', async () => void (await session.demo())),
         act('file.open', 'folder', () => files.pick(), {shortcut: 'Ctrl+O'}),
         act('file.duplicate', 'copy', async () => void (await session.duplicate()), {enabled: drawn}),
+        // where a finger points there is a share sheet; elsewhere saving is the usual way
+        ...(typeof matchMedia === 'function' && matchMedia('(max-width: 720px) and (pointer: coarse)').matches ? [act('file.share', 'share', () => files.share(), {enabled: drawn})] : []),
         act('file.save', 'download', () => files.save(), {shortcut: 'Ctrl+S'}),
         act('file.saveAs', 'download', () => files.save(true), {shortcut: 'Ctrl+Shift+S'}),
         // the exporters are only loaded when somebody exports

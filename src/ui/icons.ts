@@ -9,6 +9,7 @@ const p = (d: string) => `<path d="${d}"/>`;
 export const ICONS: Record<string, string> = {
     // --- the assistant
     assistant: p('M10.5 4.5l1.9 5.1 5.1 1.9-5.1 1.9-1.9 5.1-1.9-5.1-5.1-1.9 5.1-1.9z') + a('M18.5 3v4M16.5 5h4M18.5 16.5v4M16.5 18.5h4'),
+    camera: p('M3.5 7.5h4l1.6-2.5h5.8l1.6 2.5h4v11.5h-17z') + '<circle class="a" cx="12" cy="13" r="3.4"/>',
     photo: p('M3.5 5.5h17v13h-17z') + p('M3.5 16l4.5-4.5 4 4 3-3 5.5 5') + '<circle cx="15.5" cy="9" r="1.3"/>',
     send: p('M12 19.5v-15M5.5 11L12 4.5l6.5 6.5'), stop: '<path class="f" d="M6 6h12v12H6z"/>',
     gear: p('M4 7.5h8.5M17.5 7.5H20M4 16.5h2.5M11.5 16.5H20') + '<circle cx="15" cy="7.5" r="2.5"/><circle cx="9" cy="16.5" r="2.5"/>',

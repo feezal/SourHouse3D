@@ -14,12 +14,13 @@ function textWidth(text: string): number {
     ruler ??= document.createElement('canvas').getContext('2d');
     if (!ruler) return text.length * 8;
     ruler.font = `600 14px ${getComputedStyle(document.documentElement).getPropertyValue('--sh-font') || 'sans-serif'}`;
-    return Math.ceil(ruler.measureText(text).width);
+    // on a phone fields are 16 px high, see base.ts
+    return Math.ceil(ruler.measureText(text).width * (PHONE?.matches ? 16 / 14 : 1));
 }
 
 const FILE_ICONS: Record<string, string> = {
     'file.new': 'plus', 'file.open': 'folder', 'file.projects': 'house', 'file.save': 'download', 'file.saveAs': 'download', 'file.duplicate': 'copy',
-    'file.demo': 'house', 'file.import.sh3d': 'folder', 'file.export.feezal': 'cube', 'file.export.glb': 'cube', 'file.export.svg': 'plan', 'file.export.png': 'plan',
+    'file.demo': 'house', 'file.share': 'share', 'file.import.sh3d': 'folder', 'file.export.feezal': 'cube', 'file.export.glb': 'cube', 'file.export.svg': 'plan', 'file.export.png': 'plan',
 };
 
 type Menu = 'view' | 'share' | 'more' | null;
@@ -58,10 +59,10 @@ export class TopBar extends ShElement {
         @media (max-width: 720px) {
             #search, #view, #share, #inspector, .sep, #redo { display: none; }
             .anchor:has(#view), .anchor:has(#share) { display: none; }
-            .mid { position: static; transform: none; margin-left: auto; }
-            :host > .grow { display: none; }
+            /* the tabs at the bottom do that */
+            .mid, #assistant { display: none; }
             .menu.more { position: fixed; top: var(--sh-bar); right: 4px; left: auto; width: min(320px, calc(100vw - 8px)); }
-            input.name { max-width: 120px; }
+            input.name { max-width: 210px; }
             .brand { width: var(--sh-rail); }
         }
     `];
