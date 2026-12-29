@@ -7,7 +7,7 @@ export const estateMid: CarData = {
     id: 'car-estate-mid', name: {de: 'Kombi, Mittelklasse', en: 'Mid-size estate'}, keywords: ['kombi', 'mittelklasse', 'dienstwagen', 'estate', 'station wagon', 'wagon', 'mid-size'],
     length: 4.76, width: 1.84, mirrors: 2.05, height: 1.44,
     axles: [{q: 0.86, track: 1.57, tyre: {r: 0.3285, w: 0.225, rim: 0.216}}, {q: 3.7, track: 1.56, tyre: {r: 0.3285, w: 0.225, rim: 0.216}}],
-    arch: {gap: 0.032},
+    arch: {gap: 0.026},
     body: {
         under: 0.15,
         deck: [[0, 0.75], [0.1, 0.815], [0.3, 0.87], [0.75, 0.915], [1.2, 0.94], [1.8, 0.952], [4.76, 0.955]],
@@ -70,6 +70,7 @@ export const estateMid: CarData = {
     rim: {design: 'twin'},
     bright: 'chrome',
     plates: {front: 0.49, rear: 0.59},
+    badge: {front: 0.58, rear: 0.8},
     rails: {from: 2.2, to: 4.15, x: 0.58},
     filler: {side: 'right', q: 4.05, y: 0.77},
     electric: false,

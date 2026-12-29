@@ -7,7 +7,7 @@ export const gtCoupe: CarData = {
     id: 'car-gt-coupe', name: {de: 'Sportcoupé', en: 'Sports coupé'}, keywords: ['sportcoupé', 'coupé', 'coupe', 'sportwagen', 'gt', 'gran turismo', 'frontmotor', 'lange haube', 'zweitürer', 'sports coupe', 'grand tourer'],
     length: 4.47, width: 1.9, mirrors: 2.05, height: 1.29,
     axles: [{q: 0.86, track: 1.6, tyre: {r: 0.343, w: 0.255, rim: 0.241}}, {q: 3.42, track: 1.585, tyre: {r: 0.345, w: 0.285, rim: 0.241}}],
-    arch: {gap: 0.028},
+    arch: {gap: 0.024},
     body: {
         under: 0.12,
         deck: [[0, 0.58], [0.12, 0.65], [0.4, 0.72], [0.9, 0.785], [1.5, 0.83], [2.0, 0.86], [3.2, 0.9], [3.8, 0.91], [4.2, 0.89], [4.47, 0.86]],
@@ -66,6 +66,7 @@ export const gtCoupe: CarData = {
     bright: 'black',
     caliper: '#b3231f',
     plates: {front: 0.275, rear: 0.5},
+    badge: {front: 0.47, rear: 0.7},
     filler: {side: 'right', q: 3.74, y: 0.83},
     electric: false,
     exhaust: {x: [-0.56, -0.44, 0.44, 0.56], y: 0.2, r: 0.04},

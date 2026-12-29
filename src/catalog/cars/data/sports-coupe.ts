@@ -7,7 +7,7 @@ export const sportsCoupe: CarData = {
     id: 'car-sports-coupe', name: {de: 'Sportwagen', en: 'Sports car'}, keywords: ['sportwagen', 'coupé', 'coupe', 'mittelmotor', 'heckmotor', 'zweitürer', 'zweisitzer', 'sports car', 'supercar'],
     length: 4.44, width: 1.87, mirrors: 2.03, height: 1.29,
     axles: [{q: 0.96, track: 1.58, tyre: {r: 0.335, w: 0.235, rim: 0.243}}, {q: 3.42, track: 1.56, tyre: {r: 0.35, w: 0.295, rim: 0.256}}],
-    arch: {gap: 0.028},
+    arch: {gap: 0.024},
     body: {
         under: 0.13,
         deck: [[0, 0.56], [0.15, 0.62], [0.4, 0.695], [0.75, 0.76], [1.1, 0.81], [1.8, 0.865], [3, 0.91], [3.6, 0.915], [3.95, 0.9], [4.2, 0.9], [4.44, 0.93]],
@@ -71,6 +71,7 @@ export const sportsCoupe: CarData = {
     rim: {design: 'multi', dark: true},
     bright: 'black',
     plates: {front: 0.36, rear: 0.47},
+    badge: {front: 0.5, rear: 0.66},
     filler: {side: 'right', q: 3.55, y: 0.835},
     caliper: '#c9a227',
     electric: false,

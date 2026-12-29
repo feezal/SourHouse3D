@@ -7,7 +7,7 @@ export const suvSmall: CarData = {
     id: 'car-suv-small', name: {de: 'Kleiner SUV', en: 'Small SUV'}, keywords: ['suv', 'city-suv', 'stadt-suv', 'crossover', 'klein', 'mini-suv', 'small suv'],
     length: 4.2, width: 1.78, mirrors: 1.99, height: 1.56,
     axles: [{q: 0.83, track: 1.53, tyre: {r: 0.334, w: 0.215, rim: 0.216}}, {q: 3.41, track: 1.52, tyre: {r: 0.334, w: 0.215, rim: 0.216}}],
-    arch: {gap: 0.04, lip: 0.04},
+    arch: {gap: 0.034, lip: 0.04},
     body: {
         under: 0.2,
         deck: [[0, 0.86], [0.1, 0.92], [0.3, 0.975], [0.7, 1.015], [1.1, 1.035], [1.6, 1.04], [4.2, 1.04]],
@@ -73,6 +73,7 @@ export const suvSmall: CarData = {
     rim: {design: 'twin', dark: true},
     bright: 'black',
     plates: {front: 0.66, rear: 0.7},
+    badge: {front: 0.79, rear: 1.02},
     filler: {side: 'right', q: 3.68, y: 0.86},
     electric: true,
     fin: 3.5,

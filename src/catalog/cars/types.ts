@@ -81,8 +81,8 @@ export interface CarData {
     mirrors: number;
     height: number;
     axles: readonly [Axle, Axle];
-    /** how much wider than the tyre the arch is cut, a dark edge around it, and by how much its rim stands out of the flank (8 mm unless said) */
-    arch: {gap: number; lip?: number; flare?: number};
+    /** how much wider than the tyre the arch is cut, a dark edge around it, by how much its rim stands out of the flank (8 mm unless said), and whether it is angular */
+    arch: {gap: number; lip?: number; flare?: number; square?: boolean};
     body: {
         /** height of the underside */
         under: number;
@@ -143,6 +143,8 @@ export interface CarData {
     /** brake calipers in a colour of their own */
     caliper?: string;
     plates: {front: number; rear: number};
+    /** our own emblem, a slice of lemon in chrome, on nose and tail: how high its lower edge is */
+    badge?: {front?: number; rear?: number};
     rails?: {from: number; to: number; x: number};
     /** The flap for fuel or the charging plug: its middle. A cable to a wall box will end here. */
     filler: {side: 'left' | 'right'; q: number; y: number};
@@ -159,6 +161,8 @@ export interface CarData {
     fin?: number;
     /** a spare wheel on the tail, its middle this high; it counts into the length */
     spare?: number;
+    /** an awning rolled up in its case along the roof's right edge (a camper) */
+    awning?: {from: number; to: number};
     /** a wiper on the rear window */
     rearWiper?: boolean;
     paint: string;

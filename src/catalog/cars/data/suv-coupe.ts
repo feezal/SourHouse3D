@@ -7,7 +7,7 @@ export const suvCoupe: CarData = {
     id: 'car-suv-coupe', name: {de: 'SUV-Coupé', en: 'Coupé SUV'}, keywords: ['suv', 'suv-coupé', 'coupé', 'sport-suv', 'mittelklasse', 'crossover', 'fließheck', 'coupe suv', 'sporty'],
     length: 4.73, width: 1.92, mirrors: 2.12, height: 1.61,
     axles: [{q: 0.93, track: 1.63, tyre: {r: 0.369, w: 0.255, rim: 0.254}}, {q: 3.78, track: 1.64, tyre: {r: 0.369, w: 0.255, rim: 0.254}}],
-    arch: {gap: 0.035, lip: 0.02},
+    arch: {gap: 0.028, lip: 0.02},
     body: {
         under: 0.19,
         deck: [[0, 0.8], [0.1, 0.88], [0.3, 0.95], [0.7, 1.01], [1.2, 1.045], [1.8, 1.06], [3.6, 1.075], [4.3, 1.09], [4.73, 1.1]],
@@ -33,6 +33,8 @@ export const suvCoupe: CarData = {
         panes: {screen: {low: 1.085, high: 1.5, side: 0.075, rim: 0.045}, back: {low: 1.14, high: 1.44, side: 0.17, rim: 0.03}},
     },
     regions: [
+        // a dark glass roof
+        {of: 'cabin', on: 'top', slot: 'housing', shape: [[2.25, -0.1], [2.25, 0.48], [3.5, 0.46], [3.5, -0.1]], r: 0.08},
         band([[1.46, 1.06], [1.8, 1.3], [2.16, 1.47], [2.5, 1.525], [2.85, 1.53], [3.25, 1.505], [3.65, 1.445], [4.05, 1.31], [4.26, 1.13], [3.6, 1.085], [2.7, 1.07]], 0.035),
         pane([[1.72, 1.087], [1.72, 1.2], [2.2, 1.45], [2.5, 1.5], [2.72, 1.505], [2.72, 1.094]]),
         pane([[2.8, 1.096], [2.8, 1.505], [3.2, 1.48], [3.55, 1.43], [3.62, 1.38], [3.62, 1.112]]),
@@ -67,6 +69,7 @@ export const suvCoupe: CarData = {
     bright: 'black',
     caliper: '#b3231f',
     plates: {front: 0.56, rear: 0.74},
+    badge: {front: 0.79, rear: 0.9},
     filler: {side: 'right', q: 4.2, y: 0.9},
     electric: true,
     exhaust: {x: [-0.52, 0.52], y: 0.27, r: 0.045},

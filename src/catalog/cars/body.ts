@@ -43,6 +43,12 @@ const slant = (s: number): number => 1 / Math.sqrt(1 + s * s);
 /** By how much the rim of a wheel arch stands out of the flank unless the car says it, and over which way the flank comes up to it. */
 export const FLARE = 0.008;
 export const REACH = 0.09;
+/** How far from the middle of a wheel the edge of its arch is, which way one looks from there; an angular arch has flattened corners. */
+export function archEdge(r: number, dq: number, dy: number, square?: boolean): number {
+    if (!square) return r;
+    const l = Math.hypot(dq, dy) || 1, c = Math.abs(dq / l), s = Math.abs(dy / l);
+    return r / (c ** 5 + s ** 5) ** 0.2;
+}
 /** how far inside the rim of its arch a tyre stands at least */
 const INSIDE = 0.012;
 /** The front number plate is the foremost of a car; the body begins this far behind it. */
@@ -57,7 +63,7 @@ export function bodyField(c: CarData): Field {
         // the widest places are the rims of the wheel arches; the flank stands back from them a little
         let wide = plan(q)[0] - flank(y)[0] - flare, cover = 0;
         for (const a of c.axles) {
-            const out = Math.hypot(q - a.q, y - a.tyre.r) - a.tyre.r - c.arch.gap;
+            const out = Math.hypot(q - a.q, y - a.tyre.r) - archEdge(a.tyre.r + c.arch.gap, q - a.q, y - a.tyre.r, c.arch.square);
             if (out < REACH) wide += out <= 0 ? flare : flare * (1 - out / REACH) ** 2;
             // a tyre never stands proud of its arch: where the wing is too narrow there, it is drawn out over it
             if (out < 0.25) cover = (a.track + a.tyre.w) / 2 + INSIDE - 1.5 * Math.max(0, out) ** 2;
@@ -161,4 +167,53 @@ export function net(f: Field, b: Boxes, n: V3): Net {
     face(2, false);
     face(2, true);
     return {p, n: p.map(v => normalAt(f, v)), t};
+}
+
+/**
+ * A finer net where the skin bends more than the net can show: an edge whose middle looks another way than its ends say
+ * (by more than `tol`, as a sine) is halved, the new point laid on the skin; both triangles at an edge halve it alike, so
+ * nothing tears. `passes` times.
+ */
+export function refine(f: Field, m: Net, tol: number, passes = 2): Net {
+    const p = [...m.p], n = [...m.n];
+    let t = m.t;
+    for (let pass = 0; pass < passes; pass++) {
+        const mids = new Map<number, number>(), size = p.length + 1;
+        const mid = (a: number, b: number): number => {
+            const key = a < b ? a * size + b : b * size + a;
+            let i = mids.get(key);
+            if (i === undefined) {
+                const u = p[a]!, v = p[b]!, at: V3 = [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2, (u[2] + v[2]) / 2];
+                const flat = norm3([n[a]![0] + n[b]![0], n[a]![1] + n[b]![1], n[a]![2] + n[b]![2]]), real = normalAt(f, at);
+                const off = Math.hypot(flat[1] * real[2] - flat[2] * real[1], flat[2] * real[0] - flat[0] * real[2], flat[0] * real[1] - flat[1] * real[0]);
+                // short edges stay: what bends within a centimetre is an edge, and the net cannot make it rounder
+                if (off < tol || Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]) < 0.016 || at[0] < 0.004) i = -1;
+                else {
+                    // on the skin: the formula is about the distance from it
+                    const d = Math.max(-0.01, Math.min(0.01, f(...at))), on: V3 = [at[0] - real[0] * d, at[1] - real[1] * d, at[2] - real[2] * d];
+                    i = p.length;
+                    p.push(on);
+                    n.push(normalAt(f, on));
+                }
+                mids.set(key, i);
+            }
+            return i;
+        };
+        const next: Net['t'] = [];
+        for (const [a, b, c] of t) {
+            const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a), cut = (ab >= 0 ? 1 : 0) + (bc >= 0 ? 1 : 0) + (ca >= 0 ? 1 : 0);
+            if (cut === 0) next.push([a, b, c]);
+            else if (cut === 3) next.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+            else if (cut === 1) {
+                if (ab >= 0) next.push([a, ab, c], [ab, b, c]);
+                else if (bc >= 0) next.push([a, b, bc], [a, bc, c]);
+                else next.push([a, b, ca], [ca, b, c]);
+            } else if (ab < 0) next.push([a, b, bc], [a, bc, ca], [ca, bc, c]);
+            else if (bc < 0) next.push([a, ab, ca], [ab, b, c], [ab, c, ca]);
+            else next.push([a, ab, c], [ab, bc, c], [ab, b, bc]);
+        }
+        if (next.length === t.length) break;
+        t = next;
+    }
+    return {p, n, t};
 }

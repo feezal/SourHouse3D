@@ -68,7 +68,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   stand out as far as the tyres need. A coarse net is laid on it and takes its normals from the formula, so nothing looks faceted. Windows, lamps, joints and wheel arches are outlines cut out of the net
   (`cut.ts`), so their edges stay sharp; an outline may lie deeper than the skin, which then goes down to it over a slope: a joint is a groove, a lamp lies behind clear glass, a grille has slats. An open car
   is the same skin, its cabin cut off behind the windscreen and an opening over the seats. `draw.ts` says the usual things shortly (a lamp, an intake, a joint). Another car is another table and a line in
-  `cars/all.ts` and in `sets/vehicles.ts`: at most 60,000 triangles and 9 kB of source, about 0.15 s to build, once; a test holds both lines together.
+  `cars/all.ts` and in `sets/vehicles.ts`: at most 60,000 triangles and 9 kB of source, about 0.2 s to build, once; a test holds both lines together. The net is made finer by itself where the skin bends more than it can show (`refine`), so the light lies evenly on the flanks.
 - **Cars are fetched when the first one is asked for:** the catalogue knows a car by a card (`cars/card.ts`: name, measures, what can be chosen), which is all the search, the assistant and the inspector need. Its
   `build` and `symbol` give a block of its size and fetch the tables and the tool in one piece (`ItemType.load`); when they are there, each car is another type under its id and the house is built again.
   Pictures of the catalogue and the exports wait for `load` first (`loadShapes`). The cars are generic designs of their class with measures typical of it: no maker's shapes, names or signs. One exists in one

@@ -7,7 +7,7 @@ export const estateLarge: CarData = {
     id: 'car-estate-large', name: {de: 'Kombi, obere Mittelklasse', en: 'Large estate'}, keywords: ['kombi', 'obere mittelklasse', 'oberklasse', 'groß', 'lang', 'estate', 'station wagon', 'wagon', 'executive'],
     length: 4.98, width: 1.89, mirrors: 2.1, height: 1.48,
     axles: [{q: 0.9, track: 1.62, tyre: {r: 0.339, w: 0.245, rim: 0.229}}, {q: 3.87, track: 1.63, tyre: {r: 0.339, w: 0.245, rim: 0.229}}],
-    arch: {gap: 0.032},
+    arch: {gap: 0.026},
     body: {
         under: 0.15,
         deck: [[0, 0.82], [0.08, 0.875], [0.3, 0.92], [0.75, 0.955], [1.2, 0.972], [1.8, 0.981], [4.98, 0.985]],
@@ -33,6 +33,8 @@ export const estateLarge: CarData = {
         panes: {screen: {low: 1.0, high: 1.39, side: 0.075, rim: 0.045}, back: {low: 1.08, high: 1.34, side: 0.14, rim: 0.03}},
     },
     regions: [
+        // a dark glass roof
+        {of: 'cabin', on: 'top', slot: 'housing', shape: [[2.3, -0.1], [2.3, 0.48], [3.9, 0.48], [3.9, -0.1]], r: 0.08},
         framed([[1.52, 0.978], [1.82, 1.19], [2.12, 1.35], [2.45, 1.395], [3.6, 1.396], [4.22, 1.38], [4.52, 1.345], [4.62, 1.2], [4.62, 1.03], [3.6, 0.998], [2.6, 0.986]], 0.04),
         pane([[1.74, 1.007], [1.74, 1.12], [2.13, 1.335], [2.45, 1.375], [2.7, 1.38], [2.7, 1.012]]),
         pane([[2.78, 1.014], [2.78, 1.38], [3.3, 1.378], [3.62, 1.374], [3.62, 1.022]]),
@@ -71,6 +73,7 @@ export const estateLarge: CarData = {
     rim: {design: 'multi'},
     bright: 'chrome',
     plates: {front: 0.33, rear: 0.62},
+    badge: {front: 0.68, rear: 0.84},
     rails: {from: 2.2, to: 4.6, x: 0.6},
     filler: {side: 'right', q: 4.25, y: 0.8},
     electric: false,

@@ -7,7 +7,7 @@ export const estateCompact: CarData = {
     id: 'car-estate-compact', name: {de: 'Kombi, Kompaktklasse', en: 'Compact estate'}, keywords: ['kombi', 'kompaktklasse', 'kompaktkombi', 'familienauto', 'estate', 'station wagon', 'wagon', 'compact'],
     length: 4.64, width: 1.8, mirrors: 2.03, height: 1.47,
     axles: [{q: 0.88, track: 1.54, tyre: {r: 0.317, w: 0.225, rim: 0.216}}, {q: 3.56, track: 1.52, tyre: {r: 0.317, w: 0.225, rim: 0.216}}],
-    arch: {gap: 0.035},
+    arch: {gap: 0.026},
     body: {
         under: 0.16,
         deck: [[0, 0.8], [0.1, 0.86], [0.3, 0.912], [0.7, 0.95], [1.05, 0.968], [1.6, 0.972], [4.64, 0.975]],
@@ -45,6 +45,8 @@ export const estateCompact: CarData = {
         beam([[0.53, 0.622], [0.64, 0.62], [0.64, 0.674], [0.53, 0.674]]),
         beam([[0.68, 0.621], [0.79, 0.624], [0.79, 0.682], [0.68, 0.678]]),
         strip([[0.84, 0.642], [0.98, 0.668], [1.1, 0.7]], 0.012, 0.03),
+        // one thin line of light from lamp to lamp
+        strip([[-0.1, 0.7], [0.5, 0.7]], 0.01, 0),
         joint([[-0.1, 0.715], [0.48, 0.72], [0.8, 0.735], [1.14, 0.76]], 0.03, 'nose'),
         ]),
         intake([[-0.1, 0.24], [0.6, 0.24], [0.68, 0.3], [0.6, 0.4], [-0.1, 0.4]], 0.03),
@@ -70,6 +72,7 @@ export const estateCompact: CarData = {
     rim: {design: 'multi'},
     bright: 'black',
     plates: {front: 0.47, rear: 0.6},
+    badge: {front: 0.79, rear: 0.74},
     rails: {from: 2.0, to: 4.2, x: 0.58},
     filler: {side: 'right', q: 3.9, y: 0.78},
     electric: false,

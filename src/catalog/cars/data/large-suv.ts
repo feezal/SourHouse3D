@@ -7,7 +7,7 @@ export const largeSuv: CarData = {
     id: 'car-large-suv', name: {de: 'Großer SUV', en: 'Large SUV'}, keywords: ['suv', 'geländewagen', 'groß', 'oberklasse', 'siebensitzer', 'allrad', 'large suv', 'full-size', '4x4'],
     length: 4.94, width: 1.98, mirrors: 2.19, height: 1.78,
     axles: [{q: 0.9, track: 1.67, tyre: {r: 0.395, w: 0.275, rim: 0.267}}, {q: 3.87, track: 1.68, tyre: {r: 0.395, w: 0.275, rim: 0.267}}],
-    arch: {gap: 0.045, lip: 0.03},
+    arch: {gap: 0.038, lip: 0.03},
     body: {
         under: 0.25,
         deck: [[0, 1.06], [0.08, 1.12], [0.3, 1.17], [0.7, 1.205], [1.2, 1.228], [1.7, 1.24], [3.6, 1.24], [4.94, 1.235]],
@@ -33,6 +33,8 @@ export const largeSuv: CarData = {
         panes: {screen: {low: 1.25, high: 1.675, side: 0.08, rim: 0.05}, back: {low: 1.31, high: 1.62, side: 0.14, rim: 0.035}},
     },
     regions: [
+        // a dark glass roof
+        {of: 'cabin', on: 'top', slot: 'housing', shape: [[2.4, -0.1], [2.4, 0.5], [3.8, 0.5], [3.8, -0.1]], r: 0.08},
         // three windows a side in one dark band, the last one ends upright
         band([[1.58, 1.225], [1.92, 1.46], [2.2, 1.63], [2.6, 1.682], [3.5, 1.688], [4.3, 1.672], [4.6, 1.6], [4.66, 1.29], [3.6, 1.25], [2.6, 1.235]]),
         {of: 'cabin', on: 'side', slot: 'bright', line: [[1.7, 1.243], [2.7, 1.25], [3.7, 1.265], [4.62, 1.3]], width: 0.014},
@@ -74,6 +76,7 @@ export const largeSuv: CarData = {
     rim: {design: 'twin'},
     bright: 'chrome',
     plates: {front: 0.54, rear: 0.76},
+    badge: {front: 0.9, rear: 1.03},
     rails: {from: 2.2, to: 4.5, x: 0.64},
     filler: {side: 'right', q: 4.12, y: 1.04},
     electric: true,

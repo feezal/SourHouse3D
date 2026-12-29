@@ -7,7 +7,7 @@ export const roadster: CarData = {
     id: 'car-roadster', name: {de: 'Roadster', en: 'Roadster'}, keywords: ['roadster', 'cabrio', 'cabriolet', 'zweisitzer', 'offen', 'sportwagen', 'spider', 'convertible', 'two-seater'],
     length: 4.02, width: 1.75, mirrors: 1.92, height: 1.24,
     axles: [{q: 0.8, track: 1.5, tyre: {r: 0.308, w: 0.205, rim: 0.216}}, {q: 3.15, track: 1.51, tyre: {r: 0.308, w: 0.205, rim: 0.216}}],
-    arch: {gap: 0.03},
+    arch: {gap: 0.025},
     body: {
         under: 0.14,
         deck: [[0, 0.55], [0.15, 0.62], [0.45, 0.7], [0.9, 0.765], [1.4, 0.8], [2.2, 0.815], [2.9, 0.82], [3.5, 0.8], [3.85, 0.765], [4.02, 0.72]],
@@ -61,6 +61,7 @@ export const roadster: CarData = {
     rim: {design: 'star'},
     bright: 'black',
     plates: {front: 0.335, rear: 0.45},
+    badge: {front: 0.46, rear: 0.6},
     filler: {side: 'left', q: 3.45, y: 0.7},
     electric: false,
     open: {tub: [[1.72, -0.1], [1.72, 0.52], [1.92, 0.67], [2.62, 0.67], [2.88, 0.6], [2.94, 0.4], [2.94, -0.1]], r: 0.09, frame: 0.07},

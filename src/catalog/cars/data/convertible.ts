@@ -7,7 +7,7 @@ export const convertible: CarData = {
     id: 'car-convertible', name: {de: 'Cabrio, Viersitzer', en: 'Four-seat convertible'}, keywords: ['cabrio', 'cabriolet', 'viersitzer', 'offen', 'verdeck', 'stoffdach', 'mittelklasse', 'convertible', 'soft top', 'four-seater'],
     length: 4.77, width: 1.84, mirrors: 2.05, height: 1.4,
     axles: [{q: 0.85, track: 1.57, tyre: {r: 0.33, w: 0.225, rim: 0.229}}, {q: 3.7, track: 1.59, tyre: {r: 0.33, w: 0.225, rim: 0.229}}],
-    arch: {gap: 0.032},
+    arch: {gap: 0.026},
     body: {
         under: 0.15,
         deck: [[0, 0.76], [0.1, 0.82], [0.3, 0.872], [0.75, 0.915], [1.2, 0.938], [1.8, 0.95], [3.6, 0.96], [4.3, 0.955], [4.77, 0.93]],
@@ -43,8 +43,9 @@ export const convertible: CarData = {
         beam([[0.59, 0.658], [0.7, 0.658], [0.7, 0.716], [0.59, 0.716]]),
         beam([[0.74, 0.66], [0.85, 0.662], [0.85, 0.722], [0.74, 0.72]]),
         strip([[0.9, 0.69], [1.02, 0.71], [1.13, 0.734]], 0.012, 0.03),
-        intake([[-0.1, 0.22], [0.7, 0.22], [0.78, 0.3], [0.7, 0.38], [-0.1, 0.38]], 0.03),
-        ...slats([0.27, 0.325], [0.72, 0.74]),
+        intake([[-0.1, 0.22], [0.52, 0.22], [0.6, 0.3], [0.52, 0.38], [-0.1, 0.38]], 0.03, 'bright'),
+        ...slats([0.27, 0.325], [0.54, 0.56]),
+        intake([[0.72, 0.24], [0.8, 0.25], [0.84, 0.44], [0.74, 0.42]], 0.02),
         // tail: slim lamps, two pipes
         red([[0.4, 0.76], [0.8, 0.75], [1.2, 0.79], [1.26, 0.845], [0.8, 0.818], [0.4, 0.818]], 0.018),
         strip([[0.44, 0.786], [0.8, 0.78], [1.18, 0.815]], 0.01, 0.04, 'tail', 'housing'),
@@ -64,6 +65,7 @@ export const convertible: CarData = {
     rim: {design: 'twin'},
     bright: 'chrome',
     plates: {front: 0.49, rear: 0.58},
+    badge: {front: 0.665, rear: 0.775},
     filler: {side: 'right', q: 4.08, y: 0.76},
     electric: false,
     open: {tub: [[1.88, -0.1], [1.88, 0.52], [2.08, 0.69], [3.3, 0.69], [3.64, 0.63], [3.72, 0.4], [3.72, -0.1]], r: 0.1, frame: 0.07},

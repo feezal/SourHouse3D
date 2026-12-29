@@ -44,6 +44,6 @@ test('a car from the catalogue: found, placed, painted, and never stretched', as
     await expect(panel.locator('[data-section=options] [data-field=wheelbase]')).toHaveText('2,56 m');
     // the plan shows both open doors of each side
     await expect(page.locator('sh-plan path.dash')).not.toHaveCount(0);
-    expect((await cars())[0]).toMatchObject({w: 1.98, d: 4.06, h: 1.48});
+    expect((await cars())[0]).toMatchObject({w: 1.98, d: 4.06, h: 1.45});
     expect(errors).toEqual([]);
 });

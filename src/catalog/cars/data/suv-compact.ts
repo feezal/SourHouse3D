@@ -7,7 +7,7 @@ export const suvCompact: CarData = {
     id: 'car-suv-compact', name: {de: 'Kompakt-SUV', en: 'Compact SUV'}, keywords: ['suv', 'kompakt-suv', 'kompaktsuv', 'crossover', 'familienauto', 'compact suv', 'family'],
     length: 4.51, width: 1.85, mirrors: 2.1, height: 1.66,
     axles: [{q: 0.92, track: 1.585, tyre: {r: 0.358, w: 0.235, rim: 0.229}}, {q: 3.61, track: 1.575, tyre: {r: 0.358, w: 0.235, rim: 0.229}}],
-    arch: {gap: 0.04, lip: 0.028},
+    arch: {gap: 0.034, lip: 0.028},
     body: {
         under: 0.2,
         deck: [[0, 0.9], [0.1, 0.965], [0.3, 1.02], [0.7, 1.065], [1.2, 1.088], [1.7, 1.095], [4.51, 1.09]],
@@ -73,6 +73,7 @@ export const suvCompact: CarData = {
     rim: {design: 'multi'},
     bright: 'chrome',
     plates: {front: 0.475, rear: 0.74},
+    badge: {front: 0.78, rear: 0.88},
     rails: {from: 2.1, to: 4.1, x: 0.6},
     filler: {side: 'right', q: 3.95, y: 0.92},
     electric: true,
