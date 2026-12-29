@@ -5,6 +5,7 @@
 //   &params={"open":1}                   parameters for all of them
 //   &addon=/x.json                      with an add-on set (docs/addon-sets.md)
 //   &view=back|front|top|side            another view than 3/4 from the front; &yaw=30&pitch=20
+//   &views=0/5,90/4,38/14              several views of each, as yaw/pitch
 //   &cols=5&cell=280                     the grid
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -57,7 +58,7 @@ function material(f: Finish, flags: {glass?: boolean; glow?: boolean; doubleSide
     const m = new THREE.MeshStandardMaterial({
         color, roughness: look.roughness, metalness: look.metalness, side: flags.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
     });
-    const opacity = flags.glass ? Math.min(0.3, look.opacity) : look.opacity;
+    const opacity = flags.glass && look.opacity === 1 ? 0.3 : look.opacity;
     if (opacity < 1) Object.assign(m, {transparent: true, opacity, depthWrite: false, roughness: 0.05});
     if (flags.glow) Object.assign(m, {emissive: color, emissiveIntensity: 0.9});
     const r = def.paint?.(f, 512);
@@ -90,7 +91,7 @@ function material(f: Finish, flags: {glass?: boolean; glow?: boolean; doubleSide
 
 const views: Record<string, [number, number]> = {front: [0, 8], back: [155, 25], side: [90, 8], top: [0, 88], '34': [32, 22]};
 const [yaw0, pitch0] = views[q.get('view') ?? '34'] ?? views['34']!;
-const yaw = Number(q.get('yaw') ?? yaw0) * Math.PI / 180, pitch = Number(q.get('pitch') ?? pitch0) * Math.PI / 180;
+const angles = (q.get('views') ?? `${q.get('yaw') ?? yaw0}/${q.get('pitch') ?? pitch0}`).split(',').map(v => v.split('/').map(a => Number(a) * Math.PI / 180) as [number, number]);
 
 const NS = 'http://www.w3.org/2000/svg';
 function symbol(e: Entry): SVGElement | undefined {
@@ -111,7 +112,7 @@ function symbol(e: Entry): SVGElement | undefined {
     return s;
 }
 
-for (const e of entries) {
+for (const e of entries) for (const [yaw, pitch] of angles) {
     const div = document.createElement('div');
     div.className = 'cell';
     grid.append(div);

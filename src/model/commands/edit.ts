@@ -121,6 +121,7 @@ export function resizeItem(x: Item, size: {w: number; d: number; h: number}): vo
  */
 export function sizeItemTo(x: Item, axis: 'w' | 'd' | 'h', value: number): number[] | null {
     const type = itemType(x.type);
+    if (type?.oneSize) return Math.abs(value - x[axis]) < 5e-5 ? null : [x[axis]];
     if (!type?.grid) {
         x[axis] = value;
         return null;

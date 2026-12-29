@@ -563,7 +563,7 @@ function itemMeasures(doc: HomeDoc, id: Id, own: boolean): Measure[] {
     const [tl, tr, br, bl] = itemCorners(i) as [Pt, Pt, Pt, Pt];
     const onRoof = itemType(i.type)?.onRoof ? roofItemMeasures(doc, i) : null;
     if (onRoof) return onRoof;
-    const near = (axis: Axis) => (itemType(i.type)?.grid ? {near: (v: number) => sizeItemTo({...i}, axis, size(v))} : {});
+    const near = (axis: Axis) => (itemType(i.type)?.grid || itemType(i.type)?.oneSize ? {near: (v: number) => sizeItemTo({...i}, axis, size(v))} : {});
     // at the thing itself: what hangs is not measured on the floor below
     const out: Measure[] = [
         level('width', 'measure.width', bl, br, -0.2, (d, v) => void sizeItemTo(d.items[id]!, 'w', size(v)), {value: i.w, elevation: i.elevation, ...near('w')}),

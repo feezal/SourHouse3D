@@ -6,6 +6,10 @@ const furniture = [
     swatch('Weiß', 'White', '#f2f1ed'), swatch('Cremeweiß', 'Cream', '#ebe4d5'), swatch('Hellgrau', 'Light grey', '#c8c9c8'), swatch('Kieselgrau', 'Pebble grey', '#a5a49d'), swatch('Anthrazit', 'Anthracite', '#3f4246'), swatch('Schwarz', 'Black', '#232324'),
     swatch('Salbei', 'Sage', '#9dab93'), swatch('Dunkelgrün', 'Dark green', '#33503f'), swatch('Nachtblau', 'Midnight blue', '#2b3a53'), swatch('Hellblau', 'Light blue', '#a6bfce'), swatch('Rot', 'Red', '#a83230'), swatch('Gelb', 'Yellow', '#e0b43a'), swatch('Altrosa', 'Dusky pink', '#cfa59b'),
 ];
+const car = [
+    swatch('Weiß', 'White', '#eceded'), swatch('Silber', 'Silver', '#b4b8ba'), swatch('Grau', 'Grey', '#74797d'), swatch('Anthrazit', 'Anthracite', '#3a3e42'), swatch('Schwarz', 'Black', '#141517'), swatch('Blau', 'Blue', '#3f6f96'),
+    swatch('Dunkelblau', 'Dark blue', '#1d3050'), swatch('Rot', 'Red', '#a3211f'), swatch('Grün', 'Green', '#3e5a48'), swatch('Beige', 'Beige', '#b9aa8f'), swatch('Orange', 'Orange', '#c8622a'), swatch('Gelb', 'Yellow', '#dfb431'),
+];
 const ral = [
     swatch('RAL 9016 Verkehrsweiß', 'RAL 9016 Traffic white', '#f1f0ea'), swatch('RAL 9006 Weißaluminium', 'RAL 9006 White aluminium', '#a1a1a0'), swatch('RAL 7016 Anthrazitgrau', 'RAL 7016 Anthracite grey', '#383e42'),
     swatch('RAL 7035 Lichtgrau', 'RAL 7035 Light grey', '#c5c7c4'), swatch('RAL 8014 Sepiabraun', 'RAL 8014 Sepia brown', '#4a3526'), swatch('RAL 8003 Golden Oak', 'RAL 8003 Golden oak', '#7e4b26'), swatch('RAL 6005 Moosgrün', 'RAL 6005 Moss green', '#0f4336'), swatch('RAL 5010 Enzianblau', 'RAL 5010 Gentian blue', '#004f7c'), swatch('RAL 3003 Rubinrot', 'RAL 3003 Ruby red', '#861a22'),
@@ -30,6 +34,12 @@ export const solids: MaterialDef[] = [
     {
         id: 'lacquer', name: t('Lack', 'Lacquer'), category: 'paint', uses: ['furniture', 'joinery'], keywords: ['lack', 'möbel', 'mdf', 'hochglanz', 'folie', 'weiß', 'lacquer', 'gloss'],
         color: '#f2f1ed', tintable: true, swatches: furniture, roughness: 0.42, params: [gloss('satin')], look: glossLook({matt: 0.7, satin: 0.42, high: 0.08}, 'satin'),
+    },
+    {
+        id: 'car-paint', name: t('Autolack', 'Car paint'), category: 'paint', uses: ['outdoor'], keywords: ['autolack', 'metallic', 'lack', 'fahrzeug', 'car', 'paint'],
+        color: '#8b9094', tintable: true, swatches: car, roughness: 0.2, metalness: 0.35,
+        params: [select('kind', t('Art', 'Kind'), 'metallic', [['metallic', 'Metallic', 'Metallic'], ['solid', 'Uni', 'Solid'], ['matt', 'Matt', 'Matt']])],
+        look: f => (f.params?.kind === 'matt' ? {roughness: 0.55, metalness: 0.3} : f.params?.kind === 'solid' ? {roughness: 0.14, metalness: 0} : {roughness: 0.22, metalness: 0.35}),
     },
     {
         id: 'plastic', name: t('Kunststoff', 'Plastic'), category: 'plastic', uses: ['furniture', 'outdoor', 'joinery'], keywords: ['kunststoff', 'plastik', 'fenster', 'rahmen', 'pvc', 'plastic', 'upvc'],

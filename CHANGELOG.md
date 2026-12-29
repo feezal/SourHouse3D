@@ -15,6 +15,8 @@ The first version with a number. A development version: the file format may stil
   view and give it a door, a flap, drawers, glass or a colour of its own; add columns and rows, or leave compartments out for a stepped shelf.
 - **Add-on sets:** whoever runs the server can add further looks for furniture as files of data; the app fetches them after the login
   ([how](docs/addon-sets.md)).
+- **Cars in their real size:** a small hatchback, a rear-engined sports car and a large SUV, each with an outline, mirrors and the reach of its open doors in the plan, so one sees
+  whether it fits into the garage. They are designs of their class, not models of a certain make.
 - **Wood and metal for doors, windows and garage doors**, and for handles, railings and the boards along the roof's edge: light and dark wood and the usual
   colours come first, by name; every other material and any colour of your own are there too.
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.

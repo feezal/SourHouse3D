@@ -1,0 +1,143 @@
+// The skin of a car: a formula for its surface, and a net laid over it. The normals come from the formula and not from the
+// net, so the light runs over the flanks without facets although the net is coarse.
+import {norm3, type V3} from '../../geom/mesh.ts';
+import type {CarData, Curve} from './types.ts';
+
+/** Negative inside, about metres near the surface. In (x, y, q). */
+export type Field = (x: number, y: number, q: number) => number;
+/** A net of one side of the car: points, normals and triangles, counter-clockwise from outside in the world's axes. */
+export interface Net { p: V3[]; n: V3[]; t: [number, number, number][] }
+
+/** A smooth curve that never swings beyond its points (monotone cubic); beyond the ends it goes on straight. [value, slope] */
+export function curve(c: Curve): (v: number) => [number, number] {
+    const n = c.length, h: number[] = [], s: number[] = [], m: number[] = [];
+    for (let i = 0; i + 1 < n; i++) {
+        h.push(c[i + 1]![0] - c[i]![0]);
+        s.push((c[i + 1]![1] - c[i]![1]) / h[i]!);
+    }
+    for (let i = 0; i < n; i++) {
+        if (i === 0 || i === n - 1) m.push(s[i ? n - 2 : 0] ?? 0);
+        else if (s[i - 1]! * s[i]! <= 0) m.push(0);
+        else {
+            const a = 2 * h[i]! + h[i - 1]!, b = h[i]! + 2 * h[i - 1]!;
+            m.push((a + b) / (a / s[i - 1]! + b / s[i]!));
+        }
+    }
+    return v => {
+        if (v <= c[0]![0]) return [c[0]![1] + m[0]! * (v - c[0]![0]), m[0]!];
+        if (v >= c[n - 1]![0]) return [c[n - 1]![1] + m[n - 1]! * (v - c[n - 1]![0]), m[n - 1]!];
+        let i = 0;
+        while (v > c[i + 1]![0]) i++;
+        const w = h[i]!, t = (v - c[i]![0]) / w, y0 = c[i]![1], y1 = c[i + 1]![1], a = m[i]! * w, b = m[i + 1]! * w;
+        const k2 = 3 * (y1 - y0) - 2 * a - b, k3 = 2 * (y0 - y1) + a + b;
+        return [y0 + t * (a + t * (k2 + t * k3)), (a + t * (2 * k2 + t * 3 * k3)) / w];
+    };
+}
+/** The larger of the two, with a rounded edge where they meet. */
+const meet = (a: number, b: number, r: number): number => {
+    const h = Math.max(r - Math.abs(a - b), 0);
+    return Math.max(a, b) + (r > 0 ? (h * h) / (4 * r) : 0);
+};
+const slant = (s: number): number => 1 / Math.sqrt(1 + s * s);
+
+/** The front number plate is the foremost of a car; the body begins this far behind it. */
+export const PLATE = 0.012;
+
+export function bodyField(c: CarData): Field {
+    const b = c.body, half = c.width / 2, r = b.round;
+    const deck = curve(b.deck), crown = curve(b.crown), plan = curve(b.plan), flank = curve(b.flank), nose = curve(b.nose), tail = curve(b.tail);
+    return (x, y, q) => {
+        let wide = plan(q)[0] - flank(y)[0];
+        for (const s of b.swell ?? []) {
+            const u = (q - s.at[0]) / s.reach[0], v = (y - s.at[1]) / s.reach[1], k = u * u + v * v;
+            if (k < 1) wide += s.by * (1 - k) ** 2;
+        }
+        const side = x - wide, k = Math.min(1.1, Math.abs(x) / half);
+        const [dy, ds] = deck(q), top = (y - dy + crown(q)[0] * k ** 2.4) * slant(ds);
+        const [nq, ns] = nose(y), [tq, ts] = tail(y), [na, np] = b.bow.nose, [ta, tp] = b.bow.tail;
+        const front = (nq + PLATE + na * k ** np - q) * slant(Math.hypot(ns, (na * np * k ** (np - 1)) / half));
+        const rear = (q - c.length + tq + ta * k ** tp) * slant(Math.hypot(ts, (ta * tp * k ** (tp - 1)) / half));
+        const ends = Math.max(front, rear);
+        return meet(meet(meet(side, ends, r.corner), top, ends > side ? r.edge : r.shoulder + (r.edge - r.shoulder) * Math.max(0, 1 + (ends - side) / 0.3)), b.under - y, r.sill);
+    };
+}
+
+export function cabinField(c: CarData): Field {
+    const b = c.cabin, screen = curve(b.screen), back = curve(b.back), roof = curve(b.roof), side = curve(b.side), taper = curve(b.taper);
+    const wide = Math.max(...b.side.map(p => p[1])), foot = b.side[0]![0] - 0.06;
+    return (x, y, q) => {
+        const k = Math.min(1.1, Math.abs(x) / wide), [sx, ss] = side(y), sideways = (x - sx + taper(q)[0]) * slant(ss);
+        const [fq, fs] = screen(y), [rq, rs] = back(y);
+        const front = (fq + b.bow[0] * k ** 2.2 - q) * slant(fs), rear = (q - rq + b.bow[1] * k ** 2.2) * slant(rs);
+        const [ry, rr] = roof(q), top = (y - ry + b.crown * k * k) * slant(rr);
+        // it ends inside the body
+        return Math.max(meet(meet(sideways, Math.max(front, rear), b.round.screen), top, b.round.side), foot - y);
+    };
+}
+
+export function normalAt(f: Field, [x, y, q]: V3): V3 {
+    const h = 0.004;
+    return norm3([f(x + h, y, q) - f(x - h, y, q), f(x, y + h, q) - f(x, y - h, q), f(x, y, q + h) - f(x, y, q - h)]);
+}
+/** Where the way from `a` (inside) to `b` (outside) leaves the body. */
+export function leave(f: Field, a: V3, b: V3): V3 {
+    const at = (t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], v = (t: number) => f(...at(t));
+    let lo = 0, hi = 1;
+    for (let i = 1; i <= 10; i++) {
+        if (v(i / 10) > 0) {
+            hi = i / 10;
+            break;
+        }
+        lo = i / 10;
+    }
+    let vl = v(lo), vh = v(hi);
+    for (let i = 0; i < 9 && hi - lo > 1e-5; i++) {
+        // half way, and where a straight line would pass zero, in turns
+        const t = i % 2 ? (lo + hi) / 2 : lo + (hi - lo) * Math.min(0.95, Math.max(0.05, vl / (vl - vh))), m = v(t);
+        if (m > 0) [hi, vh] = [t, m];
+        else [lo, vl] = [t, m];
+    }
+    return at((lo + hi) / 2);
+}
+
+/** A box around the skin and one inside it, each [from, to] in x, y, q: the net's rays run from the inner to the outer one. */
+export interface Boxes { out: readonly [V3, V3]; in: readonly [V3, V3] }
+/** `n`: meshes along x, y and q; closer together towards the edges, where the skin bends. */
+export function net(f: Field, b: Boxes, n: V3): Net {
+    const p: V3[] = [], known = new Map<string, number>(), t: Net['t'] = [];
+    const ease = (u: number, both: boolean): number => (both ? u - (0.7 * Math.sin(2 * Math.PI * u)) / (2 * Math.PI) : u + (0.6 * Math.sin(Math.PI * u)) / Math.PI);
+    /** the point of the net at i, j, k; one of them is at an end */
+    const at = (g: V3): number => {
+        const key = g.join();
+        let i = known.get(key);
+        if (i === undefined) {
+            const u = g.map((v, a) => ease(v / n[a]!, a > 0));
+            const point = (box: readonly [V3, V3]): V3 => u.map((v, a) => box[0][a]! + (box[1][a]! - box[0][a]!) * v) as V3;
+            known.set(key, i = p.length);
+            p.push(leave(f, point(b.in), point(b.out)));
+        }
+        return i;
+    };
+    /** a face of the box: the axis it is square to, at its end or its beginning */
+    const face = (axis: 0 | 1 | 2, end: boolean): void => {
+        const [a, c] = ([[1, 2], [2, 0], [0, 1]] as const)[axis]!;
+        for (let i = 0; i < n[a]!; i++) for (let j = 0; j < n[c]!; j++) {
+            const g = (di: number, dj: number): number => {
+                const v: V3 = [0, 0, 0];
+                v[axis] = end ? n[axis]! : 0;
+                v[a] = i + di;
+                v[c] = j + dj;
+                return at(v);
+            };
+            const [p0, p1, p2, p3] = [g(0, 0), g(1, 0), g(1, 1), g(0, 1)];
+            // q runs against the world's z, which turns the triangles round
+            if (end) t.push([p0, p2, p1], [p0, p3, p2]);
+            else t.push([p0, p1, p2], [p0, p2, p3]);
+        }
+    };
+    face(0, true);
+    face(1, true);
+    face(2, false);
+    face(2, true);
+    return {p, n: p.map(v => normalAt(f, v)), t};
+}

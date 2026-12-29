@@ -17,9 +17,10 @@ import {plants} from './sets/plants.ts';
 import {outdoor} from './sets/outdoor.ts';
 import {decor} from './sets/decor.ts';
 import {smarthome} from './sets/smarthome.ts';
+import {vehicles} from './sets/vehicles.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, tables, beds, storage, modular, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome].flat()) {
+for (const x of [seating, tables, beds, storage, modular, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }

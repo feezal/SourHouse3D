@@ -113,6 +113,8 @@ export interface ItemType {
     wears?(params: Params): Record<string, Finish>;
     /** which axes the user may stretch; default all */
     resize?: {w?: boolean; d?: boolean; h?: boolean};
+    /** it exists in this size and no other (a car): a measure typed for it changes nothing */
+    oneSize?: true;
     /** where it goes when it is dropped */
     mount: 'floor' | 'wall' | 'ceiling';
     /** its back is put against a wall when it comes near one */

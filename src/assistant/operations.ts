@@ -311,6 +311,10 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
         Object.assign(out, now.size);
     }
     for (const k of ['w', 'd', 'h'] as const) if (has(a, k)) {
+        if (type.oneSize) {
+            if (Math.abs((a[k] as number) - out[k]) > 5e-4) b.note(`${k} LEFT OUT: ${typeName(type.id)} comes in one size only, ${n(out.w)}×${n(out.d)}×${n(out.h)}`);
+            continue;
+        }
         if (type.grid) {
             const wanted = r4(a[k] as number), now = withSize(type, {w: out.w, d: out.d, h: out.h}, resolveParams(type, out.params), k, wanted);
             if ('near' in now) b.note(`${k} ${n(wanted)} cannot be made of its parts and stays ${n(out[k])}; the nearest are ${now.near.map(n).join(' and ')}`);

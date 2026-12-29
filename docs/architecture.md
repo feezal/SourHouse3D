@@ -59,6 +59,10 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
   them, `stripStair` writes it back; sizes, handles and the ends are changed there, so the rectangle stays where it is and `x`, `y`, `rotation` stay the first step's.
+- **A car is a table** (`catalog/cars/data/`), built by one piece of code: the skin is a formula made of a few curves (`body.ts`), a coarse net is laid on it and takes its normals from the formula, so nothing
+  looks faceted; windows, lamps, joints and wheel arches are outlines cut out of the net (`cut.ts`), so their edges stay sharp. Another car is another table and a line in `sets/vehicles.ts`: at most
+  32,000 triangles and 8 kB of source, about 0.15 s to build, once. The tables are in the catalogue's chunk; loading them on their own is worth it from about 60 kB of them on. The cars are generic designs of their class with measures
+  typical of it: no maker's shapes, names or signs. One exists in one size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
 - **Furniture, areas and barriers can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;
