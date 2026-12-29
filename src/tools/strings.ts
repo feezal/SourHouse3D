@@ -154,6 +154,8 @@ register({
     'tool.select.hint.item': {de: 'Ziehen: verschieben · Alt+Ziehen: Kopie · R: drehen · Pfeile: 1 cm · Maß anklicken: eintippen', en: 'Drag: move · Alt+drag: copy · R: turn · arrows: 1 cm · click a measure: type it'},
     'tool.select.hint.opening': {de: 'Ziehen: verschieben · F: Anschlag · Umschalt+F: Seite · Maß anklicken: eintippen', en: 'Drag: move · F: hinge · Shift+F: side · click a measure: type it'},
     'tool.select.hint.underlay': {de: 'Die Vorlage ist gesperrt: einfach darüber zeichnen', en: 'The picture is locked: simply draw over it'},
+    'tool.select.hint.held': {de: 'Gebäude gesperrt: Auswählen lassen sich Möbel, Lampen und Pflanzen', en: 'Building locked: furniture, lamps and plants can be selected'},
+    'tool.select.hint.held.one': {de: 'Gebäude gesperrt: zum Ziehen entsperren · Maß anklicken: eintippen', en: 'Building locked: unlock it to drag · click a measure: type it'},
     'tool.select.hint.one': {de: 'Ziehen: verschieben · Griffe: Form ändern · Maß anklicken: eintippen', en: 'Drag: move · handles: change the shape · click a measure: type it'},
 
     'drag.wall': {de: 'Wand verschieben', en: 'Move wall'},

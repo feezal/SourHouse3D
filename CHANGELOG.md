@@ -30,6 +30,8 @@ The first version with a number. A development version: the file format may stil
 - **Wood and metal for doors, windows and garage doors**, and for handles, railings and the boards along the roof's edge: light and dark wood and the usual
   colours come first, by name; every other material and any colour of your own are there too.
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.
+- **Lock the building while furnishing:** the lock beside the storeys, or `Ctrl+Shift+L`. Walls, doors, floors, stairs, roofs and the garden no longer light up and cannot be clicked or moved by accident; furniture, lamps and
+  plants are easier to take, and still find the walls. Whoever takes a tool for walls has unlocked it. A setting of the device; panels, undo and the assistant change everything as before.
 - **A menu on right click**, or with the menu key, on everything in the plan and in 3D and in the lists. It only doubles what the panels, the tools and the search
   offer, so nothing depends on a right mouse button.
 - **Drives and ramps** drawn as a flat roof that begins at the ground belong to the garden: they stay when a storey is chosen or the roofs are hidden.

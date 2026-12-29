@@ -6,8 +6,10 @@ import type {Editor} from '../app/editor.ts';
 export interface PlanPointer {
     /** on the current level's floor (3D: where the ray meets it), not snapped */
     p: Pt;
-    /** what is under the pointer */
+    /** what is under the pointer; the select tool does not get what belongs to a locked building, but what lies below it */
     hit: EntityRef | null;
+    /** the part of the locked building that `hit` is not, although it lies there */
+    held?: EntityRef | null;
     /** 3D only: where the ray hit `hit`, absolute world coordinates */
     world?: [number, number, number];
     /** 3D only: the ray through the pointer, world coordinates — what is grabbed high up moves in its own height, not on the floor */
@@ -93,6 +95,8 @@ export interface Tool {
     readonly now?: unknown;
     /** what one needs to see for this work: the house from outside, or the storey, cut open. Without it the view stays as it is. */
     readonly shows?: 'house' | 'storey' | undefined;
+    /** it draws a part of the building: taking it unlocks that */
+    readonly builds?: boolean;
     activate?(editor: Editor, options?: unknown): void;
     deactivate?(): void;
     down?(e: PlanPointer): void;

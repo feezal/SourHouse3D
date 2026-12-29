@@ -87,6 +87,7 @@ export class MeasureTool extends BaseTool {
 /** Cuts a wall in two, for another thickness, height or colour from there on. */
 export class SplitTool extends BaseTool {
     readonly id = 'split';
+    readonly builds = true;
     readonly shows = 'storey';
     #scene: SnapScene | null = null;
     #at: {wall: Wall; pos: number; d: Pt} | null = null;

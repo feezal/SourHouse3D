@@ -4,9 +4,12 @@ import {restsOnRoof} from '../geom/on-roof.ts';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel} from '../build/types.ts';
 import {pointInPolygon} from '../geom/vec.ts';
+import {t} from '../i18n/index.ts';
 import {emptyHome} from '../model/doc.ts';
+import {isBuilt} from '../model/lock.ts';
+import '../model/strings.ts';
 import {Store} from '../model/store.ts';
-import type {Id, Pt} from '../model/types.ts';
+import type {EntityRef, Id, Pt} from '../model/types.ts';
 import type {Hud, PlanPointer, Tool} from '../tools/types.ts';
 
 export interface Settings {
@@ -36,11 +39,13 @@ export interface Settings {
     /** 3D camera */
     camera: 'orbit' | 'walk';
     quality: 'low' | 'medium' | 'high';
+    /** the building is out of the way of pointer and keys, only what stands in it can be taken (model/lock.ts) */
+    locked: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
     layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true,
-    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high',
+    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high', locked: false,
 };
 
 /** what the 3D view changes by itself to show what one works on */
@@ -66,7 +71,7 @@ export interface Action {
     show?(): void;
 }
 
-export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye';
+export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye' | 'held';
 
 export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: Offer; /** a second way out */ other?: Offer }
 export interface Offer { label: string; run(): void }
@@ -174,6 +179,26 @@ export class Editor {
         return roof && roof.levelId !== levelId ? 'house' : undefined;
     }
 
+    get locked(): boolean {
+        return this.#settings.locked;
+    }
+    /** The one question of the views and of whatever takes things by hand: does it belong to the locked building? Tools that draw, and the brush, are taken on purpose and meet everything. */
+    held(r: EntityRef | null | undefined): boolean {
+        return !!r && this.locked && (this.#tool?.id ?? 'select') === 'select' && isBuilt(this.store.doc, r);
+    }
+    setLocked(on: boolean): void {
+        if (on === this.locked) return;
+        if (on) {
+            // no half-drawn wall stays in the hand, and nothing built is left lit or with handles
+            if (this.#tool?.builds || (this.#tool?.id === 'select' && this.store.busy)) this.setTool('select');
+            const {doc, selection} = this.store, free = selection.filter(r => !isBuilt(doc, r));
+            if (free.length !== selection.length) this.store.select(free);
+            this.store.setHover(null);
+        }
+        this.#apply({locked: on});
+        this.notify(t(on ? 'lock.done' : 'lock.undone'));
+    }
+
     subscribe(fn: (e: EditorEvent) => void): () => void {
         this.#listeners.add(fn);
         return () => this.#listeners.delete(fn);
@@ -229,6 +254,8 @@ export class Editor {
     setTool(id: string, options?: unknown): void {
         const next = this.tools.get(id);
         if (!next) return;
+        // who takes a tool for walls wants to build: that is no slip
+        if (next.builds) this.setLocked(false);
         this.#asked = null;
         this.#tool?.deactivate?.();
         this.#tool = next;

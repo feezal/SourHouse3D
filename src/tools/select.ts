@@ -71,7 +71,7 @@ export class SelectTool extends BaseTool {
         return s.length === 1 ? s[0]! : null;
     }
     #locked(r: EntityRef): boolean {
-        return entityOf(this.editor.store.doc, r)?.locked ?? false;
+        return this.editor.held(r) || (entityOf(this.editor.store.doc, r)?.locked ?? false);
     }
 
     // ── pointer ─────────────────────────────────────────────────────────────
@@ -132,7 +132,11 @@ export class SelectTool extends BaseTool {
             setTimeout(() => this.editor.emit('overlay'), TUNE.typeAfterDrag + 20);
         } else if (p.marquee) this.#take(p, e);
         else if (p.handle?.startsWith('m:') && this.#one && !this.#adds(p, e)) this.#edit = {ref: this.#one, id: p.handle.slice(2), at: {x: e.clientX, y: e.clientY}};
-        else if (!p.handle || this.#adds(p, e)) this.#click(p.ref && seenFrom(this.editor.store.doc, p.ref, e), e.shift || e.ctrl);
+        else if (!p.handle || this.#adds(p, e)) {
+            // nothing is taken, and the lock says that it is the reason
+            if (!p.ref && p.e.held) this.editor.emit('held');
+            this.#click(p.ref && seenFrom(this.editor.store.doc, p.ref, e), e.shift || e.ctrl);
+        }
     }
 
     /** What is selected stays so, also as one of several; anything else is taken first. */
@@ -266,7 +270,7 @@ export class SelectTool extends BaseTool {
         const doc = this.editor.store.doc, level = this.levelId, refs: EntityRef[] = [];
         const consider = (kind: EntityKind, id: Id) => {
             const pts = outlineOf(doc, {kind, id});
-            if (pts.length && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier', box, inside) : pts.every(inside))) refs.push({kind, id});
+            if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier', box, inside) : pts.every(inside))) refs.push({kind, id});
         };
         for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['dimension', doc.dimensions]] as const) {
             for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
@@ -314,7 +318,7 @@ export class SelectTool extends BaseTool {
         if (!arrow) this.#endNudge();
         const one = refs.length === 1 ? refs[0]! : null;
         // R turns what is selected; with nothing to turn it draws a room
-        if (e.key.toLowerCase() === 'r' && !this.#selection.length && !e.altKey && !e.shiftKey) {
+        if (e.key.toLowerCase() === 'r' && !this.#selection.length && !e.altKey && !e.shiftKey && !this.editor.locked) {
             this.editor.setTool('room', {shape: 'rect'});
             return true;
         }
@@ -604,10 +608,12 @@ export class SelectTool extends BaseTool {
         if (this.#correctable && !this.live.on) return t('tool.select.hint.correct');
         if (!s.length) {
             const {lastPointer, settings} = this.editor;
+            if (settings.locked) return t('tool.select.hint.held');
             return t((lastPointer?.view ?? (settings.layout === '3d' ? '3d' : '2d')) === '3d' ? 'tool.select.hint.3d' : 'tool.select.hint');
         }
         if (s.length > 1) return t('tool.select.hint.many', {n: s.length});
         const k = s[0]!.kind;
+        if (this.editor.held(s[0]!)) return t('tool.select.hint.held.one');
         if (k === 'underlay' && this.#locked(s[0]!)) return t('tool.select.hint.underlay');
         return t(k === 'wall' || k === 'item' || k === 'opening' ? `tool.select.hint.${k}` : 'tool.select.hint.one');
     }

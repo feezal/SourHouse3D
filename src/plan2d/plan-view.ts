@@ -365,6 +365,8 @@ export class PlanView extends LitElement {
         // whoever draws wants the point, not the number
         if (!w || w.scale !== v.scale || (tool && tool !== 'select') || this.editor.store.busy) return null;
         const hit = targetAt(this.#numbers, {x: s.x + (v.x - w.x) * v.scale, y: s.y + (v.y - w.y) * v.scale}, extra);
+        // the chains measure the building
+        if (hit && this.editor.locked && !hit.id.startsWith('dimension:')) return null;
         return hit && this.#dimension(hit.id) ? hit : null;
     }
     #type(key: string): void {
@@ -753,10 +755,13 @@ export class PlanView extends LitElement {
             tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture,
             roof: this.editor.settings.showRoof, roofsInHand: this.#roofs, selection: store.selection,
         };
+        const top = pick(store.doc, store.levelId, p, o);
+        // everything lies open on a plan: what is locked lets the pointer through to what stands below its lines
+        const held = this.editor.held(top) ? top : null, free = () => pickAll(store.doc, store.levelId, p, o).filter(r => !this.editor.held(r));
         return {
             p, handle: hot ?? this.#number, view: '2d', pxPerM: this.#view.scale, clientX: e.clientX, clientY: e.clientY,
             shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: e.button,
-            hit: pick(store.doc, store.levelId, p, o), under: () => pickAll(store.doc, store.levelId, p, o),
+            hit: held ? free()[0] ?? null : top, held, under: free,
         };
     }
     #send(type: 'down' | 'move' | 'up' | 'doubleClick', e: MouseEvent): void {
@@ -783,7 +788,7 @@ export class PlanView extends LitElement {
         const tool = this.editor.tool?.id;
         if (type === 'move' && !this.#pressed && (!tool || tool === 'select')) this.editor.store.setHover(q.handle ? null : q.hit);
         // a name there was no room for is said by the pointer
-        const room = type === 'move' && !this.#pressed && !q.handle && q.hit?.kind === 'room' ? q.hit.id : '';
+        const over = q.hit ?? q.held, room = type === 'move' && !this.#pressed && !q.handle && over?.kind === 'room' ? over.id : '';
         const name = room ? this.renderRoot.querySelector<SVGGElement>(`.texts > g[data-key="room:${CSS.escape(room)}"]`)?.dataset['cut'] ?? '' : '';
         if (this.title !== name) this.title = name;
         this.editor.pointer(type, q);
@@ -903,6 +908,10 @@ export class PlanView extends LitElement {
     #askMenu(e: PointerEvent): void {
         const pointer = this.#pointer(e, 'up');
         this.dispatchEvent(new CustomEvent<MenuAsk>('sh-menu', {detail: {pointer, own: this.#hot !== null}, bubbles: true, composed: true}));
+    }
+    /** What is at a place of the screen, as in the 3D view. */
+    at(e: MouseEvent): PlanPointer {
+        return this.#pointer(e, 'move');
     }
     /** Where these things are on the screen, client pixels; null when they are not in the picture. */
     placeOf(refs: readonly EntityRef[]): Pt | null {

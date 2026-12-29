@@ -11,7 +11,7 @@ import type {PanelId} from './dock.ts';
 
 const SETTINGS_KEY = 'sh.settings';
 /** How one house is looked at, as opposed to how this person likes to work. */
-const SCENE = ['time', 'day', 'levels', 'wallView', 'showRoof', 'showCeilings', 'showFurniture', 'showFloors'] as const;
+const SCENE = ['time', 'day', 'levels', 'wallView', 'showRoof', 'showCeilings', 'showFurniture', 'showFloors', 'locked'] as const;
 
 function applyTheme(theme: Settings['theme']): void {
     const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);

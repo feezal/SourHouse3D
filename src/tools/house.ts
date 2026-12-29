@@ -14,6 +14,7 @@ const STOREY = 2.75;
 
 export class HouseTool extends RectTool {
     readonly id = 'house';
+    readonly builds = true;
     readonly shows = 'house';
     protected override dockTo(): Id | null { return groundLevel(this.editor.store.doc)?.id ?? null; }
     protected readonly step = 'tool.house.step';

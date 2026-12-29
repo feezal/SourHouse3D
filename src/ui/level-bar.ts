@@ -49,6 +49,13 @@ export class LevelBar extends ShElement {
         .whole { margin-top: var(--sh-space-1); }
         .whole:hover, .fan:hover { background: var(--sh-hover); color: var(--sh-text); }
         .whole[aria-pressed='true'], .fan[aria-pressed='true'] { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
+        .lock { height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
+        .lock:hover { background: var(--sh-hover); color: var(--sh-text); }
+        .lock[aria-pressed='true'] { background: var(--sh-primary-fill); color: var(--sh-on-primary); }
+        /* a click went through the locked building: here is why nothing came of it */
+        .lock.nudge { animation: nudge 420ms var(--sh-ease); }
+        @keyframes nudge { 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+        @media (prefers-reduced-motion: reduce) { .lock.nudge { animation: none; } }
         .ground { height: 5px; margin: 0 -1px; border-top: 1.5px solid var(--sh-text);
             background: repeating-linear-gradient(135deg, var(--sh-text-muted) 0 1px, transparent 1px 5px); opacity: 0.7; }
         .add { height: 20px; display: grid; place-items: center; color: var(--sh-text-muted); border-radius: var(--sh-radius-sm); opacity: 0;
@@ -56,7 +63,7 @@ export class LevelBar extends ShElement {
         :host(:hover) .add, .add:focus-visible, :host([open]) .add { opacity: 1; }
         .add:hover { background: var(--sh-hover); color: var(--sh-primary-text); }
         @media (max-width: 720px) and (pointer: coarse) {
-            .roof, .level, .whole, .fan, .add { height: var(--sh-control-lg); }
+            .roof, .level, .whole, .fan, .lock, .add { height: var(--sh-control-lg); }
             /* nothing hovers here */
             .add { opacity: 1; }
         }
@@ -67,8 +74,15 @@ export class LevelBar extends ShElement {
         .pop .meta { display: flex; justify-content: space-between; color: var(--sh-text-muted); font-size: var(--sh-font-sm); padding: 0 var(--sh-space-1); }
         .danger:hover:not(:disabled) { color: var(--sh-danger); }
     `];
-    protected override watch = ['store:doc', 'store:level', 'settings', 'lang', 'prefs'] as const;
+    protected override watch = ['store:doc', 'store:level', 'settings', 'lang', 'prefs', 'held'] as const;
     declare open: boolean;
+    protected override changed(e: string): void {
+        if (e !== 'held') return this.requestUpdate();
+        const at = this.renderRoot.querySelector<HTMLElement>('.lock');
+        at?.classList.remove('nudge');
+        void at?.offsetWidth;
+        at?.classList.add('nudge');
+    }
     #off: (() => void) | null = null;
     #top = 0;
 
@@ -143,6 +157,8 @@ export class LevelBar extends ShElement {
                 @click=${() => { this.#close(); this.editor.run('view.whole'); }}><sh-icon name="whole" size="20"></sh-icon></button>` : nothing}
             ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side="left"
                 @click=${() => this.editor.fan()}><sh-icon name="layers" size="18"></sh-icon></button>` : nothing}
+            ${built || settings.locked ? html`<button class="lock" aria-pressed=${settings.locked} aria-label=${t('lock.on')} data-tip="${t(settings.locked ? 'lock.off' : 'lock.on')}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side="left"
+                @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${settings.locked ? 'lock' : 'unlock'} size="18"></sh-icon></button>` : nothing}
             ${this.open && current ? html`<div class="pop card" style="top: ${Math.max(0, this.#top - 12)}px">
                 <input type="text" id="level-name" aria-label=${t('ui.level.rename')} .value=${current.name} @change=${(e: Event) => this.#rename(current, e)}
                     @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}>

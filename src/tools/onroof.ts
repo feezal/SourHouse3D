@@ -164,6 +164,7 @@ const round = (v: number, step = 1e-4): number => Math.round(Math.round(v / step
 
 export class DormerTool extends OnRoofTool {
     readonly id = 'dormer';
+    readonly builds = true;
     readonly shows = 'house';
     protected readonly standard = 1.8;
     protected ref(id: Id) { return {kind: 'dormer' as const, id}; }
@@ -188,6 +189,7 @@ export class DormerTool extends OnRoofTool {
 
 export class RoofWindowTool extends OnRoofTool {
     readonly id = 'roofwindow';
+    readonly builds = true;
     readonly shows = 'house';
     protected readonly standard = 0.78;
     protected ref(id: Id) { return {kind: 'roofWindow' as const, id}; }

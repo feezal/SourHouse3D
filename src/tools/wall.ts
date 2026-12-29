@@ -116,6 +116,7 @@ export interface WallOptions { thickness?: number; height?: number }
 
 export class WallTool extends BaseTool {
     readonly id = 'wall';
+    readonly builds = true;
     readonly shows = 'storey';
     /** the line the pointer drew; the walls' axes follow from it */
     #refs: Pt[] = [];

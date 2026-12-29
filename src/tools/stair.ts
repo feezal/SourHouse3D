@@ -11,6 +11,7 @@ import type {Hud, OverlayShape, PlanPointer} from './types.ts';
 
 export class StairTool extends BaseTool {
     readonly id = 'stair';
+    readonly builds = true;
     readonly shows = 'storey';
     #newId: Id = '';
     #at: Pt | null = null;

@@ -23,7 +23,7 @@ import {Mirrors} from './mirrors.ts';
 import {MaterialLibrary} from './materials.ts';
 import type {PlacedChip} from '../tools/chips.ts';
 import {drawOverlay, Projector, targetAt, type Target} from './overlay.ts';
-import {HouseScene, isHouse} from './scene.ts';
+import {HouseScene, isHouse, type Hit} from './scene.ts';
 import {Picture, type PictureOptions} from './picture.ts';
 import {halton, Stage} from './stage.ts';
 import './strings.ts';
@@ -629,16 +629,19 @@ export class HouseView extends LitElement {
     #pointer(e: MouseEvent): PlanPointer {
         const ray = this.#ray(e), {x, y} = this.#local(e);
         this.#near = {x, y};
-        const hit = this.#house!.pick(ray);
+        let hit = this.#house!.pick(ray);
         const base = this.#base();
         let q = ray.intersectPlane(new Plane(UP, -base), new Vector3());
         // towards the horizon the floor runs away: hold it at a distance one can still work with
         const far = Math.max(60, this.rig.focus * 4);
         if (!q || q.distanceTo(ray.origin) > far) q = ray.at(far, new Vector3()).setY(base);
-        const lift = hit ? this.#house!.lift(hit.part.levelId) : 0;
-        const first = (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
+        const top = (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
+        const {editor} = this, held = editor.held(top) ? top : null;
+        // a locked building lets the pointer through where one sees through it, and nowhere else: what stands behind a wall was not meant
+        if (held && editor.held(hit?.ref)) hit = this.#through(ray);
+        const lift = hit ? this.#house!.lift(hit.part.levelId) : 0, first = held ? hit?.ref ?? null : top;
         return {
-            p: {x: q.x, y: q.z}, hit: first, under: () => first ? [first, ...this.#house!.pickAll(ray).filter(r => r.id !== first.id)] : [], ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
+            p: {x: q.x, y: q.z}, hit: first, held, under: () => first ? [first, ...this.#house!.pickAll(ray).filter(r => r.id !== first.id && !editor.held(r))] : [], ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
             ray: {origin: ray.origin.toArray(), dir: ray.direction.toArray()},
             handle: targetAt(this.#targets, x, y)?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
             clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button),
@@ -830,11 +833,24 @@ export class HouseView extends LitElement {
     /** Where a click leads: to the floor under the pointer, or up to what stands there. */
     #foot(e: {clientX: number; clientY: number}): {p: Vector3; floor: boolean; part?: Part; normal: Vector3} | null {
         // one means what one sees through a window, not its pane or its post
-        const glazed = new Set(this.#house!.model?.parts.filter(p => p.role === 'glass' && p.ref.kind === 'opening').map(p => p.ref.id));
-        const ray = this.#ray(e), hit = this.#house!.pick(ray, undefined, p => !(p.ref.kind === 'opening' && glazed.has(p.ref.id) && ['glass', 'frame', 'leaf'].includes(p.role)));
+        const ray = this.#ray(e), hit = this.#house!.pick(ray, undefined, this.#opaque());
         if (hit) return {p: hit.point, normal: hit.normal, part: hit.part, floor: ['floor', 'stair', 'zone', 'slab'].includes(hit.part.role) && hit.point.y < this.rig.position.y};
         const p = ray.intersectPlane(new Plane(UP, -this.editor.store.doc.site.groundElevation), new Vector3());
         return p && p.distanceTo(ray.origin) < 60 ? {p, normal: UP, floor: true} : null;
+    }
+
+    #glazed: {model: HouseModel | null; ids: ReadonlySet<Id>} = {model: null, ids: new Set()};
+    /** Not the panes, frames and leaves of what has glass in it. */
+    #opaque(): (p: Part) => boolean {
+        const {model} = this.#house!;
+        if (this.#glazed.model !== model) this.#glazed = {model, ids: new Set(model?.parts.filter(p => p.role === 'glass' && p.ref.kind === 'opening').map(p => p.ref.id))};
+        const {ids} = this.#glazed;
+        return p => !(p.ref.kind === 'opening' && ids.has(p.ref.id) && ['glass', 'frame', 'leaf'].includes(p.role));
+    }
+    /** What stands behind the glass of the locked building; null: something of it that one cannot see through. */
+    #through(ray: Ray): Hit | null {
+        const {editor} = this, opaque = this.#opaque(), hit = this.#house!.pick(ray, undefined, p => opaque(p) && !(p.role === 'glass' && editor.held(p.ref)));
+        return hit && !editor.held(hit.ref) ? hit : null;
     }
 
     #two = {x: 0, y: 0, d: 1, a: 0};

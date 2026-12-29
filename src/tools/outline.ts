@@ -257,6 +257,7 @@ const finishOf = (material: string, otherwise: string): Finish => ({material: ha
 
 export class ZoneTool extends OutlineTool {
     readonly id = 'zone';
+    readonly builds = true;
     readonly shows = 'house';
     protected override readonly docks = true;
     protected override get outside(): boolean { return true; }
@@ -280,6 +281,7 @@ export class ZoneTool extends OutlineTool {
 
 export class BarrierTool extends OutlineTool {
     readonly id = 'barrier';
+    readonly builds = true;
     readonly shows = 'house';
     protected override readonly open = true;
     protected readonly prefix = 'barrier';
@@ -320,6 +322,7 @@ export class BarrierTool extends OutlineTool {
 /** A room without walls: terrace, balcony, open gallery. */
 class RoomShapeTool extends OutlineTool {
     readonly id = 'room';
+    readonly builds = true;
     protected readonly prefix = 'room';
     protected recipe(points: Pt[]): Recipe {
         const id = this.newId, levelId = this.levelId;
@@ -339,6 +342,7 @@ class RoomShapeTool extends OutlineTool {
 /** One tool for the user, two ways to draw: {shape: 'rect' | 'polygon'}. */
 export class RoomTools implements Tool {
     readonly id = 'room';
+    readonly builds = true;
     readonly shows = 'storey';
     #rect = new RoomTool();
     #free = new RoomShapeTool();
@@ -367,6 +371,7 @@ const PITCH: Record<RoofKind, number> = {gable: 38, hip: 30, halfhip: 42, pyrami
 
 export class RoofTool extends OutlineTool {
     readonly id = 'roof';
+    readonly builds = true;
     readonly shows = 'house';
     protected readonly prefix = 'roof';
     #pitch: number | undefined;

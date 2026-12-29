@@ -60,14 +60,14 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     empty: [
         lines('edit.paste'),
         {head: 'ui.menu.add', lines: ['tool.wall', 'tool.room', ['tool.opening', 'ui.tool.opening.short'], ['view.catalog', 'ui.catalog'], 'tool.zone']},
-        lines(['view.fit', 'ui.menu.fit'], 'view.whole', 'view.walk'), lines('edit.selectAll', 'edit.showAll'),
+        lines(['view.fit', 'ui.menu.fit'], 'view.whole', 'view.walk'), lines('edit.selectAll', 'edit.showAll', 'building.lock'),
     ],
     storey: [lines('level.rename'), lines('level.add.above', 'level.add.below'), lines('view.whole', ['view.levels.exploded', 'ui.level.fan']), lines('level.delete')],
 };
 /** shown grey when there is nothing to do for them; the others are left out */
 const STAYS = new Set(['edit.paste', 'level.delete']);
 /** switches whose name already says which way they go */
-const SAYS = new Set(['edit.hide']);
+const SAYS = new Set(['edit.hide', 'building.lock']);
 const DANGER = new Set(['edit.delete', 'underlay.delete', 'level.delete']);
 
 /** Mirroring and turning are for things that stand freely; a wall or a door among them and they would not all follow. */

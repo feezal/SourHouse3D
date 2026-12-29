@@ -6,6 +6,7 @@ import {COLLECTION, levelOf} from './doc.ts';
 import {
     ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, switchable, turn, turnStair, type Clip,
 } from './commands/index.ts';
+import {isBuilt} from './lock.ts';
 import type {Store} from './store.ts';
 import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Pt} from './types.ts';
 import './strings.ts';
@@ -30,6 +31,11 @@ export function registerModelActions(editor: Editor): void {
     let row: {from: Id; to: Id} | null = null;
     const refs = () => store.selection;
     const some = () => refs().length > 0;
+    /** A key is quickly pressed: what belongs to the locked building stays, and it is said why. */
+    const free = (run: () => void) => () => {
+        if (!refs().some(r => editor.held(r))) return run();
+        editor.notify(t('lock.refused'), 'info', {label: t('lock.open'), run: () => editor.setLocked(false)});
+    };
     const entity = (r: EntityRef) => (store.doc[COLLECTION[r.kind]] as unknown as Record<Id, EntityBase>)[r.id];
     /** a found room has no life of its own */
     const real = () => refs().filter(r => !(r.kind === 'room' && store.doc.rooms[r.id]?.auto));
@@ -135,10 +141,10 @@ export function registerModelActions(editor: Editor): void {
     editor.registerAction(
         edit('edit.undo', 'undo', 'Ctrl+Z', () => store.canUndo || store.busy, () => store.undo()),
         edit('edit.redo', 'redo', 'Ctrl+Shift+Z|Ctrl+Y', () => store.canRedo, () => store.redo()),
-        edit('edit.cut', 'cut', 'Ctrl+X', () => real().length > 0, () => {
+        edit('edit.cut', 'cut', 'Ctrl+X', () => real().length > 0, free(() => {
             copy();
             del(t('edit.cut'));
-        }),
+        })),
         edit('edit.copy', 'copy', 'Ctrl+C', () => real().length > 0, copy),
         edit('edit.paste', 'paste', 'Ctrl+V', () => clip !== null, paste),
         edit('edit.duplicate', 'duplicate', 'Ctrl+D', () => real().length > 0, () => {
@@ -151,11 +157,11 @@ export function registerModelActions(editor: Editor): void {
             if (n === 0) return editor.notify(t('edit.nospace'));
             row = first ? {from: first.id, to: store.selection[0]!.id} : null;
         }),
-        edit('edit.delete', 'delete', 'Delete|Backspace', some, () => del(t('edit.delete'))),
+        edit('edit.delete', 'delete', 'Delete|Backspace', some, free(() => del(t('edit.delete')))),
         edit('edit.selectAll', 'select-all', 'Ctrl+A', () => true, () => {
             store.select(SELECTABLE.flatMap(kind =>
                 Object.values(store.doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)
-                    .filter(e => !e.locked && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
+                    .filter(e => !e.locked && !(editor.locked && isBuilt(store.doc, {kind, id: e.id})) && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
                     .map(e => ({kind, id: e.id}))));
             // "everything" is this storey, not the house: said before somebody deletes it
             const said = SELECTABLE.flatMap(kind => {
@@ -164,10 +170,10 @@ export function registerModelActions(editor: Editor): void {
             });
             if (said.length) editor.notify(t('edit.selected', {name: levelOf(store.doc, store.levelId)?.name ?? '', list: said.join(', ')}));
         }),
-        edit('edit.mirror', 'mirror-x', 'Shift+H', () => movable().length > 0, () => flip('x'), {group: 'object'}),
-        edit('edit.mirror.y', 'mirror-y', 'Shift+V', () => movable().length > 0, () => flip('y'), {group: 'object'}),
-        edit('edit.rotate', 'rotate', 'R', () => movable().length > 0, () => spin(1), {group: 'object'}),
-        edit('edit.rotate.back', 'rotate-back', 'Shift+R', () => movable().length > 0, () => spin(-1), {group: 'object'}),
+        edit('edit.mirror', 'mirror-x', 'Shift+H', () => movable().length > 0, free(() => flip('x')), {group: 'object'}),
+        edit('edit.mirror.y', 'mirror-y', 'Shift+V', () => movable().length > 0, free(() => flip('y')), {group: 'object'}),
+        edit('edit.rotate', 'rotate', 'R', () => movable().length > 0, free(() => spin(1)), {group: 'object'}),
+        edit('edit.rotate.back', 'rotate-back', 'Shift+R', () => movable().length > 0, free(() => spin(-1)), {group: 'object'}),
         ...ALIGN_EDGES.map(e => edit(`edit.align.${e}`, `align-${e}`, undefined, () => pieces(2), () => store.update(t(`edit.align.${e}`), d => align(d, refs(), e)), {group: 'object'})),
         ...(['x', 'y'] as const).map(a => edit(`edit.distribute.${a}`, `distribute-${a}`, undefined, () => pieces(3),
             () => store.update(t(`edit.distribute.${a}`), d => distribute(d, refs(), a)), {group: 'object'})),
@@ -181,6 +187,12 @@ export function registerModelActions(editor: Editor): void {
         edit('edit.showAll', 'show', 'Ctrl+Shift+H', hidden, () => store.update(t('edit.showAll'), d => {
             for (const k of SELECTABLE) for (const e of Object.values(d[COLLECTION[k]] as unknown as Record<Id, EntityBase>)) if (e.hidden) delete e.hidden;
         }), {group: 'object', words: 'edit.hide.words'}),
+        {
+            id: 'building.lock', words: 'lock.words', shortcut: 'Ctrl+Shift+L', group: 'edit', checked: () => editor.locked,
+            // it says what it will do
+            get label() { return editor.locked ? 'lock.off' : 'lock.on'; }, get icon() { return editor.locked ? 'unlock' : 'lock'; },
+            run: () => editor.setLocked(!editor.locked),
+        },
         {id: 'level.up', label: 'level.up', icon: 'level-up', shortcut: 'PageUp', group: 'level', enabled: () => canStep(1), run: () => step(1)},
         {id: 'level.down', label: 'level.down', icon: 'level-down', shortcut: 'PageDown', group: 'level', enabled: () => canStep(-1), run: () => step(-1)},
         {id: 'level.add.above', label: 'level.add.above', icon: 'level-add', shortcut: 'Ctrl+PageUp', group: 'level', run: () => storey('above')},

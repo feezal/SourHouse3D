@@ -7,6 +7,7 @@ import {RectTool, planRect, type Rect} from './rect.ts';
 
 export class RoomTool extends RectTool {
     readonly id = 'room';
+    readonly builds = true;
     protected readonly step = 'tool.room.step';
     protected recipe(r: Rect): Recipe {
         const levelId = this.levelId;

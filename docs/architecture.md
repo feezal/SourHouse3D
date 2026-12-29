@@ -87,6 +87,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   and exporting need no second model.
 - **Furniture, areas and barriers can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;
   the plan on the screen draws them in a look of their own (`SceneOptions.off`). Only the Sweet Home 3D file keeps them, as pieces that are not visible.
+- **The building can be locked** (`Settings.locked`, what counts as built in `model/lock.ts`): purely a matter of the hand, kept with the settings of the device. `Editor.held(ref)` is the one question: the views give the select tool what lies
+  below a locked thing as `hit` and the thing itself as `held` (in 3D only through glass: what is hidden behind a wall was not meant), and the select tool neither drags nor frames it, nor shows handles. Built is also what is drawn outside
+  (areas, fences) and what an import brought as a piece of furniture (stairs, railings, roofs). The document, the store, panels, undo and the assistant know nothing of it. A tool that `builds` unlocks when it is taken; the brush meets everything.
 - **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
   tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.

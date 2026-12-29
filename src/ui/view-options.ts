@@ -56,7 +56,9 @@ export class ViewOptions extends ShElement {
             <h4>${t('ui.view.levels')}</h4>
             ${this.#seg('levels', ['current', 'all', 'exploded'], 'ui.view.levels')}
             <div class="chips walk"><button class="chip" data-key="walk" aria-pressed=${s.camera === 'walk'} data-tip="${t('ui.view.walk')}  N" @click=${() => this.editor.walk()}>
-                <sh-icon name="walk" size="16"></sh-icon>${t('ui.view.walk')}</button></div>
+                <sh-icon name="walk" size="16"></sh-icon>${t('ui.view.walk')}</button>
+                <button class="chip" data-key="lock" aria-pressed=${s.locked} data-tip=${t('lock.what')} @click=${() => this.editor.run('building.lock')}>
+                    <sh-icon name=${s.locked ? 'lock' : 'unlock'} size="16"></sh-icon>${t(s.locked ? 'lock.is' : 'lock.on')}</button></div>
             <h4>${t('ui.view.walls')}</h4>
             ${this.#seg('wallView', ['auto', 'cut', 'full'], 'ui.view.walls')}
             <h4>${t('ui.view.show')}</h4>
