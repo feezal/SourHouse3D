@@ -6,6 +6,7 @@ import type {HouseModel} from '../build/types.ts';
 import {pointInPolygon} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {emptyHome} from '../model/doc.ts';
+import {levelIdOf} from '../model/commands/edit.ts';
 import {isBuilt} from '../model/lock.ts';
 import '../model/strings.ts';
 import {Store} from '../model/store.ts';
@@ -102,8 +103,8 @@ export class Editor {
 
     /** The 3D view draws coarser while something moves, because the machine is slow; for the view menu. */
     eased = false;
-    /** where the next walk begins: at a point of the current storey, or in a room; read by the 3D view */
-    walkAt: {p?: Pt; roomId?: Id} | null = null;
+    /** where the next walk begins: at a point of the current storey, or in a room or a part of the garden (`into`: its id), on whichever storey; read by the 3D view */
+    walkAt: {p?: Pt; into?: Id} | null = null;
     /** who walks: where, which way and how wide they look (radians, across); null when nobody does. `steer` moves or turns them. */
     eye: {p: Pt; yaw: number; fov: number; steer(to: {p?: Pt; yaw?: number}): void} | null = null;
     setEye(eye: Editor['eye']): void {
@@ -113,11 +114,21 @@ export class Editor {
         this.emit('eye');
     }
     /** Into the house on foot; without a place into the selected room or the biggest one, and out again when one is in it already. */
-    walk(at?: {p?: Pt; roomId?: Id}): void {
+    walk(at?: {p?: Pt; into?: Id}): void {
         if (this.#settings.camera === 'walk' && !at) return this.set({camera: 'orbit'});
         const one = this.store.selection[0];
-        this.walkAt = at ?? (one?.kind === 'room' ? {roomId: one.id} : null);
+        this.walkAt = at ?? (one?.kind === 'room' ? {into: one.id} : null);
         this.set({camera: 'walk'});
+    }
+    /** Into a room, or onto a terrace, at eye level: from outside, from the plan, or from the room one is in. Its storey comes along. */
+    stepInto(id: Id): void {
+        const {doc, selection} = this.store, place = doc.rooms[id] ?? doc.zones[id];
+        if (!place) return;
+        // what is selected on another storey would keep its handles there
+        const stays = selection.filter(r => levelIdOf(doc, r) === place.levelId);
+        if (stays.length !== selection.length) this.store.select(stays);
+        if (this.#settings.camera === 'walk') this.lookAt({to: 'room', id});
+        else this.walk({into: id});
     }
     ease(on: boolean): void {
         if (on === this.eased) return;

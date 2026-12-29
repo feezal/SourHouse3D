@@ -219,6 +219,8 @@ test('fanned out, the whole house is in the picture; a number that is pulled at 
 });
 
 test('on foot: up the stair, and out through the front door', async ({page}) => {
+    // the flight into a room takes as long as the machine needs for its pictures: without it one stands there at once
+    await page.emulateMedia({reducedMotion: 'reduce'});
     const errors = await house(page);
     await page.evaluate(async () => {
         const {editor} = window.sourhouse, m = await import(/* @vite-ignore */ '/src/model/demo.ts' as string) as {demoHome(): Parameters<typeof editor.store.load>[0]};

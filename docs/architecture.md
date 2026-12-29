@@ -104,6 +104,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
   the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of
   their mesh; ways are searched over all of it (`wayOver`). Where it does not go on, a line says why, and the storey buttons put one into a room of another storey.
+- **Into a room with one click** (`Editor.stepInto`): the storey bar slides out the rooms of a storey, and of the garden what has a name (`ui/places.ts`; shafts nobody named are left out); the search, the inspector and
+  the menu lead there too. It is the walk, begun in that room, so one leaves it as ever and has the view from before. `view3d/arrive.ts` chooses the place: free floor with headroom, no stair and no stairwell, along the
+  longest view, with a window in the picture and near a door where it can be had; in the garden the eyes are on the house.
 - **The desktop application is the same page.** Its main process answers `/api/…` in the words of the optional server, and hands files over as numbers, not paths; the page asks in the same way everywhere. `__DESKTOP__` drops `src/desktop/`
   from every other build. See [desktop.md](desktop.md).
 - **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.

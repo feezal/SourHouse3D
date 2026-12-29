@@ -6,6 +6,7 @@ import {language, t} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
 import {commands} from './commands.ts';
 import {chooseFinish} from './painting.ts';
+import {placesOn} from './places.ts';
 import {placeItem} from './start.ts';
 import './icons.ts';
 
@@ -54,7 +55,11 @@ export class Palette extends ShElement {
             if (c.way !== 'palette') continue;
             out.push({group: c.group, label: c.label, hay: c.hay, icon: c.icon, hint: c.of ?? shortcutLabel(c.shortcut, lang), disabled: !c.enabled(), run: () => c.run()});
         }
-        for (const x of offeredTypes(editor.store.doc)) {
+        const {doc} = editor.store;
+        for (const l of doc.levels) for (const x of placesOn(doc, l.id)) {
+            out.push({group: 'ui.search.places', label: x.name, hay: `${x.name} ${l.name} ${t('view.enter')} ${t('view.enter.words')}`, icon: 'enter', hint: l.name, run: () => editor.stepInto(x.id)});
+        }
+        for (const x of offeredTypes(doc)) {
             out.push({group: 'ui.search.items', label: x.name[lang], hay: `${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`, icon: 'item',
                 hint: t(`ui.cat.${x.category}`), run: () => placeItem(editor, x.id)});
         }

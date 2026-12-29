@@ -67,7 +67,7 @@ describe.each([0.075, 0.365])('a house on a slope, walls of %s m', thickness => 
         }
     });
     it('begins outside when the garden was chosen, or when there is nothing else', () => {
-        expect(new Stroll(doc, 'mid').enter({roomId: 'garden'}).at.y).toBeLessThan(0);
+        expect(new Stroll(doc, 'mid').enter({into: 'garden'}).at.y).toBeLessThan(0);
         const bare = structuredClone(doc);
         for (const id in bare.walls) if (bare.walls[id]!.levelId === 'mid') delete bare.walls[id];
         bare.openings = {};

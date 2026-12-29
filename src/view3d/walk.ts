@@ -7,11 +7,11 @@ import type {Part} from '../build/types.ts';
 import {stairLayoutOf, type StairLayout} from '../geom/stairs.ts';
 import {levelAbove} from '../model/doc.ts';
 import {add, area, centroid, dist, mul, pointInPolygon} from '../geom/vec.ts';
-import type {Id, Pt, Room} from '../model/types.ts';
+import type {Id, Pt, Room, Zone} from '../model/types.ts';
 import {isIndoors} from '../geom/rooms.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {t} from '../i18n/index.ts';
-import {arrivalIn, eyeAt, isDoor} from './arrive.ts';
+import {arrivalIn, arrivalOn, eyeAt, isDoor} from './arrive.ts';
 import type {CameraRig, Pose} from './camera.ts';
 import {Flight} from './climb.ts';
 import {STEP, type Footing} from './ground.ts';
@@ -25,6 +25,10 @@ const STRIDE = 0.05;
 const NEAR = 1.5;
 /** before a bare wall one lowers the head until one sees where it meets the floor; `half`: of what one sees from top to bottom */
 const wallTilt = (d: number, half: number): number => Math.max(-0.5, half - 0.1 - Math.atan(1.65 / d));
+/** milliseconds of the way into a room */
+const FLIGHT = 600;
+/** in a room there is more to see on the floor than on the ceiling */
+const NOD = -0.14;
 const DOWN = new Vector3(0, -1, 0);
 
 const SOLID = new Set<Part['role']>(['wall', 'glass', 'frame', 'railing', 'barrier', 'roof-lining']);
@@ -80,22 +84,29 @@ export class Walker {
         const r = this.#rig, s = this.#editor.store;
         this.#back = {pose: {position: r.position.clone(), yaw: r.yaw, pitch: r.pitch}, focus: r.focus, floor: this.#floor()};
         this.active = true;
-        const look = r.position.clone().addScaledVector(r.forward(), r.focus), p = at?.p;
-        const rooms = this.#rooms(s.levelId), room = p ? rooms.find(x => pointInPolygon(p, x.polygon)) : rooms.find(x => x.id === at?.roomId) ?? rooms[0];
-        this.#stand(room, p ?? {x: look.x, y: look.z}, 600, p);
+        const look = r.position.clone().addScaledVector(r.forward(), r.focus), p = at?.p, into = this.#place(at?.into);
+        const rooms = this.#rooms(s.levelId), room = p ? rooms.find(x => pointInPolygon(p, x.polygon)) : into ?? rooms[0];
+        this.#stand(room, p ?? {x: look.x, y: look.z}, FLIGHT, p);
+    }
+    /** A room or a part of the garden by its id; from here on its storey is the current one. */
+    #place(id: Id | undefined): Room | Zone | undefined {
+        const s = this.#editor.store, place = id ? s.doc.rooms[id] ?? s.doc.zones[id] : undefined;
+        if (place && place.levelId !== s.levelId) {
+            // first ours: the news of the other storey must not lead into its biggest room
+            this.#levelId = place.levelId;
+            s.setLevel(place.levelId);
+        }
+        return place;
     }
     #floor(): number {
         const s = this.#editor.store;
         return s.doc.levels.find(l => l.id === s.levelId)?.elevation ?? 0;
     }
-    /** Another storey or room was chosen while walking. */
-    visit(roomId?: Id): void {
-        const s = this.#editor.store, room = roomId ? s.doc.rooms[roomId] : undefined;
-        if (room && room.levelId !== s.levelId) {
-            this.#levelId = room.levelId;
-            s.setLevel(room.levelId);
-        }
-        this.#stand(room ?? this.#rooms(s.levelId)[0], {x: this.#feet.x, y: this.#feet.z}, 0);
+    /** Another storey, room or part of the garden was chosen while walking. */
+    visit(id?: Id): void {
+        const place = this.#place(id);
+        // to a place one named oneself one flies, so that one sees where it lies
+        this.#stand(place ?? this.#rooms(this.#editor.store.levelId)[0], {x: this.#feet.x, y: this.#feet.z}, place ? FLIGHT : 0);
     }
     /** the storey one stands on */
     get levelId(): Id | null {
@@ -112,14 +123,14 @@ export class Walker {
         const {doc} = this.#editor.store, inside = (r: Room): number => (isIndoors(doc, r) ? 1 : 0);
         return Object.values(doc.rooms).filter(x => x.levelId === levelId && !x.hidden).toSorted((a, b) => inside(b) - inside(a) || area(b.polygon) - area(a.polygon));
     }
-    #stand(room: Room | undefined, p: Pt, ms: number, near?: Pt): void {
-        const s = this.#editor.store, r = this.#rig, a = room && arrivalIn(s.doc, room, near), to = this.#settle(a?.p ?? (room ? centroid(room.polygon) : p));
+    #stand(room: Room | Zone | undefined, p: Pt, ms: number, near?: Pt): void {
+        const s = this.#editor.store, r = this.#rig, a = room && ('kind' in room ? arrivalOn(s.doc, room) : arrivalIn(s.doc, room, near)), to = this.#settle(a?.p ?? (room ? centroid(room.polygon) : p));
         this.#eye = eyeAt(s.doc, s.levelId, to, this.#feet.y);
         this.#speed.set(0, 0, 0);
         this.#halt();
         r.floor = -1000;
-        r.fly({position: this.#feet.clone().setY(this.#feet.y + this.#eye), yaw: a?.yaw ?? r.yaw, pitch: 0}, 3, ms);
-        this.#arriving = ms / 1000 + 0.02;
+        r.fly({position: this.#feet.clone().setY(this.#feet.y + this.#eye), yaw: a?.yaw ?? r.yaw, pitch: room && 'kind' in room ? 0 : NOD}, 3, ms);
+        this.#arriving = (r.reduced ? 0 : ms / 1000) + 0.02;
     }
     /** Puts the feet on the floor of the storey at a place, or near it. Outside, where the storey has no floor, on what lies below. */
     #settle(p: Pt): Pt {

@@ -6,6 +6,7 @@ import {openingSpecs} from '../geom/openings.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
 import {isModelStair, modelStair, removeUnderlay, usualLook} from '../model/commands/index.ts';
+import {PHONE} from './base.ts';
 import {convertStairs, openStairs} from './stair-models.ts';
 import {lampsOf} from '../io/entities.ts';
 import {entityOf} from '../model/store.ts';
@@ -81,6 +82,15 @@ export function registerObjectActions(editor: Editor): void {
             run: () => {
                 const next = beneath(editor);
                 if (next && entityOf(store.doc, next)) store.select([next]);
+            },
+        },
+        {
+            id: 'view.enter', label: 'view.enter', words: 'view.enter.words', icon: 'enter', group: 'view', enabled: () => store.selection.length === 1 && store.selection[0]!.kind === 'room',
+            run: () => {
+                const {id} = store.selection[0]!;
+                // on a phone its panel lies over the view one wants to have
+                if (PHONE?.matches) store.select([]);
+                editor.stepInto(id);
             },
         },
         {id: 'view.selection', label: 'view.selection', icon: 'zoom', group: 'view', enabled: () => store.selection.length > 0, run: () => editor.lookAt({to: 'selection'})},

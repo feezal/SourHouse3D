@@ -25,6 +25,7 @@ export const ICONS: Record<string, string> = {
     paint: a('M4.5 4h12.5v5H4.5z') + p('M17 6.5h3v5.5h-8v3') + p('M10.5 15h3v6h-3z'),
     outside: a('M12 3.5a5.5 5.5 0 0 1 3.6 9.6 3.6 3.6 0 0 1-3.6 1.4 3.6 3.6 0 0 1-3.6-1.4A5.5 5.5 0 0 1 12 3.5z') + p('M12 9.5v11.5M12 13l2.5-2.5M4 21h16'),
     measure: p('M3.5 7.5v9M20.5 7.5v9M3.5 12h17') + a('M1.8 13.7l3.4-3.4M18.8 13.7l3.4-3.4'),
+    enter: p('M10 4h9.5v16H10') + a('M3.5 12h10.5M10.200 8l4 4-4 4'),
     walk: '<circle class="a" cx="13.2" cy="4.3" r="2"/>' + p('M12.6 8.6l-1.2 6 3.4 2.6 1 4.3M11.4 14.6l-1.2 3.2-2.8 3.4') + p('M7.6 13l1.2-3 3.8-1.4 2.2 3.2 2.8.9'),
     // --- kinds
     'wall-outer': p('M3 8h18v8H3z') + a('M3 8l4 8M7 8l4 8M11 8l4 8M15 8l4 8M19 8l2 4'),
@@ -91,6 +92,7 @@ export const ICONS: Record<string, string> = {
     check: p('M4.5 12.5l5 5L19.5 7'),
     search: '<circle cx="10.5" cy="10.5" r="6"/>' + p('M15 15l5.5 5.5'),
     'chevron-down': p('M6 9.5l6 6 6-6'),
+    'chevron-left': p('M14.5 6l-6 6 6 6'),
     'chevron-right': p('M9.5 6l6 6-6 6'),
     'chevron-up': p('M6 14.5l6-6 6 6'),
     more: '<circle class="f" cx="12" cy="5.5" r="1.3"/><circle class="f" cx="12" cy="12" r="1.3"/><circle class="f" cx="12" cy="18.5" r="1.3"/>',

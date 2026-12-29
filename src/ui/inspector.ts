@@ -116,6 +116,7 @@ export class Inspector extends ShElement {
         .room span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .plan { display: flex; align-items: center; }
         .plan .room { flex: 1; min-width: 0; }
+        .enter { width: 100%; margin-top: var(--sh-space-2); }
         .plan .btn[aria-pressed] { background: none; color: var(--sh-text-muted); }
         .add { align-self: flex-start; color: var(--sh-primary-text); }
         .jobs { display: flex; gap: var(--sh-space-1); }
@@ -493,6 +494,7 @@ export class Inspector extends ShElement {
         return html`
             <section>
                 <div class="fact"><span>${t('ui.insp.area')}</span><span class="num" data-field="area">${fmtArea(facts?.area ?? area(r.polygon))}</span></div>
+                <button class="btn outline enter" data-act="view.enter" @click=${() => this.editor.run('view.enter')}><sh-icon name="enter" size="18"></sh-icon>${t('view.enter')}</button>
                 ${sloped ? html`<div class="fact" title=${t('ui.living.rule')}><span>${t('ui.insp.living')}</span><span class="num" data-field="living">${fmtArea(facts.livingArea)}</span></div>
                     <div class="fact"><span>${t('ui.insp.heights')}</span><span class="num">${facts.heightMin.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 2})} – ${fmtLength(facts.heightMax)}</span></div>` : nothing}
             </section>

@@ -485,14 +485,14 @@ function garden(g: Hand): void {
     const on = (surface: number) => ({elevation: ground + surface});
 
     // the plot: 21 × 25 m, the street in the north
-    g.zone('lawn', [[-4.5, -6.5], [16.5, -6.5], [16.5, 18.5], [-4.5, 18.5]], {material: 'grass', params: {stripes: true}}, 0);
+    g.zone('lawn', [[-4.5, -6.5], [16.5, -6.5], [16.5, 18.5], [-4.5, 18.5]], {material: 'grass', params: {stripes: true}}, 0, {name: text('Garten', 'Garden')});
     g.zone('meadow', [[-4.5, 15.5], [2, 16.4], [6, 18.5], [-4.5, 18.5]], {material: 'meadow'}, 0);
     const slabs: Finish = {material: 'paving-slabs', color: '#a9a69f', params: {width: 0.8, height: 0.4, bond: 'third'}};
     g.zone('paving', [[10.05, -6.5], [13.25, -6.5], [13.25, 0.5], [10.05, 0.5]], {material: 'paving-concrete', color: '#8f8d88', params: {pattern: 'half'}}, 0.02);
     g.zone('paving', [[5.35, -6.5], [6.95, -6.5], [6.95, -1.5], [5.35, -1.5]], slabs, 0.02);
     g.zone('paving', [[6.95, -3.2], [10.05, -3.2], [10.05, -2], [6.95, -2]], slabs, 0.02);
     g.zone('gravel', [[-0.45, -0.45], [0.2, -0.45], [0.2, 9], [-0.45, 9]], {material: 'gravel'}, 0.01, {border: {width: 0.06, height: 0.02, finish: {material: 'paving-concrete'}}});
-    g.zone('deck', [[0, 8.8], [9.6, 8.8], [9.6, 13.4], [0, 13.4]], {material: 'decking', color: '#93877a'}, 0.13);
+    g.zone('deck', [[0, 8.8], [9.6, 8.8], [9.6, 13.4], [0, 13.4]], {material: 'decking', color: '#93877a'}, 0.13, {name: text('Terrasse', 'Terrace')});
     g.zone('paving', [[9.6, 5.5], [11, 5.5], [11, 13.4], [9.6, 13.4]], slabs, 0.02);
 
     const bed = (points: [number, number][], mix: string, density = 0.6): void =>

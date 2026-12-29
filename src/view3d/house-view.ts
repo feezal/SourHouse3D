@@ -295,6 +295,8 @@ export class HouseView extends LitElement {
             if (!this.#walker!.active) return;
             const at = e.composedPath()[0];
             if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement) return;
+            // a list that is open and has the focus keeps the arrows and Esc
+            if (/^(Arrow|Escape$)/.test(e.key) && e.composedPath().some(x => x instanceof HTMLElement && x.hasAttribute('data-keys'))) return;
             if (down && e.key === 'Escape') this.editor.set({camera: 'orbit'});
             else if (!this.#walker!.key(e, down)) return;
             e.preventDefault();

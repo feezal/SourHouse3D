@@ -43,8 +43,8 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     wall: [{head: 'ui.menu.add', lines: [['tool.opening', 'ui.tool.opening.short']]}, lines('kind.split', 'view.materials'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     opening: [lines('opening.flipHinge', 'opening.flipSide'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     // a found room is the floor one points at: what one wants on the empty floor is here too
-    room: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, lines('edit.selectAll')],
-    drawnRoom: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), lines('edit.duplicate', 'edit.copy'), LOOK, KEEP, DELETE],
+    room: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), LOOK, lines('edit.selectAll')],
+    drawnRoom: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), lines('edit.duplicate', 'edit.copy'), LOOK, KEEP, DELETE],
     roof: [{head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
     dormer: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
