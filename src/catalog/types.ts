@@ -100,6 +100,8 @@ export interface ItemType {
     category: CatalogCategory;
     /** words for the search, both languages, lower case */
     keywords?: string[];
+    /** in the common sizes of what one takes home flat-packed: the catalogue shows these together on demand */
+    flatpack?: boolean;
     size: ItemSize;
     /** only these sizes make sense (standard modules); the inspector offers them as presets */
     sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>}[];
@@ -132,6 +134,8 @@ export interface ItemType {
     params?: (ParamSpec | GridParam)[];
     /** the size that goes with other parameters, e.g. a field with one more row of modules; without it the size stays */
     resized?(size: ItemSize, from: Record<string, number | string | boolean>, to: Record<string, number | string | boolean>): ItemSize;
+    /** another depth comes from pulling it out to the front: its back stays where it is */
+    backStays?: boolean;
     /** pulling at its side changes this parameter (a number) and not the size of its pieces */
     pull?: {w?: string; d?: string};
     /** what follows from size and parameters, for the inspector to show */

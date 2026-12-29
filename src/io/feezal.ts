@@ -8,6 +8,7 @@ import {openingPlace} from '../geom/openings.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {runsOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
@@ -253,12 +254,17 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         }
 
         // ---- roofs: one piece each, whatever belongs to it
-        const roofs = Object.values(doc.roofs).filter(r => r.levelId === level.id && !r.hidden);
+        const drives = groundRoofs(doc), roofs = Object.values(doc.roofs).filter(r => r.levelId === level.id && !r.hidden);
         for (const r of roofs) {
             const with_ = [...of('roof', r.id), ...Object.values(doc.dormers).filter(d => d.roofId === r.id).flatMap(d => of('dormer', d.id).filter(p => p.role.startsWith('roof') || p.role === 'wall')),
                 ...Object.values(doc.roofWindows).filter(w => w.roofId === r.id).flatMap(w => of('roofWindow', w.id).filter(p => p.role === 'roof-lining'))];
             const meshes = world(with_), box = turnedBox(meshes.map(m => m.mesh), 0);
             if (!box) continue;
+            // a drive or ramp drawn as a roof is a surface of the garden, and says so in the words feezal knows
+            if (drives.has(r.id)) {
+                outdoor.piece(piece('furniture', r.id, nameOf('zone', r), 'zone-paving', {zone: 'paving', position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(r)}), meshes);
+                continue;
+            }
             // Looking into a storey, feezal cuts all its roofs a little above the lowest of these heights: a knee wall's roof keeps
             // its rim, but one that lies over the rooms (a flat roof, a porch) would stay as a lid on them.
             const foot = level.elevation + (r.eave > 1.6 ? 0 : r.eave);

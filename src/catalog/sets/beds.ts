@@ -7,17 +7,17 @@ import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
 const bodySlot = (finish: Finish): SlotSpec => ({id: 'frame', label: {de: 'Gestell', en: 'Frame'}, finish});
-const linen = (duvet: string, pillow = '#f1eee7'): SlotSpec[] => [
+export const linen = (duvet: string, pillow = '#f1eee7'): SlotSpec[] => [
     {id: 'mattress', label: {de: 'Matratze', en: 'Mattress'}, finish: fabric('#eeece6', 'smooth')},
     {id: 'duvet', label: {de: 'Bettdecke', en: 'Duvet'}, finish: fabric(duvet, 'smooth')},
     {id: 'pillow', label: {de: 'Kissen', en: 'Pillows'}, finish: fabric(pillow, 'smooth')},
 ];
-const beddingParam: ParamSpec = {id: 'bedding', label: {de: 'Bettzeug', en: 'Bedding'}, type: 'boolean', default: true};
+export const beddingParam: ParamSpec = {id: 'bedding', label: {de: 'Bettzeug', en: 'Bedding'}, type: 'boolean', default: true};
 
 interface Lying { w: number; from: number; to: number; y: number; h: number; hang: number }
 
 /** Mattress from the head `from` to the foot `to`, its underside at `y`, with a pillow and a duvet for each sleeper. */
-function mattress(m: Model, o: Lying, bedding: boolean): void {
+export function mattress(m: Model, o: Lying, bedding: boolean): void {
     const {w, from, to, y, h, hang} = o, d = to - from, top = y + h;
     m.slot('mattress').cushion([0, y, (from + to) / 2], [w, h, d], {r: 0.035, crown: 0.008, bulge: 0.003, div: [4, 1, 4], seg: 2});
     if (!bedding) return;
@@ -54,7 +54,7 @@ function mattress(m: Model, o: Lying, bedding: boolean): void {
     }
 }
 
-const mattressSymbol = (plan: Plan, w: number, from: number, to: number, bedding: boolean): Plan => {
+export const mattressSymbol = (plan: Plan, w: number, from: number, to: number, bedding: boolean): Plan => {
     plan.soft(rectPath(0, (from + to) / 2, w, to - from, 0.03));
     if (!bedding) return plan;
     const n = w > 1.35 ? 2 : 1, half = w / n, small = to - from < 1.5, pd = small ? 0.28 : 0.5, start = from + (small ? 0.45 : 0.62);

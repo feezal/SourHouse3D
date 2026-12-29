@@ -4,6 +4,7 @@ import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
 import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType} from '../catalog/types.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
@@ -64,14 +65,15 @@ function onSlope(r: Roof, edge: number, along: number, inwards: number): Pt {
     return add(add(a, mul(u, along)), mul(leftOf(u), signedArea(r.footprint) > 0 ? -inwards : inwards));
 }
 /** Everything that makes its form, so that the same roof can be made from it. */
-function roofText(r: Roof, refs: Refs): string {
+function roofText(doc: HomeDoc, r: Roof, refs: Refs): string {
     const ridge = ridgeOf(r), b = boundsOf(r.footprint)!, box = r.footprint.length === 4 && Math.abs(area(r.footprint) - (b.maxX - b.minX) * (b.maxY - b.minY)) < 1e-3;
     const pitches = [...new Set(r.edges.filter(e => e.type !== 'gable').map(e => n(e.pitch)))], kind = roofKindOf(r);
     // one word and one pitch say it all as long as no side is a case of its own
     const sides = kind && pitches.length < 2 ? '' : `, sides from the first point on: ${r.edges.map(e => (e.type === 'gable' ? 'gable' : `${id(e.type)} ${n(e.pitch)}°`)).join(', ')}`;
     return `Roof ${refs.name('roof', r.id)} ${kind ?? 'mixed'} over ${box && !sides ? `${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : r.footprint.map(at).join(' ')}, eave ${n(r.eave)} above this floor`
         + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${sides}`
-        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.fasciaColor ? `, trim ${finishText(r.fasciaColor)}` : ''}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`;
+        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.fasciaColor ? `, trim ${finishText(r.fasciaColor)}` : ''}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`
+        + (groundRoofs(doc).has(r.id) ? '; begins at the ground with nothing under it, so it counts as a drive or ramp of the garden and not as a roof: always shown, and drawn as a surface on the plan' : '');
 }
 
 function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
@@ -109,7 +111,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
-        out.push(roofText(r, refs));
+        out.push(roofText(doc, r, refs));
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) {
             const w = x.window;
             out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${w ? `, window ${n(w.width)}×${n(w.height)}, ${w.sashes} sashes${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}` : ''}`);
@@ -169,7 +171,7 @@ export function outline(doc: HomeDoc, refs: Refs): string {
             ...(rooms.length ? [`rooms ${rooms.slice(0, 40).map(r => `${said(r.name)} ${areaText(doc, r)}`).join(', ')}`] : []),
             ...count(onLevel(doc.stairs, l.id), 'stair', 'stairs'), ...count(onLevel(doc.items, l.id), 'thing', 'things'), ...count(onLevel(doc.zones, l.id), 'ground area', 'ground areas'), ...count(onLevel(doc.barriers, l.id), 'fence or railing', 'fences and railings'),
         ].join('; '));
-        for (const r of onLevel(doc.roofs, l.id)) out.push(roofText(r, refs));
+        for (const r of onLevel(doc.roofs, l.id)) out.push(roofText(doc, r, refs));
     }
     return out.join('\n');
 }

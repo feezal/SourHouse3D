@@ -7,6 +7,7 @@ import {onLevel} from '../model/doc.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import {dimensionLine} from './dimensions.ts';
 import {itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {dormerRect, quietRoofs, roofWindowRect} from './roofplan.ts';
 import {isOverhead} from './symbols.ts';
@@ -74,11 +75,11 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
         }
     }
     // a line of the roof is thin and lies over everything: whoever is on it means it
-    const quiet = o.roof ? quietRoofs(doc, levelId, o.roofsInHand) : null;
+    const ground = groundRoofs(doc), quiet = o.roof ? quietRoofs(doc, levelId, o.roofsInHand) : null;
     if (o.roof) for (const l of roofLinesOn(doc, levelId)) {
         const r = doc.roofs[l.roofId];
         // what is not drawn is not there to be taken
-        if (quiet?.has(l.roofId) && l.kind !== 'eave' && l.kind !== 'verge') continue;
+        if (ground.has(l.roofId) || quiet?.has(l.roofId) && l.kind !== 'eave' && l.kind !== 'verge') continue;
         if (r && !r.hidden && nearestOnSegment(p, l.a, l.b).d <= o.tolerance) direct.push({ref: {kind: 'roof', id: r.id, part: `edge:${edgeDistance(p, r.footprint).edge}`}, size: 0.04});
     }
     const inside = onLevel(doc.rooms, levelId).filter(r => r.auto && pointInPolygon(p, r.polygon));
@@ -111,6 +112,7 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     }
 
     if (o.roof) for (const r of onLevel(doc.roofs, levelId)) {
+        if (ground.has(r.id)) continue;
         const e = edgeDistance(p, r.footprint);
         if (!r.hidden && (e.d <= o.tolerance || (e.d <= r.overhang && !pointInPolygon(p, r.footprint)))) {
             out.push({kind: 'roof', id: r.id, part: `edge:${e.edge}`});
@@ -119,6 +121,9 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     }
     const rooms = onLevel(doc.rooms, levelId).filter(r => !r.hidden && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
     out.push(...rooms.toSorted((a, b) => area(a.polygon) - area(b.polygon)).map(r => ({kind: 'room' as const, id: r.id, part: 'floor'})));
+    if (!all && out.length) return out;
+    // a drive lies over the areas it was heaped up from
+    out.push(...onLevel(doc.roofs, levelId).filter(r => ground.has(r.id) && !r.hidden && pointInPolygon(p, r.footprint)).toReversed().map(r => ({kind: 'roof' as const, id: r.id})));
     if (!all && out.length) return out;
     // later in the document = on top
     out.push(...onLevel(doc.zones, levelId).filter(z => pointInPolygon(p, z.polygon)).toReversed().map(z => ({kind: 'zone' as const, id: z.id})));

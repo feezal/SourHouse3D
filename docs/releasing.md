@@ -26,20 +26,30 @@ link to the source in the menu. See [The first release](#the-first-release).
 1. `CHANGELOG.md`: a section `## <version> (<date>)`, written for those who use the program, not a list of commits. Whoever reported or suggested something is thanked by name.
    It becomes the text of the GitHub release.
 2. `npm version <version> --no-git-tag-version` (changes `package.json` and the lock file), then `npm run check`, `npm run build`, and `npm run test:e2e` on a machine with a graphics
-   card: GitHub's have none and run only some of the browser tests (`test:e2e:ci`).
+   card: GitHub's have none and run only some of the browser tests (`test:e2e:ci`). *Actions → Desktop application → Run workflow* gives installers to try, without publishing.
 3. Look at what would go out: `npm pack --dry-run`; and try it: `npm pack && scripts/try-package.sh sourhouse3d-<version>.tgz`.
 4. Commit, tag, push the tag: `git tag -a v<version> -m v<version> && git push origin v<version>`.
 
-The tag starts `.github/workflows/release.yml`: it checks the tag, runs the tests, then publishes the npm package (with provenance) and the image for amd64 and arm64, and at last the
-GitHub release with the page as an archive of plain files. If a job fails for a reason outside, run the failed jobs again; what is on npm already is left out.
+The tag starts `.github/workflows/release.yml`:
+
+1. It checks the tag, runs the tests, and builds and starts the [desktop application](desktop.md) on Windows, macOS and Linux. **If one of them fails, nothing is published at all.**
+2. The npm package (with provenance) and the image for amd64 and arm64 go out.
+3. The GitHub release is made as a draft, gets the nine files of the desktop application and the page as an archive of plain files, and becomes visible only when all of them have arrived.
+
+A run that fails is red and GitHub writes to whoever pushed the tag. If the reason lies outside, run the failed jobs again: what is on npm already is left out, and a draft is gone on with.
+The files' names stand in `scripts/release.mjs` (`desktopFiles`), and a test compares them with the README.
 
 ## The first release
 
 In this order; every step is the maintainer's.
 
-1. The repository is public at `github.com/feezal/SourHouse3D`, and *Test* is green there. (The name with this spelling is needed: npm compares it with `repository.url`.)
-2. Take `"private": true` out of `package.json`. That is the only switch. Take the "no released version yet" out of `README.md`, the changelog and `docs/examples/compose.yaml`.
-3. **The name on npm.** Trusted publishing is set up in the settings of a package, so the package has to be there first. And npm gives the very first version of a package the tag `latest`,
+1. The repository is at `github.com/feezal/SourHouse3D`, and *Test* is green there. (The name with this spelling is needed: npm compares it with `repository.url`.) It can still be a
+   private one; for a private one GitHub counts the minutes, and those of macOS many times over.
+2. *Actions → Desktop application → Run workflow*. Take the installers from the run and try them on a real Windows and a real Mac: the first start as the README describes it, an example house, saving, a double click on the file, the assistant's key.
+3. The repository is public: the README leads to its releases, and the attestations and the trusted publishing need it.
+4. Take `"private": true` out of `package.json`. That is the only switch. It also brings the look for newer versions into the application's menu. Take the "not released yet" out of the changelog. `README.md` and `docs/examples/compose.yaml` are
+   written for the state after this release already.
+5. **The name on npm.** Trusted publishing is set up in the settings of a package, so the package has to be there first. And npm gives the very first version of a package the tag `latest`,
    whatever `--tag` says, so the first one must not be a `-dev`. An empty placeholder solves both. In an empty folder:
 
    ```sh
@@ -48,8 +58,8 @@ In this order; every step is the maintainer's.
    ```
 
    Until 1.0.0 is out, `npm install sourhouse3d` then gets the placeholder, and `sourhouse3d@dev` the program.
-4. On npmjs.com, settings of the package, *Trusted publisher*: GitHub Actions, `feezal`, `SourHouse3D`, workflow `release.yml`, no environment, `npm publish` allowed.
+6. On npmjs.com, settings of the package, *Trusted publisher*: GitHub Actions, `feezal`, `SourHouse3D`, workflow `release.yml`, no environment, `npm publish` allowed.
    npm forgets an entry that no release has used within two days, so do this right before the next step.
-5. The tag, as above.
-6. The image: after the first run open the package `sourhouse3d` in the GitHub profile, *Package settings*, and make it public; until then only the maintainer can pull it.
-7. Check: `npm view sourhouse3d dist-tags` (`latest` must not be a `-dev`), `docker pull ghcr.io/feezal/sourhouse3d:dev`, `npm install -g sourhouse3d@dev`.
+7. The tag, as above.
+8. The image: after the first run open the package `sourhouse3d` in the GitHub profile, *Package settings*, and make it public; until then only the maintainer can pull it.
+9. Check: every file of the README's table is on the release page; `npm view sourhouse3d dist-tags` (`latest` must not be a `-dev`), `docker pull ghcr.io/feezal/sourhouse3d:dev`, `npm install -g sourhouse3d@dev`.

@@ -111,7 +111,12 @@ interface Change {
 
 /** Another size from the catalogue: what hangs from its top keeps that in its place. */
 export function resizeItem(x: Item, size: {w: number; d: number; h: number}): void {
-    if (itemType(x.type)?.hangs) x.elevation = Math.round(Math.max(0, x.elevation + x.h - size.h) * 1e4) / 1e4;
+    const type = itemType(x.type);
+    if (type?.backStays) {
+        const by = rotate({x: 0, y: (size.d - x.d) / 2}, x.rotation);
+        Object.assign(x, roundPt({x: x.x + by.x, y: x.y + by.y}));
+    }
+    if (type?.hangs) x.elevation = Math.round(Math.max(0, x.elevation + x.h - size.h) * 1e4) / 1e4;
     Object.assign(x, size);
 }
 
@@ -145,15 +150,19 @@ export function regridItem(x: Item, grid: Grid, depth?: number): void {
 }
 
 /** Which of a type's parameters says left or right. */
-export const sideParam = (type: string): ParamSpec | undefined =>
-    itemType(type)?.params?.filter(p => p.type !== 'grid').find(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));
+export const sideParam = (type: string): ParamSpec | undefined => sideParams(type)[0];
+const sideParams = (type: string): ParamSpec[] =>
+    (itemType(type)?.params ?? []).filter(p => p.type !== 'grid').filter(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));
 /** The other way round: a type that has a left and a right one becomes the other one, everything else is mirrored. */
 function flipSide(e: Item): void {
-    const p = sideParam(e.type), side = p && (e.params?.[p.id] ?? p.default);
-    if (!p) e.mirrored = !e.mirrored;
+    const all = sideParams(e.type);
+    if (!all.length) e.mirrored = !e.mirrored;
     // it was mirrored by hand before: that is undone, and nothing else
     else if (e.mirrored) delete e.mirrored;
-    else if (side === 'left' || side === 'right') e.params = {...e.params, [p.id]: side === 'left' ? 'right' : 'left'};
+    else for (const p of all) {
+        const side = e.params?.[p.id] ?? p.default;
+        if (side === 'left' || side === 'right') e.params = {...e.params, [p.id]: side === 'left' ? 'right' : 'left'};
+    }
 }
 
 function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void {

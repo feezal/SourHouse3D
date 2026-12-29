@@ -11,3 +11,7 @@ playwright-report/
 server/house.mjs
 server/version.json
 *.tgz
+# the desktop application: its page, its icons and what is packed are made
+desktop/page/
+desktop/made/
+desktop/out/

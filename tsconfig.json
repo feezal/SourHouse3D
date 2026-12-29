@@ -16,5 +16,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "e2e", "scripts", "dev", "*.config.ts"]
+  "include": ["src", "test", "e2e", "scripts", "dev", "desktop/test", "desktop/*.ts", "*.config.ts"]
 }

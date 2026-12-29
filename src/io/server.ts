@@ -99,7 +99,8 @@ async function request(path: string, init: RequestInit = {}): Promise<Server | n
 }
 /** Is there one? Asked once, and again with `anew`. */
 export async function findServer(anew = false): Promise<Server | null> {
-    if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return known = null;
+    // the desktop application answers in its place (desktop/main/api.mjs), under an address of its own
+    if (typeof location === 'undefined' || !(__DESKTOP__ || /^https?:$/.test(location.protocol))) return known = null;
     if (known !== undefined && !anew) return known;
     try {
         return learn(await (asking ??= request('status')));

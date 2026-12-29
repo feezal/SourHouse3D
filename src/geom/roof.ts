@@ -9,6 +9,7 @@ import type {Dormer, HomeDoc, Id, Level, Pt, Roof, RoofEdge, RoofWindow} from '.
 import {area, centroid, signedArea} from './vec.ts';
 import {type Region, cutConvex, dissolve, inRegion, intersectConvex, positive, segmentInRegion, splitConvex} from './clip.ts';
 import {type SkPhase, solveSkeleton} from './skeleton.ts';
+import {groundRoofs} from './ground-roofs.ts';
 
 /** elevation = a·x + b·y + c, absolute */
 export interface Plane { a: number; b: number; c: number }
@@ -642,6 +643,8 @@ export interface RoofBody {
     /** a gable in the middle of an eave: the cross gable over that edge of the owner, and the strip in front of it */
     cross?: {edge: number; front: Pt[]};
     level: Level;
+    /** a drive or ramp (geom/ground-roofs.ts): it covers nothing, and no real roof cuts it or is cut by it */
+    ground: boolean;
 }
 export interface SurfaceFace { body: RoofBody; face: SolvedFace; regions: Region[] }
 export interface RoofSurfaces {
@@ -654,12 +657,14 @@ export interface RoofSurfaces {
     windows: {frame: WindowFrame; body: RoofBody}[];
 }
 
-interface Derived { levels: HomeDoc['levels']; dormers: HomeDoc['dormers']; windows: HomeDoc['roofWindows']; bodies?: RoofBody[]; surfaces?: RoofSurfaces; covers: Map<Id, RoofCover> }
+interface Derived { levels: HomeDoc['levels']; dormers: HomeDoc['dormers']; windows: HomeDoc['roofWindows']; ground: string; bodies?: RoofBody[]; surfaces?: RoofSurfaces; covers: Map<Id, RoofCover> }
 const derived = new WeakMap<HomeDoc['roofs'], Derived>();
 function derivedOf(doc: HomeDoc): Derived {
+    // which of them are ground depends on the walls too, but only a change of the answer matters
+    const ground = [...groundRoofs(doc)].join();
     let d = derived.get(doc.roofs);
-    if (!d || d.levels !== doc.levels || d.dormers !== doc.dormers || d.windows !== doc.roofWindows) {
-        d = {levels: doc.levels, dormers: doc.dormers, windows: doc.roofWindows, covers: new Map()};
+    if (!d || d.ground !== ground || d.levels !== doc.levels || d.dormers !== doc.dormers || d.windows !== doc.roofWindows) {
+        d = {levels: doc.levels, dormers: doc.dormers, windows: doc.roofWindows, ground, covers: new Map()};
         derived.set(doc.roofs, d);
     }
     return d;
@@ -668,18 +673,18 @@ function derivedOf(doc: HomeDoc): Derived {
 export function roofBodies(doc: HomeDoc): RoofBody[] {
     const d = derivedOf(doc);
     if (d.bodies) return d.bodies;
-    const bodies: RoofBody[] = [];
+    const bodies: RoofBody[] = [], ground = groundRoofs(doc);
     for (const roof of Object.values(doc.roofs)) {
         const level = doc.levels.find(l => l.id === roof.levelId);
-        if (level && roof.footprint.length >= 3) bodies.push({roof, owner: roof, level});
+        if (level && roof.footprint.length >= 3) bodies.push({roof, owner: roof, level, ground: ground.has(roof.id)});
     }
     for (const dormer of Object.values(doc.dormers)) {
         const owner = doc.roofs[dormer.roofId], level = owner && doc.levels.find(l => l.id === owner.levelId);
         const frame = owner && level ? dormerFrame(dormer, owner, level.elevation) : null;
-        if (owner && level && frame) bodies.push({roof: frame.roof, owner, dormer, frame, level});
+        if (owner && level && frame) bodies.push({roof: frame.roof, owner, dormer, frame, level, ground: false});
     }
     for (const body of bodies.filter(b => !b.dormer)) {
-        for (const cross of crossGables(body.owner, body.level.elevation)) bodies.push({roof: cross.roof, owner: body.owner, cross, level: body.level});
+        for (const cross of crossGables(body.owner, body.level.elevation)) bodies.push({roof: cross.roof, owner: body.owner, cross, level: body.level, ground: body.ground});
     }
     return (d.bodies = bodies);
 }
@@ -730,7 +735,8 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
         });
     }
     const run = (sheets: Sheet<SurfaceFace>[]): SurfaceFace[] => upperEnvelope([...sheets, holes]).map(r => ({...r.tag, regions: r.regions}));
-    const top = run(tops), under = run(unders);
+    const both = (sheets: Sheet<SurfaceFace>[]): SurfaceFace[] => [false, true].flatMap(g => run(sheets.filter((_, i) => bodies[i]!.ground === g)));
+    const top = both(tops), under = both(unders);
     // an overhang that cut another one also hides that one's boards and gutter below it
     tops.forEach((sheet, i) => hides[i]!.push(...(sheet.rim ?? []).filter(r => r.used)));
     return (d.surfaces = {bodies, top, under, hides, windows});
@@ -751,7 +757,7 @@ function makeCover(doc: HomeDoc, levelId: Id): RoofCover {
     const sheets: Sheet<CellTag>[] = [];
     if (level) {
         for (const body of roofBodies(doc)) {
-            if (body.level.elevation > level.elevation + 1e-6) continue;
+            if (body.ground || body.level.elevation > level.elevation + 1e-6) continue;
             // the room under a dormer begins behind its front wall and between its cheeks: an outer wall that stands
             // under the front must not rise behind the window
             const fr = body.frame, w = body.dormer?.width ?? 0;

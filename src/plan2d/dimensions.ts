@@ -2,6 +2,7 @@
 // openings and piers next to the wall, the corners behind them, the whole length outside.
 import {add, dist, dot, leftOf, mul, norm, pointInPolygon, rotate, sub, type Bounds} from '../geom/vec.ts';
 import {openingPlace} from '../geom/openings.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {lightShafts, SHAFT} from '../geom/shafts.ts';
 import {language} from '../i18n/index.ts';
 import {onLevel} from '../model/doc.ts';
@@ -65,7 +66,7 @@ export function dimensionLine(x: Dimension): PlanDimension {
 
 /** The chains as they stand in the drawing: clear of the overhang of a roof that is drawn, and of light shafts. */
 export function drawnChains(doc: HomeDoc, levelId: Id, roof: boolean): PlanDimension[] {
-    const roofs = roof ? onLevel(doc.roofs, levelId).filter(r => !r.hidden) : [];
+    const ground = groundRoofs(doc), roofs = roof ? onLevel(doc.roofs, levelId).filter(r => !r.hidden && !ground.has(r.id)) : [];
     const clear = Math.max(lightShafts(doc).some(s => s.levelId === levelId) ? SHAFT.depth : 0, ...roofs.map(r => Math.max(r.overhang, r.overhangGable)));
     return clear ? chains(doc, levelId).map(x => ({...x, clear})) : chains(doc, levelId);
 }

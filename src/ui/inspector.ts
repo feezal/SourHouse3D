@@ -3,7 +3,7 @@
 import {css, html, nothing} from 'lit';
 import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
-import type {ItemType} from '../catalog/types.ts';
+import type {ItemSize, ItemType} from '../catalog/types.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
@@ -652,10 +652,13 @@ export class Inspector extends ShElement {
             resizeItem(get(d), s.size);
             if (s.params) get(d).params = {...get(d).params, ...s.params};
         });
+        // two of one size differ in how they are made
+        const params = resolveParams(itemType(it.type)!, it.params), other = (s: (typeof sizes)[number]) => Object.entries(s.params ?? {}).filter(([k, v]) => params[k] !== v).length;
+        const same = (a: ItemSize, b: ItemSize) => near(a.w, b.w) && near(a.d, b.d) && near(a.h, b.h), taken = sizes.filter(s => same(s.size, it)).sort((a, b) => other(a) - other(b))[0];
         if (sizes.length <= 8) {
             return html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">
                 ${sizes.map(s => html`<button class="num" data-size-of=${tx(s.label)} title="${cm(s.size.w)} × ${cm(s.size.d)} × ${cm(s.size.h)}"
-                    aria-pressed=${near(s.size.w, it.w) && near(s.size.d, it.d) && near(s.size.h, it.h)} @click=${() => take(s)}>${tx(s.label)}</button>`)}
+                    aria-pressed=${s === taken} @click=${() => take(s)}>${tx(s.label)}</button>`)}
             </div></section>`;
         }
         const dims = [['w', 'ui.insp.width'], ['d', 'ui.insp.depth'], ['h', 'ui.insp.height']] as const;
@@ -663,7 +666,7 @@ export class Inspector extends ShElement {
         const choose = (dim: 'w' | 'd' | 'h', v: number) => {
             const fits = sizes.filter(s => near(s.size[dim], v));
             const far = (s: (typeof sizes)[number]) => dims.reduce((n, [k]) => n + Math.abs(s.size[k] - it[k]), 0);
-            const best = fits.sort((a, b) => far(a) - far(b))[0];
+            const best = fits.sort((a, b) => far(a) - far(b) || other(a) - other(b))[0];
             if (best) take(best);
         };
         return html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="dims">

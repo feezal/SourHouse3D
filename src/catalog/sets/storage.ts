@@ -14,6 +14,8 @@ const floor = {category: 'storage', mount: 'floor', snapBack: true} as const;
 /** whole centimetres, as the shops name them (201 for 201.2); the size itself is exact */
 const cm = (n: number): string => String(Math.round(n * 100));
 const sizes = (d: number, h: number, ...w: number[]): NonNullable<ItemType['sizes']> => w.map(x => ({label: `${cm(x)} × ${cm(d)} × ${cm(h)}`, size: {w: x, d, h}}));
+/** ready-made pieces that are more than a size */
+const kitted = (...list: [string, string, ItemSize, Params][]): NonNullable<ItemType['sizes']> => list.map(([de, en, size, params]) => ({label: {de, en}, size, params}));
 const look = (p: Params): FrontOpts => ({style: p.front as FrontStyle, handle: p.handle as HandleKind});
 const count = (id: string, de: string, en: string, value: number, min: number, max: number) => ({id, label: {de, en}, type: 'number' as const, default: value, min, max, step: 1});
 const plan = ({w, d}: ItemSize, cells = 1, frontDepth: number = FRONT) => {
@@ -42,7 +44,7 @@ function under(m: Model, {w, d}: ItemSize, kind: string, leg = 0.14): number {
 
 const wardrobe: ItemType = {
     ...floor, category: 'sleeping', id: 'wardrobe', name: {de: 'Kleiderschrank', en: 'Wardrobe'}, keywords: ['schrank', 'schlafzimmer', 'wardrobe', 'closet', 'schwebetürenschrank'],
-    size: {w: 1.8, d: 0.6, h: 2.1}, sizes: sizes(0.6, 2.1, 0.9, 1.35, 1.8, 2.25, 2.7), min: {w: 0.45, d: 0.4, h: 1.5}, max: {w: 4, d: 0.8, h: 2.8}, surface: 1,
+    size: {w: 1.8, d: 0.6, h: 2.1}, flatpack: true, sizes: [...sizes(0.6, 2.1, 0.9, 1.35, 1.8, 2.25, 2.7), ...kitted(['117 × 50 × 190, Spiegel', '117 × 50 × 190, mirror', {w: 1.17, d: 0.5, h: 1.9}, {doors: 'hinged', mirror: 'middle'}])], min: {w: 0.45, d: 0.4, h: 1.5}, max: {w: 4, d: 0.8, h: 2.8}, surface: 1,
     params: [choice('doors', 'Türen', 'Doors', {hinged: ['Drehtüren', 'Hinged'], sliding: ['Schwebetüren', 'Sliding']}), choice('front', 'Front', 'Front', {flat: ['Glatt', 'Flat'], frame: ['Rahmen', 'Framed']}),
         choice('mirror', 'Spiegel', 'Mirror', {none: ['Ohne', 'None'], middle: ['Mitte', 'Middle'], all: ['Alle Türen', 'All doors']}), handleParam('bar')],
     slots: slots('body', 'front', 'handle', 'mirror', 'metal'),
@@ -130,7 +132,11 @@ function vases(m: Model, x: Span, y: number, z: number, seed: number, room: numb
         m.slot(DECO[(seed + i) % 3]!).lathe([(q[0] + q[1]) / 2, y, z], [[0, 0], [r * 0.6, 0], [r, h * 0.35], [r * 0.85, h * 0.6], [r * 0.4, h * 0.88], [r * 0.5, h], [r * 0.42, h], [r * 0.32, h * 0.88], [0, h * 0.8]], {seg: 12, crease: 50});
     });
 }
-const sideboard = board3('sideboard', {de: 'Sideboard', en: 'Sideboard'}, ['anrichte', 'kommode', 'wohnzimmer', 'buffet', 'sideboard'], {w: 1.6, d: 0.42, h: 0.75}, {sizes: sizes(0.42, 0.75, 1.2, 1.6, 2, 2.4), max: {w: 3, d: 0.6, h: 1.1}}, 'mixed');
+const sideboard = board3('sideboard', {de: 'Sideboard', en: 'Sideboard'}, ['anrichte', 'kommode', 'wohnzimmer', 'buffet', 'sideboard'], {w: 1.6, d: 0.42, h: 0.75}, {
+    flatpack: true, max: {w: 3, d: 0.6, h: 1.1}, sizes: [...sizes(0.42, 0.75, 1.2, 1.6, 2, 2.4), ...kitted(
+        ['140 × 37 × 75, schlicht', '140 × 37 × 75, plain', {w: 1.4, d: 0.37, h: 0.75}, {layout: 'mixed', front: 'flat', base: 'plinth', handle: 'none'}],
+        ['157 × 47 × 88, Landhaus', '157 × 47 × 88, country', {w: 1.57, d: 0.47, h: 0.88}, {layout: 'mixed', front: 'frame', base: 'legs', handle: 'knob'}])],
+}, 'mixed');
 const highboard = board3('highboard', {de: 'Highboard', en: 'Highboard'}, ['anrichte', 'vitrine', 'wohnzimmer', 'highboard'], {w: 1.1, d: 0.42, h: 1.35}, {sizes: sizes(0.42, 1.35, 0.6, 1.1, 1.6), max: {w: 2, d: 0.6, h: 1.6}}, 'glass');
 const vitrine = board3('display-cabinet', {de: 'Vitrine', en: 'Display cabinet'}, ['glasschrank', 'geschirr', 'esszimmer', 'vitrine', 'cabinet'], {w: 0.95, d: 0.4, h: 1.95}, {sizes: sizes(0.4, 1.95, 0.55, 0.95), max: {w: 1.6, d: 0.6, h: 2.3}}, 'vitrine');
 
@@ -252,14 +258,15 @@ const shoeRack: ItemType = {
     symbol: size => plan(size, 1, 0),
 };
 const shoeCabinet: ItemType = {
-    ...floor, id: 'shoe-cabinet', name: {de: 'Schuhschrank', en: 'Shoe cabinet'}, keywords: ['flur', 'diele', 'schuhkipper', 'schuhe', 'shoes'], size: {w: 0.8, d: 0.22, h: 1.2}, sizes: [...sizes(0.22, 1.2, 0.5, 0.8, 1), ...sizes(0.22, 0.8, 0.8)], min: {w: 0.4, d: 0.16, h: 0.4}, max: {w: 1.6, d: 0.4, h: 2}, surface: 1,
-    params: [frontParamOf('flat', 'frame'), handleParam('edge')], slots: slots('body', 'front', 'handle'),
+    ...floor, id: 'shoe-cabinet', flatpack: true, name: {de: 'Schuhschrank', en: 'Shoe cabinet'}, keywords: ['flur', 'diele', 'schuhkipper', 'schuhklappe', 'schuhe', 'shoes'], size: {w: 0.8, d: 0.22, h: 1.2}, sizes: [...sizes(0.22, 1.2, 0.5, 0.8, 1), ...sizes(0.22, 0.8, 0.8), ...kitted(['105 × 22 × 107', '105 × 22 × 107', {w: 1.05, d: 0.22, h: 1.07}, {base: 'plinth', rows: '2'}], ['88 × 30 × 122, auf Füßen', '88 × 30 × 122, on legs', {w: 0.88, d: 0.3, h: 1.22}, {base: 'legs', rows: '2', front: 'frame', handle: 'knob'}])], min: {w: 0.4, d: 0.16, h: 0.4}, max: {w: 1.6, d: 0.4, h: 2}, surface: 1,
+    params: [choice('rows', 'Klappen übereinander', 'Rows of flaps', {auto: ['Nach der Höhe', 'By its height'], 1: ['1', '1'], 2: ['2', '2'], 3: ['3', '3'], 4: ['4', '4'], 5: ['5', '5']}, 'auto'), frontParamOf('flat', 'frame'), choice('base', 'Unterbau', 'Base', {plinth: ['Sockel', 'Plinth'], legs: ['Füße', 'Legs']}), handleParam('edge')], slots: slots('body', 'front', 'handle', {legs: WHITE}),
     build({w, d, h}, p) {
-        const m = new Model(), z = d / 2 - FRONT - 0.004, x: Span = [-w / 2, w / 2];
-        board(m.slot('body'), x, [0.06, h - 0.018], [-d / 2, z - 0.001], 0.001);
+        const m = new Model(), z = d / 2 - FRONT - 0.004, x: Span = [-w / 2, w / 2], legs = p.base === 'legs' && h > 0.6, y0 = legs ? 0.2 : 0.06;
+        board(m.slot('body'), x, [y0, h - 0.018], [-d / 2, z - 0.001], 0.001);
         board(m.slot('body'), x, [h - 0.018, h], [-d / 2, d / 2], 0.002);
-        board(m.slot('body'), inset(x, 0.01), [0, 0.06], [-d / 2, z - 0.03]);
-        for (const c of split(x, w > 0.9 ? 2 : 1)) drawers(m, c, [0.06, h - 0.018], z, Array<number>(Math.max(1, Math.round((h - 0.08) / 0.38))).fill(1), {...look(p), pull: 'top', length: 0.2});
+        if (legs) for (const a of [-1, 1]) for (const b of [-d / 2 + 0.024, z - 0.024]) m.slot('legs').leg([a * (w / 2 - 0.024), y0 + 0.001, b], [a * (w / 2 - 0.024), 0, b], 0.022, 0.015, {square: true});
+        else board(m.slot('body'), inset(x, 0.01), [0, 0.06], [-d / 2, z - 0.03]);
+        for (const c of split(x, w > 0.9 ? 2 : 1)) drawers(m, c, [y0, h - 0.018], z, Array<number>(Number(p.rows) || Math.max(1, Math.round((h - y0 - 0.02) / 0.38))).fill(1), {...look(p), pull: 'top', length: 0.2});
         return m.parts();
     },
     symbol: size => plan(size, size.w > 0.9 ? 2 : 1),

@@ -6,6 +6,7 @@ import type {Part, PartRole} from './types.ts';
 import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {V3} from '../geom/mesh.ts';
 import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, cutter, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {type Region, dissolve, intersectConvex, splitConvex} from '../geom/clip.ts';
 import {coatColor, fasciaCoat, roofWindowCoat} from '../model/coats.ts';
 import {DEFAULTS} from '../model/doc.ts';
@@ -13,7 +14,7 @@ import {GUTTER, PIPE, type PipePoint, pipeStands} from './downpipes.ts';
 import {openingParts} from './openings.ts';
 
 export function buildRoofs({doc, cache, parts}: BuildContext): void {
-    parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels], () => roofParts(doc)));
+    parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels, [...groundRoofs(doc)].join()], () => roofParts(doc)));
     // the downpipes look at all that stands around the house: found anew after each change, so compared by where they are
     for (const [id, pipes] of downpipes(doc)) {
         const {levelId} = doc.roofs[id]!;
@@ -41,9 +42,9 @@ export function roofParts(doc: HomeDoc): Part[] {
         const key = `${ref.kind}:${ref.id}:r-${body.cross ? `x${body.cross.edge}-` : ''}`;
         const levelId = body.level.id;
         const put = (name: string, part: string, role: PartRole, mb: MeshBuilder, finish: Finish): void => {
-            if (!mb.empty) parts.push({key: key + name, ref: {...ref, part}, levelId, role, mesh: mb.build(), finish});
+            if (!mb.empty) parts.push({key: key + name, ref: {...ref, part}, levelId, role: body.ground ? 'zone' : role, mesh: mb.build(), finish});
         };
-        const others = s.hides.flatMap((h, i) => (i === bi ? [] : h));
+        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h));
         const base = body.level.elevation;
         const top = solveRoof(body.roof, base, 'top'), under = solveRoof(body.roof, base, 'under');
         const flat = top.faces.every(f => f.m === 0);
@@ -142,7 +143,7 @@ function valleys(s: RoofSurfaces): Part[] {
     for (const [body, mb] of builders) {
         if (mb.empty) continue;
         const ref: Part['ref'] = body.dormer ? {kind: 'dormer', id: body.dormer.id} : {kind: 'roof', id: body.owner.id};
-        parts.push({key: `${ref.kind}:${ref.id}:r-${body.cross ? `x${body.cross.edge}-` : ''}valley`, ref: {...ref, part: 'valley'}, levelId: body.level.id, role: 'roof-trim', mesh: mb.build(), finish: SHEET});
+        parts.push({key: `${ref.kind}:${ref.id}:r-${body.cross ? `x${body.cross.edge}-` : ''}valley`, ref: {...ref, part: 'valley'}, levelId: body.level.id, role: body.ground ? 'zone' : 'roof-trim', mesh: mb.build(), finish: SHEET});
     }
     return parts;
 }
@@ -157,8 +158,8 @@ export function downpipes(doc: HomeDoc): Map<Id, PipePoint[][]> {
     if (!Object.values(doc.roofs).some(wanted)) return out;
     const s = roofSurfaces(doc), stand = pipeStands(doc);
     s.bodies.forEach((body, bi) => {
-        if (body.dormer || body.cross || !wanted(body.owner)) return;
-        const others = s.hides.flatMap((h, i) => (i === bi ? [] : h));
+        if (body.dormer || body.cross || body.ground || !wanted(body.owner)) return;
+        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h));
         const top = solveRoof(body.roof, body.level.elevation, 'top');
         if (top.faces.every(f => f.m === 0)) return;
         const n = top.outline.length, fp = body.roof.footprint, pipes: PipePoint[][] = [];

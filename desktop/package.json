@@ -1,0 +1,22 @@
+{
+  "name": "sourhouse3d-desktop",
+  "productName": "SourHouse3D",
+  "version": "0.0.0",
+  "description": "Model your own house in 3D: the desktop application",
+  "private": true,
+  "type": "module",
+  "main": "main/index.mjs",
+  "desktopName": "sourhouse3d-desktop.desktop",
+  "license": "AGPL-3.0-only",
+  "author": "Sebastian Raff <hobbyquaker@gmail.com>",
+  "homepage": "https://github.com/feezal/SourHouse3D",
+  "scripts": {
+    "start": "node scripts/pack.mjs --page-only && electron .",
+    "pack": "node scripts/pack.mjs",
+    "test": "node scripts/pack.mjs --page-only && playwright test -c playwright.config.ts"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

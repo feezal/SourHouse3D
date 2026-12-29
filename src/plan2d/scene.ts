@@ -17,7 +17,7 @@ import {placeLabels} from './labels.ts';
 import {GROUND} from './palette.ts';
 import {contentBounds} from './plan-bounds.ts';
 import {layingOf, type Laying} from './patterns.ts';
-import {dormerRect, quietRoofs, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
+import {dormerRect, groundPlan, quietRoofs, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
 import {barrierSvg, isOverhead, itemSvg, openingSvg, stairSvg} from './symbols.ts';
 
 /** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. */
@@ -121,6 +121,11 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         // as long as it is made of what its kind is made of; a bed under bark or a path of clinker looks like that
         const look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
         put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color) + border);
+    }
+
+    if (garden) for (const r of groundPlan(doc, levelId)) {
+        put('zone', `roof:${r.id}`, surface('zone ramp', r.d, r.finish, GROUND.paving.share, 'ground') + (r.arrows ? p('thin', r.arrows) : ''));
+        for (const [i, x] of r.pitches.entries()) texts.push({key: `ramp:${r.id}:${i}`, p: x.p, space: 1.4, lines: [{cls: 'note', text: x.text}]});
     }
 
     const down = o.below ? levelBelow(doc, levelId) : undefined;

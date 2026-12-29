@@ -6,6 +6,8 @@ What changes for those who use SourHouse3D, newest first. How versions are count
 
 The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
 
+- **An application for Windows, macOS and Linux:** the same program in a window of its own, with real files (`.sourhouse`, double click, recent files), the system's menus, and the
+  assistant's key in the system's keyring. It works for itself or connects to your own server. It is not signed yet; the [README](README.md#the-first-start) says how to start it.
 - **Houses:** walls, storeys, cellar, rooms with their living area, doors and windows, stairs, and real roofs (gable, hip, half-hip, pyramid, shed, mansard, flat)
   with dormers, roof windows and solar panels. Sloped ceilings follow by themselves. Downpipes are drawn when they are switched on at the roof, and only
   outside on a wall that goes down to the ground or to a lower roof.
@@ -13,6 +15,9 @@ The first version with a number. A development version: the file format may stil
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
 - **Modular metal furniture and a desk with a metal frame:** a sideboard, a shelf, a TV bench or a mobile pedestal is one piece. Click a compartment in the front
   view and give it a door, a flap, drawers, glass or a colour of its own; add columns and rows, or leave compartments out for a stepped shelf.
+- **Flat-pack furniture in the common sizes of shops**, together under "Flat-pack" at the end of the catalogue's row of groups: a modular sofa, sofa beds and a day
+  bed that are pulled out by one switch, a wing chair, a reversible children's bed, a shelf with wire baskets, a toy bench, a picture ledge for pictures of your own, and
+  many more sizes and looks for sofas, desks, shoe cabinets, sideboards and shelves.
 - **Add-on sets:** whoever runs the server can add further looks for furniture as files of data; the app fetches them after the login
   ([how](docs/addon-sets.md)).
 - **Cars in their real size:** a small hatchback, a rear-engined sports car and a large SUV, each with an outline, mirrors and the reach of its open doors in the plan, so one sees
@@ -22,6 +27,7 @@ The first version with a number. A development version: the file format may stil
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.
 - **A menu on right click**, or with the menu key, on everything in the plan and in 3D and in the lists. It only doubles what the panels, the tools and the search
   offer, so nothing depends on a right mouse button.
+- **Drives and ramps** drawn as a flat roof that begins at the ground belong to the garden: they stay when a storey is chosen or the roofs are hidden.
 - **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
   a picture or a PDF can be traced.
 - **The house in feezal** (6.1.0 or later) has its floors, roofs, shutters and moving parts as drawn: [the format](docs/feezal-format.md).
@@ -29,5 +35,5 @@ The first version with a number. A development version: the file format may stil
   single things over from it ("the attic as in that house"); that other house is never changed.
 - **Optional server:** keeps the key, the houses and the conversations for all devices, with a login over OpenID Connect. It now delivers the page too, so no
   web server is needed to try it.
-- **Installation** as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.
+- **On a server of your own:** installation as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.
 - The version stands at the end of the menu at the top right, with the licences of everything that is built in.

@@ -1,8 +1,9 @@
 // The roof on the plan: eaves and verges, ridges, hips and valleys, where the water runs and how steep it is.
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {dormerFrame, faceLines, roofSurfaces, roofWindowFrame, type RoofLineKind, type SurfaceFace} from '../geom/roof.ts';
 import {add, area, boundsOf, deg, leftOf, mul, pointInPolygon, sub, dot} from '../geom/vec.ts';
 import {levelOf, onLevel} from '../model/doc.ts';
-import type {Dormer, HomeDoc, Id, Pt, RoofWindow} from '../model/types.ts';
+import type {Dormer, Finish, HomeDoc, Id, Pt, RoofWindow} from '../model/types.ts';
 import {path, seg} from './svg.ts';
 
 const CLASS: Record<RoofLineKind, string> = {eave: 'roof-edge', verge: 'roof-edge', ridge: 'roof-ridge', hip: 'roof-line', valley: 'roof-valley', break: 'roof-line', step: 'roof-line'};
@@ -18,7 +19,7 @@ export function roofWindowRect(doc: HomeDoc, x: RoofWindow): Pt[] | null {
     return (owner && roofWindowFrame(x, owner, elevationOf(doc, x.roofId))?.rect) ?? null;
 }
 
-const facesOf = (doc: HomeDoc, levelId: Id): SurfaceFace[] => roofSurfaces(doc).top.filter(f => f.body.level.id === levelId && !f.body.owner.hidden);
+const facesOf = (doc: HomeDoc, levelId: Id, ground = false): SurfaceFace[] => roofSurfaces(doc).top.filter(f => f.body.level.id === levelId && f.body.ground === ground && !f.body.owner.hidden);
 
 /**
  * The roofs that stand back on their storey: one works on the door and the room of a porch there, not on its ridge. Small ones that
@@ -26,7 +27,7 @@ const facesOf = (doc: HomeDoc, levelId: Id): SurfaceFace[] => roofSurfaces(doc).
  */
 export function quietRoofs(doc: HomeDoc, levelId: Id, inHand: 'all' | ReadonlySet<Id> = NONE): ReadonlySet<Id> {
     if (inHand === 'all') return NONE;
-    const roofs = onLevel(doc.roofs, levelId).filter(r => !r.hidden);
+    const ground = groundRoofs(doc), roofs = onLevel(doc.roofs, levelId).filter(r => !r.hidden && !ground.has(r.id));
     const house = onLevel(doc.rooms, levelId).reduce((sum, r) => sum + (r.auto ? area(r.polygon) : 0), 0);
     const boxes = new Map(roofs.map(r => [r.id, boundsOf(r.footprint)]));
     return new Set(roofs.filter(r => {
@@ -54,23 +55,41 @@ export function roofPlan(doc: HomeDoc, levelId: Id, quiet: ReadonlySet<Id> = NON
     let svg = [...by].map(([c, d]) => `<path class="${c}" d="${d}"/>`).join('');
     const pitches: RoofDrawing['pitches'] = [];
     faces.forEach((f, i) => {
-        if (back(f)) return;
-        const region = f.regions.reduce<{outer: Pt[]; holes: Pt[][]} | null>((a, r) => (!a || area(r.outer) > area(a.outer) ? r : a), null);
-        const g = Math.hypot(f.face.plane.a, f.face.plane.b);
-        if (!region || g < 0.01 || area(region.outer) < (f.body.dormer ? 2.5 : 5)) return;
-        const down = {x: -f.face.plane.a / g, y: -f.face.plane.b / g}, side = leftOf(down);
-        const inside = (q: Pt): boolean => pointInPolygon(q, region.outer) && !region.holes.some(h => pointInPolygon(q, h));
-        // beside the middle, where names, stairs and partitions like to be; towards the corner of its eave
-        const along = region.outer.map(q => dot(q, side)), across = region.outer.map(q => dot(q, down));
-        const s0 = Math.min(...along), s1 = Math.max(...along), d0 = Math.min(...across), d1 = Math.max(...across);
-        const at = (s: number, d: number): Pt => add(mul(side, s0 + (s1 - s0) * s), mul(down, d0 + (d1 - d0) * d));
-        const c = [at(0.18, 0.5), at(0.82, 0.5), at(0.3, 0.6), at(0.5, 0.5), at(0.5, 0.7)].find(q => inside(q) && inside(add(q, mul(down, 0.5))) && inside(add(q, mul(down, -0.5))));
-        if (!c) return;
-        const a = add(c, mul(down, -0.4)), b = add(c, mul(down, 0.4)), k = mul(side, 0.08), h = add(b, mul(down, -0.16));
-        svg += `<path class="roof-line" d="${seg(a, b)}${path([add(h, k), b, sub(h, k)], false)}"/>`;
-        pitches.push({key: `slope:${f.body.owner.id}:${i}`, p: add(a, mul(down, -0.18)), text: `${Math.round(deg(Math.atan(g)) * 10) / 10}°`});
+        const at = back(f) ? null : slopeOn(f);
+        if (!at) return;
+        svg += `<path class="roof-line" d="${at.arrow}"/>`;
+        pitches.push({key: `slope:${f.body.owner.id}:${i}`, ...at.pitch});
     });
     return {svg, pitches, lines: all.filter(l => l.kind !== 'eave' && l.kind !== 'verge').map(l => [l.a, l.b])};
+}
+
+/** Where the water runs on a face, and how steep it is; null where it is level or too small to say so. */
+function slopeOn(f: SurfaceFace): {arrow: string; pitch: {p: Pt; text: string}} | null {
+    const region = f.regions.reduce<{outer: Pt[]; holes: Pt[][]} | null>((a, r) => (!a || area(r.outer) > area(a.outer) ? r : a), null);
+    const g = Math.hypot(f.face.plane.a, f.face.plane.b);
+    if (!region || g < 0.01 || area(region.outer) < (f.body.dormer ? 2.5 : 5)) return null;
+    const down = {x: -f.face.plane.a / g, y: -f.face.plane.b / g}, side = leftOf(down);
+    const inside = (q: Pt): boolean => pointInPolygon(q, region.outer) && !region.holes.some(h => pointInPolygon(q, h));
+    // beside the middle, where names, stairs and partitions like to be; towards the corner of its eave
+    const along = region.outer.map(q => dot(q, side)), across = region.outer.map(q => dot(q, down));
+    const s0 = Math.min(...along), s1 = Math.max(...along), d0 = Math.min(...across), d1 = Math.max(...across);
+    const at = (s: number, d: number): Pt => add(mul(side, s0 + (s1 - s0) * s), mul(down, d0 + (d1 - d0) * d));
+    const c = [at(0.18, 0.5), at(0.82, 0.5), at(0.3, 0.6), at(0.5, 0.5), at(0.5, 0.7)].find(q => inside(q) && inside(add(q, mul(down, 0.5))) && inside(add(q, mul(down, -0.5))));
+    if (!c) return null;
+    const a = add(c, mul(down, -0.4)), b = add(c, mul(down, 0.4)), k = mul(side, 0.08), h = add(b, mul(down, -0.16));
+    return {arrow: seg(a, b) + path([add(h, k), b, sub(h, k)], false), pitch: {p: add(a, mul(down, -0.18)), text: `${Math.round(deg(Math.atan(g)) * 10) / 10}°`}};
+}
+
+export interface GroundDrawing { id: Id; d: string; finish: Finish; arrows: string; pitches: {p: Pt; text: string}[] }
+
+/** Drives and ramps that are drawn as roofs: surfaces of the garden with an arrow down the slope. */
+export function groundPlan(doc: HomeDoc, levelId: Id): GroundDrawing[] {
+    const by = new Map<Id, SurfaceFace[]>();
+    for (const f of facesOf(doc, levelId, true)) by.set(f.body.owner.id, [...(by.get(f.body.owner.id) ?? []), f]);
+    return [...by].map(([id, faces]) => {
+        const slopes = faces.map(slopeOn).filter(s => s !== null);
+        return {id, d: faces.flatMap(f => f.regions.flatMap(r => [r.outer, ...r.holes])).map(r => path(r)).join(''), finish: doc.roofs[id]!.covering, arrows: slopes.map(s => s.arrow).join(''), pitches: slopes.map(s => s.pitch)};
+    });
 }
 
 /** Only the outer edge, for the storey above: a porch roof seen from the window over it. */

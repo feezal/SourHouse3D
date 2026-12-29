@@ -11,16 +11,18 @@ import './strings.ts';
 export {assetNow, getAsset, onAssets, putAsset} from './assets.ts';
 export {pickFile, registerFileType, type FileType} from './files.ts';
 
-let current: Session | null = null, syncing: Sync | null = null;
+let current: Session | null = null, syncing: Sync | null = null, onDisk: Files | null = null;
 /** The open project and its state of saving; null before `restore`. */
 export const session = (): Session | null => current;
+/** Files on disk; for the desktop application, which opens some by itself. */
+export const files = (): Files | null => onDisk;
 /** What the optional server has of it. */
 export const sync = (): Sync | null => syncing;
 
 export function registerFileActions(editor: Editor): void {
     current = new Session(editor);
     syncing = new Sync(editor, current);
-    const files = new Files(editor, current);
+    const files = onDisk = new Files(editor, current);
     files.listen();
     editor.registerAction(...fileActions(editor, current, files, syncing));
     registerPlanFiles(editor);

@@ -124,7 +124,7 @@ export class CatalogPanel extends ShElement {
         .empty { padding: var(--sh-space-6) var(--sh-space-3); color: var(--sh-text-muted); text-align: center; }
     `];
     protected override watch = ['tool', 'lang', 'prefs'] as const;
-    declare category: CatalogCategory | 'all';
+    declare category: CatalogCategory | 'all' | 'flatpack';
     /** asked for from outside (the garden menu's trees): shown when it changes */
     declare start: string;
     declare query: string;
@@ -178,8 +178,9 @@ export class CatalogPanel extends ShElement {
         const cats = ORDER.filter(c => all.some(x => x.category === c));
         const words = fold(this.query).split(/\s+/).filter(Boolean);
         const active = this.#active();
+        const together = this.category === 'flatpack';
         const match = (x: ItemType) => {
-            const hay = fold(`${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`);
+            const hay = fold(`${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id} ${x.flatpack ? t('ui.catalog.flatpack.words') : ''}`);
             return words.every(w => hay.includes(w));
         };
         // who types WC means the thing of that name, not the washbasin that is found under it as well
@@ -187,9 +188,10 @@ export class CatalogPanel extends ShElement {
             const name = fold(tx(x.name));
             return name.startsWith(words[0]!) ? 0 : name.includes(words[0]!) ? 1 : 2;
         };
-        const list = words.length ? all.filter(match).sort((a, b) => rank(a) - rank(b)) : this.category === 'all' ? all : all.filter(x => x.category === this.category);
+        const list = words.length ? all.filter(match).sort((a, b) => rank(a) - rank(b)) : this.category === 'all' ? all : all.filter(x => together ? x.flatpack : x.category === this.category);
         const recent = getPrefs().recentItems.map(id => all.find(x => x.id === id)).filter(x => x !== undefined).slice(0, 4);
-        const grouped = !words.length && this.category === 'all';
+        // what comes flat-packed is a selection across the categories, so it keeps their headings
+        const grouped = !words.length && (this.category === 'all' || together), shown = together ? list : all;
         return html`
             <header><h2>${t('ui.catalog')}</h2>
                 <button class="btn" aria-label=${t('ui.close')} title=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-panel', {detail: null, bubbles: true, composed: true}))}>
@@ -203,13 +205,15 @@ export class CatalogPanel extends ShElement {
                     <button class="cat" role="radio" aria-checked=${this.category === 'all' && !words.length} @click=${() => { this.category = 'all'; this.query = ''; }}>${t('ui.catalog.all')}</button>
                     ${cats.map(c => html`<button class="cat" role="radio" data-category=${c} aria-checked=${this.category === c && !words.length}
                         @click=${(e: Event) => { this.category = c; this.query = ''; (e.currentTarget as HTMLElement).scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'}); }}>${t(`ui.cat.${c}`)}</button>`)}
+                    <button class="cat" role="radio" data-category="flatpack" aria-checked=${together && !words.length} title=${t('ui.catalog.flatpack.hint')}
+                        @click=${(e: Event) => { this.category = 'flatpack'; this.query = ''; (e.currentTarget as HTMLElement).scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'}); }}>${t('ui.catalog.flatpack')}</button>
                 </div>
             </div>
             <div class="body scroll">
                 ${all.length === 0 ? html`<div class="empty">${t('ui.catalog.none')}</div>` : list.length === 0 ? html`<div class="empty">${t('ui.catalog.empty')}</div>` : nothing}
-                ${grouped && recent.length ? html`<h4>${t('ui.catalog.recent')}</h4><div class="grid">${recent.map(x => this.#tile(x, undefined))}</div>` : nothing}
+                ${grouped && !together && recent.length ? html`<h4>${t('ui.catalog.recent')}</h4><div class="grid">${recent.map(x => this.#tile(x, undefined))}</div>` : nothing}
                 ${grouped
-                    ? cats.map(c => html`<h4>${t(`ui.cat.${c}`)}</h4><div class="grid">${all.filter(x => x.category === c).map(x => this.#tile(x, active))}</div>`)
+                    ? cats.filter(c => shown.some(x => x.category === c)).map(c => html`<h4>${t(`ui.cat.${c}`)}</h4><div class="grid">${shown.filter(x => x.category === c).map(x => this.#tile(x, active))}</div>`)
                     : html`<div class="grid">${list.map(x => this.#tile(x, active))}</div>`}
             </div>`;
     }

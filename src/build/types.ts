@@ -47,6 +47,9 @@ export interface Part {
     bulbs?: V3[];
 }
 
+/** A surface of the garden: an area, or a drive that is drawn as a roof (geom/ground-roofs.ts). */
+export const isGround = (p: Pick<Part, 'ref' | 'role'>): boolean => p.ref.kind === 'zone' || (p.ref.kind === 'roof' && p.role === 'zone');
+
 export interface LightSource {
     ref: EntityRef;
     levelId: Id;

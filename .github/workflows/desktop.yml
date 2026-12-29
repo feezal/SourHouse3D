@@ -1,0 +1,117 @@
+# The desktop application for Windows, macOS and Linux: docs/desktop.md. It is built, started once, and laid down with the run; nothing is
+# published here. By hand (Actions, Desktop application, Run workflow) it gives files to try before there is a release. release.yml calls it too.
+name: Desktop application
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    # without them the application for macOS is not signed by a developer Apple knows, and says so at its first start
+    secrets:
+      APPLE_ID: {required: false}
+      APPLE_APP_SPECIFIC_PASSWORD: {required: false}
+      APPLE_TEAM_ID: {required: false}
+      APPLE_CERTIFICATE_P12: {required: false}
+      APPLE_CERTIFICATE_PASSWORD: {required: false}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # the others go on: what they built can be tried all the same. A release waits for all of them
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Linux, system: linux, os: ubuntu-latest, app: linux-unpacked/sourhouse3d-desktop}
+          - {name: macOS, system: mac, os: macos-latest, app: mac-universal/SourHouse3D.app/Contents/MacOS/SourHouse3D}
+          - {name: Windows, system: win, os: windows-latest, app: win-unpacked/SourHouse3D.exe}
+    defaults:
+      run:
+        shell: bash
+    env:
+      HAS_APPLE: ${{ secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_CERTIFICATE_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # no cache: nothing another run left behind gets into what people install
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      # Electron no longer fetches its program by itself
+      - run: npm ci && npx install-electron
+        working-directory: desktop
+
+      - name: The application's tests
+        if: matrix.system == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          # this Ubuntu lets only programs it knows make a sandbox of their own
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm run desktop:test
+
+      - name: Pack for macOS, signed and notarised
+        if: matrix.system == 'mac' && env.HAS_APPLE == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_LINK: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: npm run desktop:pack -- --mac -c.mac.notarize=true
+      - name: Pack
+        if: matrix.system != 'mac' || env.HAS_APPLE != 'true'
+        env:
+          SYSTEM: ${{ matrix.system }}
+          # not with some certificate that happens to lie on the machine
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run desktop:pack -- "--$SYSTEM"
+      - name: Has the application on macOS its own identity?
+        if: matrix.system == 'mac'
+        run: node desktop/scripts/mac-identity.mjs check desktop/out/mac-universal
+
+      # Windows, once a signing service is there (docs/desktop.md, "Signing"). SignPath signs what a run has laid down and gives it back:
+      # - id: unsigned
+      #   if: matrix.system == 'win'
+      #   uses: actions/upload-artifact@v4
+      #   with: {name: unsigned, path: 'desktop/out/*.exe'}
+      # - if: matrix.system == 'win'
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      #     project-slug: sourhouse3d
+      #     signing-policy-slug: release-signing
+      #     github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      #     wait-for-completion: true
+      #     output-artifact-directory: desktop/out
+
+      - name: Is every file there, under the name the README gives?
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: node scripts/release.mjs files desktop/out "$SYSTEM"
+      # before it is started: what does not start here may be worth a look on a real machine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.system }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          path: |
+            desktop/out/*.exe
+            desktop/out/*.dmg
+            desktop/out/*.zip
+            desktop/out/*.AppImage
+            desktop/out/*.deb
+      - name: Start it
+        env:
+          SH_APP: ${{ github.workspace }}/desktop/out/${{ matrix.app }}
+        run: npm run desktop:test -- packed

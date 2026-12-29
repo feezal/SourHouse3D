@@ -346,7 +346,9 @@ const paperLamp = ({w, d, h}: ItemSize): {foot: number; bulbs: [number, number, 
 };
 const paperColumn: ItemType = {
     ...standing, id: 'lamp-paper', name: {de: 'Papier-Stehleuchte', en: 'Paper floor lamp'},
-    keywords: ['lampe', 'stehlampe', 'papierlampe', 'papierleuchte', 'papierstehlampe', 'reispapier', 'japanpapier', 'eckig', 'säule', 'lichtsäule', 'wohnzimmer', 'paper lamp', 'rice paper', 'square', 'column'],
+    keywords: ['lampe', 'stehlampe', 'papierlampe', 'papierleuchte', 'papierstehlampe', 'reispapier', 'japanpapier', 'eckig', 'säule', 'lichtsäule', 'wohnzimmer', 'paper lamp', 'rice paper', 'square', 'column', 'stoffleuchte'], flatpack: true,
+    sizes: [{label: {de: 'Eckig, 22 × 22 × 140', en: 'Square, 22 × 22 × 140'}, size: {w: 0.22, d: 0.22, h: 1.4}, params: {shape: 'square'}},
+        {label: {de: 'Rund, ⌀ 19 × 138', en: 'Round, ⌀ 19 × 138'}, size: {w: 0.19, d: 0.19, h: 1.38}, params: {shape: 'round'}}],
     size: {w: 0.22, d: 0.22, h: 1.4}, min: {w: 0.1, d: 0.1, h: 0.3}, max: {w: 0.6, d: 0.6, h: 2.2},
     params: [choice('shape', 'Form', 'Shape', {square: ['Eckig', 'Square'], round: ['Rund', 'Round']})],
     slots: [slot('shade', 'Papier', 'Paper', {material: 'paper-crinkled'}), slot('body', 'Fuß', 'Foot', metal('steel')), bulb, cable],

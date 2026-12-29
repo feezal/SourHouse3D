@@ -19,9 +19,15 @@ const pillowsParam = (on: boolean): ParamSpec => ({id: 'pillows', label: {de: 'Z
 const armsParam: ParamSpec = {
     id: 'arms', label: {de: 'Armlehnen', en: 'Arms'}, type: 'select', default: 'soft', options: [
         {value: 'soft', label: {de: 'Weich', en: 'Soft'}}, {value: 'slim', label: {de: 'Schmal', en: 'Slim'}},
-        {value: 'wide', label: {de: 'Breit', en: 'Wide'}},
+        {value: 'wide', label: {de: 'Breit', en: 'Wide'}}, {value: 'level', label: {de: 'Gerade, so hoch wie der Rücken', en: 'Straight, level with the back'}},
+        {value: 'rolled', label: {de: 'Gerollt, mit Husse', en: 'Rolled, with a loose cover'}},
     ],
 };
+const pulledParam: ParamSpec = {id: 'bed', label: {de: 'Als Bett ausgezogen', en: 'Pulled out as a bed'}, type: 'boolean', default: false};
+const cm = (v: number): number => Math.round(v * 100);
+/** width × depth × height, as the shops write it */
+export const sofaSize = (w: number, d: number, h: number, params?: Params): NonNullable<ItemType['sizes']>[number] =>
+    ({label: `${cm(w)} × ${cm(d)} × ${cm(h)}`, size: {w, d, h}, ...(params ? {params} : {})});
 const sideParam = (de: string, en: string): ParamSpec => ({
     id: 'side', label: {de, en}, type: 'select', default: 'right', options: [
         {value: 'left', label: {de: 'Links (von vorn gesehen)', en: 'Left (seen from the front)'}},
@@ -32,14 +38,27 @@ const sideParam = (de: string, en: string): ParamSpec => ({
 // ---- sofas ----
 
 const LEG = 0.12, SEAT = 0.44, FRAME = 0.15, DEEP = 0.95;
-const armWidth = (p: Params): number => ({slim: 0.1, soft: 0.17, wide: 0.24})[String(p.arms)] ?? 0.17;
+const armWidth = (p: Params): number => ({slim: 0.1, soft: 0.17, wide: 0.24, level: 0.16, rolled: 0.22})[String(p.arms)] ?? 0.17;
 const split = (a: number, b: number, n: number): [number, number][] =>
     Array.from({length: n}, (_, i) => [a + (b - a) * i / n, a + (b - a) * (i + 1) / n]);
 const mirrored = (p: Params) => (ps: P2[]): P2[] => (p.side === 'left' ? ps.map(([x, y]) => [-x, y]) : ps);
 
 /** An arm from the back `z0` to the front `z1`, `x` its middle. */
-function sofaArm(m: Model, x: number, z0: number, z1: number, w: number, top: number): void {
-    m.slot('fabric').cushion([x, LEG, (z0 + z1) / 2], [w, top - LEG, z1 - z0], {r: Math.min(0.055, w * 0.45), crown: 0.012, bulge: 0.006, div: [1, 2, 4], seg: 2});
+function sofaArm(m: Model, x: number, z0: number, z1: number, w: number, top: number, r = 0.055): void {
+    m.slot('fabric').cushion([x, LEG, (z0 + z1) / 2], [w, top - LEG, z1 - z0], {r: Math.min(r, w * 0.45), crown: r < 0.05 ? 0.004 : 0.012, bulge: 0.006, div: [1, 2, 4], seg: 2});
+}
+/** An arm that ends in a roll turned outwards; it reaches down to the floor, like the cover over it. */
+function rolledArm(m: Model, x: number, z0: number, z1: number, w: number, top: number, side: number): void {
+    const s = m.slot('fabric'), r = w * 0.4, y = top - r, long = z1 - z0;
+    s.cushion([x - side * 0.0225, 0.05, (z0 + z1) / 2], [w - 0.045, y - 0.05, long - 0.012], {r: 0.03, crown: 0.004, bulge: 0.004, div: [1, 2, 4], seg: 2});
+    s.lathe([x + side * w * 0.1, y, z0 + 0.002], [[0, 0], [r * 0.8, 0], [r * 0.96, 0.012], [r, 0.035], [r, long - 0.045], [r * 0.95, long - 0.018], [r * 0.78, long - 0.004], [0, long - 0.004]], {seg: 28, tilt: -90, crease: 50});
+}
+/** The loose cover down to the floor, with a fold at the corners and between the seats. */
+function skirt(m: Model, w: number, z0: number, z1: number, seats: number): void {
+    const s = m.slot('fabric'), n = seats, each = w / n;
+    for (let i = 0; i < n; i++) s.box([-w / 2 + each * (i + 0.5), 0.006, z1 - 0.012], [each - 0.006, LEG + 0.03, 0.012], {r: 0.004});
+    for (const x of [-1, 1]) s.box([x * (w / 2 - 0.007), 0.006, (z0 + z1) / 2], [0.012, LEG + 0.03, z1 - z0 - 0.03], {r: 0.004});
+    s.box([0, 0, (z0 + z1) / 2], [w - 0.06, LEG, z1 - z0 - 0.06], {r: 0});
 }
 /** A seat cushion between x0…x1 and z0…z1. */
 function seat(m: Model, x0: number, x1: number, z0: number, z1: number): void {
@@ -67,19 +86,32 @@ const chaiseWidth = (inner: number): number => Math.min(0.95, inner * 0.48);
 function sofa(size: ItemSize, p: Params, seats: number, chaise = false): Model {
     const m = new Model(), {w, d, h} = size;
     const body = sofaBody(d, chaise), back = -d / 2, front = back + body;
-    const arm = armWidth(p), x0 = -w / 2 + arm, x1 = w / 2 - arm, armTop = Math.min(0.6, h - 0.17);
+    const arm = armWidth(p), x0 = -w / 2 + arm, x1 = w / 2 - arm, level = p.arms === 'level', rolled = p.arms === 'rolled';
+    const armTop = level ? h - 0.004 : rolled ? Math.min(0.66, h - 0.12) : Math.min(0.6, h - 0.17);
     m.group({mirror: p.side === 'left'}, () => {
         const fab = m.slot('fabric'), lounge = chaise ? chaiseWidth(x1 - x0) : 0;
         fab.box([0, LEG, (back + front) / 2 + 0.02], [x1 - x0 + 0.04, FRAME + 0.01, body - 0.07], {r: 0.02});
         if (chaise) fab.box([x1 - lounge / 2, LEG, d / 4], [lounge - 0.01, FRAME + 0.01, d / 2 - 0.012], {r: 0.025});
-        backFrame(m, [0, LEG, back + 0.07], [w - 0.02, h - 0.13 - LEG, 0.14]);
-        sofaArm(m, x0 - arm / 2, back + 0.015, front - 0.005, arm, armTop);
-        sofaArm(m, x1 + arm / 2, back + 0.015, front - 0.005, arm, armTop);
+        backFrame(m, [0, LEG, back + 0.07], [level ? w - 2 * arm : w - 0.02, h - (level ? 0.004 : 0.13) - LEG, 0.14]);
+        for (const k of [-1, 1]) {
+            if (rolled) rolledArm(m, k < 0 ? x0 - arm / 2 : x1 + arm / 2, back + 0.015, front - 0.005, arm, armTop, k);
+            else sofaArm(m, k < 0 ? x0 - arm / 2 : x1 + arm / 2, back + (level ? 0.002 : 0.015), front - 0.005, arm, armTop, level ? 0.028 : 0.055);
+        }
         const cuts = split(x0, x1 - lounge, seats);
         for (const [a, b] of cuts) seat(m, a, b, back + 0.13, front);
         if (chaise) seat(m, x1 - lounge, x1, back + 0.13, d / 2);
+        // the part pulled out from below closes the corner
+        if (chaise && p.bed) {
+            const bw = x1 - lounge - x0;
+            fab.box([x0 + bw / 2, 0.05, (front + d / 2) / 2], [bw - 0.012, 0.2, d / 2 - front - 0.014], {r: 0.015});
+            seat(m, x0, x1 - lounge, front, d / 2);
+        }
         m.group({at: [0, 0, back + 0.06]}, () => {
-            for (const [a, b] of [...cuts, ...(chaise ? split(x1 - lounge, x1, 1) : [])]) backCushion(m, a, b, h);
+            for (const [a, b] of [...cuts, ...(chaise ? split(x1 - lounge, x1, 1) : [])]) {
+                // a back that is one with the frame, as high as the arms
+                if (level) fab.cushion([(a + b) / 2, SEAT - 0.03, 0.12], [b - a - 0.004, h - SEAT + 0.026, 0.19], {r: 0.045, crown: 0.006, bulge: 0.01, div: [4, 2, 1], seg: 2});
+                else backCushion(m, a, b, h);
+            }
         });
         if (p.pillows) {
             const s = m.slot('pillows'), z = back + 0.42, q = Math.min(0.4, h - SEAT);
@@ -90,7 +122,9 @@ function sofa(size: ItemSize, p: Params, seats: number, chaise = false): Model {
         const feet: P2[] = [[-w / 2 + i, back + i], [w / 2 - i, back + i], [-w / 2 + i, front - i], [w / 2 - i, front - i]];
         if (chaise) feet.push([x1 - lounge + i, d / 2 - i], [x1 - i, d / 2 - i]);
         if (w > 1.9) feet.push([0, back + i], ...(chaise ? [] : [[0, front - i] as P2]));
-        sofaLegs(m, feet);
+        if (rolled) skirt(m, w - 0.09, back + 0.02, front - 0.004, seats);
+        else sofaLegs(m, feet);
+        if (rolled && chaise) sofaLegs(m, [[x1 - lounge + i, d / 2 - i], [x1 - i, d / 2 - i]]);
     });
     return m;
 }
@@ -103,25 +137,31 @@ function sofaSymbol(size: ItemSize, p: Params, seats: number, chaise = false) {
     } else plan.body(rectPath(0, 0, w, d, 0.05));
     for (const [a, b] of split(x0, x1 - lounge, seats)) plan.soft(rectPath(k * (a + b) / 2, back + (body + 0.24) / 2, b - a - 0.01, body - 0.28, 0.04));
     if (chaise) plan.soft(rectPath(k * (x1 - lounge / 2), back + (d + 0.24) / 2, lounge - 0.01, d - 0.28, 0.04));
+    if (chaise && p.bed) {
+        const bw = x1 - lounge - x0;
+        plan.body(rectPath(k * (x0 + bw / 2), (front + d / 2) / 2, bw, d / 2 - front)).soft(rectPath(k * (x0 + bw / 2), (front + d / 2) / 2, bw - 0.03, d / 2 - front - 0.03, 0.04));
+    }
     return plan.line(linePath(...side([[x0, back], [x0, front]])), linePath(...side([[x1, back], [x1, front]])),
         linePath(...side([[x0, back + 0.25], [x1, back + 0.25]]))).paths;
 }
 
 const SOFA_WORDS = ['sofa', 'couch', 'polster', 'wohnzimmer', 'settee'];
-function sofaType(id: string, de: string, en: string, w: number, seats: number, slots: SlotSpec[]): ItemType {
+/** a loose cover belongs to the rolled arms */
+const COVERED = ['hussensofa', 'landhaussofa', 'slipcover'];
+function sofaType(id: string, de: string, en: string, w: number, seats: number, slots: SlotSpec[], sizes: NonNullable<ItemType['sizes']>): ItemType {
     return {
-        id, name: {de, en}, category: 'living', keywords: SOFA_WORDS,
-        size: {w, d: DEEP, h: 0.84}, min: {w: seats * 0.55 + 0.3, d: 0.8, h: 0.7}, max: {w: seats * 1.1 + 0.5, d: 1.2, h: 1.05},
+        id, name: {de, en}, category: 'living', flatpack: true, keywords: [...SOFA_WORDS, ...COVERED],
+        size: {w, d: DEEP, h: 0.84}, sizes, min: {w: seats * 0.55 + 0.3, d: 0.8, h: 0.64}, max: {w: seats * 1.1 + 0.5, d: 1.2, h: 1.05},
         mount: 'floor', snapBack: true, surface: SEAT / 0.84, params: [armsParam, pillowsParam(true)], slots,
         build: (s, p) => sofa(s, p, seats).parts(),
         symbol: (s, p) => sofaSymbol(s, p, seats),
     };
 }
-function chaiseType(id: string, de: string, en: string, w: number, seats: number, slots: SlotSpec[]): ItemType {
+function chaiseType(id: string, de: string, en: string, w: number, seats: number, slots: SlotSpec[], sizes: NonNullable<ItemType['sizes']>): ItemType {
     return {
-        id, name: {de, en}, category: 'living', keywords: [...SOFA_WORDS, 'recamiere', 'récamière', 'chaiselongue', 'chaise', 'ottomane', 'ecksofa'],
-        size: {w, d: 1.62, h: 0.84}, min: {w: seats * 0.55 + 0.9, d: 1.35, h: 0.7}, max: {w: seats * 1.1 + 1.5, d: 2.1, h: 1.05},
-        mount: 'floor', snapBack: true, surface: SEAT / 0.84, params: [sideParam('Recamiere', 'Chaise'), armsParam, pillowsParam(true)], slots,
+        id, name: {de, en}, category: 'living', flatpack: true, keywords: [...SOFA_WORDS, 'recamiere', 'récamière', 'chaiselongue', 'chaise', 'ottomane', 'ecksofa', 'schlafsofa', 'schlafcouch', 'ecksofa mit schlaffunktion', 'sofa bed'],
+        size: {w, d: 1.62, h: 0.84}, sizes, min: {w: seats * 0.55 + 0.9, d: 1.35, h: 0.7}, max: {w: seats * 1.1 + 1.5, d: 2.1, h: 1.05},
+        mount: 'floor', snapBack: true, surface: SEAT / 0.84, params: [sideParam('Recamiere', 'Chaise'), armsParam, pulledParam, pillowsParam(true)], slots,
         build: (s, p) => sofa(s, p, seats, true).parts(),
         symbol: (s, p) => sofaSymbol(s, p, seats, true),
     };
@@ -356,10 +396,14 @@ const chair = (o: Omit<ItemType, 'category' | 'mount'> & {category?: ItemType['c
 const armsSwitch: ParamSpec = {id: 'arms', label: {de: 'Armlehnen', en: 'Arms'}, type: 'boolean', default: true};
 
 export const seating: ItemType[] = [
-    sofaType('sofa-2', 'Sofa, Zweisitzer', 'Sofa, two-seater', 1.72, 2, [cover(fabric('#7f8c84')), pillowSlot(fabric('#d8cdb9')), legSlot(wood())]),
-    sofaType('sofa-3', 'Sofa, Dreisitzer', 'Sofa, three-seater', 2.3, 3, [cover(fabric('#b8b0a3')), pillowSlot(fabric('#a65f3e')), legSlot(wood())]),
-    chaiseType('sofa-2-chaise', 'Zweisitzer mit Recamiere', 'Two-seater with chaise', 2.3, 1, [cover(fabric('#64727e')), pillowSlot(fabric('#d9d2c4')), legSlot(BLACK)]),
-    chaiseType('sofa-3-chaise', 'Dreisitzer mit Recamiere', 'Three-seater with chaise', 2.96, 2, [cover(fabric('#cbc4b7')), pillowSlot(fabric('#5f6f63')), legSlot(BLACK)]),
+    sofaType('sofa-2', 'Sofa, Zweisitzer', 'Sofa, two-seater', 1.72, 2, [cover(fabric('#7f8c84')), pillowSlot(fabric('#d8cdb9')), legSlot(wood())],
+        [sofaSize(1.72, DEEP, 0.84, {arms: 'soft'}), sofaSize(1.77, 0.88, 0.66, {arms: 'level', pillows: false}), sofaSize(1.79, 0.88, 0.88, {arms: 'rolled'}), sofaSize(1.9, 0.95, 0.83, {arms: 'wide'})]),
+    sofaType('sofa-3', 'Sofa, Dreisitzer', 'Sofa, three-seater', 2.3, 3, [cover(fabric('#b8b0a3')), pillowSlot(fabric('#a65f3e')), legSlot(wood())],
+        [sofaSize(2.3, DEEP, 0.84, {arms: 'soft'}), sofaSize(2.18, 0.88, 0.88, {arms: 'rolled'}), sofaSize(2.27, 0.95, 0.83, {arms: 'wide'})]),
+    chaiseType('sofa-2-chaise', 'Zweisitzer mit Recamiere', 'Two-seater with chaise', 2.3, 1, [cover(fabric('#64727e')), pillowSlot(fabric('#d9d2c4')), legSlot(BLACK)],
+        [sofaSize(2.3, 1.62, 0.84, {bed: false}), {label: {de: '230 × 151 × 86, Sofa', en: '230 × 151 × 86, sofa'}, size: {w: 2.3, d: 1.51, h: 0.86}, params: {bed: false}},
+            {label: {de: '230 × 151 × 86, Bett', en: '230 × 151 × 86, bed'}, size: {w: 2.3, d: 1.51, h: 0.86}, params: {bed: true}}]),
+    chaiseType('sofa-3-chaise', 'Dreisitzer mit Recamiere', 'Three-seater with chaise', 2.96, 2, [cover(fabric('#cbc4b7')), pillowSlot(fabric('#5f6f63')), legSlot(BLACK)], [sofaSize(2.96, 1.62, 0.84), sofaSize(2.85, 1.51, 0.83, {arms: 'slim'})]),
     {
         id: 'sofa-corner', name: {de: 'Ecksofa', en: 'Corner sofa'}, category: 'living', keywords: [...SOFA_WORDS, 'eckcouch', 'wohnlandschaft', 'sectional'],
         size: {w: 2.75, d: 2.2, h: 0.84}, min: {w: 2, d: 1.75, h: 0.7}, max: {w: 4, d: 3.6, h: 1.05}, mount: 'floor', snapBack: true, surface: SEAT / 0.84,
@@ -415,7 +459,7 @@ export const seating: ItemType[] = [
         },
     },
     {
-        id: 'ottoman', name: {de: 'Polsterhocker', en: 'Ottoman'}, category: 'living', keywords: ['hocker', 'fußhocker', 'ottoman'],
+        id: 'ottoman', name: {de: 'Polsterhocker', en: 'Ottoman'}, category: 'living', flatpack: true, sizes: [sofaSize(0.6, 0.4, 0.44), sofaSize(0.8, 0.6, 0.43)], keywords: ['hocker', 'fußhocker', 'ottoman'],
         size: {w: 0.8, d: 0.6, h: 0.43}, min: {w: 0.4, d: 0.4, h: 0.35}, max: {w: 1.6, d: 1.2, h: 0.5}, mount: 'floor', surface: 1,
         slots: [cover(fabric('#b8b0a3')), legSlot(wood())],
         build: ({w, d, h}) => {

@@ -7,7 +7,7 @@ import {
 import type {P2} from '../kit/index.ts';
 import {DECO, random} from '../kit/cabinet.ts';
 import type {Finish} from '../../model/types.ts';
-import {printed, shifted} from '../hang.ts';
+import {leant, printed, shifted} from '../hang.ts';
 import type {Frame, Hung, ItemPart, ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
@@ -137,6 +137,18 @@ function gallery({w, h}: {w: number; h: number}, p: Params): Frame[] {
         return {x: -w / 2 + x * (w + g) + size.w / 2, y: y * (h + g), ...size, field: pictureField(size, p).field};
     });
 }
+/** What stands on a picture ledge: x and w as shares of its length, its height in metres, the motif. */
+const LEANING = [[0.02, 0.3, 0.4, 'arches'], [0.24, 0.21, 0.27, 'lines'], [0.52, 0.4, 0.3, 'hills'], [0.68, 0.3, 0.4, 'shapes']] as const;
+const LEAN = 5, LIP = 0.012;
+function onLedge({w, h}: ItemSize, p: Params): Frame[] {
+    const few = w < 0.8, list = LEANING.slice(0, few ? 2 : 4), at = few ? 1.9 : 1, y = Math.min(0.012, h * 0.3), each = Number(p.count);
+    // each a little further forward than its neighbour, so they overlap as they do at home
+    return list.slice(0, each).map(([x, k, high]) => {
+        const size = {w: Math.min(k, w * 0.46), h: high};
+        return {x: Math.min(w / 2 - size.w / 2 - 0.01, -w / 2 + x * at * w + size.w / 2 + 0.01), y, ...size, field: pictureField(size, {...p, style: 'frame'}).field};
+    });
+}
+const leaning = (d: number, i: number): number => -d / 2 + 0.047 + (i % 2) * 0.026;
 const artSlots = (a: string, b: string, c: string): SlotSpec[] => [
     slot('frame', 'Rahmen', 'Frame', wood()), slot('mat', 'Passepartout', 'Mat', plain('paper', '#f6f4ee')), slot('paper', 'Hintergrund', 'Background', plain('paper', '#ece4d4')),
     slot('art1', 'Farbe 1', 'Colour 1', plain('paper', a)), slot('art2', 'Farbe 2', 'Colour 2', plain('paper', b)), slot('art3', 'Farbe 3', 'Colour 3', plain('paper', c)),
@@ -260,6 +272,25 @@ export const decor: ItemType[] = [
             return [...m.parts(), ...own];
         },
         symbol: thin,
+    }),
+    decor_({
+        id: 'picture-ledge', name: {de: 'Bilderleiste', en: 'Picture ledge'}, keywords: ['bild', 'bilder', 'bilderregal', 'bilderleiste', 'wandregal', 'wandboard', 'picture shelf', 'ledge', 'gewürzregal'], mount: 'wall', snapBack: true, elevation: 1.3, surface: 0.2, flatpack: true,
+        size: {w: 1.15, d: 0.12, h: 0.07}, sizes: ([0.55, 1.15] as const).map(w => ({label: `${Math.round(w * 100)} × 12`, size: {w, d: 0.12, h: 0.07}})), min: {w: 0.3, d: 0.06, h: 0.04}, max: {w: 2.4, d: 0.25, h: 0.15},
+        params: [choice('count', 'Bilder', 'Pictures', [['3', 'Drei', 'Three'], ['4', 'Vier', 'Four'], ['2', 'Zwei', 'Two'], ['0', 'Keine', 'None']]), flag('mat', 'Passepartout', 'Mat', true)],
+        slots: [slot('body', 'Leiste', 'Ledge', plain('lacquer', '#f1f0ec')), ...artSlots('#46626a', '#c98a55', '#b9b19c')], frames: onLedge, onlyMotif: ['art1', 'art2', 'art3'],
+        build: (size, p, hung) => {
+            const {w, d, h} = size, m = new Model(), b = m.slot('body'), own: ItemPart[] = [], t = Math.min(0.012, h * 0.3);
+            b.box([0, 0, 0], [w, t, d], {r: 0.0015}).box([0, 0, -d / 2 + t / 2], [w, h, t], {r: 0.0015}).box([0, 0, d / 2 - LIP / 2], [w, Math.min(0.035, h), LIP], {r: 0.0015});
+            onLedge(size, p).forEach((f, i) => {
+                const at: V3 = [f.x, f.y, leaning(d, i)];
+                for (const part of picture({w: f.w, d: 0.018, h: f.h}, {...p, style: 'frame', motif: LEANING[i]![3]}, hung?.[i])) {
+                    if (part.picture) own.push(leant(part, at, LEAN));
+                    else m.slot(part.slot).add(part.mesh, at, {tilt: LEAN});
+                }
+            });
+            return [...m.parts(), ...own];
+        },
+        symbol: ({w, d}, p) => new Plan().body(rectPath(0, 0, w, d)).line(linePath([-w / 2, d / 2 - LIP], [w / 2, d / 2 - LIP]), ...onLedge({w, d, h: 0.07}, p).map((f, i) => rectPath(f.x, leaning(d, i), f.w, 0.016))).paths,
     }),
     decor_({
         id: 'mirror', name: {de: 'Spiegel', en: 'Mirror'}, keywords: ['spiegel', 'garderobenspiegel', 'ganzkörperspiegel', 'mirror'], mount: 'wall', snapBack: true, elevation: 0.6, size: {w: 0.6, d: 0.03, h: 1.4}, min: {w: 0.15, d: 0.015, h: 0.2}, max: {w: 3, d: 0.08, h: 2.6},

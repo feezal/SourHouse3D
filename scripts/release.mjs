@@ -2,8 +2,10 @@
 // What a version means for a release: docs/releasing.md. Used by .github/workflows/release.yml and by npm itself before it publishes.
 //   node scripts/release.mjs check v1.0.0-dev.1    is this tag ready to go out?
 //   node scripts/release.mjs notes                 what CHANGELOG.md says about this version
+//   node scripts/release.mjs files <folder> [linux | mac | win]   is the desktop application there, for this system or for all?
 //   node scripts/release.mjs publish               (npm calls it) stops a trial version on its way to "latest"
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-(dev|beta|rc)\.(\d+))?$/;
@@ -16,6 +18,12 @@ export function plan(version) {
     const npm = !kind ? 'latest' : kind === 'dev' ? 'dev' : 'next';
     return {npm, prerelease: Boolean(kind), image: [version, ...(kind ? [npm] : [`${major}.${minor}`, major, 'latest'])]};
 }
+/** The files of the desktop application, as desktop/electron-builder.yml names them. README.md tells people which one is theirs. */
+export const desktopFiles = v => ({
+    win: [`SourHouse3D-Setup-${v}.exe`, `SourHouse3D-${v}-portable-x64.exe`, `SourHouse3D-${v}-portable-arm64.exe`],
+    mac: [`SourHouse3D-${v}-universal.dmg`, `SourHouse3D-${v}-universal-mac.zip`],
+    linux: [`SourHouse3D-${v}-x86_64.AppImage`, `SourHouse3D-${v}-arm64.AppImage`, `sourhouse3d_${v}_amd64.deb`, `sourhouse3d_${v}_arm64.deb`],
+});
 /** the section of one version, without its heading */
 export function notes(changelog, version) {
     const lines = changelog.split('\n'), from = lines.findIndex(l => l.startsWith('## ') && l.slice(3).split(/\s/)[0] === version);
@@ -51,7 +59,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         const {npm} = list.length ? {} : plan(pkg.version), given = process.env.npm_config_tag ?? 'latest';
         if (npm && given !== npm) list.push(`${pkg.version} belongs to the dist-tag "${npm}", not "${given}": npm publish --tag ${npm}`);
     } else if (what === 'notes') console.log(notes(changelog, pkg.version));
-    else list.push('check <tag>, notes or publish');
+    else if (what === 'files' && tag) {
+        const all = desktopFiles(pkg.version), wanted = process.argv[4] ? all[process.argv[4]] ?? [] : Object.values(all).flat();
+        const there = existsSync(tag) ? readdirSync(tag).filter(f => /\.(exe|dmg|zip|AppImage|deb)$/.test(f)) : [];
+        if (!wanted.length) list.push('there is linux, mac and win');
+        for (const f of wanted) if (!there.includes(f)) list.push(`missing: ${join(tag, f)}`);
+        for (const f of there) if (!Object.values(all).flat().includes(f)) list.push(`nobody knows this one: ${join(tag, f)}`);
+    } else list.push('check <tag>, notes, files <folder> or publish');
     for (const l of list) console.error(l);
     process.exitCode = list.length ? 1 : 0;
 }

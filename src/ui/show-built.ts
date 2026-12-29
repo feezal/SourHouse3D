@@ -1,5 +1,6 @@
 // "Show it in 3D" after the assistant has built something: what is there to be seen? A house with a roof from outside, a room from above, cut open.
 import type {Editor} from '../app/editor.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {pointInPolygon} from '../geom/vec.ts';
 import {goToStorey} from '../model/actions.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
@@ -12,7 +13,7 @@ export function viewOf(doc: HomeDoc, before: HomeDoc | null): View {
     const news = <T extends {id: Id}>(now: Record<Id, T>, was: Record<Id, T> | undefined): T[] => Object.values(now).filter(x => was?.[x.id] !== x);
     const storeys = new Set(Object.values(doc.walls).map(w => w.levelId)).size;
     // without a roof or another storey over it the storey cut open is the whole house, and one sees into it
-    const covered = Object.keys(doc.roofs).length > 0 || storeys > 1;
+    const covered = Object.keys(doc.roofs).length > groundRoofs(doc).size || storeys > 1;
     if (covered && (!before || news(doc.roofs, before.roofs).length || news(doc.walls, before.walls).some(w => isOutside(doc, w.id)))) return {whole: true};
     if (!before) return {whole: false};
     const room = Object.values(doc.rooms).find(r => !before.rooms[r.id]), thing = news(doc.items, before.items)[0];

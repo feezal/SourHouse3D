@@ -15,6 +15,8 @@ const preset = (w: number, d: number, h: number, params?: Params): Preset => ({
     label: `${cm(w)} × ${cm(d)} × ${cm(h)}`, size: {w, d, h}, ...(params ? {params} : {}),
 });
 
+const named = (de: string, en: string, w: number, d: number, h: number, params: Params): Preset => ({label: {de, en}, size: {w, d, h}, params});
+
 /* ---------- modular wardrobe ---------- */
 
 /** Frames of 100, 75 and 50 cm that make up a width; another width gets frames stretched to fit it. */
@@ -236,7 +238,7 @@ const bookcaseShelves = (h: number): number => Math.max(1, Math.round((h - 0.1) 
 
 const bookcase: ItemType = {
     id: 'bookcase-modular', name: {de: 'Bücherregal, modular', en: 'Modular bookcase'}, category: 'living',
-    keywords: ['regal', 'bücherregal', 'bookcase', 'shelf', 'bücher', 'vitrine'],
+    keywords: ['regal', 'bücherregal', 'regal mit türen', 'bookcase', 'shelf', 'bücher', 'vitrine'],
     size: {w: 0.8, d: 0.28, h: 2.02},
     sizes: [
         ...[0.4, 0.8].flatMap(w => [1.06, 2.02, 2.37].map(h => preset(w, 0.28, h, {doors: 'none'}))),
@@ -244,6 +246,9 @@ const bookcase: ItemType = {
         ...[1.2, 1.6, 2, 2.4].flatMap(w => [2.02, 2.37].map(h => preset(w, 0.28, h, {doors: 'none'}))),
         ...[0.4, 0.8, 1.6, 2.4].flatMap(w => [1.06, 2.02, 2.37].map(h => preset(w, 0.3, h, {doors: 'panel'}))),
         ...[0.4, 0.8].flatMap(w => [2.02, 2.37].map(h => preset(w, 0.41, h, {doors: 'mixed'}))),
+        named('80 × 39 × 237', '80 × 39 × 237', 0.8, 0.39, 2.37, {doors: 'none'}),
+        ...([[0.3, 'glass'], [0.3, 'mixed'], [0.41, 'panel'], [0.41, 'glass'], [0.41, 'low']] as const).map(([d, doors]) =>
+            named(`80 × ${cm(d)} × 202, ${BOOKCASE_DOORS[doors]![0]}`, `80 × ${cm(d)} × 202, ${BOOKCASE_DOORS[doors]![1]}`, 0.8, d, 2.02, {doors})),
     ],
     min: {w: 0.4, d: 0.28, h: 1.06}, max: {w: 4, d: 0.41, h: 2.37}, mount: 'floor', snapBack: true, surface: 1,
     params: [choice('doors', 'Türen', 'Doors', BOOKCASE_DOORS), flag('books', 'Mit Büchern', 'With books', true)],
@@ -320,13 +325,25 @@ function cubeGrid(w: number, h: number): Grid {
     return {x, y: split(inner, Math.max(1, Math.round(rows)), K_IN), cell};
 }
 const CUBE_FILL = {
-    none: ['Offen', 'Open'], doors: ['Türen', 'Doors'], drawers: ['Schubladen', 'Drawers'], boxes: ['Körbe', 'Baskets'], shelves: ['Zwischenböden', 'Extra shelves'],
+    none: ['Offen', 'Open'], doors: ['Türen', 'Doors'], drawers: ['Schubladen', 'Drawers'], boxes: ['Körbe', 'Baskets'], cloth: ['Stoffboxen', 'Fabric boxes'], shelves: ['Zwischenböden', 'Extra shelves'],
     mixed: ['Gemischt', 'Mixed'],
 } as Record<string, [string, string]>;
 
+/** A soft box that fills a cube: its front gives a little, a loop to pull it by. */
+export function fabricBox(m: Model, slot: string, x: Span, y: Span, z: Span): void {
+    const s = m.slot(slot), w = x[1] - x[0], h = y[1] - y[0], c = (x[0] + x[1]) / 2, t = 0.008;
+    s.cushion([c, y[0], z[1] - 0.012], [w, h, 0.024], {r: 0.007, crown: 0.001, bulge: 0.005, div: [3, 3, 1], seg: 1});
+    for (const q of [[x[0], x[0] + t], [x[1] - t, x[1]]] as Span[]) board(s, q, y, [z[0], z[1] - 0.014]);
+    board(s, inset(x, t), y, [z[0], z[0] + t]);
+    board(s, inset(x, t), [y[0], y[0] + t], [z[0] + t, z[1] - 0.014]);
+    // the seam under the rim, and the loop
+    board(s, inset(x, 0.004), [y[1] - 0.034, y[1] - 0.03], [z[1] - 0.004, z[1] + 0.0006]);
+    s.bar([[c - 0.045, y[1] - 0.075, z[1] - 0.004], [c - 0.04, y[1] - 0.08, z[1] + 0.008], [c + 0.04, y[1] - 0.08, z[1] + 0.008], [c + 0.045, y[1] - 0.075, z[1] - 0.004]], 0.022, 0.004, {up: [0, 1, 0]});
+}
+
 const cubeShelf: ItemType = {
     id: 'cube-shelf', name: {de: 'Würfelregal', en: 'Cube shelving unit'}, category: 'living',
-    keywords: ['regal', 'würfel', 'cube', 'shelf', 'raumteiler', 'schallplatten', 'sideboard'],
+    keywords: ['regal', 'würfel', 'cube', 'shelf', 'raumteiler', 'schallplatten', 'sideboard', 'stoffbox', 'würfelbox'],
     size: {w: 0.77, d: 0.39, h: 1.47},
     sizes: ([[42, 41], [42, 77], [77, 41], [42, 112], [112, 42], [42, 147], [147, 42], [77, 77], [77, 112], [112, 77], [77, 147], [147, 77], [112, 112], [112, 147],
         [147, 112], [147, 147], [182, 182], [147, 60]] as Span[]).map(([w, h]) => preset(w / 100, 0.39, h / 100, {legs: false}))
@@ -338,7 +355,7 @@ const cubeShelf: ItemType = {
         choice('where', 'Einsätze wo', 'Inserts where', {all: ['Überall', 'Everywhere'], bottom: ['Unterste Reihe', 'Bottom row'], checker: ['Jedes zweite Fach', 'Every other cube']}, 'all'),
         flag('books', 'Mit Büchern', 'With books'), flag('legs', 'Untergestell', 'Base on legs'),
     ],
-    slots: [...slots('body', 'front'), {id: 'basket', label: {de: 'Körbe', en: 'Baskets'}, finish: {material: 'wicker'}}, ...slots('handle', 'legs'), ...BOOKS],
+    slots: [...slots('body', 'front'), {id: 'basket', label: {de: 'Körbe', en: 'Baskets'}, finish: {material: 'wicker'}}, {id: 'cloth', label: {de: 'Stoffboxen', en: 'Fabric boxes'}, finish: {material: 'fabric', color: '#6d757b', params: {weave: 'plain'}}}, ...slots('handle', 'legs'), ...BOOKS],
     build({w, d, h}, p) {
         const m = new Model(), leg = p.legs ? 0.18 : 0, body = m.slot('body');
         const z: Span = [-d / 2, d / 2], r = 0.0015, all: Span = [-w / 2, w / 2], top = h - leg;
@@ -365,6 +382,7 @@ const cubeShelf: ItemType = {
                 if (kind === 'doors') front(m, x, y, zf, {...o, pull: i % 2 ? 'left' : 'right', grip: 'high'});
                 else if (kind === 'drawers') drawers(m, x, y, zf, [1, 1], o);
                 else if (kind === 'shelves') board(body, x, [(y[0] + y[1]) / 2 - 0.006, (y[0] + y[1]) / 2 + 0.006], inset(z, 0.01));
+                else if (kind === 'cloth') fabricBox(m, 'cloth', inset(x, 0.004), [y[0], y[0] + Math.min(0.33, y[1] - y[0] - 0.004)], [z[0] + 0.004, z[1] - 0.012]);
                 else if (kind === 'boxes') {
                     const s = m.slot('basket'), q = inset(x, 0.008), yy: Span = [y[0], y[0] + 0.3], f = z[1] - 0.02;
                     // a woven basket: rows of thick bands around an open box
@@ -579,4 +597,6 @@ const bentwoodArmchair: ItemType = {
     symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.05)).soft(rectPath(0, 0.02, w - 0.14, d - 0.1, 0.05)).line(linePath([-w / 2 + 0.07, -d / 2 + 0.24], [w / 2 - 0.07, -d / 2 + 0.24])).paths,
 };
 
-export const modular: ItemType[] = [wardrobe, wardrobeCorner, bookcase, bookcaseCorner, cubeShelf, mediaBench, plainChest, countryChest, sideTable, floatingShelf, pineShelf, bentwoodArmchair];
+export const modular: ItemType[] = [
+    wardrobe, wardrobeCorner, bookcase, bookcaseCorner, cubeShelf, mediaBench, plainChest, countryChest, sideTable, floatingShelf, pineShelf, bentwoodArmchair,
+].map(x => ({...x, flatpack: true}));

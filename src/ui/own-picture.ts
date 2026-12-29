@@ -133,7 +133,10 @@ export class OwnPicturePanel extends ShElement {
     override render() {
         const {doc} = this.editor.store, it = doc.items[this.item], type = it && itemType(it.type);
         if (!it || !type?.frames) return nothing;
-        const params = resolveParams(type, it.params), frames = type.frames(it, params), at = Math.min(this.#frame, frames.length - 1), frame = frames[at]!, p = it.pictures?.[at], asset = p && doc.assets[p.asset];
+        const params = resolveParams(type, it.params), frames = type.frames(it, params);
+        // a ledge with nothing on it
+        if (!frames.length) return nothing;
+        const at = Math.min(this.#frame, frames.length - 1), frame = frames[at]!, p = it.pictures?.[at], asset = p && doc.assets[p.asset];
         const others = [...shownPictures({items: doc.items, underlays: {}})].filter(id => id !== p?.asset && doc.assets[id]?.pixels).slice(0, OFFERED), finger = FINGER?.matches ?? false;
         const heic = finger ? '' : ',.heic,.heif', many = frames.length > 1;
         return html`<h4>${t('picture.own')}</h4>
@@ -154,11 +157,12 @@ export class OwnPicturePanel extends ShElement {
     }
     /** The frames as they hang, to choose one. */
     #wall(it: Item, frames: Frame[], at: number): TemplateResult {
-        const pc = (v: number, of: number) => `${(v / of) * 100}%`;
-        return html`<div class="wall" role="radiogroup" aria-label=${t('picture.frames')} style="aspect-ratio: ${it.w} / ${it.h}">${frames.map((f, i) => {
+        // on a ledge they stand higher than the piece itself
+        const pc = (v: number, of: number) => `${(v / of) * 100}%`, high = Math.max(it.h, ...frames.map(f => f.y + f.h));
+        return html`<div class="wall" role="radiogroup" aria-label=${t('picture.frames')} style="aspect-ratio: ${it.w} / ${high}">${frames.map((f, i) => {
             const own = it.pictures?.[i]?.asset, x = it.mirrored ? -f.x : f.x;
             return html`<button role="radio" aria-checked=${i === at} aria-label=${t('picture.frame', {n: i + 1})} title=${t('picture.frame', {n: i + 1})} @click=${() => chooseFrame(it.id, i)}
-                style="left: ${pc(x - f.w / 2 + it.w / 2, it.w)}; top: ${pc(it.h - f.y - f.h, it.h)}; width: ${pc(f.w, it.w)}; height: ${pc(f.h, it.h)}; ${own ? back(own) : ''}"></button>`;
+                style="left: ${pc(x - f.w / 2 + it.w / 2, it.w)}; top: ${pc(high - f.y - f.h, high)}; width: ${pc(f.w, it.w)}; height: ${pc(f.h, high)}; ${own ? back(own) : ''}"></button>`;
         })}</div>`;
     }
     #hung(it: Item, type: ItemType, params: Record<string, number | string | boolean>, frame: Frame, p: HungPicture, [w, h]: [number, number], name: string, many: boolean): TemplateResult {

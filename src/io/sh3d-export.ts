@@ -10,6 +10,7 @@ import {isOwn, type OwnPicture} from '../catalog/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {roofCover} from '../geom/roof.ts';
 import {stairHoleOf} from '../geom/stairs.ts';
 import {dist, rad} from '../geom/vec.ts';
@@ -176,7 +177,7 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
     const all = withOff(doc);
     if (all !== doc) for (const p of new HouseBuilder().build(all).parts) if (isOff(doc, p.ref)) add(p);
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
-    const furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
+    const drives = groundRoofs(doc), furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
 
     for (const [index, level] of doc.levels.entries()) {
         for (const w of wallPieces(doc, level, roofCover(doc, level.id))) {
@@ -202,6 +203,11 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
         }
         for (const r of onLevel(doc.roofs, level.id)) {
             if (r.hidden) continue;
+            // a drive is no roof: it takes no ceilings with it, and its name must not make one of it when the file is read again
+            if (drives.has(r.id)) {
+                furniture.push(...(await contents.piece('pieceOfFurniture', level, r, nameOf('zone', r), 'zone-paving', world(of('roof', r.id)), 0)));
+                continue;
+            }
             const on = [...of('roof', r.id), ...Object.values(doc.dormers).filter(d => d.roofId === r.id).flatMap(d => of('dormer', d.id)),
                 ...Object.values(doc.roofWindows).filter(w => w.roofId === r.id).flatMap(w => of('roofWindow', w.id)), ...slopes.splice(0)];
             furniture.push(...(await contents.piece('pieceOfFurniture', level, r, nameOf('roof', r), 'roof', world(on), 0)));

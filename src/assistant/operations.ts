@@ -22,7 +22,7 @@ import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnS
 import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, ridersOf,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, resizeItem, ridersOf,
     modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
@@ -308,7 +308,8 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
         const strange = type.grid && strangeSizes(type, now.params);
         if (strange) throw new Problem(`the structure has sizes this look does not come in: ${strange}`);
         out.params = now.params;
-        Object.assign(out, now.size);
+        if (type.backStays && !fresh) resizeItem(out, now.size);
+        else Object.assign(out, now.size);
     }
     for (const k of ['w', 'd', 'h'] as const) if (has(a, k)) {
         if (type.oneSize) {
@@ -337,7 +338,7 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     }
     const base = has(a, 'on') ? b.doc.items[b.refs.get(b.doc, 'item', a['on'] as string)]! : undefined;
     if (base) out.levelId = base.levelId;
-    const p = has(a, 'at') ? p2(a['at']) : base ? {x: base.x, y: base.y} : {x: item.x, y: item.y};
+    const p = has(a, 'at') ? p2(a['at']) : base ? {x: base.x, y: base.y} : {x: out.x, y: out.y};
     const side = (a['back_to'] ?? (fresh && !has(a, 'facing') && type.mount === 'wall' ? 'nearest' : undefined)) as Side | 'nearest' | undefined;
     const spot = side ? against(b, out.levelId, p, side, out.w, out.d, (a['gap'] as number | undefined) ?? 0) : {p, rotation: has(a, 'facing') ? rotationIn(a['facing']) : base && fresh ? base.rotation : item.rotation};
     Object.assign(out, {x: spot.p.x, y: spot.p.y, rotation: spot.rotation});

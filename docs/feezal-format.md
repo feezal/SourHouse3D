@@ -51,6 +51,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | Where | Extra | Meaning |
 |---|---|---|
 | roof | `roof: true`, `eave`, `color` | `eave`: height of the eave (absolute); `color` of the covering. `position[1]` is where a storey view cuts: the eave of a roof over a knee wall, the *floor* for a flat roof or a porch. A carport or a pavilion also has `roof`, without `eave` |
+| drive, ramp | `zone: 'paving'` | drawn as a roof that begins at the ground; an outdoor piece like any paved area, sloped, without `roof`, `eave` and `color`, so no storey view hides it |
 | solar panels | `onRoof: true` | they lie on a roof and go with it. In the garden or on a wall they do not have it |
 | stairs | `staircase: true` | one piece with its railing, whatever its shape (turned ends, too); the hole above is in the mesh of the floor |
 | area, fence | `zone`, `barrier` | what it is: `lawn` `meadow` `soil` `flowerbed` `paving` `gravel` `deck` `water` `pool`; `fence` `hedge` `railing` `glass` |

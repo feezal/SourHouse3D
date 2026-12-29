@@ -44,7 +44,8 @@ const within = (r: Region, p: Pt): boolean => pointInPolygon(p, r.outer) && !r.h
 function faceAt(doc: HomeDoc, p: Pt, levelId?: Id): {face: SurfaceFace; region: Region} | null {
     let best: {face: SurfaceFace; region: Region} | null = null;
     for (const face of roofSurfaces(doc).top) {
-        if (face.body.owner.hidden || (levelId && face.body.level.id !== levelId)) continue;
+        // on a drive things stand as in the garden
+        if (face.body.owner.hidden || face.body.ground || (levelId && face.body.level.id !== levelId)) continue;
         const region = face.regions.find(r => within(r, p));
         if (region && (!best || planeAt(face.face.plane, p) > planeAt(best.face.face.plane, p))) best = {face, region};
     }
@@ -126,7 +127,7 @@ export function ceilingAt(doc: HomeDoc, levelId: Id, p: Pt): number | null {
     const inside = overhead(doc, levelId, p);
     let low = inside ? level.height : Infinity;
     for (const {face, body, regions} of roofSurfaces(doc).under) {
-        if (body.owner.hidden) continue;
+        if (body.owner.hidden || body.ground) continue;
         const h = planeAt(face.plane, p) - level.elevation;
         // the roof of a lower house beside it is no ceiling
         if (h > 1 && h < low && (inside || h < level.height + 1.5) && regions.some(r => within(r, p))) low = h;
@@ -167,7 +168,7 @@ export function roofUnderRay(doc: HomeDoc, ray: {origin: readonly number[]; dir:
     let best: {p: Pt; levelId: Id} | null = null, near = Infinity;
     for (const {face: {plane: q}, body, regions} of roofSurfaces(doc).top) {
         const down = dy - q.a * dx - q.b * dz;
-        if (body.owner.hidden || down > -1e-9) continue;
+        if (body.owner.hidden || body.ground || down > -1e-9) continue;
         const k = (q.a * ox + q.b * oz + q.c - oy) / down, p = {x: ox + dx * k, y: oz + dz * k};
         if (k > 0 && k < near && regions.some(r => within(r, p))) {
             best = {p, levelId: body.level.id};

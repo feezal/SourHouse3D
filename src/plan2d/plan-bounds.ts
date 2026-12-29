@@ -1,3 +1,4 @@
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {levelOf, onLevel} from '../model/doc.ts';
@@ -11,10 +12,11 @@ import type {Seen} from './viewport.ts';
 export function contentBounds(doc: HomeDoc, levelId: Id): Bounds | null {
     if (!levelOf(doc, levelId)) return null;
     const house = [...outlinesOf(doc, levelId).values()].flatMap(w => w.polygon);
-    house.push(...onLevel(doc.roofs, levelId).flatMap(r => r.footprint));
+    const ground = groundRoofs(doc);
+    house.push(...onLevel(doc.roofs, levelId).filter(r => !ground.has(r.id)).flatMap(r => r.footprint));
     if (house.length) return boundsOf(house);
     const rest = boundsOf([
-        ...onLevel(doc.rooms, levelId).flatMap(r => r.polygon), ...onLevel(doc.zones, levelId).flatMap(z => z.polygon),
+        ...onLevel(doc.rooms, levelId).flatMap(r => r.polygon), ...onLevel(doc.zones, levelId).flatMap(z => z.polygon), ...onLevel(doc.roofs, levelId).flatMap(r => r.footprint),
         ...onLevel(doc.items, levelId).flatMap(i => itemRect(i)),
     ]);
     // a plan that waits to be traced
@@ -33,8 +35,9 @@ export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof
     const c = {x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2};
     const around = house.flatMap(({p}) => [{x: Math.sign(p.x - c.x), y: 0}, {x: 0, y: Math.sign(p.y - c.y)}].map(out => ({p, out, px: 28})));
     const all = [...around, ...rows.flatMap(x => [x.a, x.b].map(p => ({p, out: x.out, clear: x.clear ?? 0, px: rowOffset(Math.max(2, x.row)) + 16})))];
-    const garden = boundsOf([
+    const ground = groundRoofs(doc), garden = boundsOf([
         ...onLevel(doc.zones, levelId).filter(z => off || !z.hidden).flatMap(z => z.polygon),
+        ...onLevel(doc.roofs, levelId).filter(r => ground.has(r.id) && !r.hidden).flatMap(r => r.footprint),
         // a hedge is wider than its line
         ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
         ...(furniture ? onLevel(doc.items, levelId).filter(i => off || !i.hidden).flatMap(i => itemRect(i)) : []),

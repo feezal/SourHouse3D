@@ -104,8 +104,8 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
                 };
                 const own = over(p);
                 if (own !== null) {
-                    if (own < e.z && own > z) { z = own; on = body.level.id; }
-                } else if (near.some(q => { const t = over(q); return t !== null && t < e.z && t > z + 0.05; })) return null;
+                    if (own < e.z && own > z) { z = own; on = body.ground ? null : body.level.id; }
+                } else if (!body.ground && near.some(q => { const t = over(q); return t !== null && t < e.z && t > z + 0.05; })) return null;
             }
             for (const s of storeys) for (const deck of s.decks) {
                 if (s.level.elevation > z && s.level.elevation <= z + LOW && pointInPolygon(p, deck)) z = s.level.elevation;

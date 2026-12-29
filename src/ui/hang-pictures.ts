@@ -43,6 +43,7 @@ export async function hangFiles(editor: Editor, itemId: Id, files: readonly File
     if (!it || !type || !files.length) return;
     const n = type.frames(it, resolveParams(type, it.params)).length, others = Array.from({length: n}, (_, i) => i).filter(i => i !== frame), empty = (i: number) => !it.pictures?.[i];
     const places = [frame, ...others.filter(empty), ...others.filter(i => !empty(i))], got: Asset[] = [];
+    if (!n) return;
     hanging.reading++;
     tell();
     try {

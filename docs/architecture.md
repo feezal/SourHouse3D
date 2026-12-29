@@ -23,6 +23,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
 | `server/` (beside `src/`) | the optional server: login, the assistant's key, the houses and the conversations for all devices | `server.mjs`, `projects.mjs`, `chats.mjs`, `access.mjs` (who may do what: only there), `README.md`; and what makes it a program of its own: `cli.mjs` (the command), `pages.mjs` (delivers the page), `service.mjs` (systemd) |
+| `desktop/` in `src/`, and `desktop/` beside it | the desktop application (Electron): what the page does only there, and the main process with the packing. A package of its own | [desktop.md](desktop.md) |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code
@@ -55,6 +56,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **A roof nobody can be under is ground** (`geom/ground-roofs.ts`, the rule in its head comment). There is no sloped surface yet, so a drive or ramp is drawn as a flat roof that begins at the ground. Such a one
+  is found, never stored: `RoofBody.ground`, and its parts have the role `zone` (`isGround`). It stays when roofs give way, neither covers nor cuts anything, is a surface on the plan and an outdoor piece in the exports.
+  In the inspector and for the tools it is still a roof. Whoever treats roofs in a special way asks `groundRoofs(doc)`.
 - **Downpipes** (`Roof.downpipes`, off when nothing is stored) are looked for, not placed: `build/downpipes.ts` answers for a point of an eave which way a pipe goes
   down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
@@ -81,6 +85,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
   the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of
   their mesh; ways are searched over all of it (`wayOver`). Where it does not go on, a line says why, and the storey buttons put one into a room of another storey.
+- **The desktop application is the same page.** Its main process answers `/api/…` in the words of the optional server, and hands files over as numbers, not paths; the page asks in the same way everywhere. `__DESKTOP__` drops `src/desktop/`
+  from every other build. See [desktop.md](desktop.md).
 - **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.
 - **Nothing gets lost** (`io/session.ts`, `io/db.ts`): each change is in IndexedDB within half a second, document and dated versions in one transaction,
   and only over the state this window knows (`rev`), so two windows never overwrite each other. A page that is left puts the document into localStorage first.
@@ -97,6 +103,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A plan to trace** (`Underlay`) is a picture with a middle, a width and a rotation; a PDF page becomes a picture when it is opened
   (`io/plan-files.ts`, `io/pdf.ts`: pdf.js, Apache-2.0, a chunk of its own with its worker, decoders and fonts, about 2.9 MB that nobody loads
   who opens no PDF). Views ask `io/pictures.ts` for it. A tool that needs exact points returns `loupe()` and gets a magnifier on the plan.
+- **Pieces that open** to another size (sofa bed, day bed) say so in `ItemType.resized`; with `backStays` they grow away from the wall behind them, not around their middle.
+  `ItemType.flatpack` marks what the catalogue shows together as flat-pack furniture, across the categories.
 - **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).

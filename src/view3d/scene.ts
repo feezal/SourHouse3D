@@ -4,9 +4,10 @@ import {
 } from 'three';
 import type {Editor} from '../app/editor.ts';
 import {poseOf} from '../build/motion.ts';
-import type {HouseModel, Part} from '../build/types.ts';
+import {isGround, type HouseModel, type Part} from '../build/types.ts';
 import {itemType} from '../catalog/index.ts';
 import {beamOf} from '../catalog/projection.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import type {MeshData} from '../geom/mesh.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {leftOf, lerp, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
@@ -49,7 +50,7 @@ interface WallState { wall: Wall; level: Level; top: number; now: number; goal: 
 
 export interface Hit { ref: EntityRef; point: Vector3; /** of the surface, in the world */ normal: Vector3; part: Part }
 /** The building itself, without furniture and garden. */
-export const isHouse = (p: Part): boolean => !['item', 'zone', 'barrier'].includes(p.ref.kind);
+export const isHouse = (p: Part): boolean => !['item', 'barrier'].includes(p.ref.kind) && !isGround(p);
 
 export interface Obstacle { kind: 'item' | 'stair' | 'house'; id: Id; /** with a body's width around it */ box: Box3; /** is there no room for a body at this place? */ hit(x: number, z: number): boolean }
 /** worked out when somebody comes near, and kept with the form */
@@ -337,8 +338,8 @@ export class HouseScene {
     }
     /** A solid roof lies over it: one looks at the house from outside. */
     #covered({wall, level}: WallState): boolean {
-        const mid = lerp(wall.a, wall.b, 0.5);
-        return this.#roof.goal > 0.5 && Object.values(this.#editor.store.doc.roofs).some(r => r.levelId === level.id && !r.hidden && (
+        const mid = lerp(wall.a, wall.b, 0.5), ground = groundRoofs(this.#editor.store.doc);
+        return this.#roof.goal > 0.5 && Object.values(this.#editor.store.doc.roofs).some(r => r.levelId === level.id && !r.hidden && !ground.has(r.id) && (
             pointInPolygon(mid, r.footprint) || r.footprint.some((p, i) => nearestOnSegment(mid, p, r.footprint[(i + 1) % r.footprint.length]!).d < wall.thickness)));
     }
     #inTheWay(doc: HomeDoc, w: WallState, camera: Vector3, lift: number): boolean {
@@ -423,7 +424,8 @@ export class HouseScene {
     #insideWork(): boolean {
         const e = this.#editor;
         if (e.settings.levels !== 'current' || /roof|dormer/.test(e.tool?.id ?? '')) return false;
-        return !e.store.selection.some(r => r.kind === 'roof' || r.kind === 'dormer' || r.kind === 'roofWindow');
+        const ground = groundRoofs(e.store.doc);
+        return !e.store.selection.some(r => (r.kind === 'roof' && !ground.has(r.id)) || r.kind === 'dormer' || r.kind === 'roofWindow');
     }
     /** A roof on its way in or out is see-through and lets the sun in. */
     #veil(x: Entry, now: number): void {
@@ -694,7 +696,7 @@ export class HouseScene {
         else {
             for (const e of this.#entries.values()) {
                 if (!e.mesh.visible || !e.mesh.parent?.visible || (levelId && e.part.levelId !== levelId)) continue;
-                if (e.part.ref.kind === 'zone' || e.part.ref.kind === 'barrier' || (only && !only(e.part))) continue;
+                if (isGround(e.part) || e.part.ref.kind === 'barrier' || (only && !only(e.part))) continue;
                 add(e.mesh);
             }
         }
@@ -715,7 +717,7 @@ export class HouseScene {
             const {role, ref, mesh} = e.part;
             // a roof on its way in belongs to the picture already, one on its way out no longer
             const seen = isRoof(e.part) ? this.#roof.goal > 0.02 : e.mesh.visible;
-            if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (ref.kind === 'zone' || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
+            if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (isGround(e.part) || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
             const p = e.shape.positions, still = lifts.get(e.mesh.parent) ?? 0, from = out.length;
             if (p.length < 1200 && ref.kind !== 'item') {
                 for (let i = 0; i < p.length; i += 3) out.push(new Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(e.mesh.matrixWorld));

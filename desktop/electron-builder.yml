@@ -1,0 +1,130 @@
+# How the desktop application is packed (docs/desktop.md). The version is not in here: scripts/pack.mjs takes it from the package.json above.
+appId: io.github.feezal.sourhouse3d
+productName: SourHouse3D
+copyright: Copyright © 2026 Sebastian Raff, AGPL-3.0-only
+
+directories:
+  output: out
+  buildResources: made
+# the page is built already, and the main process is plain JavaScript without a single package
+files:
+  - main/**
+  - page/**
+  - preload.cjs
+  - package.json
+extraResources:
+  - from: made/icon.png
+    to: icon.png
+  - from: ../LICENSE
+    to: LICENSE.txt
+asar: true
+npmRebuild: false
+afterPack: scripts/mac-identity.mjs
+# the languages of Chromium's own windows (choosing a file on Linux, messages of a field): those the program speaks
+electronLanguages: [de, en, en-US]
+publish: null
+toolsets:
+  # its start does without libfuse2, which newer distributions no longer have
+  appimage: 1.0.3
+
+# What Electron can do and this program does not need. Turned off in the binary itself, so nobody can use the application as a Node to run something else.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+  # the only cookie there is keeps somebody signed in at their own server
+  enableCookieEncryption: true
+  resetAdHocDarwinSignature: true
+
+fileAssociations:
+  - ext: sourhouse
+    name: SourHouse3D.House
+    description: SourHouse3D house
+    mimeType: application/x-sourhouse
+    icon: house
+    role: Editor
+    rank: Owner
+
+# No name has a space: GitHub makes a dot of it, and whoever looks for the file by its name does not find it.
+mac:
+  category: public.app-category.graphics-design
+  icon: made/icon.icns
+  minimumSystemVersion: '13.0'
+  artifactName: SourHouse3D-${version}-${arch}-mac.${ext}
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # .github/workflows/release.yml turns it on when the secrets for it are there
+  notarize: false
+  # can be opened with this program, and stays with the one that made it
+  fileAssociations:
+    - ext: sh3d
+      name: Sweet Home 3D
+      role: Viewer
+      rank: Alternate
+  extendInfo:
+    # macOS 15 and later ask before a program may reach something in the home network, and show this
+    NSLocalNetworkUsageDescription: SourHouse3D connects to your own SourHouse3D server if you have entered one in your local network.
+    CFBundleDevelopmentRegion: en
+    CFBundleLocalizations: [de, en]
+  extraResources:
+    - from: build/de.lproj
+      to: de.lproj
+    # elsewhere it lies beside the program anyway
+    - from: node_modules/electron/dist/LICENSES.chromium.html
+      to: LICENSES.chromium.html
+  target:
+    - {target: dmg, arch: [universal]}
+    - {target: zip, arch: [universal]}
+dmg:
+  artifactName: SourHouse3D-${version}-${arch}.${ext}
+
+win:
+  icon: made/icon.ico
+  target:
+    - {target: nsis, arch: [x64, arm64]}
+    - {target: portable, arch: [x64, arm64]}
+nsis:
+  # one installer for both processors
+  artifactName: SourHouse3D-Setup-${version}.${ext}
+  include: build/installer.nsh
+  # for this person only: no administrator is needed
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: SourHouse3D
+  # the houses stay when the program goes
+  deleteAppDataOnUninstall: false
+portable:
+  # one for each processor: this one unpacks itself at every start, and both together would be twice as much
+  buildUniversalInstaller: false
+  artifactName: SourHouse3D-${version}-portable-${arch}.${ext}
+
+linux:
+  # not "sourhouse3d": that is the command of the npm package, and both may be on one machine
+  executableName: sourhouse3d-desktop
+  icon: made/icons
+  category: Graphics
+  synopsis: Model your own house in 3D
+  description: Storeys, real roofs, stairs, furniture, finishes and garden, exact to the millimetre.
+  maintainer: Sebastian Raff <hobbyquaker@gmail.com>
+  syncDesktopName: true
+  desktop:
+    entry:
+      Keywords: house;floor plan;CAD;3D;interior;architecture;Haus;Grundriss;
+      GenericName: Home designer
+      GenericName[de]: Hausplaner
+      Comment[de]: Das eigene Haus in 3D planen
+  target:
+    - {target: AppImage, arch: [x64, arm64]}
+    - {target: deb, arch: [x64, arm64]}
+appImage:
+  artifactName: SourHouse3D-${version}-${arch}.${ext}
+deb:
+  packageName: sourhouse3d
+  artifactName: sourhouse3d_${version}_${arch}.${ext}

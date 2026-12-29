@@ -1,87 +1,86 @@
 # SourHouse3D
 
-Model your own house in the browser: storeys, walls, real roofs with sloped ceilings, stairs, doors and windows, furniture, finishes and the
-garden. Exact enough to draw a floor plan to scale, quick enough to have a house standing in a minute.
+<!-- A header picture goes here, once there is one, with a light and a dark version:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/header-dark.png">
+  <img alt="SourHouse3D" src="docs/images/header-light.png">
+</picture>
+-->
+
+Model your own house on your computer: walls, storeys, real roofs with sloped ceilings, stairs, furniture and the garden. Exact enough to draw a floor
+plan to scale, quick enough to have a house standing in a minute.
 
 ![The example house: the ground floor as a plan with its measures, and beside it in 3D](docs/images/example-plan-and-3d.jpg)
 
-It is made for smart-home people. A finished house can go to the 3D house element of [feezal](https://github.com/feezal/feezal), where lamps,
-blinds and doors come to life. Everything runs in your browser; it needs no server and no account.
+If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of your own, and it is off
+until you enter one. And if your home is a smart one, the finished house can go to [feezal](https://github.com/feezal/feezal), where its lamps, blinds and doors come to life.
 
-If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
-your own, and it is off until you enter one. It can look things up in another of your houses and copy from it. What then leaves your browser: [Privacy](#privacy).
+No account, no cloud: without the assistant nothing leaves your computer. [What the assistant sends](#privacy)
 
-On a phone the assistant comes first: take photos right in the chat, and switch to the 3D view or the plan at the bottom.
+**This is a development version.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)
 
-**Status: a development version (1.0.0-dev).** It is used and tested in Chromium; Firefox was tried only briefly, Safari and real touch devices hardly at all.
-The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)
+## Install it
 
-## Installation
+Download the file for your computer from the [releases page](https://github.com/feezal/SourHouse3D/releases):
 
-There is no released version yet: no npm package and no container image. Until then every way below starts with a checkout of this repository
-and Node.js 22.12 or later (24 is fine). Afterwards the program itself runs with Node.js 20.19, 22.12, 24 or later.
-
-```sh
-npm ci
-npm start          # builds it and serves it at http://localhost:5273
-```
-
-The welcome card offers an example house; or drag a rectangle and type its size.
-
-| | |
+| Your computer | File |
 | --- | --- |
-| **npm** | `npm pack` makes `sourhouse3d-<version>.tgz`; `npm install -g ./sourhouse3d-<version>.tgz` installs the command. `sourhouse3d` then serves the page and the [optional server](server/README.md) at <http://localhost:5274>, `sourhouse3d --help` says what else it can do. |
-| **systemd** | Install it with npm as above, as root and for the whole system, then `sudo sourhouse3d --install`. See [below](#as-a-service). |
-| **Docker** | `docker build -t sourhouse3d .`, then `docker compose -f docs/examples/compose.yaml up -d`. Look into [the file](docs/examples/compose.yaml) first: it decides who may use it. |
-| **Static files** | `npm run build` writes the page to `dist/`. Any web server delivers it, from any folder. It has to deliver `.mjs` files as `text/javascript`. |
+| **Windows** 10 or 11 | `SourHouse3D-Setup-<version>.exe` |
+| Windows, without installing anything | `SourHouse3D-<version>-portable-x64.exe`, or `SourHouse3D-<version>-portable-arm64.exe` for a computer with a Snapdragon processor |
+| **macOS** 13 or later, any Mac | `SourHouse3D-<version>-universal.dmg` (or `SourHouse3D-<version>-universal-mac.zip`) |
+| **Linux:** Debian, Ubuntu, Mint | `sourhouse3d_<version>_amd64.deb`, on ARM `sourhouse3d_<version>_arm64.deb` |
+| **Linux:** any other | `SourHouse3D-<version>-x86_64.AppImage`, on ARM `SourHouse3D-<version>-arm64.AppImage` |
 
-Once it is released, `npm install -g sourhouse3d` and `ghcr.io/feezal/sourhouse3d` take the place of the first step.
+On npm, or looking for Docker? That is [the server for your home network](#on-a-server-of-your-own), and not needed for drawing a house.
 
-### As a service
+It needs a graphics card; the one built into any computer of the last ten years will do. Without one it still works, but slowly.
 
-`sudo sourhouse3d --install` creates the system user `sourhouse3d`, the folder `/var/lib/sourhouse3d` for its data, the settings
-`/etc/sourhouse3d/sourhouse3d.env` (readable for root and the service only) and a locked-down unit, and starts it on `127.0.0.1:5274`.
-`--dry-run` shows all of it without doing anything. Its steps are tested, but it is new: tell us how it went on your machine.
+### The first start
 
-```sh
-sudo sourhouse3d --status
-sudo sourhouse3d --update              # newer version from npm, once there is one
-sudo sourhouse3d --install             # after an update by hand
-sudo sourhouse3d --uninstall           # houses and settings stay; --purge removes them too
-```
+The files are not signed with a paid certificate yet, so Windows and macOS warn you, once. Only go on with a file you got from the page above.
 
-### Who may use it
+- **Windows** says "Windows protected your PC": click **More info**, then **Run anyway**. If the browser already holds the file back, choose **Keep** in its list of downloads.
+- **macOS:** open the `.dmg` and drag SourHouse3D onto *Applications*. Start it there; macOS says that it could not verify it: click **Done**. Then open **System Settings → Privacy &
+  Security**, scroll down to the line about SourHouse3D and click **Open Anyway**. (On macOS 13 and 14 it is enough to right-click the application and choose **Open**.)
+- **Linux, .deb:** `sudo apt install ./sourhouse3d_<version>_amd64.deb`. **AppImage:** allow it to be run (in the file's properties, or `chmod +x`) and double-click it.
 
-Out of the box the server listens on this machine only, and houses stay in the browser. To use it from several devices, either put it behind a web
-server with HTTPS and give it a login with your OpenID Connect provider, or, in a network you trust, say that everybody may use it (`SH_OPEN=yes`).
-Then it keeps the houses and conversations too. All settings: [server/README.md](server/README.md).
+A new version is installed the same way, over the old one. Your houses stay.
 
-```sh
-SH_URL=https://house.example.org/
-SH_OIDC_ISSUER=https://auth.example.org/application/o/house/
-SH_OIDC_CLIENT_ID=house
-SH_OIDC_CLIENT_SECRET_FILE=/etc/sourhouse3d/oidc-client-secret
-```
+### Your houses and their files
 
-## What it does
+A house is kept in the application, under *My houses*, and saves itself as you build. A `.sourhouse` file is a copy that you keep, back up or send to somebody: `Ctrl+S`
+(`⌘S`) writes it, and a double click opens it. Files of Sweet Home 3D (`.sh3d`) can be opened too. [More about it](docs/desktop.md)
 
-- **House from one drag.** Width, `Tab`, depth, `Enter`: outer walls, storeys and roof. Pull walls, eaves and ridge into shape; a second block
-  docks onto the first and shares its wall.
-- **Measures one click away.** Click a number in the plan or in 3D, type, `Enter`. What you type is what is stored, to 0.1 mm. Fields calculate:
-  `3,8+0,365`, `420cm`, `4m20`.
-- **Changes that think along.** Make one wall longer and the opposite wall, the partitions, the storey above and the roof follow, and so do
-  furniture and stairs that stand at the wall, in one undo step.
-- **Roofs.** Gable, hip, half-hip, pyramid, shed, mansard and flat, also over L, T and U shapes; several roofs run into each other. Walls and
-  ceilings below follow the slope. Dormers and roof windows.
-- **Windows and doors.** One to six sashes, glazing bars, sliding and terrace doors, shutters, blinds and awnings.
-- **Stairs.** Straight, quarter and half turns, winders, a plain rectangle with turned ends, spirals; the hole in the floor above comes by itself.
-- **Furniture.** Sofas, tables, beds, kitchen, bath, screens and projectors, lamps, smart-home devices, and shelving and wardrobes in common sizes.
-- **Finishes.** Parquet and planks with their real width, tiles, stone, plaster, wood, roof tiles; outside lawn, terraces, beds, hedges, trees.
-- **Trace a plan.** Put a picture or a PDF under the drawing and give it its scale with two clicks.
+## Why run a server of your own?
+
+You do not need one. But with it, **your phone becomes part of it**:
+
+- **Walk through the house with the phone.** Take photos in the chat, say what is to happen, and the assistant works them into the house. Then go on at the computer, in the same conversation.
+- **The same houses on every device**, in the browser or in the desktop application, which connects to your server (*File → Your own server …*).
+- **Houses, conversations and the assistant's key stay on a machine of your own**; the key never goes back to a browser.
+- **A login for the family**, if you have an OpenID Connect provider such as authentik. Everybody who may sign in sees and changes all houses.
+<!-- Turn this into a sentence like the ones above when the import is there: -->
+- *Planned: rooms scanned with the phone's LiDAR.*
+
+It takes a machine that is always on, an Anthropic API key for the assistant, and a phone that reaches the server. At home its plain address in your network will do; from outside, use
+HTTPS and the login. How to set it up: [npm, Docker or a service](#on-a-server-of-your-own).
+
+## First steps
+
+1. The first card offers an example house. Or drag a rectangle, type its width, `Tab`, its depth, `Enter`: outer walls, storeys and roof are there.
+2. Pull at whatever you want to change: walls, eaves, the ridge.
+3. Click any number, in the plan or in 3D, and type the right one. What you type is what is kept, to 0.1 mm. `3,8+0,365` and `4m20` work too.
+
+What may surprise you:
+
+- **Changes think along.** Make one wall longer and the opposite wall, the partitions, the storey above and the roof follow, and so does the furniture at the wall. `Alt` keeps them apart.
+- **Roofs run into each other**, over L, T and U shapes, with dormers; walls and ceilings below follow the slope, and the living area is counted by the German rules.
+- **Put a picture or a PDF of your plan under the drawing**, give it its scale with two clicks, and trace it.
+- **Walk through it** at eye level, up the stairs and out into the garden, at any hour of the day.
+
+`Ctrl+K` finds any command, `?` shows all keys: `H` house · `W` wall · `D` door or window · `T` stair · `O` roof · `I` furniture · `P` paint · `M` measure · `Tab` plan/3D · `Home` show everything.
 
 ![The same house from outside, with its roof and the garden](docs/images/example-house.jpg)
-
-## Files
 
 | | Reads | Writes |
 | --- | --- | --- |
@@ -92,38 +91,48 @@ SH_OIDC_CLIENT_SECRET_FILE=/etc/sourhouse3d/oidc-client-secret
 | 3D model (GLB) | | ✓ |
 | Floor plan (SVG 1:100, PNG) | | ✓ |
 
-Your houses are saved in the browser as you work. Clearing the site's data deletes them, so save a file (`Ctrl+S`) now and then.
-With the [optional server](server/README.md) and its login they are there too, with the conversation about them, and open on all your devices.
-
 ## Privacy
 
-- Without the assistant nothing leaves the browser. The page loads nothing from other servers, there are no statistics and no telemetry.
+- Without the assistant nothing leaves your computer: nothing is loaded from other servers, there are no statistics and no telemetry. The desktop application looks for a newer version only when you choose that in the menu.
 - **With the assistant** each message goes to Anthropic (`api.anthropic.com`), under your key and [their terms](https://www.anthropic.com/legal): your words, the
   photos and plans you attach (made smaller, without their metadata), a description of the house, pictures of it, and the conversation so far.
 - When you mention another of your houses ("the attic as in that house"), the assistant may look it up: the names of your houses and who changed them when, a description of that house and
   a picture of its plan then go to Anthropic too. Of houses that do not come up nothing but the name is sent. The other house is only read, never changed.
-- The key lies in your browser, or on your own server, which never gives it out again and passes the requests on to Anthropic only.
-- Every house has its own conversation. It and its photos are kept in your browser until you start a new one, and, if your server keeps the houses, there too.
+- In the desktop application the key is kept by the keyring of your system; if there is none, you are asked. In a browser it lies in that browser. On your own server it is never given
+  out again, and requests are passed on to Anthropic only.
+- Every house has its own conversation. It and its photos are kept in the application or your browser until you start a new one, and, if your server keeps the houses, there too.
 
-## Keys worth knowing
+## On a server of your own
 
-`H` house · `W` wall · `D` door or window · `T` stair · `O` roof · `I` furniture · `P` paint · `M` measure · `V` select · `Tab` plan/3D ·
-`Home` show everything · `Page Up`/`Page Down` storey · `Ctrl+K` find any command · `?` all shortcuts
+The special case, for a machine at home that is always on. It gives every device in your network the program in its browser, and can keep the houses for all of them.
+Details, the settings and the login: [docs/self-hosting.md](docs/self-hosting.md).
 
-## Development
+| | |
+| --- | --- |
+| **npm** (Node.js 20.19, 22.12, 24 or later) | `npm install -g sourhouse3d@dev`, then `sourhouse3d`. It answers at <http://localhost:5274>; `sourhouse3d --help` says what else it can do. |
+| **Docker** | `ghcr.io/feezal/sourhouse3d:dev`, with [this compose file](docs/examples/compose.yaml). |
+| **systemd** | Install it with npm as root, then `sudo sourhouse3d --install`. |
+
+Out of the box it listens on this machine only, and keeps no houses. For the phone, either set up the login, or, in a network you trust, say that everybody in it may use it, your
+assistant included: `SH_OPEN=yes`.
+
+## Building it yourself
+
+With Node.js 22.12 or later:
 
 ```sh
-npm run dev        # with live reload
-npm run check      # types, lint, unit tests
-npm run test:e2e   # Playwright
+npm ci
+npm start                              # in the browser, at http://localhost:5273
+npm --prefix desktop ci && npx --prefix desktop install-electron
+npm run desktop                        # the desktop application
 ```
 
-TypeScript, Vite, Lit and three.js. Start with [docs/architecture.md](docs/architecture.md) and [AGENTS.md](AGENTS.md), the rules for people and
-coding agents alike; much of this program was written with one. How a version comes out: [docs/releasing.md](docs/releasing.md).
+`npm run check` and `npm run test:e2e` test it. TypeScript, Vite, Lit, three.js and Electron: start with [docs/architecture.md](docs/architecture.md) and [AGENTS.md](AGENTS.md), the rules for
+people and coding agents alike; much of this program was written with one. Packing the desktop application: [docs/desktop.md](docs/desktop.md). How a version comes out: [docs/releasing.md](docs/releasing.md).
 
 ## Licence
 
-[AGPL-3.0-only](LICENSE). Furniture and textures are generated by this project's own code. The packages that are built in keep their own licences; the build
-writes them to `licences.txt` beside the page, and the menu at the top right links to them.
+[AGPL-3.0-only](LICENSE). Furniture and textures are generated by this project's own code. The packages that are built in keep their own licences; the menu at the top right
+and *About SourHouse3D* show them.
 
 Sweet Home 3D is a separate project by eTeks; SourHouse3D is not affiliated with it.

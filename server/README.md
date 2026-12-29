@@ -4,7 +4,7 @@ SourHouse3D works without a server: it is a folder of static files, and the assi
 host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them, and, behind a
 login with your OpenID Connect provider, the houses too: what you change on one device is there on the next. It runs with Node 20 or later. The page finds it by itself.
 
-The command `sourhouse3d` (npm, container, systemd: [README](../README.md#installation)) starts it together with the page. `node server.mjs` starts it alone, for a web
+The command `sourhouse3d` (npm, container, systemd: [self-hosting](https://github.com/feezal/SourHouse3D/blob/main/docs/self-hosting.md)) starts it together with the page. `node server.mjs` starts it alone, for a web
 server that delivers the page itself.
 
 - The key goes in and never comes out again: a browser only learns whether there is one, and its last four characters.

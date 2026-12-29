@@ -11,6 +11,7 @@ import type {MenuAsk, OverlayShape, PlanPointer} from '../tools/types.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
 import {Cinema} from './cinema.ts';
 import {cornersOf, CameraRig, type Pose} from './camera.ts';
+import {groundRoofs} from '../geom/ground-roofs.ts';
 import {groundHoles} from '../geom/outside.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {WindowLight} from './daylight.ts';
@@ -509,7 +510,7 @@ export class HouseView extends LitElement {
     /** From outside, roof on, one looks at the house in its garden; cut open, at the rooms. */
     #withPlot(): boolean {
         const {levels, showRoof} = this.editor.settings, d = this.editor.store.doc;
-        return levels === 'all' && showRoof && (Object.keys(d.zones).length > 0 || Object.values(d.barriers).some(b => b.kind === 'hedge' || b.kind === 'fence'));
+        return levels === 'all' && showRoof && (Object.keys(d.zones).length > 0 || groundRoofs(d).size > 0 || Object.values(d.barriers).some(b => b.kind === 'hedge' || b.kind === 'fence'));
     }
     /** `margin` for `#whole()`: a hedge may come nearer to the edge than a wall */
     #margin(): number {

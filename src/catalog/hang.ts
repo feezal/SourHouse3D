@@ -35,6 +35,13 @@ export function shifted(p: ItemPart, by: V3): ItemPart {
     const mesh = {...p.mesh, positions: p.mesh.positions.map((v, i) => v + by[i % 3]!)};
     return {...p, mesh, ...(p.picture ? {picture: {...p.picture, mesh}} : {})};
 }
+/** The same for one that leans: its top goes back by so many degrees about its lower edge, then it is moved. */
+export function leant(p: ItemPart, by: V3, degrees: number): ItemPart {
+    const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180);
+    const turned = (list: Float32Array): Float32Array => list.map((v, i) => (i % 3 === 1 ? v * c + list[i + 1]! * s : i % 3 === 2 ? v * c - list[i - 1]! * s : v));
+    const mesh = {...p.mesh, positions: turned(p.mesh.positions), normals: turned(p.mesh.normals)};
+    return shifted({...p, mesh, ...(p.picture ? {picture: {...p.picture, mesh}} : {})}, by);
+}
 
 /** What hangs in a piece, by frame. Undefined when it is nothing: such a piece is built as if there were no own pictures. */
 export function hungIn(doc: Pick<HomeDoc, 'assets'>, type: ItemType, item: Item, params: Params): (Hung | undefined)[] | undefined {

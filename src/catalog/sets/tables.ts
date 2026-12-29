@@ -4,6 +4,8 @@ import {
     Model, Plan, ellipseOutline, ellipsePath, lacquer, linePath, painted, plain, plastic, polyPath, rectPath, roundPath, spline, superOutline, wood,
 } from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
+import {board, drawers, front, inset} from '../kit/cabinet.ts';
+import type {Span} from '../kit/cabinet.ts';
 import type {Finish} from '../../model/types.ts';
 import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
@@ -67,6 +69,45 @@ function extendTable({w, d, h}: ItemSize, p: Params): Model {
     for (const b of [-1, 1]) f.box([0, y - 0.075, b * (z - 0.005)], [2 * x, 0.075, 0.022], {r: 0.002});
     for (const a of [-1, 1]) f.box([a * (x - 0.005), y - 0.075, 0], [0.022, 0.075, 2 * z], {r: 0.002});
     return m;
+}
+
+/** A desk of boards: two sides, a rail behind, on one side drawers, on the other a shelf; without drawers at the side one lies under the top. */
+function panelDesk(m: Model, {w, d, h}: ItemSize, p: Params) {
+    const b = m.slot('body'), t = 0.02, y = h - t, z: Span = [-d / 2, d / 2], x: Span = [-w / 2, w / 2], hold = {slot: 'body', handleSlot: 'legs', handle: 'bow', length: 0.1} as const;
+    board(m.slot('top'), x, [y, h], z, 0.002);
+    for (const q of [[x[0], x[0] + t], [x[1] - t, x[1]]] as Span[]) board(b, q, [0, y], z, 0.0015);
+    board(b, inset(x, t), [y - 0.28, y], [z[0], z[0] + 0.012]);
+    if (p.drawers === 'none') {
+        board(b, inset(x, t), [y - 0.115, y - 0.1], [z[0], z[1] - 0.03]);
+        front(m, inset(x, t), [y - 0.1, y], z[1] - 0.03, hold);
+        return m.parts();
+    }
+    m.group({mirror: p.drawers === 'left'}, () => {
+        const bw = Math.min(0.36, w * 0.36), a = x[1] - bw;
+        board(b, [a, a + t], [0, y], [z[0], z[1] - 0.004]);
+        board(b, [a + t, x[1] - t], [0.03, 0.05], [z[0], z[1] - 0.03]);
+        board(b, [a + t, x[1] - t], [0.03, y], [z[0], z[0] + 0.008]);
+        // drawers above, an open compartment below
+        const low = y * 0.42;
+        board(b, [a + t, x[1] - t], [low, low + 0.018], [z[0], z[1] - 0.012]);
+        drawers(m, [a + t, x[1] - t], [low + 0.02, y - 0.002], z[1] - 0.03, [1, 1.5, 1.9], hold);
+        // the shelf over the knees, with room for a keyboard
+        board(b, [x[0] + t, a], [y - 0.115, y - 0.1], [z[0] + 0.012, z[1] - 0.05]);
+    });
+    return m.parts();
+}
+/** A top on a slim unit of drawers, two legs at the other end. */
+function unitDesk(m: Model, {w, d}: ItemSize, p: Params, y: number) {
+    const k = p.drawers === 'left' ? -1 : 1, bw = Math.min(0.36, w * 0.36), z: Span = [-d / 2 + 0.01, d / 2 - 0.01], b = m.slot('body');
+    const ends = p.drawers === 'none' ? [-1, 1] : [-k];
+    for (const a of ends) for (const c of [-1, 1]) m.slot('legs').leg([a * (w / 2 - 0.07), y, c * (d / 2 - 0.07)], [a * (w / 2 - 0.045), 0, c * (d / 2 - 0.045)], 0.021, 0.014);
+    if (p.drawers !== 'none') {
+        const c = k * (w / 2 - bw / 2 - 0.005), x: Span = [c - bw / 2, c + bw / 2];
+        board(b, x, [0.05, y], [z[0], z[1] - 0.02], 0.001);
+        board(b, inset(x, 0.02), [0, 0.05], [z[0] + 0.02, z[1] - 0.05]);
+        drawers(m, x, [0.05, y - 0.004], z[1] - 0.019, [0.7, 0.7, 1, 1, 1.25], {slot: 'body', gap: 0.007});
+    }
+    return m.parts();
 }
 
 const roundFrame: ParamSpec = {
@@ -202,7 +243,8 @@ export const tables: ItemType[] = [
         },
     }),
     table({
-        id: 'table-side', name: {de: 'Beistelltisch', en: 'Side table'}, category: 'living', keywords: ['beistelltisch', 'tablett', 'side table', 'rund'],
+        id: 'table-side', name: {de: 'Beistelltisch', en: 'Side table'}, category: 'living', keywords: ['beistelltisch', 'tablett', 'tabletttisch', 'side table', 'tray table', 'rund'], flatpack: true,
+        sizes: [{label: '⌀ 42 × 50', size: {w: 0.42, d: 0.42, h: 0.5}}, {label: '⌀ 45 × 53', size: {w: 0.45, d: 0.45, h: 0.53}}],
         size: {w: 0.42, d: 0.42, h: 0.5}, min: {w: 0.3, d: 0.3, h: 0.35}, max: {w: 0.7, d: 0.7, h: 0.7}, slots: [top(painted('#33503f')), legs(painted('#33503f'))],
         build: ({w, d, h}) => {
             const m = new Model(), r = w / 2, k = d / w, y = h - 0.028;
@@ -229,17 +271,32 @@ export const tables: ItemType[] = [
         symbol: rectSymbol,
     }),
     table({
-        id: 'desk', name: {de: 'Schreibtisch', en: 'Desk'}, category: 'office', keywords: ['schreibtisch', 'büro', 'arbeitszimmer', 'desk'], snapBack: true,
-        size: {w: 1.4, d: 0.65, h: 0.75}, sizes: sizes(0.75, [1, 0.5], [1.2, 0.6], [1.6, 0.8]), min: {w: 0.8, d: 0.45, h: 0.6}, max: {w: 2.2, d: 1, h: 0.85},
+        id: 'desk', name: {de: 'Schreibtisch', en: 'Desk'}, category: 'office', keywords: ['schreibtisch', 'büro', 'arbeitszimmer', 'desk', 'schülerschreibtisch', 'computertisch'], snapBack: true, flatpack: true,
+        size: {w: 1.4, d: 0.65, h: 0.75}, min: {w: 0.7, d: 0.45, h: 0.6}, max: {w: 2.2, d: 1, h: 0.85},
+        sizes: [
+            ...sizes(0.75, [1, 0.5], [1.2, 0.6], [1.6, 0.8]).map(s => ({...s, params: {base: 'legs'}})),
+            {label: {de: '105 × 50, mit Fächern', en: '105 × 50, with shelves'}, size: {w: 1.05, d: 0.5, h: 0.75}, params: {base: 'panels', drawers: 'left'}},
+            {label: {de: '73 × 50, eine Schublade', en: '73 × 50, one drawer'}, size: {w: 0.73, d: 0.5, h: 0.75}, params: {base: 'panels', drawers: 'none'}},
+            {label: {de: '140 × 60, Container', en: '140 × 60, drawer unit'}, size: {w: 1.4, d: 0.6, h: 0.73}, params: {base: 'unit', drawers: 'right'}},
+        ],
         params: [{
+            id: 'base', label: {de: 'Bauart', en: 'Construction'}, type: 'select', default: 'legs', options: [
+                {value: 'legs', label: {de: 'Vier Beine', en: 'Four legs'}}, {value: 'panels', label: {de: 'Seitenwände', en: 'Side panels'}},
+                {value: 'unit', label: {de: 'Platte auf Schubladenelement', en: 'Top on a drawer unit'}},
+            ],
+        }, {
             id: 'drawers', label: {de: 'Schubladen', en: 'Drawers'}, type: 'select', default: 'right', options: [
                 {value: 'none', label: {de: 'Keine', en: 'None'}}, {value: 'left', label: {de: 'Links', en: 'Left'}}, {value: 'right', label: {de: 'Rechts', en: 'Right'}},
             ],
         }],
         slots: [top(wood()), legs(wood()), {id: 'body', label: {de: 'Schubladen', en: 'Drawers'}, finish: lacquer('#ebe4d5')}],
-        build: ({w, d, h}, p) => {
-            const m = new Model(), t = 0.028, y = h - t;
-            m.slot('top').slab([0, y, 0], [w, t, d], {corner: 0.02, r: 0.005});
+        // a plain desk of boards is white all over
+        wears: (p): Record<string, Finish> => (p.base === 'legs' ? {} : {top: lacquer(), body: lacquer(), legs: p.base === 'unit' ? lacquer() : painted('#a9abad')}),
+        build: (size, p) => {
+            const {w, d, h} = size, m = new Model(), t = 0.028, y = h - t;
+            if (p.base === 'panels') return panelDesk(m, size, p);
+            m.slot('top').slab([0, y, 0], [w, t, d], {corner: p.base === 'unit' ? 0.004 : 0.02, r: p.base === 'unit' ? 0.002 : 0.005});
+            if (p.base === 'unit') return unitDesk(m, size, p, y);
             frame(m, 'tapered', w, d, y);
             if (p.drawers !== 'none') {
                 const bw = Math.min(0.42, w * 0.34), x = (p.drawers === 'left' ? -1 : 1) * (w / 2 - 0.125 - bw / 2), bh = 0.26, deep = d - 0.17, b = m.slot('body');
@@ -251,7 +308,11 @@ export const tables: ItemType[] = [
             }
             return m.parts();
         },
-        symbol: rectSymbol,
+        symbol: ({w, d}, p) => {
+            const s = new Plan().body(rectPath(0, 0, w, d, 0.012)), k = p.drawers === 'left' ? -1 : 1;
+            if (p.base !== 'legs' && p.drawers !== 'none') s.dash(linePath([k * (w / 2 - 0.36), -d / 2], [k * (w / 2 - 0.36), d / 2]));
+            return s.paths;
+        },
     }),
     table({
         id: 'desk-sit-stand', name: {de: 'Schreibtisch, höhenverstellbar', en: 'Sit-stand desk'}, category: 'office', keywords: ['schreibtisch', 'höhenverstellbar', 'stehschreibtisch', 'elektrisch', 'gaming', 'standing'], snapBack: true,

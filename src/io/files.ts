@@ -9,16 +9,26 @@ import type {Session} from './session.ts';
 import {pngOf, svgOfPlan} from './plan-picture.ts';
 import {HomeError} from './validate.ts';
 
-type Handle = FileSystemFileHandle & {
+export type FileHandle = FileSystemFileHandle & {
     queryPermission?(o: {mode: 'readwrite'}): Promise<PermissionState>;
     requestPermission?(o: {mode: 'readwrite'}): Promise<PermissionState>;
 };
 interface PickerType { description: string; accept: Record<string, string[]> }
 interface Pickers {
-    showSaveFilePicker?(o: {suggestedName: string; types: PickerType[]; id?: string}): Promise<Handle>;
-    showOpenFilePicker?(o: {types: PickerType[]; id?: string; excludeAcceptAllOption?: boolean}): Promise<Handle[]>;
+    showSaveFilePicker?(o: {suggestedName: string; types: PickerType[]; id?: string}): Promise<FileHandle>;
+    showOpenFilePicker?(o: {types: PickerType[]; id?: string; excludeAcceptAllOption?: boolean}): Promise<FileHandle[]>;
 }
-const pickers = (): Pickers => window as unknown as Pickers;
+/** The desktop application has a disk of its own (src/desktop/disk.ts): there one can also ask to which house a file belongs. */
+export interface Disk extends Pickers {
+    recall(project: Id): Promise<{handle: FileHandle; modified: number} | undefined>;
+    remember(project: Id, handle: FileHandle, doc: HomeDoc): Promise<void>;
+    dropped(file: File): Promise<FileHandle | null>;
+    /** true: the house of this file was here already, and is open now */
+    again(handle: FileHandle): Promise<boolean>;
+}
+let disk: Disk | null = null;
+export const useDisk = (d: Disk): void => void (disk = d);
+const pickers = (): Pickers => disk ?? window as unknown as Pickers;
 const aborted = (e: unknown): boolean => e instanceof DOMException && e.name === 'AbortError';
 
 /** Another kind of file somebody can read: `.sh3d`, models, pictures. Tells the user itself what came of it. */
@@ -66,11 +76,12 @@ export function whyNot(e: unknown): string {
 const SOURHOUSE = (): PickerType[] => [{description: t('io.file.sourhouse'), accept: {[MIME]: [EXTENSION]}}];
 
 /** The file each project was last opened from or saved to. */
-async function handleOf(id: Id): Promise<{handle: Handle; modified: number} | undefined> {
-    return (await db().then(d => d.get('handles', id)).catch(() => undefined)) as {handle: Handle; modified: number} | undefined;
+async function handleOf(id: Id): Promise<{handle: FileHandle; modified: number} | undefined> {
+    return disk ? disk.recall(id) : (await db().then(d => d.get('handles', id)).catch(() => undefined)) as {handle: FileHandle; modified: number} | undefined;
 }
-async function rememberHandle(projectId: Id, handle: Handle): Promise<void> {
+async function rememberHandle(projectId: Id, handle: FileHandle, doc: HomeDoc): Promise<void> {
     try {
+        if (disk) return await disk.remember(projectId, handle, doc);
         await (await db()).put('handles', {projectId, handle, modified: (await handle.getFile()).lastModified});
     } catch { /* only a comfort */ }
 }
@@ -97,7 +108,7 @@ export class Files {
     async save(as = false): Promise<void> {
         const {doc} = this.editor.store, project = this.session.projectId;
         try {
-            let handle: Handle | null = null;
+            let handle: FileHandle | null = null;
             if (pickers().showSaveFilePicker) {
                 const known = as ? undefined : await handleOf(project);
                 if (known && (await known.handle.requestPermission?.({mode: 'readwrite'}).catch(() => 'denied')) === 'granted') {
@@ -113,7 +124,7 @@ export class Files {
                 const w = await handle.createWritable();
                 await w.write(data);
                 await w.close();
-                await rememberHandle(project, handle);
+                await rememberHandle(project, handle, doc);
             } else download(fileName(doc, EXTENSION), new Blob([data], {type: MIME}));
             this.session.savedAsFile(doc);
             const name = handle?.name ?? fileName(doc, EXTENSION);
@@ -168,9 +179,10 @@ export class Files {
         if (file) await this.openAll([file]);
     }
 
-    async open(file: File, handle?: Handle): Promise<void> {
+    async open(file: File, handle?: FileHandle): Promise<void> {
         const ext = /\.[^.]+$/.exec(file.name.toLowerCase())?.[0] ?? '';
         try {
+            if (ext === EXTENSION && handle && await disk?.again(handle)) return;
             if (ext === EXTENSION || ext === '.json') {
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 // a bare home.json is welcome too: it is what somebody finds who unpacks the file
@@ -178,7 +190,7 @@ export class Files {
                 for (const [id, b] of p.assets) await putBytes(id, b);
                 const name = p.doc.name || file.name.slice(0, -ext.length);
                 if (!(await this.session.openNew({...p.doc, name}))) return;
-                if (handle && ext === EXTENSION) await rememberHandle(this.session.projectId, handle);
+                if (handle && ext === EXTENSION) await rememberHandle(this.session.projectId, handle, this.editor.store.doc);
                 if (p.problems.length) console.warn('left out', p.problems);
                 this.editor.notify(p.problems.length ? t('io.opened.problems', {name, n: p.problems.length}) : t('io.opened', {name}), 'success');
                 return;
@@ -191,7 +203,7 @@ export class Files {
     }
 
     /** Several at once: each kind to the one that knows it; of our own only the first, there is one house open. */
-    async openAll(list: readonly File[], handle?: Handle): Promise<void> {
+    async openAll(list: readonly File[], handle?: FileHandle): Promise<void> {
         const groups = new Map<FileType, File[]>(), rest: File[] = [];
         for (const f of list) {
             // read whole it would take the tab with it, and the house that is open
@@ -244,8 +256,8 @@ export class Files {
             hide();
             const list = Array.from(e.dataTransfer!.files);
             // the handle has to be asked for before the event is over
-            const item = Array.from(e.dataTransfer!.items).find(i => i.kind === 'file') as (DataTransferItem & {getAsFileSystemHandle?(): Promise<Handle | null>}) | undefined;
-            const handle = item?.getAsFileSystemHandle?.().catch(() => null);
+            const item = Array.from(e.dataTransfer!.items).find(i => i.kind === 'file') as (DataTransferItem & {getAsFileSystemHandle?(): Promise<FileHandle | null>}) | undefined;
+            const handle = disk && list[0] ? disk.dropped(list[0]).catch(() => null) : item?.getAsFileSystemHandle?.().catch(() => null);
             if (list.length) void (async () => this.openAll(list, (await handle) ?? undefined))();
         });
     }

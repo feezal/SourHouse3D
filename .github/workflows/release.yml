@@ -45,9 +45,23 @@ jobs:
       contents: read
     uses: ./.github/workflows/test.yml
 
+  # Before anything goes out: if it cannot be built or does not start on one system, there is no release at all, and nothing half of one
+  desktop:
+    name: Desktop application
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+    secrets:
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
   npm:
     name: npm
-    needs: [check, test]
+    needs: [check, test, desktop]
     if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
     runs-on: ubuntu-latest
     permissions:
@@ -78,7 +92,7 @@ jobs:
 
   image:
     name: Container image
-    needs: [check, test]
+    needs: [check, test, desktop]
     if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
     runs-on: ubuntu-latest
     permissions:
@@ -124,6 +138,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write # who built the files, and from what, signed by GitHub
+      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -135,6 +151,17 @@ jobs:
       # the page as plain files, for any web server
       - run: npm ci
       - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: desktop/out
+          merge-multiple: true
+      - name: Is it all there?
+        run: node scripts/release.mjs files desktop/out
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: desktop/out/*
+      # A draft until every file has arrived: nobody sees a release that lacks one. Run again after a failure, it goes on with the draft
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,5 +169,14 @@ jobs:
           PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
           node scripts/release.mjs notes > notes.md
-          tar czf "sourhouse3d-page-$TAG.tar.gz" -C dist .
-          gh release create "$TAG" "sourhouse3d-page-$TAG.tar.gz" --title "$TAG" --notes-file notes.md --verify-tag --prerelease="$PRERELEASE"
+          PAGE="sourhouse3d-page-$TAG.tar.gz"
+          tar czf "$PAGE" -C dist .
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "$TAG" --notes-file notes.md --verify-tag --prerelease="$PRERELEASE"
+          gh release upload "$TAG" --clobber "$PAGE" desktop/out/*
+          THERE=$(gh release view "$TAG" --json assets --jq '.assets | length')
+          WANTED=$(( $(find desktop/out -type f | wc -l) + 1 ))
+          if [ "$THERE" != "$WANTED" ]; then
+            echo "::error::$THERE files have arrived, not $WANTED: the release stays a draft"
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false
