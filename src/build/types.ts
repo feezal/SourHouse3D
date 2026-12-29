@@ -1,0 +1,67 @@
+// What the builders make of the document: parts with a mesh, a finish and a reference back to the entity.
+import type {EntityRef, Finish, Id, Opening, Pt} from '../model/types.ts';
+import type {MeshData, V3} from '../geom/mesh.ts';
+import type {Picture} from '../catalog/types.ts';
+
+export type PartRole =
+    | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
+    | 'frame' | 'glass' | 'leaf' | 'shutter' | 'board' | 'stair' | 'railing' | 'item' | 'zone' | 'barrier';
+
+export type Motion =
+    /** about the node's vertical axis, radians in three.js's sense */
+    | {type: 'hinge'; turn: number}
+    /** along the node's local axes */
+    | {type: 'slide'; by: V3}
+    /** about the node's local x axis (a garage door about its top, a tilted window about its bottom) */
+    | {type: 'tilt'; turn: number}
+    /** a curtain that is wound up at the node: moves by `by`, and what comes past the node stays there, flat */
+    | {type: 'roll'; by: V3}
+    /** a curtain that is pushed together towards the node: along the local x axis its width shrinks to the share `to` */
+    | {type: 'gather'; to: number};
+
+export interface Part {
+    /** unique in the house and stable over rebuilds: `${kind}:${id}:${part}` */
+    key: string;
+    ref: EntityRef;
+    levelId: Id;
+    role: PartRole;
+    /** in WORLD coordinates (absolute elevation), unless `node` is set */
+    mesh: MeshData;
+    finish: Finish;
+    /**
+     * A part that moves (door leaf, shutter, garage door) or that is placed (furniture): the mesh is in local
+     * coordinates and stands at `position`, turned by `rotationY` radians (three.js's sense).
+     */
+    node?: {position: V3; rotationY: number; mirrored?: boolean};
+    /** from closed (as modelled) to open */
+    motion?: Motion;
+    /** how far it has moved: 0 = as modelled (closed), 1 = all the way (open). build/motion.ts says where that puts it */
+    state?: number;
+    /** a picture instead of the finish's material (its colour stays the finish); the mesh's UVs count its repeats */
+    picture?: Picture;
+    /** visible from both sides (leaves of plants, curtains) */
+    doubleSided?: boolean;
+    /** emits light when its item's light is on (a lamp's bulb or shade), a TV's screen */
+    glow?: boolean;
+}
+
+export interface LightSource {
+    ref: EntityRef;
+    levelId: Id;
+    position: V3;
+    color: string;
+    /** lumen-like, relative: 1 = an ordinary room lamp */
+    power: number;
+    on: boolean;
+    kind: 'point' | 'spot';
+}
+
+/** Everything the 3D view, the plan and the exports need. Parts of an unchanged entity are the SAME objects as before. */
+export interface HouseModel {
+    parts: Part[];
+    lights: LightSource[];
+    /** per level: holes in its floor slab (stairs from below) */
+    floorHoles: Record<Id, Pt[][]>;
+    /** openings higher than their wall is there: as they are shown, null = not at all */
+    fitted: ReadonlyMap<Id, Opening | null>;
+}

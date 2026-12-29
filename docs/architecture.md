@@ -1,0 +1,72 @@
+# Architecture
+
+```
+document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ──►  3D view (view3d/), GLB / OBJ (io/)
+      ▲                      │
+      │                      └────────────────►  2D plan (plan2d/)
+ store.update/preview
+      ▲
+ tools (tools/)  ◄── PlanPointer ── both views          shell and panels (ui/) ── actions, settings, store
+```
+
+| Folder | Holds | Entry |
+| --- | --- | --- |
+| `model/` | the document's types, defaults, the store (history, selection), commands, model actions | `types.ts`, `store.ts` |
+| `geom/` | pure plan geometry: wall joints, rooms, roofs, stairs | `vec.ts`, `mesh.ts`, `walls.ts`, `rooms.ts`, `roof.ts` |
+| `build/` | document → `Part[]` (mesh + finish + reference to the entity), incremental through `PartCache` | `house.ts` |
+| `catalog/` | furniture that builds itself from size and parameters, and its plan symbols | `types.ts`, `index.ts`, `sets/` |
+| `materials/` | the material library, painted procedurally at real scale | `types.ts`, `index.ts`, `sets/` |
+| `view3d/` | `<sh-view3d>`: three.js scene from the parts, camera, light, picking, overlay | `house-view.ts` |
+| `plan2d/` | `<sh-plan>`: SVG plan, symbols, pan and zoom, picking, overlay | `plan-view.ts` |
+| `tools/` | draw, select, move, place — same tools in both views | `types.ts`, `index.ts` |
+| `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
+| `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
+| `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
+
+## Decisions that shape the code
+
+- **Metres and degrees**, plan y down, world = (x, elevation, y). A mesh's UVs are metres, so materials have real scale.
+- **No joint graph.** Walls are joined when their ends coincide or end in another wall's body. Moving a corner moves all ends there.
+- **Joints are found, and found once.** `geom/walls.ts` makes a graph of nodes (ends that meet, an end in another wall's body, crossings)
+  with the walls as spokes around them. The corner of the wedge between two neighbouring spokes is the mitre point of both walls AND the
+  corner of the room there, so outlines, 3D walls and rooms cannot disagree. `levelGraph(doc, level)` keeps it until a wall moves.
+- **Areas are triangulated in strips** (`geom/region.ts`), not by clipping polygons: a wall face without its openings, a floor without
+  the stair hole, the part of a ceiling under one roof plane. Edges lying on each other are no special case.
+- **Of two walls that go through each other one stays whole** in 3D (`geom/overlap.ts`): the higher one, else the thicker one; the other ends at
+  its faces like at a T joint. A door's floor belongs to the rooms (`levelThresholds`): they meet under the leaf. What no storey and no roof
+  covers gets a lid (`lidParts`), shown with the ceilings.
+- **An opening is shown as far as there is a wall for it:** walls side by side leave each other's openings open (`guestsOf`), and one that is higher than its wall
+  (a gable's window when the roof is gone) is cut in the picture only (`fitOpening`, `HouseModel.fitted`; the inspector says so). Exports read `fitted` too.
+- **A window that reaches below the ground outside has a light shaft** (`geom/shafts.ts`): derived from window, wall and ground, never stored; `Opening.shaft: false` leaves
+  it out. Its parts belong to the window (`ref.part: 'shaft'`), its hole to `groundHoles`.
+- **Rooms are found** from the walls after each change (a store reconciler) and matched to the rooms that were there, so names and
+  finishes survive. Hand-drawn rooms (`auto: false`) are for terraces and balconies.
+- **A roof is a footprint with settings per edge** (slope, gable, half hip; pitch). The presets (Satteldach, Walmdach…) only fill these in.
+  Its planes are solved with a straight skeleton of our own; several roofs merge by "the higher one wins". `roofCover(doc, level)` answers
+  "what is above this point": walls are cut and gables raised by it, sloped ceilings and the 1 m / 2 m lines come from it.
+- **How a roof is solved** (`geom/skeleton.ts`, `geom/roof.ts`, `geom/clip.ts`): a weighted straight skeleton as a shrinking wavefront, time = height,
+  an edge's speed = cot(pitch), a gable stands still; mansard break, half hip and the lower start of an eave under the overhang are speed changes at
+  given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
+  overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
+  as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
+  and exporting need no second model.
+- **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
+- **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.
+- **Nothing gets lost** (`io/session.ts`, `io/db.ts`): each change is in IndexedDB within half a second, document and dated versions in one transaction,
+  and only over the state this window knows (`rev`), so two windows never overwrite each other. A page that is left puts the document into localStorage first.
+  Whoever brings a document from outside calls `session().openNew(doc)`, never `store.load`.
+- **Exports read the built parts**, not the document's geometry: `io/feezal.ts` (merged, thinned, moving parts as nodes), `io/model-glb.ts` (with textures),
+  `io/sh3d-export.ts` (walls and rooms as such, everything else as pieces with their mesh). `node scripts/check-feezal.mjs` reads the results with the
+  code of a feezal checkout next to this one; what feezal should do with them: [feezal-importer-prompt.md](feezal-importer-prompt.md).
+- **Materials are painted, not photographed.** A material = parameters (`materials/sets/`) + a painter (`materials/painters.ts` →
+  `materials/paint/`): layouts say which piece lies where, surfaces colour one piece, loose things are thrown on one by one. A sheet
+  repeats after 1–6 m, at most 1024² pixels, and must be seamless (`test/materials-paint.test.ts`). Read a finish through
+  `finishLook` and `finishParams`. `materials.html` shows every material flat and in the light.
+- **A plan to trace** (`Underlay`) is a picture with a middle, a width and a rotation; a PDF page becomes a picture when it is opened
+  (`io/plan-files.ts`, `io/pdf.ts`: pdf.js, Apache-2.0, a chunk of its own with its worker, decoders and fonts, about 2.9 MB that nobody loads
+  who opens no PDF). Views ask `io/pictures.ts` for it. A tool that needs exact points returns `loupe()` and gets a magnifier on the plan.
+- **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,
+  pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
+  as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size
+  and rotation.

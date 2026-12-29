@@ -1,0 +1,402 @@
+// The document: everything that is saved, nothing that can be derived from it. No three.js, no DOM.
+//
+// Conventions (they hold everywhere in the code):
+//  - Units are metres and degrees. Lengths are rounded to 0.1 mm when they enter the document.
+//  - Plan coordinates: x to the right, y DOWN the plan (as on screen, as in Sweet Home 3D).
+//  - World (three.js, glTF): X = plan x, Y = up, Z = plan y. See geom/vec.ts `toWorld`.
+//  - A rotation is in degrees and turns CLOCKWISE on the plan (x towards y). In three.js: rotation.y = -rad(rotation).
+//  - The LEFT side of a wall a→b is on your left when you walk from a to b on the plan: normal (d.y, -d.x).
+//  - The front of an item looks towards +y (down the plan) at rotation 0; x is its width, y its depth.
+//  - Elevations in a level are above the level's finished floor; Level.elevation is absolute.
+
+export type Id = string;
+
+export interface Pt {
+    x: number;
+    y: number;
+}
+
+/** A surface: a material of the library (materials/), optionally tinted and laid differently. */
+export interface Finish {
+    /** id in the material library, e.g. 'paint', 'parquet', 'tiles-porcelain', 'grass' */
+    material: string;
+    /** the main colour, '#rrggbb'; undefined = the material's own */
+    color?: string;
+    /** degrees, the laying direction */
+    rotation?: number;
+    /** what the material's parameters say (plank width, pattern, tile size, grout…); missing = default */
+    params?: Record<string, number | string | boolean>;
+}
+
+/** What every thing in the house has. */
+export interface EntityBase {
+    id: Id;
+    /** shown in lists and exported, e.g. "Fenster Süd" */
+    name?: string;
+    locked?: boolean;
+    hidden?: boolean;
+    /** free key/values, exported for dashboards (e.g. a device id) */
+    props?: Record<string, string>;
+}
+
+export interface OnLevel {
+    levelId: Id;
+}
+
+/** A storey. `elevation` is the top of the finished floor; the slab lies below it. */
+export interface Level extends EntityBase {
+    name: string;
+    elevation: number;
+    /** clear height from the finished floor to the ceiling */
+    height: number;
+    /** thickness of this level's own floor slab (below `elevation`) */
+    slab: number;
+}
+
+/** Two walls are joined when their end points coincide (geom/vec.ts `EPS_JOIN`) or an end lies in the other's body. */
+export interface Wall extends EntityBase, OnLevel {
+    a: Pt;
+    b: Pt;
+    thickness: number;
+    /** curved wall: signed distance of the arc's middle from the chord's middle, positive = to the left side */
+    sagitta?: number;
+    /** undefined = the level's height */
+    height?: number;
+    /** height at b when it differs from the height at a */
+    heightB?: number;
+    /** cut by (and, under a roof, raised to) the roof above; undefined = true. False: keeps `height` whatever roof is there */
+    toRoof?: boolean;
+    finishLeft?: Finish;
+    finishRight?: Finish;
+    /** the visible top and the free ends */
+    finishTop?: Finish;
+}
+
+export type OpeningKind = 'door' | 'window' | 'opening';
+
+export type OpeningType =
+    | 'door' // hinged, one leaf
+    | 'door-double'
+    | 'door-sliding' // in front of or inside the wall
+    | 'door-front' // entrance door
+    | 'door-glass'
+    | 'door-garage'
+    | 'terrace' // glazed door(s) to the terrace, hinged
+    | 'terrace-sliding'
+    | 'window' // hinged/tilt, `sashes` leaves
+    | 'window-fixed'
+    | 'window-round'
+    | 'passage'; // a hole without a leaf
+
+export interface Shutter {
+    kind: 'roller' | 'venetian' | 'awning';
+    color?: string;
+    /** 0 = open (up), 1 = closed; how it is shown in the editor */
+    closed?: number;
+}
+
+/** A door, window or passage in a wall. */
+export interface Opening extends EntityBase {
+    wallId: Id;
+    kind: OpeningKind;
+    type: OpeningType;
+    /** the centre's distance from the wall's a, along its axis (arc length on curved walls) */
+    pos: number;
+    width: number;
+    height: number;
+    /** above the level's floor */
+    sill: number;
+    /** leaves; default by type */
+    sashes?: number;
+    /** hinge on the right as seen from the wall's left side */
+    flipHinge?: boolean;
+    /** opens to the wall's right side instead of its left side */
+    flipSide?: boolean;
+    /** 0…1, how far it is shown open in the editor */
+    open?: number;
+    frameColor?: string;
+    leafColor?: string;
+    handleColor?: string;
+    shutter?: Shutter;
+    /** glazing bars: panes across and up in each leaf */
+    panes?: [number, number];
+    /** inner window board and outer sill */
+    boards?: boolean;
+    /** false: no light shaft where the window reaches below the ground */
+    shaft?: boolean;
+}
+
+/** Found from the walls (`auto`) or drawn by hand (terrace, balcony). The polygon is the inner outline. */
+export interface Room extends EntityBase, OnLevel {
+    name: string;
+    polygon: Pt[];
+    holes?: Pt[][];
+    auto: boolean;
+    floor: Finish;
+    ceiling: Finish;
+    /** no ceiling: open to the roof (or to the storey above) */
+    openCeiling?: boolean;
+    /** counts as living area; undefined = when it lies within the outer walls */
+    livingArea?: boolean;
+}
+
+/** One side of a roof, belonging to the footprint edge from point i to point i+1. */
+export interface RoofEdge {
+    /**
+     * 'slope': a roof plane rises from here. 'gable': a vertical end. 'halfhip': gable below, hipped above.
+     * A 'gable' between two slopes in one line is a cross gable (Zwerchgiebel) as steep as its neighbours.
+     */
+    type: 'slope' | 'gable' | 'halfhip';
+    /** degrees; for 'gable' ignored */
+    pitch: number;
+    /** 'halfhip': share of the gable's height that stays vertical, 0…1 (default 0.6) */
+    hipStart?: number;
+}
+
+/**
+ * A roof over any footprint. The planes rise from the footprint's edges at `eave` above the level's floor and meet in
+ * hips, valleys and ridges. Several roofs on a level merge: the higher one wins (cross gables, porches).
+ */
+export interface Roof extends EntityBase, OnLevel {
+    /** the outside face of the walls below, without the overhang; any orientation, not self-crossing */
+    footprint: Pt[];
+    /** one per footprint edge */
+    edges: RoofEdge[];
+    /** the height of the roof's UNDERSIDE at the footprint's edges above the level's floor — the knee wall (Kniestock) */
+    eave: number;
+    /** the knee wall inside, when that is the measure that was given: `eave` then follows pitch and wall thickness */
+    kneeInside?: number;
+    /** measured square to the slope */
+    thickness: number;
+    /** horizontal overhang beyond the footprint */
+    overhang: number;
+    overhangGable: number;
+    /** mansard: above `height` over the eave the planes go on with `pitch` */
+    mansard?: {height: number; pitch: number};
+    /** cut flat at this height above the eave (a flat top on a hip) */
+    flatTop?: number;
+    covering: Finish;
+    /** the underside where it is a room's ceiling */
+    lining?: Finish;
+    /** verge, eave boards */
+    fasciaColor?: string;
+    gutters?: boolean;
+}
+
+export type DormerKind = 'gable' | 'shed' | 'flat' | 'hip';
+
+/** Sits on the plane that rises from a roof edge. */
+export interface Dormer extends EntityBase {
+    roofId: Id;
+    edge: number;
+    /** centre along the footprint edge, from its start point */
+    along: number;
+    /** horizontal distance of the front wall from the footprint edge, inwards */
+    setback: number;
+    width: number;
+    /** the front wall's height above the level's floor at its eave */
+    eave: number;
+    kind: DormerKind;
+    pitch: number;
+    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: string};
+    covering?: Finish;
+    cheeks?: Finish;
+}
+
+/** A window lying in a roof plane. */
+export interface RoofWindow extends EntityBase {
+    roofId: Id;
+    edge: number;
+    along: number;
+    /** the lower edge's height above the level's floor */
+    sill: number;
+    width: number;
+    /** along the slope */
+    height: number;
+    open?: number;
+    frameColor?: string;
+    shutter?: Shutter;
+}
+
+/** A stair is a walking line of flights and turns, from the bottom up. */
+export type StairSegment =
+    | {type: 'flight'; length: number}
+    /** `angle` degrees, positive = to the right going up; `radius` of the inner edge (0 = sharp newel) */
+    | {type: 'turn'; angle: number; radius: number; steps: 'winder' | 'landing'};
+
+export type StairPreset =
+    | 'straight'
+    | 'quarter-landing'
+    | 'quarter-winder'
+    | 'half-landing'
+    | 'half-winder'
+    | 'double-quarter'
+    | 's-shape'
+    | 'curved'
+    | 'spiral'
+    | 'custom';
+
+export interface Stair extends EntityBase, OnLevel {
+    /** the middle of the first step's front edge */
+    x: number;
+    y: number;
+    /** direction of travel at the bottom; 0 = towards -y (up the plan), clockwise */
+    rotation: number;
+    preset: StairPreset;
+    segments: StairSegment[];
+    width: number;
+    /** undefined: as many as the height needs (rise ≤ 0.19) */
+    steps?: number;
+    /** total rise; undefined = up to the next level's floor */
+    rise?: number;
+    style: 'closed' | 'open' | 'solid';
+    railing: 'none' | 'left' | 'right' | 'both';
+    treads: Finish;
+    risers?: Finish;
+    structure?: Finish;
+    railingColor?: string;
+    /** cut the floor above; undefined = true */
+    cutsFloor?: boolean;
+}
+
+/** Furniture, appliances, lamps, plants… `type` is the id in the catalogue (catalog/) or 'asset:<asset id>'. */
+export interface Item extends EntityBase, OnLevel {
+    type: string;
+    x: number;
+    y: number;
+    /** of its bottom above the level's floor (for ceiling-mounted ones too) */
+    elevation: number;
+    rotation: number;
+    /** width (x), depth (y), height */
+    w: number;
+    d: number;
+    h: number;
+    mirrored?: boolean;
+    params?: Record<string, number | string | boolean>;
+    /** slot id → finish */
+    finishes?: Record<string, Finish>;
+    /** lamps */
+    light?: {on: boolean; color?: string; power?: number};
+}
+
+export type ZoneKind = 'lawn' | 'meadow' | 'soil' | 'flowerbed' | 'paving' | 'gravel' | 'deck' | 'water' | 'pool';
+
+/** An area outside: lawn, paving, a flower bed… Later in the document = on top. */
+export interface Zone extends EntityBase, OnLevel {
+    kind: ZoneKind;
+    polygon: Pt[];
+    finish: Finish;
+    /** of its surface above the level's floor or the ground */
+    height: number;
+    border?: {width: number; height: number; finish: Finish};
+}
+
+/** Along a line: fence, hedge, railing, garden wall. */
+export interface Barrier extends EntityBase, OnLevel {
+    kind: 'fence' | 'hedge' | 'railing' | 'glass';
+    points: Pt[];
+    closed?: boolean;
+    height: number;
+    elevation: number;
+    finish?: Finish;
+    /** its look, one of BARRIER_STYLES (build/barriers.ts); undefined = the first */
+    style?: string;
+}
+
+export interface Dimension extends EntityBase, OnLevel {
+    a: Pt;
+    b: Pt;
+    /** distance of the dimension line from a–b, positive = to the left */
+    offset: number;
+}
+
+/** A file kept with the project: an imported model or picture. The bytes live outside the document (io/assets). */
+export interface Asset {
+    id: Id;
+    name: string;
+    kind: 'model' | 'image';
+    /** how the bytes are encoded: 'obj-zip' (OBJ + MTL + textures), 'glb', 'png', 'jpg' */
+    format: string;
+    /** natural size of a model in metres, w d h */
+    size?: [number, number, number];
+    creator?: string;
+    license?: string;
+}
+
+/** A plan picture to trace over. */
+export interface Underlay extends OnLevel {
+    id: Id;
+    name?: string;
+    assetId: Id;
+    /** its middle; `rotation` turns it about that */
+    x: number;
+    y: number;
+    /** metres */
+    width: number;
+    height: number;
+    rotation: number;
+    opacity: number;
+    locked?: boolean;
+    hidden?: boolean;
+    /** lies on the floor in the 3D view too */
+    in3d?: boolean;
+}
+
+export interface Site {
+    /** where north is on the plan, degrees clockwise from up (-y) */
+    north: number;
+    latitude: number;
+    longitude: number;
+    /** the endless ground around the house */
+    ground: Finish;
+    /** absolute elevation of the ground around the house */
+    groundElevation: number;
+}
+
+export interface HomeDoc {
+    format: 'sourhouse/1';
+    id: Id;
+    name: string;
+    site: Site;
+    /** sorted by elevation, lowest first */
+    levels: Level[];
+    walls: Record<Id, Wall>;
+    openings: Record<Id, Opening>;
+    rooms: Record<Id, Room>;
+    roofs: Record<Id, Roof>;
+    dormers: Record<Id, Dormer>;
+    roofWindows: Record<Id, RoofWindow>;
+    stairs: Record<Id, Stair>;
+    items: Record<Id, Item>;
+    zones: Record<Id, Zone>;
+    barriers: Record<Id, Barrier>;
+    dimensions: Record<Id, Dimension>;
+    underlays: Record<Id, Underlay>;
+    assets: Record<Id, Asset>;
+}
+
+/** The collections of the document and what a reference to one of their members is called. */
+export interface EntityMap {
+    wall: Wall;
+    opening: Opening;
+    room: Room;
+    roof: Roof;
+    dormer: Dormer;
+    roofWindow: RoofWindow;
+    stair: Stair;
+    item: Item;
+    zone: Zone;
+    barrier: Barrier;
+    dimension: Dimension;
+    underlay: Underlay;
+}
+export type EntityKind = keyof EntityMap;
+
+export interface EntityRef {
+    kind: EntityKind;
+    id: Id;
+    /** the part that was hit: 'left' | 'right' | 'top' of a wall, 'floor' | 'ceiling' of a room, a slot of an item… */
+    part?: string;
+    /** of an opening taken in 3D: the side of its wall one looked from — left and right depend on it */
+    from?: 'left' | 'right';
+}

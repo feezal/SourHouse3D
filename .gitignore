@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+.vite/
+*.log
+*.sh3d
+*.sh3f
+!public/**
+.claude/settings.local.json
