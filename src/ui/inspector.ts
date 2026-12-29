@@ -15,7 +15,7 @@ import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
 import {offerNear} from '../tools/near.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -26,7 +26,7 @@ import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, s
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
+import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Id, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
 import {ShElement, controls, dismissable, getPrefs, rememberFinish, sameFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
@@ -42,6 +42,7 @@ import {rowMenu} from './context-menu.ts';
 import {menuOf, turnable} from './menus.ts';
 import {beneath} from './object-actions.ts';
 import {titleOf} from './titles.ts';
+import {convertStairs, formText, lookKey, lookOf, lookOptions, whyText} from './stair-models.ts';
 import './material-picker.ts';
 import './number-field.ts';
 import './own-picture.ts';
@@ -555,7 +556,7 @@ export class Inspector extends ShElement {
         const doc = this.editor.store.doc, lang = language(), row = this.#rows(ref);
         const facts = stairFactsOf(doc, s), better = betterSteps(doc, s), strip = stairStrip(s);
         // its size is the user's own: other steps share it out anew
-        const sized = s.preset === 'custom' || s.preset === 'winder-ends';
+        const flights = s.segments.flatMap(q => (q.type === 'flight' ? [q.length] : [])), sized = s.preset === 'custom' || s.preset === 'winder-ends' || Math.max(...flights) - Math.min(...flights) > 0.4;
         const cm = (v: number) => `${(v * 100).toLocaleString(lang, {minimumFractionDigits: 1, maximumFractionDigits: 1})} cm`;
         const rise = (d: HomeDoc) => get(d).rise ?? floorToFloor(d, get(d).levelId);
         // the dot stands at the number that is the reason, not at the step rule for everything
@@ -608,12 +609,39 @@ export class Inspector extends ShElement {
             </section>
             ${this.#measures(ref, ['steps'])}
             <section data-section="options"><h4>${t('ui.insp.options')}</h4>
-                ${row('style')}${row('railing')}${row('bar-gap')}${s.railing === 'none' ? nothing : this.#gapNotes(s.barGap, stairGaps(doc, s))}
+                ${row('style')}${row('railing')}${row('railing-kind')}${row('bar-gap')}${s.railing === 'none' || s.handrail ? nothing : this.#gapNotes(s.barGap, stairGaps(doc, s))}
             </section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${row('treads')}${row('risers')}${row('railing-finish')}
+                ${this.#stairLike(s)}
             </section>`;
     }
+
+    /** The look of another stair for this one. */
+    #stairLike(s: Stair): TemplateResult | typeof nothing {
+        const options = lookOptions(this.editor.store.doc, s.id);
+        if (!options.length || s.locked) return nothing;
+        return html`<label class="row" data-field="stair-like"><span>${t('ui.insp.stair.like')}</span><select aria-label=${t('ui.insp.stair.like')} .value=${''} @change=${(e: Event) => {
+            const box = e.target as HTMLSelectElement, from = lookOf(this.editor.store.doc, box.value);
+            box.value = '';
+            if (from) this.#apply(t('ui.insp.stair.like'), d => takeStairLook(d, s.id, from));
+        }}><option value="">${t('ui.insp.stair.like.pick')}</option>${options.map(([k, label]) => html`<option value=${k}>${label}</option>`)}</select></label>`;
+    }
+    /** An imported stair: what it would become as one of ours, and whose look it takes. */
+    #stairModel(it: Item): TemplateResult {
+        const {doc} = this.editor.store, m = modelStair(doc, it.id);
+        if (typeof m === 'string') return html`<section data-section="stair"><div class="hint muted" data-hint="stair-model">${whyText(m)}</div></section>`;
+        const options = lookOptions(doc, it.id), usual = lookKey(usualLook(doc)), look = this.#like?.id === it.id ? this.#like.key : usual;
+        return html`<section data-section="stair"><div class="hint muted" data-hint="stair-model">${t('ui.insp.stairModel')}</div>
+            <div class="hint muted" data-hint="stair-becomes">${t('ui.stairs.becomes', {form: formText(doc, m.stair)})}</div>
+            ${m.sure ? nothing : html`<div class="hint" data-hint="stair-unsure"><i class="dot"></i>${t('ui.stairs.unsure')}</div>`}
+            ${options.length ? html`<label class="row" data-field="stair-look"><span>${t('ui.stairs.look')}</span><select aria-label=${t('ui.stairs.look')} @change=${(e: Event) => {
+                this.#like = {id: it.id, key: (e.target as HTMLSelectElement).value};
+                this.requestUpdate();
+            }}><option value="own" .selected=${look === 'own'}>${t('ui.stairs.look.own')}</option>${options.map(([k, label]) => html`<option value=${k} .selected=${k === look}>${t('ui.stairs.look.like', {name: label})}</option>`)}</select></label>` : nothing}
+            <button class="btn outline" data-field="own-stair" @click=${() => convertStairs(this.editor, [{item: it.id, like: lookOf(doc, look)}])}><sh-icon name="stair" size="16"></sh-icon>${t('stair.convert')}</button></section>`;
+    }
+    #like: {id: Id; key: string} | null = null;
 
     /** The ready-made sizes of a piece: a few as chips, many as one choice per dimension (a shelf comes in 34). */
     #sizes(it: Item, sizes: NonNullable<ItemType['sizes']>): TemplateResult {
@@ -672,6 +700,7 @@ export class Inspector extends ShElement {
                     this.#apply(t('ui.insp.railingModel.do'), d => void (to = railingFromModel(d, it.id)));
                     if (to) this.editor.store.select([to]);
                 }}><sh-icon name="railing" size="16"></sh-icon>${t('ui.insp.railingModel.do')}</button></section>` : nothing}
+            ${isModelStair(it) && !besideStair(this.editor.store.doc, it) ? this.#stairModel(it) : nothing}
             ${type?.frames ? html`<sh-own-picture .editor=${this.editor} .item=${it.id}></sh-own-picture>` : nothing}
             ${type && sizesFor(type, params).length ? this.#sizes(it, sizesFor(type, params)) : nothing}
             ${type?.grid ? html`<section data-section="grid"><h4>${t('ui.grid')}</h4><sh-grid-editor .editor=${this.editor} .item=${it.id}></sh-grid-editor></section>` : nothing}

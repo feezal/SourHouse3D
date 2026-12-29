@@ -14,8 +14,10 @@
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
 //   hints     hiddenWindows, ridersOf
 //   off       canBeOff, isOff, switchable, setOff
-//   imported  isRailingModel, railingFromModel
+//   imported  isRailingModel, railingFromModel; isModelStair, modelStair, modelStairs, stairsFromModels, modelsBack
+//   stairs    takeStairLook, stairLooks, usualLook
 export * from './railing-model.ts';
+export * from './stair-model.ts';
 export * from './reshape.ts';
 export * from './walls.ts';
 export * from './house.ts';

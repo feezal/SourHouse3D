@@ -152,7 +152,11 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             const strip = stairStrip(s);
             if (strip) for (const end of ['bottom', 'top'] as const) out.push({...field(`stair-${end}`, `ui.insp.stair.${end}`), many: true, type: 'choice', value: strip[end],
                 options: names(`ui.insp.stair.${end}`, ['left', 'straight', 'right']), set: (d, v) => setStairEnd(d, id, end, v as StairEnd)});
-            if (s.railing !== 'none') out.push(barGap('ui.insp.barGap', s.barGap, stairGaps(doc, s), (d, v) => void (d.stairs[id]!.barGap = v)));
+            if (s.railing !== 'none') out.push({...field('railing-kind', 'ui.insp.railingKind'), type: 'choice', value: s.handrail ? 'handrail' : 'bars', options: names('ui.insp.railingKind', ['bars', 'handrail']), set: (d, v) => {
+                if (v === 'handrail') d.stairs[id]!.handrail = true;
+                else delete d.stairs[id]!.handrail;
+            }});
+            if (s.railing !== 'none' && !s.handrail) out.push(barGap('ui.insp.barGap', s.barGap, stairGaps(doc, s), (d, v) => void (d.stairs[id]!.barGap = v)));
             finish('treads', 'ui.insp.treads', 'floor');
             if (s.style !== 'open') finish('risers', 'ui.insp.risers', 'floor');
             // `railing` is on which side there is one

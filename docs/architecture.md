@@ -63,6 +63,13 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   looks faceted; windows, lamps, joints and wheel arches are outlines cut out of the net (`cut.ts`), so their edges stay sharp. Another car is another table and a line in `sets/vehicles.ts`: at most
   32,000 triangles and 8 kB of source, about 0.15 s to build, once. The tables are in the catalogue's chunk; loading them on their own is worth it from about 60 kB of them on. The cars are generic designs of their class with measures
   typical of it: no maker's shapes, names or signs. One exists in one size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open.
+- **An imported stair can become one of ours** (`geom/stair-model.ts` reads, `model/commands/stair-model.ts` converts). The treads are level surfaces that rise evenly; between two of them lies a front
+  edge; parallel edges are a flight, what turns between flights is a bend. From that come a few plans that could be meant, each is laid out as our stair and compared with the piece from above, and the
+  best one wins. `sure` means that it covers the piece closely: only those are converted by an import or by the one click for all; the others by the button in the panel, after a look. The stair keeps
+  its place, width and number of steps; its last step reaches the floor above, and what differs is told. Nothing in a house that is already there changes by itself: a line above the plan asks once per
+  house and device.
+- **The look of a stair is what can be given to another** (`takeStairLook`): style, finishes, handrail and bars, not its form, size or the side of its railing. The pattern may itself still be a model.
+- `handrail` of a stair: a rail on brackets, without posts and bars. A stair that is switched off has no hole in the floor above.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
 - **Furniture, areas and barriers can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;

@@ -80,7 +80,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
                 || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
         },
-        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, barGap: pos, cutsFloor: bool},
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, handrail: bool, barGap: pos, cutsFloor: bool},
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},

@@ -270,6 +270,8 @@ export interface Stair extends EntityBase, OnLevel {
     risers?: Finish;
     structure?: Finish;
     railingColor?: Coat;
+    /** nothing but a handrail, as on a wall: no posts and no bars */
+    handrail?: boolean;
     /** the widest clear gap between two bars of the railing; undefined = 12 cm from middle to middle (build/stairs.ts) */
     barGap?: number;
     /** cut the floor above; undefined = true */

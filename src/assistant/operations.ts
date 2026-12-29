@@ -23,7 +23,7 @@ import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
     addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, ridersOf,
-    setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, takeOver, wallsCollide, type Part,
+    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
@@ -729,7 +729,7 @@ export const OPERATIONS: Record<string, Operation> = {
             at: POINT, up_towards: str('where one walks on the first steps: top, right, bottom, left, or degrees clockwise from the top'), shape: oneOf(stairPresets.map(s => s.id)), turns: oneOf(['right', 'left'], 'for shapes with a turn'),
             enter: oneOf(['left', 'straight', 'right'], 'winder-ends (a plain rectangle, winders at its ends): over which side of the rectangle one gets on, seen going up along it'),
             leave: oneOf(['left', 'straight', 'right'], 'the same for getting off at the top'), length: num('of the rectangle of winder-ends or straight', 0.5, 20),
-            width: num('', 0.5, 5), steps: int('risers', 2, 60), style: oneOf(['closed', 'open', 'solid'], 'with risers, open between the treads, or a solid block'), railing: oneOf(['none', 'left', 'right', 'both']),
+            width: num('', 0.5, 5), steps: int('risers', 2, 60), style: oneOf(['closed', 'open', 'solid'], 'with risers, open between the treads, or a solid block'), railing: oneOf(['none', 'left', 'right', 'both']), handrail: bool('only a handrail, as on a wall, no bars'),
             treads: FINISH, risers: FINISH, structure: FINISH, railing_finish: FINISH, railing_color: COLOR, bar_gap: BARS, level: LEVEL, as: AS,
         },
         need: ['at', 'up_towards'],
@@ -750,7 +750,7 @@ export const OPERATIONS: Record<string, Operation> = {
                 return ends({
                     id, levelId, x: p.x, y: p.y, rotation: (rotationIn(a['up_towards']) + (Number.isFinite(Number(a['up_towards'])) ? 0 : 180)) % 360, preset: preset.id, width, segments: a['turns'] === 'left' ? mirrorSegments(segments) : segments,
                     style: (a['style'] ?? 'closed') as Stair['style'], railing: (a['railing'] ?? 'both') as Stair['railing'], treads: finishOr(a, 'treads') ?? {material: 'parquet'},
-                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(rail ? {railingColor: rail} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(steps ? {steps} : {}),
+                    ...(risers ? {risers} : {}), ...(structure ? {structure} : {}), ...(rail ? {railingColor: rail} : {}), ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), ...(a['handrail'] ? {handrail: true} : {}), ...(steps ? {steps} : {}),
                 });
             };
             const first = make(a['steps'] as number | undefined), better = has(a, 'steps') ? null : betterStepsFor(first, rise), s = better === null ? first : make(better);
@@ -812,12 +812,43 @@ export const OPERATIONS: Record<string, Operation> = {
             return `${called(b, a, 'barrier', id)} ${kind}`;
         },
     },
+    stair_from_model: {
+        about: 'Makes a real stair, whose steps, width, form and railing can be set, of an imported stair that is still furniture. It stays where it is. `like`: a stair whose look (build, finishes, railing) it takes; without it keeps that of its model.',
+        fields: {targets: list(str('an imported stair'), '', 1, 20), like: str('a stair, or an imported one')}, need: ['targets'],
+        run(b, a) {
+            const find = (s: string) => b.refs.find(b.doc, s) as EntityRef, like = has(a, 'like') ? find(a['like'] as string) : null;
+            if (like && !stairBehind(b.doc, like)) throw new Problem(`${a['like'] as string} is no stair`);
+            const ids = (a['targets'] as string[]).map(s => {
+                const r = find(s), m = r.kind === 'item' ? modelStair(b.doc, r.id) : 'treads';
+                if (typeof m !== 'string') return m;
+                const why = {treads: 'no regular steps can be made out in it', form: 'its form cannot be built as a stair here', model: 'its model is not loaded', raised: 'it does not stand on the floor of its storey', locked: 'it is locked'}[m];
+                throw new Problem(`${s} cannot be made a stair: ${why}`);
+            });
+            let done: Converted[] = [];
+            b.change(d => void (done = stairsFromModels(d, ids.map(m => ({item: m.item, like})))));
+            for (const m of ids) if (!m.sure) b.note('its form is not certain: compare it with what was there');
+            return done.map(c => {
+                const s = b.doc.stairs[c.to.id]!, floor = c.told.find(x => x.what === 'floor'), short = c.told.find(x => x.what === 'short');
+                return `${b.refs.name('stair', s.id)} ${s.preset}, ${s.steps ?? ''} risers${floor ? `, reaches the floor above now (${n(floor.to)} high instead of ${n(floor.from)})` : ''}${short ? `, does not reach the floor above (${n(short.rise)} of ${n(short.floor)})` : ''}`;
+            }).join('; ');
+        },
+    },
+    stair_look: {
+        about: 'Gives a stair the look of another one: its build, finishes and railing. Form, size and place stay.', fields: {target: str('a stair'), like: str('another stair, or an imported one')}, need: ['target', 'like'],
+        run(b, a) {
+            const r = b.refs.find(b.doc, a['target'] as string) as EntityRef, like = b.refs.find(b.doc, a['like'] as string) as EntityRef;
+            if (r.kind !== 'stair') throw new Problem(`${a['target'] as string} is no stair`);
+            if (!stairBehind(b.doc, like)) throw new Problem(`${a['like'] as string} is no stair`);
+            b.change(d => takeStairLook(d, r.id, like));
+            return `${a['target'] as string} looks like ${a['like'] as string}`;
+        },
+    },
     bar_gap: {
         about: 'Changes the gap between the bars of a railing, a picket fence or the railing of a stair.',
         fields: {target: str('a railing, fence or stair'), gap: BARS}, need: ['target', 'gap'],
         run(b, a) {
             const r = b.refs.find(b.doc, a['target'] as string), x = r.kind === 'barrier' ? b.doc.barriers[r.id] : undefined, s = r.kind === 'stair' ? b.doc.stairs[r.id] : undefined;
-            if (!(x ? barsOf(x) : s && s.railing !== 'none')) throw new Problem(`${String(a['target'])} has no bars`);
+            if (!(x ? barsOf(x) : s && s.railing !== 'none' && !s.handrail)) throw new Problem(`${String(a['target'])} has no bars`);
             b.change(d => { (r.kind === 'stair' ? d.stairs[r.id]! : d.barriers[r.id]!).barGap = a['gap'] as number; });
             return `${b.refs.name(r.kind, r.id)} has gaps of at most ${n(a['gap'] as number)}`;
         },

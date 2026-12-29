@@ -8,7 +8,7 @@ import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
-import {outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
+import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
 import type {Coat, HomeDoc, Id, Pt, Roof, Room} from '../model/types.ts';
 import type {Refs} from './refs.ts';
@@ -96,7 +96,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
         const {outline: shape, facts} = stairLayoutOf(doc, s), b = boundsOf(shape), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
-        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
+        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}${s.handrail && s.railing !== 'none' ? ', only a handrail without bars' : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
@@ -106,7 +106,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         const kind = itemType(i.type)?.grid, made = kind && readGrid(i.params?.[kind.param], kind.contents);
         const par = [...params(kind ? Object.fromEntries(Object.entries(i.params ?? {}).filter(([k]) => k !== kind.param)) : i.params), ...(made ? [`${kind.param}="${writeGrid(made)}"`] : [])].join(' ');
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         out.push(roofText(r, refs));

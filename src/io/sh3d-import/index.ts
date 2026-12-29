@@ -2,12 +2,14 @@
 import type {Editor} from '../../app/editor.ts';
 import {language, t} from '../../i18n/index.ts';
 import type {HomeDoc} from '../../model/types.ts';
+import {besideStair, isModelStair, modelStairs, modelsBack, stairsFromModels, type Converted} from '../../model/commands/index.ts';
 import {placeItem} from '../../ui/start.ts';
+import {stairsAnswered, toldText} from '../../ui/stair-models.ts';
 import {pickFile, putAsset, registerFileType, session} from '../index.ts';
 import {Reader} from './client.ts';
 import {ImportError} from './fault.ts';
 import type {NewAsset} from './import.ts';
-import {summary, type ImportPanel} from './panel.ts';
+import {summary, type ImportPanel, type StairsMade} from './panel.ts';
 import {typeId} from './item-type.ts';
 import {ProjectModels} from './project-models.ts';
 import './panel.ts';
@@ -79,8 +81,26 @@ export function registerImport(editor: Editor): void {
         if (!(await session()!.openNew(doc))) return;
         editor.store.setLevel(firstLevel(doc));
         editor.lookAt({to: 'fit'});
-        editor.notify(t('import.done', {name: doc.name, what: summary(report)}), 'success', {label: t('import.more'), run: () => show().show(report)});
+        const stairs = convert();
+        const said = t('import.done', {name: doc.name, what: summary(report)}), n = stairs?.done.length ?? 0;
+        editor.notify(n ? `${said}. ${t(n === 1 ? 'import.stairs.one' : 'import.stairs.many', {n})}` : said, 'success', {label: t('import.more'), run: () => show().show(report, stairs)});
     });
+    /** Stairs are furniture there. What is recognised with confidence becomes a stair of ours: a step of its own, so that undo has them as they came. */
+    const convert = (): StairsMade | null => {
+        const {store} = editor, sure = modelStairs(store.doc), all = Object.values(store.doc.items).filter(i => isModelStair(i) && !besideStair(store.doc, i)).length, {id} = store.doc;
+        if (!all) return null;
+        // the report says it, and the way back is there: nobody has to be asked once more
+        stairsAnswered(id);
+        let done: Converted[] = [];
+        if (sure.length) store.update(t('stair.convertAll'), d => void (done = stairsFromModels(d, sure.map(m => ({item: m.item})))));
+        return {
+            done: done.map(c => ({name: c.from.name ?? '', told: c.told.map(toldText)})), left: all - done.length,
+            back: () => {
+                // another house may be open by now
+                if (store.doc.id === id && done.some(c => store.doc.stairs[c.to.id])) store.update(t('import.stairs.back'), d => modelsBack(d, done));
+            },
+        };
+    };
     const furniture = (file: File) => run(file, async (reader, bytes, share) => {
         let assets: NewAsset[], missing = 0;
         if (/\.sh3f$/i.test(file.name)) ({assets, missing} = await reader.ask<'library'>({what: 'library', bytes, language: language()}, p => share((0.85 * p.done) / (p.total || 1)), true));

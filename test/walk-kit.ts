@@ -2,7 +2,10 @@
 import {MeshBasicMaterial, Vector3} from 'three';
 import {Editor} from '../src/app/editor.ts';
 import type {ItemType} from '../src/catalog/types.ts';
+import type {Part} from '../src/build/types.ts';
 import {MeshBuilder} from '../src/geom/mesh.ts';
+import {stairLayoutOf} from '../src/geom/stairs.ts';
+import {centroid} from '../src/geom/vec.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import type {HomeDoc, Id, Pt} from '../src/model/types.ts';
@@ -79,6 +82,14 @@ export class Stroll {
     }
     click(p: Pt, y: number, seconds = 12, each?: () => void): this {
         this.walker.click(new Vector3(p.x, y, p.y), new Vector3(0, 1, 0), true);
+        this.go(seconds, each);
+        return this;
+    }
+    /** A click on one of the steps of a stair of ours: up it, or down it for somebody who stands above. */
+    climb(id: Id, seconds = 16, each?: () => void): this {
+        const {doc} = this.editor.store, s = doc.stairs[id]!, step = stairLayoutOf(doc, s).steps[2]!, c = centroid(step.polygon);
+        const part = {key: '', ref: {kind: 'stair', id, part: 'treads'}, levelId: s.levelId, role: 'stair', finish: {material: 'paint'}, mesh: new MeshBuilder().build()} satisfies Part;
+        this.walker.click(new Vector3(c.x, step.z, c.y), new Vector3(0, 1, 0), true, part);
         this.go(seconds, each);
         return this;
     }

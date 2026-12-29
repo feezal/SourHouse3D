@@ -3,7 +3,8 @@ import type {Action, Editor} from '../app/editor.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
-import {removeUnderlay} from '../model/commands/index.ts';
+import {isModelStair, modelStair, removeUnderlay, usualLook} from '../model/commands/index.ts';
+import {convertStairs, openStairs} from './stair-models.ts';
 import {entityOf} from '../model/store.ts';
 import type {EntityRef, HomeDoc, Id} from '../model/types.ts';
 
@@ -27,6 +28,7 @@ export function registerObjectActions(editor: Editor): void {
         const s = store.selection.length === 1 && store.selection[0]!.kind === 'stair' ? store.doc.stairs[store.selection[0]!.id] : undefined;
         return s && !s.locked && stairPreset(s.preset)?.mirrors !== false ? s : undefined;
     };
+    const models = () => store.selection.flatMap(r => (r.kind === 'item' && isModelStair(store.doc.items[r.id]) && typeof modelStair(store.doc, r.id) !== 'string' ? [r.id] : []));
     const picture = () => (store.selection.length === 1 && store.selection[0]!.kind === 'underlay' ? store.selection[0]!.id : null);
     const flip = (key: 'flipHinge' | 'flipSide'): Action => ({
         id: `opening.${key}`, label: `opening.${key}`, icon: key === 'flipSide' ? 'mirror-y' : 'mirror-x', group: 'object', enabled: () => openings().length > 0,
@@ -43,6 +45,19 @@ export function registerObjectActions(editor: Editor): void {
                 const s = stair()!;
                 store.update(t('stair.mirror'), d => void Object.assign(d.stairs[s.id]!, flipStair(s)));
             },
+        },
+        {
+            id: 'stair.convert', label: 'stair.convert', words: 'stair.convert.words', icon: 'stair', group: 'object', enabled: () => models().length > 0,
+            run: () => {
+                const ids = models();
+                // whose look several of them take is asked in the dialog; of one the panel says it
+                if (ids.length > 1) openStairs(editor, ids);
+                else if (ids.length) convertStairs(editor, [{item: ids[0]!, like: usualLook(store.doc)}]);
+            },
+        },
+        {
+            id: 'stair.convertAll', label: 'stair.convertAll', words: 'stair.convert.words', icon: 'stair', group: 'object',
+            enabled: () => Object.values(store.doc.items).filter(i => isModelStair(i) && typeof modelStair(store.doc, i.id) !== 'string').length > 1, run: () => openStairs(editor),
         },
         // it is locked against slips of the hand; whoever asks for this makes none
         {id: 'underlay.delete', label: 'underlay.delete', icon: 'delete', group: 'object', enabled: () => picture() !== null, run: () => { const id = picture()!; store.update(t('underlay.delete'), d => removeUnderlay(d, id)); }},

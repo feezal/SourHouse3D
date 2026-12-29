@@ -13,8 +13,11 @@ const counted = (r: ImportReport, few = false): string[] =>
     KINDS.filter(([k]) => r[k] > 0).slice(0, few ? 5 : undefined).map(([k, one]) => `${r[k]} ${t(`import.${r[k] === 1 ? one : k}`)}`);
 export const summary = (r: ImportReport): string => counted(r, true).join(', ');
 
+/** What became of the stairs, which are furniture there. */
+export interface StairsMade { done: {name: string; told: string[]}[]; /** stayed furniture */ left: number; back(): void }
+
 export class ImportPanel extends ShElement {
-    static override properties = {file: {state: true}, share: {state: true}, report: {state: true}};
+    static override properties = {file: {state: true}, share: {state: true}, report: {state: true}, stairs: {state: true}};
     static override styles = [controls, css`
         .run { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 40; width: 320px; padding: var(--sh-space-4); display: grid; gap: var(--sh-space-3); }
         .run .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -29,11 +32,13 @@ export class ImportPanel extends ShElement {
         p, ul { margin: 0; }
         ul { padding-left: 18px; }
         li { margin: 2px 0; }
+        ul + .btn { margin-top: var(--sh-space-2); }
         footer { display: flex; justify-content: flex-end; margin-top: var(--sh-space-5); }
     `];
     declare file: string | null;
     declare share: number;
     declare report: ImportReport | null;
+    declare stairs: StairsMade | null;
     #cancel: (() => void) | null = null;
 
     constructor() {
@@ -41,6 +46,7 @@ export class ImportPanel extends ShElement {
         this.file = null;
         this.share = 0;
         this.report = null;
+        this.stairs = null;
     }
     start(file: string, cancel: () => void): void {
         this.#cancel = cancel;
@@ -50,13 +56,14 @@ export class ImportPanel extends ShElement {
     stop(): void {
         this.file = null;
     }
-    show(report: ImportReport): void {
+    show(report: ImportReport, stairs: StairsMade | null = null): void {
+        this.stairs = stairs;
         this.report = report;
         void this.updateComplete.then(() => this.renderRoot.querySelector('dialog')?.showModal());
     }
 
     override render() {
-        const r = this.report;
+        const r = this.report, s = this.stairs;
         return html`${this.file === null ? nothing : html`<div class="run card" role="status">
                 <span class="name">${t('import.running', {file: this.file})}</span>
                 <div class="bar"><i style="width:${Math.round(this.share * 100)}%"></i></div>
@@ -70,6 +77,14 @@ export class ImportPanel extends ShElement {
                     ${r.roofs ? html`<li>${t('import.roofs', {n: r.roofs})}</li>` : nothing}
                     ${(Object.entries(r.lost) as [Lost, number][]).map(([k, n]) => html`<li>${t(`import.lost.${k}`, {n})}</li>`)}
                 </ul>` : nothing}
+                ${s ? html`<h3>${t('import.stairs')}</h3>
+                    ${s.done.length ? html`<p>${t(s.done.length === 1 ? 'import.stairs.one' : 'import.stairs.many', {n: s.done.length})}.</p>
+                        <ul>${s.done.map(x => html`<li>${x.name || t('ui.stairs.one')}${x.told.length ? html`: ${x.told.join('. ')}` : nothing}</li>`)}</ul>
+                        <button class="btn outline" id="stairs-back" @click=${() => {
+                            s.back();
+                            this.stairs = {...s, done: [], left: s.left + s.done.length};
+                        }}>${t('import.stairs.back')}</button>` : nothing}
+                    ${s.left ? html`<p>${t('import.stairs.left', {n: s.left})}</p>` : nothing}` : nothing}
                 <footer><button class="btn primary" autofocus @click=${() => this.renderRoot.querySelector('dialog')?.close()}>${t('import.close')}</button></footer>
             </dialog>` : nothing}`;
     }

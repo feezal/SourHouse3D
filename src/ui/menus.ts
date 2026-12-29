@@ -39,7 +39,7 @@ const DELETE = lines('edit.delete');
 
 export type MenuKey = EntityKind | 'drawnRoom' | 'many' | 'empty' | 'storey';
 export const MENUS: Record<MenuKey, readonly Block[]> = {
-    item: [lines('edit.duplicate', 'edit.rotate', 'edit.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    item: [lines('stair.convert', 'stair.convertAll'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     wall: [{head: 'ui.menu.add', lines: [['tool.opening', 'ui.tool.opening.short']]}, lines('kind.split', 'view.materials'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     opening: [lines('opening.flipHinge', 'opening.flipSide'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     // a found room is the floor one points at: what one wants on the empty floor is here too

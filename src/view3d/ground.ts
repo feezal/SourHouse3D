@@ -2,12 +2,12 @@
 // door although nobody drew them. Asked by height: from where one stands only what a foot reaches counts. Nobody falls.
 import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
-import {itemType} from '../catalog/index.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {groundHoles, inHouse} from '../geom/outside.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {add, dot, mul, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
-import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
+import {isModelStair} from '../model/commands/stair-model.ts';
+import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {isDoor} from './arrive.ts';
 
 /** what one can step on without jumping */
@@ -37,14 +37,6 @@ export interface Footing {
 interface Face { a: readonly number[]; b: readonly number[]; c: readonly number[]; f: Omit<Footing, 'y'> }
 interface Doorway { a: Pt; b: Pt; /** out of the door */ out: Pt; from: number; to: number; levelId: Id }
 interface Sill { a: Pt; dir: Pt; length: number; depth: number; y: number; levelId: Id }
-
-/** An imported stair, known by the hole it cuts, or by its name. */
-export function isModelStair(item: Item | undefined): boolean {
-    const type = item && itemType(item.type);
-    if (!type || (!type.hole && !item.type.startsWith('asset:'))) return false;
-    // a stair lift, a stair gate and the light of a staircase are no stairs
-    return !!type.hole || (item.h > 0.3 && item.w > 0.4 && item.d > 0.4 && /^(?:\S+ )?(?:\S*treppe|stairs?|staircase|stairway|steps)\b/i.test(type.name.de));
-}
 
 export class Ground {
     readonly #faces = new Map<number, Face[]>();
