@@ -1,4 +1,5 @@
 // Key, model and thoroughness. They belong to this browser: not to the house, not to any file, not to an export.
+// The key is empty here where a server keeps it (server.ts).
 export const MODELS = [
     {id: 'claude-opus-5-6', name: 'Claude Opus 5.6', price: {in: 4, out: 20, read: 0.2, write: 5}},
     {id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', price: {in: 2, out: 10, read: 0.1, write: 2.5}},
@@ -8,10 +9,10 @@ export type ModelId = (typeof MODELS)[number]['id'];
 export const EFFORTS = ['low', 'medium', 'high'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-export interface AssistantSettings { key: string; model: ModelId; effort: Effort }
+export interface AssistantSettings { key: string; model: ModelId; effort: Effort; /** the person does not want the key on the server */ here: boolean }
 
 const ENTRY = 'sh.assistant';
-const DEFAULTS: AssistantSettings = {key: '', model: 'claude-opus-5-6', effort: 'medium'};
+const DEFAULTS: AssistantSettings = {key: '', model: 'claude-opus-5-6', effort: 'medium', here: false};
 
 export function readSettings(): AssistantSettings {
     try {
@@ -20,6 +21,7 @@ export function readSettings(): AssistantSettings {
             key: typeof s.key === 'string' ? s.key : '',
             model: MODELS.find(m => m.id === s.model)?.id ?? DEFAULTS.model,
             effort: EFFORTS.find(e => e === s.effort) ?? DEFAULTS.effort,
+            here: s.here === true,
         };
     } catch {
         return {...DEFAULTS};

@@ -2,7 +2,8 @@
 
 A web application (later perhaps Electron) to model one's own house: storeys, walls, real roofs with sloped ceilings, stairs,
 doors and windows, furniture, finishes, garden. Made for smart-home people; the house goes on to the 3D house element of
-[feezal](https://github.com/feezal/feezal). TypeScript, Vite, Lit, three.js; no server.
+[feezal](https://github.com/feezal/feezal). TypeScript, Vite, Lit, three.js. It works without a server; the
+optional one in `server/` (plain JavaScript for Node 20) keeps the assistant's key.
 
 ## Product principles
 

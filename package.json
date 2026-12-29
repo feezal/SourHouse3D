@@ -15,7 +15,7 @@
     "preview": "vite preview",
     "start": "npm run build && vite preview",
     "typecheck": "tsc",
-    "lint": "oxlint src test e2e scripts dev",
+    "lint": "oxlint src server test e2e scripts dev",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm test"

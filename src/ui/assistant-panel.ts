@@ -4,6 +4,7 @@ import type {PropertyValues} from 'lit';
 import {language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
+import {findServer, knownServer, removeKey, storeKey, type KeyServer} from '../assistant/server.ts';
 import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
 import {ShElement, controls} from './base.ts';
@@ -28,7 +29,7 @@ function prose(text: string): TemplateResult[] {
 }
 
 export class AssistantPanel extends ShElement {
-    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}};
+    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, server: {state: true}, keying: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; width: 372px; flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
@@ -95,6 +96,10 @@ export class AssistantPanel extends ShElement {
         .model:hover { background: var(--sh-hover); }
         .model[aria-checked='true'] { border-color: var(--sh-primary); background: var(--sh-primary-soft); }
         .model small { grid-column: 1 / -1; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .setup .sure { margin-top: var(--sh-space-1); color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .pair { display: flex; flex-wrap: wrap; gap: var(--sh-space-2); margin-top: var(--sh-space-2); }
+        .move { padding: var(--sh-space-3); margin-bottom: var(--sh-space-2); border-radius: var(--sh-radius-md); background: var(--sh-primary-soft); }
+        .move p { margin: 0; }
         .private { font-size: var(--sh-font-sm); color: var(--sh-text-muted); display: flex; flex-direction: column; gap: var(--sh-space-2); }
         .private .label { color: var(--sh-text); margin: 0; }
         /* a phone: the whole screen, for thumbs */
@@ -126,6 +131,10 @@ export class AssistantPanel extends ShElement {
     declare setup: boolean;
     declare faults: string[];
     declare settings: AssistantSettings;
+    /** undefined while nobody knows whether there is one */
+    declare server: KeyServer | null | undefined;
+    /** the key on the server: another one is being typed, removal is being asked about, it is on its way, it was refused */
+    declare keying: '' | 'other' | 'drop' | 'busy' | 'failed';
     declare large: string | null;
     declare over: boolean;
     #off: (() => void) | null = null;
@@ -137,7 +146,9 @@ export class AssistantPanel extends ShElement {
     constructor() {
         super();
         this.settings = readSettings();
-        this.setup = !this.settings.key;
+        this.server = knownServer();
+        this.keying = '';
+        this.setup = !this.#ready && this.server !== undefined;
         this.phone = false;
         this.reading = 0;
         this.faults = [];
@@ -152,6 +163,30 @@ export class AssistantPanel extends ShElement {
         super.connectedCallback();
         document.addEventListener('visibilitychange', this.#keep);
         if (this.chat) this.#listen();
+        void this.#find(this.server !== undefined);
+    }
+    /** there is a key, wherever it lies */
+    get #ready(): boolean {
+        return Boolean(this.server?.key || this.settings.key);
+    }
+    async #find(anew = false): Promise<void> {
+        const first = this.server === undefined;
+        this.server = await findServer(anew);
+        if (first && !this.#ready) this.setup = true;
+    }
+    async #atServer(work: () => Promise<KeyServer | null>): Promise<void> {
+        this.keying = 'busy';
+        try {
+            this.server = await work();
+            this.keying = '';
+            // one copy is enough, and here it could be read
+            if (this.server?.key) this.#set({key: ''});
+        } catch {
+            this.keying = 'failed';
+        }
+    }
+    #store(key: string): void {
+        if (key && this.keying !== 'busy') void this.#atServer(() => storeKey(key));
     }
     override disconnectedCallback(): void {
         super.disconnectedCallback();
@@ -232,8 +267,9 @@ export class AssistantPanel extends ShElement {
     #send(): void {
         const field = this.#field(), text = field?.value.trim() ?? '';
         if (this.chat.busy || this.reading || (!text && !this.chat.draft.photos.length)) return;
-        if (!this.settings.key) {
-            this.setup = true;
+        if (!this.#ready) {
+            if (this.server === undefined) void this.#find().then(() => { if (this.#ready) this.#send(); });
+            else this.setup = true;
             return;
         }
         if (!this.chat.entries.length) this.#model = this.settings.model;
@@ -287,7 +323,7 @@ export class AssistantPanel extends ShElement {
             ${a.pieces.map(p => this.#piece(p))}
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
             ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
-            ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => (this.setup = true)}>${t('ai.settings')}</button>` : nothing}
+            ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
             ${goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
@@ -295,25 +331,62 @@ export class AssistantPanel extends ShElement {
         </div>`;
     }
 
+    #openSetup(): void {
+        this.setup = true;
+        this.keying = '';
+        // another device may have changed it
+        if (this.server) void this.#find(true);
+    }
+    #get = () => html`<a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">${t('ai.setup.get')}</a>`;
+    #ownKey() {
+        const s = this.settings;
+        return html`<div><label for="key">${t('ai.setup.key')}</label>
+            <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" .value=${s.key}
+                @input=${(e: Event) => this.#set({key: (e.target as HTMLInputElement).value.trim()})}
+                @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && this.settings.key) this.#leaveSetup(); }}>
+            <div class="links">${this.#get()}
+                ${s.key ? html`<button class="link" id="remove-key" @click=${() => this.#set({key: ''})}>${t('ai.setup.remove')}</button>` : nothing}</div></div>`;
+    }
+    #serverKey(server: KeyServer) {
+        const mine = this.settings.key, busy = this.keying === 'busy', typed = () => this.renderRoot.querySelector<HTMLInputElement>('#key')?.value.trim() ?? '';
+        const fault = this.keying === 'failed' ? html`<div class="fault" role="alert">${t('ai.key.failed')}</div>` : nothing;
+        if (server.key && this.keying !== 'other' && this.keying !== 'failed') return html`<div><span class="label">${t('ai.setup.key')}</span>
+            <p id="key-there">${t('ai.key.there', {ends: server.ends})}</p>
+            ${this.keying === 'drop' ? html`<p class="sure">${t('ai.key.drop.sure')}</p>
+                <div class="pair"><button class="btn outline" id="drop-yes" @click=${() => void this.#atServer(removeKey)}>${t('ai.key.drop.yes')}</button>
+                    <button class="btn" @click=${() => (this.keying = '')}>${t('ai.key.cancel')}</button></div>`
+                : html`<div class="links"><button class="link" id="other-key" ?disabled=${busy} @click=${() => (this.keying = 'other')}>${t('ai.key.other')}</button>
+                    <button class="link" id="drop-key" ?disabled=${busy} @click=${() => (this.keying = 'drop')}>${t('ai.key.drop')}</button></div>`}
+            ${mine ? html`<p class="sure">${t('ai.key.old')} <button class="link" id="old-key" @click=${() => this.#set({key: ''})}>${t('ai.key.old.remove')}</button></p>` : nothing}</div>`;
+        return html`${mine && !server.key ? this.#move() : nothing}
+            <div><label for="key">${t(mine && !server.key ? 'ai.key.other' : 'ai.setup.key')}</label>
+                <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') this.#store(typed()); }}>
+                <p class="sure">${t('ai.key.none')}</p>${fault}
+                <div class="pair"><button class="btn outline" id="store-key" ?disabled=${busy} @click=${() => this.#store(typed())}>${t('ai.key.store')}</button>
+                    ${server.key ? html`<button class="btn" @click=${() => (this.keying = '')}>${t('ai.key.cancel')}</button>` : nothing}</div>
+                <div class="links">${this.#get()}</div></div>`;
+    }
+    /** the key is in this browser, and there is a better place for it */
+    #move() {
+        return html`<div class="move"><p>${t('ai.key.move')}</p>
+            <div class="pair"><button class="btn primary" id="move-key" ?disabled=${this.keying === 'busy'} @click=${() => this.#store(this.settings.key)}>${t('ai.key.store')}</button>
+                ${this.setup ? nothing : html`<button class="btn" id="keep-here" @click=${() => this.#set({here: true})}>${t('ai.key.later')}</button>`}</div>
+            ${this.keying === 'failed' && !this.setup ? html`<div class="fault" role="alert">${t('ai.key.failed')}</div>` : nothing}</div>`;
+    }
     #setup() {
         const s = this.settings;
         return html`<div class="setup scroll">
             <p>${t('ai.setup.why')}</p>
-            <div><label for="key">${t('ai.setup.key')}</label>
-                <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" .value=${s.key}
-                    @input=${(e: Event) => this.#set({key: (e.target as HTMLInputElement).value.trim()})}
-                    @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && this.settings.key) this.#leaveSetup(); }}>
-                <div class="links"><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">${t('ai.setup.get')}</a>
-                    ${s.key ? html`<button class="link" id="remove-key" @click=${() => this.#set({key: ''})}>${t('ai.setup.remove')}</button>` : nothing}</div></div>
+            ${this.server ? this.#serverKey(this.server) : this.#ownKey()}
             <div role="radiogroup" aria-label=${t('ai.setup.model')}><span class="label">${t('ai.setup.model')}</span>
                 ${MODELS.map(m => html`<button class="model" role="radio" data-model=${m.id} aria-checked=${s.model === m.id} @click=${() => this.#set({model: m.id})}>
                     <span>${m.name}</span><small>${t(`ai.setup.${m.id}`)}<br>${t('ai.setup.price', {in: m.price.in.toLocaleString(language()), out: m.price.out.toLocaleString(language())})}</small></button>`)}</div>
             <div><span class="label">${t('ai.setup.effort')}</span>
                 <div class="seg fill" role="radiogroup" aria-label=${t('ai.setup.effort')}>${EFFORTS.map(x => html`<button role="radio" data-effort=${x} aria-checked=${s.effort === x} @click=${() => this.#set({effort: x})}>${t(`ai.setup.effort.${x}`)}</button>`)}</div>
                 ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
-            <button class="btn primary" id="start" ?disabled=${!s.key} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
+            <button class="btn primary" id="start" ?disabled=${!this.#ready} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
             <div class="private"><span class="label">${t('ai.setup.private')}</span>
-                ${['sent', 'key', 'here', 'kept'].map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
+                ${(this.server && !(s.key && !this.server.key) ? ['sent.server', 'key.server', 'here', 'kept'] : ['sent', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
         </div>`;
     }
     #leaveSetup(): void {
@@ -332,6 +405,7 @@ export class AssistantPanel extends ShElement {
                     <p class="note">${t('ai.empty.once')}</p></div>`}
             </div>
             <footer>
+                ${this.server && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
                 <div class="box">
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
@@ -358,8 +432,8 @@ export class AssistantPanel extends ShElement {
         return html`<div style="display: contents" @dragenter=${this.#drag} @dragover=${this.#drag} @dragleave=${this.#drag} @drop=${this.#drag}>
             <header><h2>${t('ai.name')}</h2>
                 ${this.phone && this.editor.actions.get('file.share')?.enabled?.() ? html`<button class="btn" id="pass" aria-label=${t('file.share')} @click=${() => this.editor.run('file.share')}><sh-icon name="share"></sh-icon></button>` : nothing}
-                ${chat.entries.length ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.settings.key; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
-                <button class="btn" id="setup" data-tip=${t(this.setup && this.settings.key ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup = !this.setup)}><sh-icon name="gear"></sh-icon></button>
+                ${chat.entries.length ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.#ready; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
+                <button class="btn" id="setup" data-tip=${t(this.setup && this.#ready ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup ? (this.setup = false) : this.#openSetup())}><sh-icon name="gear"></sh-icon></button>
                 ${this.phone ? nothing : html`<button class="btn" id="close" data-tip=${t('ui.close')} data-tip-side="end" aria-label=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-assistant', {bubbles: true, composed: true}))}><sh-icon name="close"></sh-icon></button>`}</header>
             ${this.setup ? this.#setup() : this.#talk()}
             ${this.over && !this.setup ? html`<div class="drop"></div>` : nothing}</div>`;

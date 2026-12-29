@@ -206,7 +206,7 @@ describe('the way to Claude', () => {
         await import('@anthropic-ai/sdk');
         vi.useFakeTimers();
         try {
-            const session = anthropic(() => ({key: 'k', model: 'claude-opus-5-6', effort: 'low'})).open({system: 's', tools: []}), heard: string[] = [];
+            const session = anthropic(() => ({key: 'k', model: 'claude-opus-5-6', effort: 'low', here: false})).open({system: 's', tools: []}), heard: string[] = [];
             session.say([{kind: 'text', text: 'x'}]);
             const answer = session.turn({text: x => void heard.push(x), note: () => undefined, call: () => undefined, again: () => void heard.push('again')}, new AbortController().signal);
             await vi.advanceTimersByTimeAsync(6000);

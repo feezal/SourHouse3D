@@ -4,11 +4,12 @@ Model your own house in the browser: storeys, walls, real roofs with sloped ceil
 garden. Exact enough to draw a floor plan to scale, quick enough to have a house standing in a minute.
 
 It is made for smart-home people. A finished house can go to the 3D house element of [feezal](https://github.com/feezal/feezal), where lamps,
-blinds and doors come to life. Everything runs in your browser; there is no server and no account.
+blinds and doors come to life. Everything runs in your browser; it needs no server and no account.
 
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
-your own: only then do your messages, the photos you attach and a description of the house (with pictures of it) go from your browser to Anthropic.
+your own: only then do your messages, the photos you attach and a description of the house (with pictures of it) go to Anthropic.
 Without a key nothing leaves the browser. The conversation and its photos are kept in your browser until you start a new conversation.
+The key lies in your browser too, or, if you host the page yourself with the small [optional server](server/README.md), there, once for all your devices.
 
 On a phone the assistant comes first: take photos right in the chat, and switch to the 3D view or the plan at the bottom.
 

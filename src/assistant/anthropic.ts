@@ -1,7 +1,8 @@
-// Claude, straight from the browser: there is no server in between, so the person's own key goes to Anthropic and nowhere else.
+// Claude, straight from the browser with the person's own key; or through their server, where there is one that keeps the key.
 import type Anthropic from '@anthropic-ai/sdk';
 import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
 import {ProviderError} from './provider.ts';
+import {findServer, OURS} from './server.ts';
 import type {AssistantSettings} from './settings.ts';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
@@ -60,7 +61,9 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                 dump: () => ({head, said: history}),
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
-                    const line = new Line(), client = new Claude({apiKey: settings().key, dangerouslyAllowBrowser: true, fetch: line.fetch});
+                    const line = new Line(), server = await findServer();
+                    // the server puts its own key in the place of this one
+                    const client = new Claude({...(server?.key ? {apiKey: 'on-the-server', baseURL: server.base, defaultHeaders: OURS} : {apiKey: settings().key}), dangerouslyAllowBrowser: true, fetch: line.fetch});
                     for (let tried = 0; ; tried++) {
                         try {
                             return await line.watched(signal, s => once(client, body(), history, hear, s));
@@ -151,6 +154,7 @@ function explained(Claude: typeof Anthropic, e: unknown): ProviderError {
     if (e instanceof Claude.NotFoundError) return new ProviderError('model', text);
     if (e instanceof Claude.APIError) {
         if (/credit balance|billing/i.test(text)) return new ProviderError('credit', text);
+        if (e.status === 502 && text.includes('cannot reach')) return new ProviderError('offline', text);
         if (e.status === 413) return new ProviderError('large', text);
         if (e.status !== undefined && e.status >= 500) return new ProviderError('busy', text);
     }
