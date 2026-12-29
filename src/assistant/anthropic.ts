@@ -2,7 +2,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
 import {ProviderError} from './provider.ts';
-import {findServer, OURS} from './server.ts';
+import {findServer, OURS, signedOut} from '../io/server.ts';
 import type {AssistantSettings} from './settings.ts';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
@@ -149,6 +149,10 @@ async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hear
 function explained(Claude: typeof Anthropic, e: unknown): ProviderError {
     const text = e instanceof Error ? e.message : String(e);
     if (e instanceof Claude.APIConnectionError || e instanceof Claude.APIUserAbortError || e instanceof TypeError) return new ProviderError('offline', text);
+    if (e instanceof Claude.AuthenticationError && text.includes('login_required')) {
+        signedOut();
+        return new ProviderError('login', text);
+    }
     if (e instanceof Claude.AuthenticationError || e instanceof Claude.PermissionDeniedError) return new ProviderError('key', text);
     if (e instanceof Claude.RateLimitError) return new ProviderError('rate', text);
     if (e instanceof Claude.NotFoundError) return new ProviderError('model', text);

@@ -22,7 +22,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
-| `server/` (beside `src/`) | the optional server: keeps the assistant's key for all devices | `server.mjs`, `README.md` |
+| `server/` (beside `src/`) | the optional server: login, the assistant's key for all devices | `server.mjs`, `access.mjs` (who may do what: only there), `README.md` |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code
@@ -77,7 +77,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
   and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
 - **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
-  lives in localStorage only. If the page finds the optional server beside itself (`assistant/server.ts`), the key lies there instead, no browser ever gets
+  lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
   refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
 - **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation",

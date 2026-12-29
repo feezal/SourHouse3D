@@ -1,5 +1,5 @@
 // Key, model and thoroughness. They belong to this browser: not to the house, not to any file, not to an export.
-// The key is empty here where a server keeps it (server.ts).
+// The key is empty here where a server keeps it (io/server.ts).
 export const MODELS = [
     {id: 'claude-opus-5-6', name: 'Claude Opus 5.6', price: {in: 4, out: 20, read: 0.2, write: 5}},
     {id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', price: {in: 2, out: 10, read: 0.1, write: 2.5}},

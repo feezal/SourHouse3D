@@ -10,6 +10,7 @@ import {installKeyboard} from './keyboard.ts';
 import {installTooltips} from './tooltip.ts';
 import './strings.ts';
 import './tokens.ts';
+import './sign-in.ts';
 import './top-bar.ts';
 import './tool-rail.ts';
 import './level-bar.ts';
@@ -34,7 +35,7 @@ type Panel = 'catalog' | 'materials' | null;
 export class AppShell extends ShElement {
     static override properties = {keyboard: {state: true}, panel: {state: true}, overlay: {state: true}, assistant: {state: true}};
     static override styles = [controls, css`
-        :host { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; height: 100dvh; background: var(--sh-canvas); }
+        :host { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100vh; height: 100dvh; background: var(--sh-canvas); }
         .main { display: flex; min-height: 0; min-width: 0; }
         .stage { position: relative; flex: 1; min-width: 0; display: flex; }
         sh-plan, sh-view3d { min-width: 0; height: 100%; }
@@ -236,6 +237,7 @@ export class AppShell extends ShElement {
         this.style.translate = phone && this.keyboard?.top ? `0 ${this.keyboard.top}px` : '';
         return html`
             <sh-top-bar .editor=${editor}></sh-top-bar>
+            <sh-sign-in .editor=${editor}></sh-sign-in>
             <div class="main" @sh-panel=${(e: CustomEvent<Panel>) => this.#setPanel(e.detail)} @sh-category=${(e: CustomEvent<string>) => { this.#category = e.detail; this.requestUpdate(); }}>
                 <sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>
                 ${this.panel === 'catalog' ? html`<sh-catalog-panel .editor=${editor} .start=${this.#category}></sh-catalog-panel>` : nothing}

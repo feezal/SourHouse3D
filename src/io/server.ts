@@ -1,0 +1,74 @@
+// The optional server (server/server.mjs) that keeps things for all devices, and who is signed in there. Where the page is only a
+// folder of files there is none, and everything stays in the browser.
+export interface Person { id: string; name: string }
+export interface Server {
+    /** where it is, without a slash at the end; the model is asked through it too */
+    base: string;
+    /** one has to sign in there */
+    login: boolean;
+    user: Person | null;
+    /** it has an Anthropic key; the last characters, to tell it from others; who put it there or took it away, and when */
+    key: boolean;
+    ends: string;
+    by: string;
+    at: number;
+}
+/** tells the server that it is this page that asks: other pages cannot send it */
+export const OURS = {'x-sourhouse': '1'};
+
+/** undefined: not asked yet, or nobody could be reached */
+let known: Server | null | undefined;
+let asking: Promise<Server | null> | null = null;
+const listeners = new Set<() => void>();
+const base = (): string => new URL('api', document.baseURI).href;
+
+function learn(s: Server | null): Server | null {
+    if (JSON.stringify(s) !== JSON.stringify(known)) {
+        known = s;
+        for (const fn of listeners) fn();
+    }
+    return s;
+}
+export const knownServer = (): Server | null | undefined => known;
+/** Told when something about it has changed: it was found, the key, who is signed in. */
+export function onServer(fn: () => void): () => void {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+}
+/** signed in, or nobody asks for it */
+export const letIn = (s: Server | null | undefined): s is Server => Boolean(s && (!s.login || s.user));
+
+/** The session is over, whoever noticed it. */
+export function signedOut(): void {
+    if (known?.user) learn({...known, user: null, key: false, ends: ''});
+}
+async function request(path: string, init: RequestInit = {}): Promise<Server | null> {
+    const r = await fetch(`${base()}/${path}`, {...init, headers: {...OURS, ...init.headers as Record<string, string>}, cache: 'no-store'});
+    if (r.status === 401) signedOut();
+    // a web server without it says 404, or answers everything with the page
+    const said = r.ok && r.headers.get('content-type')?.includes('json') ? await r.json() as Partial<Server> & {service?: unknown} : null;
+    if (said?.service !== 'sourhouse') {
+        if (init.method || r.status >= 500) throw new Error(`the server said ${r.status}`);
+        return null;
+    }
+    const {login, user, key, ends = '', by = '', at = 0} = said;
+    return {base: base(), login: login === true, user: user ?? null, key: key === true, ends, by, at};
+}
+/** Is there one? Asked once, and again with `anew`. */
+export async function findServer(anew = false): Promise<Server | null> {
+    if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return known = null;
+    if (known !== undefined && !anew) return known;
+    try {
+        return learn(await (asking ??= request('status')));
+    } catch {
+        return known ?? null;
+    } finally {
+        asking = null;
+    }
+}
+export const storeKey = async (key: string): Promise<Server | null> =>
+    learn(await request('key', {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify({key})}));
+export const removeKey = async (): Promise<Server | null> => learn(await request('key', {method: 'DELETE'}));
+export const signOut = async (): Promise<Server | null> => learn(await request('logout', {method: 'POST'}));
+/** The page goes to the provider and comes back signed in; in this window, or an app on the home screen would lose it. */
+export const signInAddress = (): string => `${base()}/login`;

@@ -4,7 +4,8 @@ import type {PropertyValues} from 'lit';
 import {language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
-import {findServer, knownServer, removeKey, storeKey, type KeyServer} from '../assistant/server.ts';
+import {findServer, knownServer, letIn, onServer, removeKey, storeKey, type Server} from '../io/server.ts';
+import {signIn} from './sign-in.ts';
 import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
 import {ShElement, controls} from './base.ts';
@@ -132,12 +133,13 @@ export class AssistantPanel extends ShElement {
     declare faults: string[];
     declare settings: AssistantSettings;
     /** undefined while nobody knows whether there is one */
-    declare server: KeyServer | null | undefined;
+    declare server: Server | null | undefined;
     /** the key on the server: another one is being typed, removal is being asked about, it is on its way, it was refused */
     declare keying: '' | 'other' | 'drop' | 'busy' | 'failed';
     declare large: string | null;
     declare over: boolean;
     #off: (() => void) | null = null;
+    #offServer: (() => void) | undefined;
     /** stays at the end of the conversation unless somebody has scrolled up */
     #follow = true;
     /** what this conversation is billed as */
@@ -163,6 +165,7 @@ export class AssistantPanel extends ShElement {
         super.connectedCallback();
         document.addEventListener('visibilitychange', this.#keep);
         if (this.chat) this.#listen();
+        this.#offServer = onServer(() => (this.server = knownServer()));
         void this.#find(this.server !== undefined);
     }
     /** there is a key, wherever it lies */
@@ -174,7 +177,7 @@ export class AssistantPanel extends ShElement {
         this.server = await findServer(anew);
         if (first && !this.#ready) this.setup = true;
     }
-    async #atServer(work: () => Promise<KeyServer | null>): Promise<void> {
+    async #atServer(work: () => Promise<Server | null>): Promise<void> {
         this.keying = 'busy';
         try {
             this.server = await work();
@@ -192,6 +195,7 @@ export class AssistantPanel extends ShElement {
         super.disconnectedCallback();
         this.#off?.();
         this.#off = null;
+        this.#offServer?.();
         document.removeEventListener('visibilitychange', this.#keep);
         this.#keep();
     }
@@ -324,7 +328,7 @@ export class AssistantPanel extends ShElement {
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
             ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
             ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
-            ${goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
+            ${a.end === 'login' && !letIn(this.server) ? html`<button class="btn primary go" id="sign-again" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button>` : goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
             ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
@@ -347,11 +351,13 @@ export class AssistantPanel extends ShElement {
             <div class="links">${this.#get()}
                 ${s.key ? html`<button class="link" id="remove-key" @click=${() => this.#set({key: ''})}>${t('ai.setup.remove')}</button>` : nothing}</div></div>`;
     }
-    #serverKey(server: KeyServer) {
+    #serverKey(server: Server) {
+        if (!letIn(server)) return html`<div class="move"><p>${t('ai.key.sign')}</p><div class="pair"><button class="btn primary" id="sign" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button></div></div>`;
         const mine = this.settings.key, busy = this.keying === 'busy', typed = () => this.renderRoot.querySelector<HTMLInputElement>('#key')?.value.trim() ?? '';
         const fault = this.keying === 'failed' ? html`<div class="fault" role="alert">${t('ai.key.failed')}</div>` : nothing;
         if (server.key && this.keying !== 'other' && this.keying !== 'failed') return html`<div><span class="label">${t('ai.setup.key')}</span>
             <p id="key-there">${t('ai.key.there', {ends: server.ends})}</p>
+            ${server.by ? html`<p class="sure" id="key-by">${t('ai.key.by', {by: server.by, at: new Date(server.at).toLocaleDateString(language(), {dateStyle: 'medium'})})}</p>` : nothing}
             ${this.keying === 'drop' ? html`<p class="sure">${t('ai.key.drop.sure')}</p>
                 <div class="pair"><button class="btn outline" id="drop-yes" @click=${() => void this.#atServer(removeKey)}>${t('ai.key.drop.yes')}</button>
                     <button class="btn" @click=${() => (this.keying = '')}>${t('ai.key.cancel')}</button></div>`
@@ -386,7 +392,7 @@ export class AssistantPanel extends ShElement {
                 ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
             <button class="btn primary" id="start" ?disabled=${!this.#ready} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
             <div class="private"><span class="label">${t('ai.setup.private')}</span>
-                ${(this.server && !(s.key && !this.server.key) ? ['sent.server', 'key.server', 'here', 'kept'] : ['sent', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
+                ${(this.server && !(s.key && !this.server.key) ? ['sent.server', this.server.login ? 'key.login' : 'key.server', 'here', 'kept'] : ['sent', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
         </div>`;
     }
     #leaveSetup(): void {
@@ -405,7 +411,7 @@ export class AssistantPanel extends ShElement {
                     <p class="note">${t('ai.empty.once')}</p></div>`}
             </div>
             <footer>
-                ${this.server && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
+                ${letIn(this.server) && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
                 <div class="box">
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}

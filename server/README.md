@@ -1,22 +1,41 @@
 # The optional server
 
 SourHouse3D works without a server: it is a folder of static files, and the assistant's Anthropic key lies in the browser it was entered in. If you
-host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them. It is one file without dependencies, for
-Node 20 or later. The page finds it by itself.
+host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them, behind a login if you
+have an OpenID Connect provider. It runs with Node 20 or later. The page finds it by itself.
 
 - The key goes in and never comes out again: a browser only learns whether there is one, and its last four characters.
 - The page's requests to the model go through it. It adds the key and passes them on to `https://api.anthropic.com/v1/messages`, nowhere else.
 - It writes no requests, no answers and no key into its log.
-- **It has no login.** Whoever can open the page can use the assistant at your expense, and replace or remove the key. Run it in a network you trust,
-  or put a login in front of both, the page and the server. Other web pages cannot use it from your browser. Give the key a spending limit in the Anthropic Console.
+- Other web pages cannot use it from your browser. Give the key a spending limit in the Anthropic Console all the same.
 
 | Variable | |
 |---|---|
-| `SH_DATA` | the folder it keeps things in, e.g. `/var/lib/sourhouse`; needed. The key is the file `anthropic-key` in it, mode 0600 |
+| `SH_DATA` | the folder it keeps things in, e.g. `/var/lib/sourhouse`; needed. Everything in it is readable for the service only |
+| `SH_URL` | the address the page is opened under, e.g. `https://house.example.org/`; requests under another name are refused. Needed for a login |
 | `SH_PORT`, `SH_LISTEN` | default `5274` on `127.0.0.1` |
-| `SH_HOST` | the name the page is opened under, e.g. `house.example.org`; requests under another name are refused |
+| `SH_OIDC_ISSUER`, `SH_OIDC_CLIENT_ID`, `SH_OIDC_CLIENT_SECRET_FILE` | the login, see below; all three or none |
+| `SH_OPEN` | `yes`: without a login, listen on another address than localhost |
 
-It belongs behind the web server that delivers the page (with HTTPS), under `api/` beside `index.html`:
+## Login
+
+**Without one, whoever can open the page can use the assistant at your expense, and replace or remove the key.** Then run it only in a network you
+trust. With one, everybody the provider lets in may do everything; who may come in is decided there. It needs its packages: `npm ci --omit=dev` in this folder.
+
+The provider needs a confidential client for the authorization code flow (PKCE is always sent) with the scopes `openid profile`, and this redirect
+address, exactly: `SH_URL` followed by `api/callback`, e.g. `https://house.example.org/api/callback`. It has to sign with a key (RS256, ES256…), not
+with the client secret: in authentik choose a *signing key* for the provider. The issuer is written as the provider writes it; for authentik it is
+`https://auth.example.org/application/o/<slug>/`, with the slash at the end. If the provider's certificate comes from a CA of your own, name its root in
+`NODE_EXTRA_CA_CERTS`.
+
+A session lasts until nobody has come by for 60 days, and a year at most. It is a random number in a cookie that scripts and other sites cannot
+read; `sessions.json` holds only its hash. Signing out ends it here, not at the provider. Somebody who is locked out at the provider keeps the
+session until then: delete `sessions.json` and restart the service, and everybody signs in anew.
+
+## Behind a web server
+
+It belongs behind the web server that delivers the page (with HTTPS), under `api/` beside `index.html`.
+Keep it out of the access log, the way back from the provider has a one-time code in its address:
 
 ```nginx
 location /api/ {
@@ -27,5 +46,6 @@ location /api/ {
     proxy_request_buffering off;    # photos do not go through a file on the disk
     proxy_read_timeout 15m;
     client_max_body_size 32m;
+    access_log off;
 }
 ```

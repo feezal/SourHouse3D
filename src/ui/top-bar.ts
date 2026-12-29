@@ -4,6 +4,8 @@ import {language, t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
 import type {LengthUnit} from './parse.ts';
 import {session} from '../io/index.ts';
+import {knownServer, onServer} from '../io/server.ts';
+import {leave} from './sign-in.ts';
 import {ICONS} from './icons.ts';
 import '../assistant/strings.ts';
 import './view-options.ts';
@@ -81,8 +83,10 @@ export class TopBar extends ShElement {
         return true;
     }
     #offSession: (() => void) | undefined;
+    #offServer: (() => void) | undefined;
     override connectedCallback(): void {
         super.connectedCallback();
+        this.#offServer = onServer(() => this.requestUpdate());
         this.#offSession = session()?.subscribe(() => this.requestUpdate());
         NARROW?.addEventListener('change', this.#resized);
         PHONE?.addEventListener('change', this.#resized);
@@ -90,6 +94,7 @@ export class TopBar extends ShElement {
     override disconnectedCallback(): void {
         super.disconnectedCallback();
         this.#offSession?.();
+        this.#offServer?.();
         NARROW?.removeEventListener('change', this.#resized);
         PHONE?.removeEventListener('change', this.#resized);
     }
@@ -125,7 +130,7 @@ export class TopBar extends ShElement {
         const all = [...this.editor.actions.values()].filter(a => a.group === 'file');
         const files = [...all.filter(a => !a.id.startsWith('file.export.')), ...all.filter(a => a.id.startsWith('file.export.'))];
         const state = session()?.state ?? 'saved';
-        const phone = PHONE?.matches ?? false;
+        const phone = PHONE?.matches ?? false, user = knownServer()?.user;
         const shown = phone && settings.layout === 'split' ? '2d' : settings.layout;
         return html`
             <div class="brand" aria-hidden="true"><sh-icon name="house" size="24"></sh-icon></div>
@@ -187,6 +192,8 @@ export class TopBar extends ShElement {
                             @click=${() => this.editor.run(`view.language.${x}`)}>${x === 'de' ? 'Deutsch' : 'English'}</button>`)}</div></div>
                     <hr>
                     ${this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}
+                    ${user ? html`<hr><div class="head" id="who">${t('sign.who', {name: user.name})}</div>
+                        <button class="item" role="menuitem" id="sign-out" @click=${() => { this.#toggle(null); void leave().catch(() => this.editor.notify(t('sign.out.failed'), 'error')); }}><sh-icon name="back"></sh-icon><span class="grow">${t('sign.out')}</span></button>` : nothing}
                 </div>` : nothing}
             </div>
             <button class="btn" id="inspector" data-tip="${t('ui.inspector.toggle')}  ${shortcutLabel('Ctrl+.', lang)}" data-tip-side="end" aria-label=${t('ui.inspector.toggle')} aria-pressed=${inspectorShown(this.editor)}

@@ -29,7 +29,7 @@ export interface Hearing {
     again(): void;
 }
 
-export type Trouble = 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'large' | 'model' | 'other';
+export type Trouble = 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'login' | 'large' | 'model' | 'other';
 export class ProviderError extends Error {
     readonly why: Trouble;
     constructor(why: Trouble, message: string) {

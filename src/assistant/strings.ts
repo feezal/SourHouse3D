@@ -55,6 +55,7 @@ register({
     'ai.end.rate': {de: 'Zu viele Anfragen in kurzer Zeit. Warte eine Minute und mach dann weiter.', en: 'Too many requests in a short time. Wait a minute, then go on.'},
     'ai.end.busy': {de: 'Anthropic ist gerade überlastet. Versuch es gleich noch einmal.', en: 'Anthropic is overloaded just now. Try again in a moment.'},
     'ai.end.offline': {de: 'Die Verbindung zu Anthropic ist abgerissen. Was schon gebaut ist, steht.', en: 'The connection to Anthropic was lost. What has been built stands.'},
+    'ai.end.login': {de: 'Deine Anmeldung ist abgelaufen. Melde dich neu an, dann geht es hier weiter.', en: 'You are no longer signed in. Sign in again, then it goes on here.'},
     'ai.end.large': {de: 'Das ist zu viel auf einmal. Schick weniger oder kleinere Fotos.', en: 'That is too much at once. Send fewer or smaller photos.'},
     'ai.end.model': {de: 'Dieses Modell gibt es für den Schlüssel nicht. Wähl in den Einstellungen ein anderes.', en: 'This model is not available for the key. Choose another one in the settings.'},
     'ai.end.other': {de: 'Da ist etwas schiefgegangen. Schick es noch einmal.', en: 'Something went wrong. Send it again.'},
@@ -73,6 +74,8 @@ register({
     'ai.setup.key': {de: 'API-Schlüssel', en: 'API key'},
     'ai.setup.get': {de: 'Schlüssel in der Anthropic Console anlegen', en: 'Create a key in the Anthropic Console'},
     'ai.key.there': {de: 'Liegt auf dem Server und endet auf „{ends}“. Alle Geräte benutzen ihn.', en: 'Is on the server and ends in “{ends}”. All devices use it.'},
+    'ai.key.by': {de: 'Zuletzt geändert von {by}, {at}', en: 'Last changed by {by}, {at}'},
+    'ai.key.sign': {de: 'Der Schlüssel liegt auf dem Server. Melde dich an, dann kannst du den Assistenten benutzen.', en: 'The key is kept on the server. Sign in to use the assistant.'},
     'ai.key.none': {de: 'Er wird auf dem Server gespeichert. Danach geht der Assistent auf allen Geräten.', en: 'It is stored on the server. Then the assistant works on all devices.'},
     'ai.key.store': {de: 'Auf dem Server speichern', en: 'Store on the server'},
     'ai.key.move': {de: 'Dein Schlüssel liegt nur in diesem Browser. Auf dem Server gespeichert, geht der Assistent auch auf deinen anderen Geräten.', en: 'Your key is in this browser only. Stored on the server, the assistant works on your other devices too.'},
@@ -113,6 +116,10 @@ register({
     'ai.setup.private.key.server': {
         de: 'Der Schlüssel liegt auf dem Server, kein Browser bekommt ihn zu sehen. Wer diese Seite öffnen kann, kann aber den Assistenten auf deine Kosten benutzen und den Schlüssel austauschen oder entfernen.',
         en: 'The key is on the server, and no browser gets to see it. But whoever can open this page can use the assistant at your expense, and replace or remove the key.',
+    },
+    'ai.setup.private.key.login': {
+        de: 'Der Schlüssel liegt auf dem Server, kein Browser bekommt ihn zu sehen. Alle, die sich hier anmelden können, benutzen den Assistenten auf dasselbe Konto und können den Schlüssel austauschen oder entfernen.',
+        en: 'The key is on the server, and no browser gets to see it. Everybody who can sign in here uses the assistant on the same account, and can replace or remove the key.',
     },
     'ai.setup.private.here': {
         de: 'Das Gespräch und die Fotos bleiben in diesem Browser gespeichert, auch über ein Neuladen. „Neues Gespräch“ löscht sie.',

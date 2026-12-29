@@ -1,6 +1,8 @@
 import {Editor} from './app/editor.ts';
 import {boot} from './app/boot.ts';
+import {findServer} from './io/server.ts';
 import './ui/app-shell.ts';
+import {enter} from './ui/sign-in.ts';
 
 const editor = new Editor();
 declare global {
@@ -8,7 +10,9 @@ declare global {
 }
 window.sourhouse = {editor};
 
+void findServer();
 await boot(editor);
+void enter(editor);
 const app = document.createElement('sh-app');
 app.editor = editor;
 document.body.append(app);

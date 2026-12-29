@@ -18,7 +18,7 @@ export type Piece =
 /** `lost`: the page was thrown away in the middle of it */
 export type End = 'done' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
 /** nothing is wrong with what was said, only the way was blocked: it can go on from there */
-const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'rate', 'busy', 'key', 'credit'];
+const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'login', 'rate', 'busy', 'key', 'credit'];
 /** what was said is itself the trouble: it is taken back and put into the field again */
 const TAKEN_BACK: readonly (End | undefined)[] = ['refused', 'large', 'model', 'other'];
 

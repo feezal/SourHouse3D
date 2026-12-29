@@ -21,14 +21,14 @@ const ask = (b: Backend, body: string | Uint8Array<ArrayBuffer> = '{"a":1}', ini
 
 test('keeps the key for itself: a file nobody else reads, four characters for the page, nothing in the log', async () => {
     const {b} = await start();
-    expect(await (await fetch(`${b.url}/api/status`, {headers: OURS})).json()).toEqual({service: 'sourhouse', key: false, ends: ''});
+    expect(await (await fetch(`${b.url}/api/status`, {headers: OURS})).json()).toEqual({service: 'sourhouse', login: false, user: null, key: false, ends: '', by: '', at: 0});
     const said = [await put(b, KEY), await fetch(`${b.url}/sub/folder/api/status`, {headers: OURS}), await ask(b)];
-    expect(await said[1]!.clone().json()).toEqual({service: 'sourhouse', key: true, ends: 'wxyz'});
+    expect(await said[1]!.clone().json()).toMatchObject({service: 'sourhouse', key: true, ends: 'wxyz'});
     for (const r of said) expect(await r.text() + JSON.stringify([...r.headers])).not.toContain('for-tests-only');
     const file = join(b.data, 'anthropic-key');
     expect(readFileSync(file, 'utf8')).toBe(KEY);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(readdirSync(b.data)).toEqual(['anthropic-key']);
+    expect(readdirSync(b.data).toSorted()).toEqual(['anthropic-key', 'anthropic-key.json']);
     for (const bad of ['', 'short', 'with space in the middle of it', `${KEY}\r\nx: y`, 7, null, 'x'.repeat(3000)]) expect((await put(b, bad)).status).toBeGreaterThanOrEqual(400);
     expect(readFileSync(file, 'utf8')).toBe(KEY);
     expect(b.log()).not.toContain('for-tests-only');
@@ -41,7 +41,7 @@ test('has it again after a restart, and forgets it when told', async () => {
     done.push(() => b.stop());
     expect(await (await fetch(`${b.url}/api/status`, {headers: OURS})).json()).toMatchObject({key: true});
     expect(await (await fetch(`${b.url}/api/key`, {method: 'DELETE', headers: OURS})).json()).toMatchObject({key: false, ends: ''});
-    expect(readdirSync(data)).toEqual([]);
+    expect(readdirSync(data)).toEqual(['anthropic-key.json']);
     const r = await ask(b);
     expect(r.status).toBe(401);
     expect(await r.json()).toMatchObject({error: {type: 'authentication_error'}});
@@ -58,7 +58,7 @@ test('answers only its own page', async () => {
     expect((await fetch(`${b.url}/api/key`, {method: 'OPTIONS', headers: {origin: 'https://evil.example', 'access-control-request-headers': 'x-sourhouse'}})).status).toBe(403);
     expect(m.asked).toHaveLength(0);
     expect((await fetch(`${b.url}/api/status`, {headers: {...OURS, origin: `http://${host}`, 'sec-fetch-site': 'same-origin'}})).status).toBe(200);
-    const named = await start(undefined, {SH_HOST: 'house.example'});
+    const named = await start(undefined, {SH_URL: 'https://house.example'});
     expect((await fetch(`${named.b.url}/api/status`, {headers: OURS})).status).toBe(403);
 });
 test('passes on what Anthropic needs and nothing else, to one address only', async () => {
@@ -111,7 +111,8 @@ test('takes large photos, but not more than Anthropic does', async () => {
     const r = await ask(b, new Uint8Array(33 * 1024 * 1024)).catch(() => null);
     if (r) expect(r.status).toBe(413);
     // a length nobody announced
-    const flood = new ReadableStream({pull: c => c.enqueue(new Uint8Array(1024 * 1024))});
+    let sent = 0;
+    const flood = new ReadableStream({pull: c => (sent++ < 48 ? c.enqueue(new Uint8Array(1024 * 1024)) : c.close())});
     const f = await ask(b, '', {body: flood, duplex: 'half'} as RequestInit).catch(() => null);
     if (f) expect(f.status).toBe(413);
     expect(m.asked).toHaveLength(1);

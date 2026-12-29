@@ -1,10 +1,11 @@
 // The real server in a process of its own, with a model behind it that this file plays.
 import {spawn, type ChildProcess} from 'node:child_process';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import http, {type IncomingHttpHeaders} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {CLIENT, SECRET, type Provider} from './oidc-kit.ts';
 
 export interface Asked { headers: IncomingHttpHeaders; url: string; body: string; closed: boolean }
 export type Play = (asked: Asked, res: http.ServerResponse, nth: number) => void;
@@ -38,10 +39,18 @@ export async function backend(env: Record<string, string>, data = mkdtempSync(jo
     return {
         url: `http://127.0.0.1:${port}`, port, data, log: () => log,
         async stop(keep = false) {
-            const gone = new Promise(go => p.on('exit', go));
-            p.kill();
-            await gone;
+            if (p.exitCode === null && p.signalCode === null) {
+                const gone = new Promise(go => p.on('exit', go));
+                p.kill();
+                await gone;
+            }
             if (!keep) rmSync(data, {recursive: true, force: true});
         },
     };
+}
+/** what the server is told about a login; `url`: where the page is opened */
+export function withLogin(p: Provider, url: string): Record<string, string> {
+    const file = join(mkdtempSync(join(tmpdir(), 'sh-secret-')), 'secret');
+    writeFileSync(file, `${SECRET}\n`);
+    return {SH_URL: url, SH_OIDC_ISSUER: p.issuer, SH_OIDC_CLIENT_ID: CLIENT, SH_OIDC_CLIENT_SECRET_FILE: file};
 }
