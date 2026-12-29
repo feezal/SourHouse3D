@@ -28,6 +28,7 @@ import {
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
 import {coatOf, openingSet} from '../model/coats.ts';
+import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
 import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
 import {areaText, at, facing, finishText, modelNamed, n, said, surfacesText, typeName} from './describe.ts';
@@ -914,6 +915,20 @@ export const OPERATIONS: Record<string, Operation> = {
             return `${count} removed`;
         },
     },
+    note: {
+        about: 'Writes a note that stays with the house, for later conversations. With `note` the text takes the place of that one; without `text` it is taken away.',
+        fields: {note: str('n1, n2, …: one that is there'), text: str(`one fact, at most ${NOTES.longest} characters, in the language of the person`)}, need: [],
+        run(b, a) {
+            const id = a['note'] as string | undefined, text = (a['text'] as string | undefined) ?? '';
+            if (id === undefined && !text.trim()) throw new Problem('say what to write down: text');
+            if (id !== undefined && !b.doc.notes?.some(x => x.id === id)) throw new Problem(`there is no note "${id}"; there are ${b.doc.notes?.map(x => x.id).join(', ') || 'none'}`);
+            if (id === undefined && (b.doc.notes?.length ?? 0) >= NOTES.most) throw new Problem(`there are ${NOTES.most} notes already, which is all there is room for: put two into one, or take away what is settled`);
+            if (text.trim().length > NOTES.longest) throw new Problem(`that is ${text.trim().length} characters, at most ${NOTES.longest}: say it shorter, or make two of it`);
+            let name = '';
+            b.change(d => { name = setNote(d, text, id) ?? ''; });
+            return text.trim() ? `${name} written down` : `${name} taken away`;
+        },
+    },
     site: {
         about: 'Name of the house, direction of north, what the ground around it is.', fields: {name: str(), north: num('degrees clockwise from the top of the plan', -360, 360), ground: FINISH, ground_elevation: num('of the ground outside against the ground floor', -5, 2)}, need: [],
         run(b, a) {
@@ -1090,12 +1105,30 @@ function runParts(b: Bench, op: string, raw: Args, before: HomeDoc, first: Probl
     return text;
 }
 
+/** The operations that change one thing, and the field that names it: a list of names there means the same for each. */
+export const MANY: Readonly<Record<string, string>> = {set_item: 'item', set_opening: 'opening', set_room: 'room', set_wall: 'wall', paint: 'target'};
+/** Those that place something at a point, and can do it several times in a row. */
+export const REPEAT: readonly string[] = ['item', 'opening', 'roof_window', 'dormer'];
+const REPEATED = obj({times: int('', 2, 40), step: POINT}, ['times', 'step']);
+/** One operation may stand for several: written once by the model, carried out and answered one by one. */
+function spread(raw: unknown): unknown[] {
+    const a = raw as Args | null, op = a?.['op'];
+    if (typeof a !== 'object' || a === null || typeof op !== 'string') return [raw];
+    const field = Object.hasOwn(MANY, op) ? MANY[op]! : '', names = a[field];
+    if (Array.isArray(names) && names.length > 0 && names.length <= 200) return names.map((x: unknown) => ({...a, [field]: x}));
+    const {repeat, ...one} = a;
+    // anything wrong with it is said by the check of the operation, which does not know the field
+    if (!REPEAT.includes(op) || repeat === undefined || fault(repeat, REPEATED) || fault(a['at'], POINT)) return [raw];
+    const {times, step} = repeat as {times: number; step: [number, number]}, [x, y] = a['at'] as [number, number];
+    return Array.from({length: times}, (_, k) => ({...one, at: [r4(x + k * step[0]), r4(y + k * step[1])], ...(typeof a['as'] === 'string' ? {as: `${a['as']}${k + 1}`} : {})}));
+}
+
 /** `cut`: how many of those done were done only in part */
 export interface Carried { done: number; failed: number; cut: number; lines: string[] }
 /** One after the other. What cannot be done leaves no trace and does not stop the others. */
 export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
     const out: Carried = {done: 0, failed: 0, cut: 0, lines: []};
-    operations.forEach((raw, i) => {
+    for (const {raw, nr} of operations.flatMap((x, i) => spread(x).map((one, k, all) => ({raw: one, nr: all.length > 1 ? `${i + 1}.${k + 1}` : `${i + 1}`})))) {
         const before = b.doc, op = (raw as {op?: unknown} | null)?.op;
         b.notes = [];
         b.left = '';
@@ -1110,14 +1143,14 @@ export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
             }
             out.done++;
             if (b.left) out.cut++;
-            out.lines.push(`${i + 1} ${op}: ${text}${b.left ? ` — LEFT OUT ${b.left}` : ''}${b.notes.length ? ` — NOTE: ${b.notes.join('; ')}` : ''}`);
+            out.lines.push(`${nr} ${op}: ${text}${b.left ? ` — LEFT OUT ${b.left}` : ''}${b.notes.length ? ` — NOTE: ${b.notes.join('; ')}` : ''}`);
         } catch (e) {
             b.doc = before;
             out.failed++;
             // an error of ours is no reason to lose the rest; the model tries it another way
-            out.lines.push(`${i + 1} ${typeof op === 'string' ? op : '?'}: NOT DONE — ${e instanceof Problem ? e.message : 'the program could not carry this out with these values'}`);
+            out.lines.push(`${nr} ${typeof op === 'string' ? op : '?'}: NOT DONE — ${e instanceof Problem ? e.message : 'the program could not carry this out with these values'}`);
             if (!(e instanceof Problem)) console.error('assistant: operation failed', op, e);
         }
-    });
+    }
     return out;
 }

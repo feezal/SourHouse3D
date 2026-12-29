@@ -121,3 +121,12 @@ test('a wooden front door: with its grain in the .sh3d and the GLB, as its colou
     expect(back).toHaveLength(1);
     expect(back[0]!.frameColor).toBe('#cdb491');
 });
+
+test('notes on the house are for its people: no export has them', async () => {
+    const secret = 'NOTIZ-7K', noted = {...doc, notes: [{id: 'n1', text: secret}]}, built = new HouseBuilder().build(noted);
+    const has = (bytes: Uint8Array): boolean => strFromU8(bytes, true).includes(secret);
+    expect(has((await feezalGlb(noted, built)).glb)).toBe(false);
+    const files = unzipSync(await sh3dFile(noted, built, async () => ({bytes: new Uint8Array(8), mime: 'image/png'})));
+    expect(Object.keys(files).length).toBeGreaterThan(0);
+    for (const f of Object.values(files)) expect(has(f)).toBe(false);
+});

@@ -13,6 +13,7 @@ import {whole} from './files.mjs';
 import {makeLogin} from './login.mjs';
 import {homely, makePages} from './pages.mjs';
 import {readSets} from './sets.mjs';
+import {makeSpent, meter} from './spent.mjs';
 import {VERSION} from './version.mjs';
 
 const {
@@ -51,6 +52,7 @@ let changed = {by: '', at: 0};
 try {
     changed = {...changed, ...JSON.parse(read(WHO_FILE) || '{}')};
 } catch { /* nobody knows then */ }
+const spent = makeSpent(SH_DATA);
 async function keep(next, user) {
     if (next) await whole(KEY_FILE, next);
     else await rm(KEY_FILE, {force: true});
@@ -78,7 +80,7 @@ try {
 /** whoever has not signed in learns only that they have to */
 const state = (res, user) => json(res, 200, {
     service: 'sourhouse', login: LOGIN, user: LOGIN ? user : null, projects: Boolean(projects && user),
-    ...(user ? {version: VERSION, key: key !== '', ends: key.slice(-4), by: changed.by, at: changed.at} : {key: false, ends: '', by: '', at: 0}),
+    ...(user ? {version: VERSION, key: key !== '', ends: key.slice(-4), by: changed.by, at: changed.at, spent: spent.state()} : {key: false, ends: '', by: '', at: 0}),
 });
 
 /**
@@ -103,8 +105,16 @@ async function store(req, res, user) {
     state(res, user);
 }
 
+async function limit(req, res, user) {
+    const {month} = await data(req, 2000);
+    if (typeof month !== 'number' || !(month >= 0 && month <= 100_000)) return fail(res, 400, 'invalid_request_error', 'that is no amount');
+    await spent.setLimit(Math.round(month * 100) / 100);
+    state(res, user);
+}
+
 function ask(req, res, search) {
     if (!key) return fail(res, 401, 'authentication_error', 'there is no key on the server');
+    if (spent.reached()) return fail(res, 403, 'limit_reached', 'the limit for this month is reached');
     if (Number(req.headers['content-length'] ?? 0) > LARGEST) return fail(res, 413, 'request_too_large', 'the request is too large');
     const headers = {'x-api-key': key, 'accept-encoding': 'identity'};
     for (const h of ['content-type', 'content-length', 'anthropic-version', 'anthropic-beta', 'accept']) if (req.headers[h]) headers[h] = req.headers[h];
@@ -117,6 +127,9 @@ function ask(req, res, search) {
         res.flushHeaders();
         // half an answer has to look like one: cut off, not finished
         answer.on('error', () => res.destroy());
+        const count = meter(answer.headers['content-type'], spent.add);
+        answer.on('data', count.hear);
+        answer.on('close', count.end);
         answer.pipe(res);
     });
     up.on('timeout', () => up.destroy(new Error('silence')));
@@ -166,6 +179,7 @@ const server = http.createServer((req, res) => {
     };
     if (what === 'PUT /key') return void (allowed('change-key') && store(req, res, user).catch(broken));
     if (what === 'DELETE /key') return void (allowed('change-key') && keep('', user).then(() => state(res, user), broken));
+    if (what === 'PUT /limit') return void (allowed('change-key') && limit(req, res, user).catch(broken));
     if (what === 'POST /v1/messages' && (search === '' || search === '?beta=true')) return void (allowed('ask') && ask(req, res, search));
     // nobody who may not see the houses learns that there are any
     if (projects && what === 'GET /sets') return void (allowed('sets') && readSets(join(SH_DATA, 'sets')).then(sets => json(res, 200, {sets}), broken));

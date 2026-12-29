@@ -63,7 +63,7 @@ const change = (...operations: unknown[]): Call => call('change_house', {summary
 function talk(library: Library | null, open = emptyHome('Mein Haus')) {
     const editor = new Editor(storeOf(open)), script: Turn[] = [], log: ({say: Content[]} | {answer: Result[]})[] = [];
     const provider: Provider = {open: () => ({
-        say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, rounds: () => 1, price: u => u.write / 1e5, anew: () => { throw new Error('not here'); }, back: n => void log.splice(n), dump: () => ({head: null, said: log}),
+        say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, rounds: () => 1, price: u => u.write / 1e5, switched: false, adopt: () => undefined, back: n => void log.splice(n), dump: () => ({head: null, said: log}),
         turn: async (hear: Hearing) => {
             const next = script.shift() ?? turn();
             for (const c of next.calls) hear.call(c.id, c.name, c.input);

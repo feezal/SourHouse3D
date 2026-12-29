@@ -262,3 +262,96 @@ for (const [name, size, dark] of [['desk', {width: 1440, height: 900}, false], [
         await context.close();
     });
 }
+
+for (const {name, size, dark} of [{name: 'desk', size: {width: 1360, height: 860}, dark: false}, {name: 'dark', size: {width: 1360, height: 860}, dark: true}, {name: 'phone', size: {width: 390, height: 844}, dark: false}]) {
+    test(`notes, model, size of the conversation and cost limits stand beside the field (${name})`, async ({browser}) => {
+        const phone = name === 'phone', context = await browser.newContext({viewport: size, locale: 'de-DE', colorScheme: dark ? 'dark' : 'light', hasTouch: phone, isMobile: phone}), page = await context.newPage();
+        const sent = await model(page, [[step('t1', 'change_house', {summary: 'Name und Notiz', operations: [{op: 'site', name: 'Haus'}, {op: 'note', text: 'Das Bad ist 2,40 m breit'}]})], [{type: 'text', text: 'Fertig.'}], [{type: 'text', text: 'Weiter.'}]], [], [], 300_000);
+        const errors: string[] = [], shot = async (what: string) => { if (process.env['SH_SHOTS']) await page.screenshot({path: `${process.env['SH_SHOTS']}/costs-${name}-${what}.png`}); };
+        page.on('pageerror', e => errors.push(String(e)));
+        await page.addInitScript(() => { if (!localStorage.getItem('sh.assistant')) localStorage.setItem('sh.assistant', JSON.stringify({key: 'sk-ant-test'})); });
+        await page.goto('/');
+        await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+        const panel = page.locator('sh-assistant-panel'), field = panel.locator('textarea[placeholder^="Was soll"]'), pop = panel.locator('.pop'), card = panel.locator('.pause');
+        if (!phone) await page.locator('#assistant').first().click();
+        await expect(panel.locator('#size')).toHaveCount(0);
+
+        // the limits: an amount with a comma, and one that is none
+        await panel.locator('#setup').click();
+        await panel.locator('#limit-ask').fill('zwei');
+        await panel.locator('#limit-ask').blur();
+        await expect(panel.locator('.limits .fault')).toHaveText('Das ist kein Betrag.');
+        await panel.locator('#limit-ask').fill('2,40');
+        await panel.locator('#limit-ask').blur();
+        await panel.locator('#limit-month').fill('4,5');
+        await panel.locator('#limit-month').blur();
+        await expect(panel.locator('.limits .fault')).toHaveCount(0);
+        await expect(panel.locator('.limits')).toContainText('Diesen Monat bisher etwa 0,00');
+        await panel.locator('.limits').scrollIntoViewIfNeeded();
+        await shot('limits');
+        await panel.locator('#start').click();
+
+        await field.fill('Bau');
+        await panel.locator('#send').click();
+        await expect(panel.locator('.end')).toContainText('hat bisher etwa 2,42');
+        expect(sent).toHaveLength(1);
+        await shot('asks');
+        await panel.locator('.go', {hasText: 'Weitermachen'}).click();
+        await expect(panel.locator('.it .text')).toHaveText('Fertig.');
+
+        // 302 100 of a million
+        const ring = panel.locator('#size');
+        await expect(ring).toHaveAttribute('aria-label', /Größe des Gesprächs: 30\s% von dem/);
+        await ring.click();
+        await expect(pop).toContainText('302.000 von 1.000.000 Token');
+        await expect(pop.locator('#next-costs')).toContainText('ca.');
+        await shot('size');
+        await pop.locator('[data-begin="new"]').click();
+        await expect(pop).toHaveCount(0);
+        await expect(card.locator('[aria-pressed="true"]')).toHaveAttribute('data-way', 'new');
+        await expect(card.locator('#pause')).toHaveText('Wie soll es weitergehen?');
+        await card.locator('[data-way="all"]').click();
+        await expect(card).toHaveCount(0);
+
+        // the notes: what the assistant wrote, corrected, and one more
+        await panel.locator('.notes summary').click();
+        const note = panel.locator('[data-note="n1"]');
+        await expect(note).toHaveValue('Das Bad ist 2,40 m breit');
+        await note.fill('Das Bad ist 2,45 m breit');
+        await note.blur();
+        await panel.locator('#add-note').click();
+        await panel.locator('#new-note').fill('Küche bleibt gelb');
+        await panel.locator('#new-note').press('Enter');
+        await expect(panel.locator('.jot')).toHaveCount(2);
+        const notes = () => page.evaluate(() => window.sourhouse.editor.store.doc.notes?.map(n => n.text));
+        expect(await notes()).toEqual(['Das Bad ist 2,45 m breit', 'Küche bleibt gelb']);
+        await shot('notes');
+        await page.evaluate(() => window.sourhouse.editor.store.undo());
+        await expect(panel.locator('.jot')).toHaveCount(1);
+        await panel.locator('.notes summary').click();
+
+        // another model, with a conversation as large as that
+        await panel.locator('#model').click();
+        await shot('model');
+        await pop.locator('[data-model="claude-sonnet-5-6"]').click();
+        await page.keyboard.press('Escape');
+        await expect(pop).toHaveCount(0);
+        await expect(card.locator('#pause')).toContainText('Nach dem Umschalten');
+        await shot('switch');
+        // 4.86 dollars are spent, and 4.50 are allowed
+        await field.fill('Und weiter');
+        await card.locator('[data-way="recap"]').click();
+        await expect(panel.locator('.end').last()).toContainText('Die Kostenbremse für diesen Monat ist erreicht');
+        expect(sent).toHaveLength(2);
+        await panel.locator('.take', {hasText: 'Einstellungen'}).click();
+        await panel.locator('#limit-month').fill('');
+        await panel.locator('#limit-month').blur();
+        await panel.locator('#start').click();
+        await panel.locator('.go', {hasText: 'Weitermachen'}).click();
+        await expect(panel.locator('.it .text').last()).toHaveText('Weiter.');
+        expect(sent[2]!.model).toBe('claude-sonnet-5-6');
+        expect(JSON.stringify(sent[2]!.messages)).toContain('n1: Das Bad ist 2,45 m breit');
+        expect(errors).toEqual([]);
+        await context.close();
+    });
+}

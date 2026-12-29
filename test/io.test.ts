@@ -89,3 +89,10 @@ test('versions thin out with age', () => {
     // once thinned they stay
     expect(surplusVersions(kept, now)).toEqual([]);
 });
+
+test('notes on the house come through a file; what is none is left out, and an old file has none', () => {
+    const d = {...house(), notes: [{id: 'n1', text: '  Bad  2,40 m '}, {id: 'n1', text: 'twice'}, {id: 'constructor', text: 'x'}, {id: 'n2'}, 'n3', {id: 'n4', text: 'y'.repeat(900), more: 1}]}, r = readHome(d);
+    expect(r.doc.notes).toEqual([{id: 'n1', text: 'Bad 2,40 m'}, {id: 'n4', text: 'y'.repeat(240)}]);
+    expect(readHome({...house(), notes: {length: 3}}).doc).not.toHaveProperty('notes');
+    expect(readHome(house()).doc).not.toHaveProperty('notes');
+});

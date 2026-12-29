@@ -159,13 +159,17 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
   lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
-  refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
+  refused; model and thoroughness may change between two messages (`Session.adopt`), which costs one full writing of the cache; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
 - **What a conversation costs is mostly what is written into the model's cache**, not what is said. So: it is kept for an hour (writing is dearer than for five minutes, but
   people pause for longer than that between two messages); a picture is made as small as its purpose allows before it is sent (`LOOKS`, `planSize` in `assistant/tools.ts`), because
   nothing can be taken out afterwards; of a large house only the storey on the screen is told in full, and later what has become different (`overview`, `news` in
-  `assistant/describe.ts`; kept as a number for every line, so it works after a reload). After the hour a long conversation asks how to go on (`Chat.pause`): with a recap, anew, or
+  `assistant/describe.ts`; kept as a number for every line, so it works after a reload). After the hour, or when another model was chosen, a long conversation asks how to go on (`Chat.pause`; the ring beside the field shows its size and offers the same): with a recap, anew, or
   with everything. The recap (`assistant/recap.ts`) is put together from the visible words, without asking the model. What the person sees stays whole; `begins` at a message
   says that the model knows nothing of what stands above but the recap. `SH_COST=1 npx vitest run test/assistant-cost.test.ts --reporter=verbose` plays a made-up conversation and shows what each measure saves.
+- **Notes stay with the house, not with the conversation** (`HomeDoc.notes`, `model/notes.ts`): a few short sentences the person and the assistant (operation `note`) write, so that a new conversation
+  knows what the walls do not show. They are part of the document (undo, all devices, project file), are told to the model as data, and no export of the geometry has them.
+- **Limits are looked at before a request, never within one**: an amount for one answer (`Chat`, end `spent`, one click goes on) and one for a month. The month is counted where the key lies: by the server for
+  everybody (`server/spent.mjs`, from the tokens in the answers passing through), or by this browser (`assistant/settings.ts`). Both price lists must be the same; a test compares them.
 - **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation"
   (which can be taken back until something new is said),
   because a phone throws pages away as soon as the camera or another app needs the memory. The history is replayed exactly as it was; the key is never in it.

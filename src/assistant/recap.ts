@@ -11,8 +11,8 @@ export type Way = 'recap' | 'new' | 'all';
 export const WAYS: readonly Way[] = ['recap', 'new', 'all'];
 /** Below this nobody is asked (dollars): so much must be saved by leaving the old conversation behind. */
 export const MATTERS = 0.25;
-/** A recap is at most about so long (characters). The person's own words are never shortened for it. */
-const LONGEST = 24_000;
+/** A recap is at most about so long (characters). The person's own words are never shortened for it. `noted`: where the notes of the house hold what matters. */
+const LONGEST = 24_000, NOTED = 12_000, ENOUGH = 5;
 
 /** Characters in a token, for what goes to the model from here: numbers, short names, German. Measured in a real conversation. */
 const PER_TOKEN = 1.8;
@@ -43,13 +43,14 @@ export const TAKEN_BACK: readonly (End | undefined)[] = ['refused', 'large', 'mo
 const takenBack = (e?: Entry): boolean => e?.who === 'it' && TAKEN_BACK.includes(e.end);
 
 /** What was said since the last new beginning, in the words that were used: without pictures, results of tools and thoughts. */
-export function recap(entries: readonly Entry[]): string {
+export function recap(entries: readonly Entry[], notes = 0): string {
+    const longest = notes >= ENOUGH ? NOTED : LONGEST;
     const from = entries.findLastIndex(e => e.who === 'me' && e.begins?.way === 'new'), said = entries.slice(Math.max(0, from)).filter((e, i, all) => !takenBack(e.who === 'me' ? all[i + 1] : e));
     const near = said.length - 6;
     let text = '';
     for (const how of [0, 1, 2] as const) {
         text = said.flatMap((e, i) => lines(e, i >= near ? (how ? 1 : 0) : how)).join('\n').replace(/<\/?(?:recap|state)>/gi, '');
-        if (text.length <= LONGEST) break;
+        if (text.length <= longest) break;
     }
     return text;
 }

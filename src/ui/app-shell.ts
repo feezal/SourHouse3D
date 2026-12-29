@@ -203,7 +203,7 @@ export class AppShell extends ShElement {
     }
     #toggleAssistant(): void {
         if (!this.#chat) {
-            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), this.#keeper, session(), this.#share(), session() && sync() && library(session()!, sync()!));
+            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), this.#keeper, session(), this.#share(), session() && sync() && library(session()!, sync()!), () => readSettings().ask);
             // another device's state of the house waits until the answer is done
             const s = session();
             if (s) s.held = () => chat.busy;

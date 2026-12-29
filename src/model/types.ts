@@ -391,11 +391,16 @@ export interface Site {
     groundElevation: number;
 }
 
+/** Something to be remembered about the house: a measure somebody gave, a decision, what a photo showed (notes.ts). */
+export interface Note { /** n1, n2, … */ id: Id; text: string }
+
 export interface HomeDoc {
     format: 'sourhouse/1';
     id: Id;
     name: string;
     site: Site;
+    /** what is to be remembered about the house in words (notes.ts); missing when there is nothing */
+    notes?: Note[];
     /** sorted by elevation, lowest first */
     levels: Level[];
     walls: Record<Id, Wall>;

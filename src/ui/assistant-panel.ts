@@ -5,12 +5,13 @@ import {fmtWhen, language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
 import {WAYS, type Way} from '../assistant/recap.ts';
-import {findServer, knownServer, letIn, onServer, removeKey, storeKey, Unreachable, type Server} from '../io/server.ts';
+import {findServer, knownServer, letIn, onServer, removeKey, storeKey, storeLimit, Unreachable, type Server} from '../io/server.ts';
 import {session} from '../io/index.ts';
 import {signIn} from './sign-in.ts';
-import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings} from '../assistant/settings.ts';
+import {EFFORTS, MODELS, readSettings, spentHere, writeSettings, type AssistantSettings} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
-import {ShElement, controls} from './base.ts';
+import {NOTES, setNote} from '../model/notes.ts';
+import {ShElement, controls, dismissable} from './base.ts';
 import './icons.ts';
 import './open-house.ts';
 
@@ -33,7 +34,7 @@ function prose(text: string): TemplateResult[] {
 }
 
 export class AssistantPanel extends ShElement {
-    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, server: {state: true}, keying: {state: true}};
+    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, server: {state: true}, keying: {state: true}, pop: {state: true}, jotting: {state: true}, unset: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; width: var(--sh-panel); flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
@@ -102,13 +103,31 @@ export class AssistantPanel extends ShElement {
         .tries .btn { justify-content: flex-start; height: var(--sh-control-lg); font-size: var(--sh-font-lg); }
         .tries sh-icon { color: var(--sh-text-muted); }
         footer { padding: var(--sh-space-2) var(--sh-space-3) var(--sh-space-3); }
-        .box { border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-lg); background: var(--sh-surface); padding: var(--sh-space-2); display: flex; flex-direction: column; gap: var(--sh-space-2); }
+        .box { position: relative; border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-lg); background: var(--sh-surface); padding: var(--sh-space-2); display: flex; flex-direction: column; gap: var(--sh-space-2); }
         .box:focus-within { border-color: var(--sh-primary); }
         textarea { font: 400 var(--sh-font-lg) / 1.45 var(--sh-font); color: inherit; background: none; border: 0; resize: none; padding: var(--sh-space-1); width: 100%; min-height: 48px; max-height: 180px; field-sizing: content; }
         textarea:focus-visible { box-shadow: none; }
         textarea::placeholder { color: var(--sh-text-muted); }
-        .bar { display: flex; align-items: center; justify-content: space-between; }
-        .ways { display: flex; gap: var(--sh-space-1); }
+        .bar { display: flex; align-items: center; gap: var(--sh-space-1); }
+        .ways { display: flex; gap: var(--sh-space-1); flex: 1; min-width: 0; }
+        #model { min-width: 0; gap: var(--sh-space-1); padding: 0 var(--sh-space-2); font-size: var(--sh-font-sm); color: var(--sh-text-muted); }
+        #model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ring { width: 20px; height: 20px; transform: rotate(-90deg); fill: none; stroke: var(--sh-border-strong); stroke-width: 3; }
+        .ring .share { stroke: var(--sh-primary); }
+        .pop { position: absolute; left: -1px; right: -1px; bottom: calc(100% + var(--sh-space-1)); z-index: 3; display: flex; flex-direction: column; gap: var(--sh-space-2); padding: var(--sh-space-3); max-height: 60vh; overflow: auto;
+            background: var(--sh-surface); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-lg); box-shadow: var(--sh-shadow-2); font-size: var(--sh-font-md); line-height: 1.4; }
+        .pop p { margin: 0; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .pop dl { display: grid; grid-template-columns: 1fr auto; gap: var(--sh-space-1) var(--sh-space-2); margin: 0; }
+        .pop dd { margin: 0; }
+        .notes { flex: none; border-bottom: 1px solid var(--sh-border); font-size: var(--sh-font-md); }
+        .notes summary { padding: var(--sh-space-2) var(--sh-space-4); }
+        .notes .list { display: flex; flex-direction: column; gap: var(--sh-space-2); max-height: 40vh; padding: 0 var(--sh-space-3) var(--sh-space-3); }
+        .notes .list > * { flex: none; }
+        .notes p { margin: 0 var(--sh-space-1); font-size: var(--sh-font-sm); line-height: 1.4; }
+        .jot { display: flex; align-items: flex-start; }
+        .jot textarea { min-height: var(--sh-control-md); font-size: var(--sh-font-md); color: var(--sh-text); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-md); padding: var(--sh-space-1) var(--sh-space-2); }
+        .jot textarea:focus { border-color: var(--sh-primary); }
+        .setup .limits label { font-weight: 400; margin-top: var(--sh-space-2); }
         .bar .btn.primary { padding: 0; width: var(--sh-control-md); }
         .fine { display: flex; justify-content: space-between; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding: var(--sh-space-2) var(--sh-space-1) 0; }
         .fault { color: var(--sh-danger); font-size: var(--sh-font-sm); }
@@ -139,6 +158,8 @@ export class AssistantPanel extends ShElement {
         :host([phone]) .btn { min-height: var(--sh-touch); min-width: var(--sh-touch); }
         :host([phone]) .bar .btn.primary { width: var(--sh-touch); border-radius: var(--sh-radius-full); }
         :host([phone]) .bar .btn.text { border-radius: var(--sh-radius-full); }
+        :host([phone]) .notes summary { min-height: var(--sh-touch); padding-block: 0; line-height: var(--sh-touch); }
+        :host([phone]) .jot textarea { min-height: var(--sh-touch); font-size: var(--sh-font-xl); }
         :host([phone]) .talk, :host([phone]) .setup { font-size: var(--sh-font-xl); overscroll-behavior: contain; }
         :host([phone]) .note, :host([phone]) .step, :host([phone]) .end, :host([phone]) .take { font-size: var(--sh-font-lg); }
         :host([phone]) .shot img { height: 132px; }
@@ -165,6 +186,12 @@ export class AssistantPanel extends ShElement {
     declare server: Server | null | undefined;
     /** the key on the server: another one is being typed, removal is being asked about, it is on its way, it was refused */
     declare keying: '' | 'other' | 'drop' | 'busy' | 'failed';
+    /** what stands open above the field */
+    declare pop: '' | 'model' | 'size';
+    /** a new note is being written */
+    declare jotting: boolean;
+    /** why an amount was not taken */
+    declare unset: '' | 'wrong' | 'failed';
     declare large: string | null;
     declare over: boolean;
     #off: (() => void) | null = null;
@@ -177,6 +204,9 @@ export class AssistantPanel extends ShElement {
         this.settings = readSettings();
         this.server = knownServer();
         this.keying = '';
+        this.pop = '';
+        this.jotting = false;
+        this.unset = '';
         this.setup = !this.#ready && this.server !== undefined;
         this.phone = false;
         this.reading = 0;
@@ -187,6 +217,7 @@ export class AssistantPanel extends ShElement {
     protected override willUpdate(changed: PropertyValues): void {
         super.willUpdate(changed);
         if (changed.has('chat')) this.#listen();
+        if (this.setup) this.pop = '';
     }
     override connectedCallback(): void {
         super.connectedCallback();
@@ -226,6 +257,8 @@ export class AssistantPanel extends ShElement {
         this.#off?.();
         this.#off = null;
         this.#offServer?.();
+        this.#offPop?.();
+        this.pop = '';
         document.removeEventListener('visibilitychange', this.#keep);
         this.#keep();
     }
@@ -250,7 +283,13 @@ export class AssistantPanel extends ShElement {
         // on a phone the keyboard comes when it is wanted
         if (!this.phone) this.focusField();
     }
-    protected override updated(): void {
+    #offPop: (() => void) | undefined;
+    protected override updated(changed: PropertyValues): void {
+        if (changed.has('pop')) {
+            this.#offPop?.();
+            const box = this.renderRoot.querySelector('.box');
+            this.#offPop = this.pop && box ? dismissable(box, () => (this.pop = '')) : undefined;
+        }
         const field = this.#field();
         if (field && !GROWS) {
             field.style.height = 'auto';
@@ -350,16 +389,93 @@ export class AssistantPanel extends ShElement {
     #pause() {
         const {chat} = this, {pause} = chat;
         if (!pause || !this.#ready) return nothing;
-        const choose = (way: Way): void => {
+        const stay = pause.why === 'asked' && !pause.cold, choose = (way: Way): void => {
+            if (stay && way === 'all') return chat.choose('all');
             chat.way = way;
             if (chat.draft.text.trim() || chat.draft.photos.length) return this.#send(way);
             if (!this.phone) this.focusField();
             this.requestUpdate();
         };
-        return html`<div class="pause" role="group" aria-labelledby="pause"><p id="pause" role="status">${t('ai.pause')}</p>
+        return html`<div class="pause" role="group" aria-labelledby="pause"><p id="pause" role="status">${t(pause.why === 'time' ? 'ai.pause' : `ai.pause.${pause.why}`)}</p>
             ${WAYS.map(w => html`<button class="way" data-way=${w} aria-pressed=${chat.way === w} @click=${() => choose(w)}>
-                <span>${t(`ai.pause.${w}`)}</span><span class="num" title=${t('ai.pause.tip')}>${t('ai.about', {sum: this.#money(pause.costs[w])})}</span>
-                ${chat.way === w ? html`<small>${t(`ai.pause.${w}.more`)}</small>` : nothing}</button>`)}</div>`;
+                <span>${t(`ai.pause.${stay && w === 'all' ? 'stay' : w}`)}</span><span class="num" title=${t('ai.pause.tip')}>${t('ai.about', {sum: this.#money(pause.costs[w])})}</span>
+                ${chat.way === w ? html`<small>${t(`ai.pause.${stay && w === 'all' ? 'stay' : w}.more`)}</small>` : nothing}</button>`)}</div>`;
+    }
+
+    #toggle(pop: 'model' | 'size'): void {
+        this.pop = this.pop === pop ? '' : pop;
+    }
+    /** Which model answers and how thoroughly: the same as in the settings, where one needs it. */
+    #model() {
+        const s = this.settings, name = MODELS.find(m => m.id === s.model)!.name.replace('Claude ', ''), effort = t(`ai.setup.effort.${s.effort}`), what = t('ai.model', {what: `${name}, ${effort}`});
+        return html`<button class="btn text" id="model" aria-haspopup="dialog" aria-expanded=${this.pop === 'model'} aria-label=${what} data-tip=${what} @click=${() => this.#toggle('model')}><span>${this.phone || s.effort === 'medium' ? name : `${name} · ${effort}`}</span><sh-icon name="chevron-down" size="16"></sh-icon></button>`;
+    }
+    #efforts() {
+        return html`<div class="seg fill" role="radiogroup" aria-label=${t('ai.setup.effort')}>${EFFORTS.map(x => html`<button role="radio" data-effort=${x} aria-checked=${this.settings.effort === x} @click=${() => this.#set({effort: x})}>${t(`ai.setup.effort.${x}`)}</button>`)}</div>`;
+    }
+    #ring() {
+        const n = this.chat.size, {room} = MODELS.find(m => m.id === this.settings.model)!, share = Math.min(100, (100 * n) / room), said = t('ai.size', {share: share < 1 ? '<\u00a01' : Math.round(share)});
+        // a trace of it shows from the first answer on
+        return n ? html`<button class="btn" id="size" aria-haspopup="dialog" aria-expanded=${this.pop === 'size'} aria-label=${said} data-tip=${said} data-tip-side="end" @click=${() => this.#toggle('size')}>
+            <svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"></circle><circle class="share" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${Math.max(3, share)} 100"></circle></svg></button>` : nothing;
+    }
+    #pop() {
+        const {chat} = this;
+        if (this.pop === 'model') return html`<div class="pop" role="dialog" aria-label=${t('ai.setup.model')}>
+            <div role="radiogroup" aria-label=${t('ai.setup.model')}>${MODELS.map(m => html`<button class="model" role="radio" data-model=${m.id} aria-checked=${this.settings.model === m.id} @click=${() => this.#set({model: m.id})}><span>${m.name}</span><small>${t(`ai.setup.${m.id}`)}</small></button>`)}</div>
+            ${this.#efforts()}
+            ${chat.entries.length ? html`<p>${t('ai.setup.next')}</p>` : nothing}</div>`;
+        if (this.pop !== 'size') return nothing;
+        const n = chat.size, w = chat.weight, count = (x: number): string => x.toLocaleString(language(), {maximumSignificantDigits: 3}), {room} = MODELS.find(m => m.id === this.settings.model)!;
+        return html`<div class="pop" role="dialog" aria-label=${t('ai.size.of', {n: count(n), room: count(room)})}>
+            <b class="num">${t('ai.size.of', {n: count(n), room: count(room)})}</b>
+            <dl>${w ? html`<dt>${t('ai.size.next')}</dt><dd class="num" id="next-costs">${t('ai.about', {sum: this.#money(w.costs.all)})}</dd>` : nothing}
+                ${chat.usage.usd ? html`<dt>${t('ai.size.sofar')}</dt><dd class="num">${t('ai.about', {sum: this.#money(chat.usage.usd)})}</dd>` : nothing}</dl>
+            <p>${t('ai.size.why')}</p>
+            ${w ? (['recap', 'new'] as const).map(way => html`<button class="btn outline" data-begin=${way} @click=${() => { this.pop = ''; chat.choose(way); }}>${t(`ai.pause.${way}`)}</button>`) : nothing}</div>`;
+    }
+
+    /** What is to be remembered about the house, for the assistant and for the person. */
+    #notes() {
+        const {store} = this.editor, all = store.doc.notes ?? [], full = all.length >= NOTES.most;
+        const write = (text: string, id?: string): void => {
+            if (id === undefined ? text.trim() : all.find(n => n.id === id)?.text !== text) store.update(t('ai.notes.step'), d => void setNote(d, text, id));
+        };
+        const value = (e: Event): string => (e.target as HTMLTextAreaElement).value, enter = (e: KeyboardEvent): void => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            (e.target as HTMLElement).blur();
+        };
+        return html`<details class="notes"><summary>${t('ai.notes')}${all.length ? html` <span class="num">(${all.length})</span>` : nothing}</summary>
+            <div class="list scroll"><p>${t('ai.notes.why')}</p>
+                ${all.map((n, i) => html`<div class="jot"><textarea rows="1" maxlength=${NOTES.longest} data-note=${n.id} aria-label=${t('ai.notes.one', {n: i + 1})} .value=${n.text} @keydown=${enter} @change=${(e: Event) => write(value(e), n.id)}></textarea>
+                    <button class="btn" aria-label=${t('ai.notes.drop', {n: i + 1})} @click=${() => write('', n.id)}><sh-icon name="close" size="16"></sh-icon></button></div>`)}
+                ${this.jotting && !full ? html`<div class="jot"><textarea rows="1" maxlength=${NOTES.longest} id="new-note" aria-label=${t('ai.notes.new')} placeholder=${t('ai.notes.new')} @keydown=${enter} @blur=${(e: Event) => { this.jotting = false; write(value(e)); }}></textarea></div>` : nothing}
+                ${full ? html`<p>${t('ai.notes.full', {n: NOTES.most})}</p>` : this.jotting ? nothing : html`<button class="btn outline" id="add-note" @click=${() => { this.jotting = true; void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>('#new-note')?.focus()); }}>${t('ai.notes.add')}</button>`}
+            </div></details>`;
+    }
+
+    /** Where to stop: in a month, and within one answer. */
+    #limits() {
+        const s = this.settings, {server} = this, all = server?.key ? server.spent : undefined;
+        if (server?.key && !letIn(server)) return nothing;
+        const month = all ? all.limit : s.month, shown = (usd: number): string => (usd ? usd.toLocaleString(language(), {minimumFractionDigits: usd % 1 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false}) : '');
+        const taken = (e: Event, take: (usd: number) => void): void => {
+            const text = (e.target as HTMLInputElement).value.replace(/[\s$]/g, '').replace(',', '.'), usd = Number(text);
+            this.unset = '';
+            if (!Number.isFinite(usd) || usd < 0 || usd > 100_000) this.unset = 'wrong';
+            else take(Math.round(usd * 100) / 100);
+        };
+        const field = (id: string, usd: number, take: (usd: number) => void) => html`<input id=${id} inputmode="decimal" autocomplete="off" placeholder=${t('ai.limit.none')} .value=${shown(usd)} @change=${(e: Event) => taken(e, take)}>`;
+        return html`<div class="limits"><span class="label">${t('ai.limit')}</span>
+            ${server?.key && !all ? nothing : html`<label for="limit-month">${t('ai.limit.month')}</label>
+                ${field('limit-month', month, usd => (all ? void storeLimit(usd).then(x => { this.server = x; }, () => (this.unset = 'failed')) : this.#set({month: usd})))}
+                <p class="sure">${t(all ? 'ai.limit.month.all' : 'ai.limit.month.here', {sum: this.#money(all ? all.usd : spentHere())})}</p>`}
+            <label for="limit-ask">${t('ai.limit.ask')}</label>${field('limit-ask', s.ask, ask => this.#set({ask}))}
+            <p class="sure">${t('ai.limit.ask.more')}</p>
+            ${this.unset ? html`<div class="fault" role="alert">${t(`ai.limit.${this.unset}`)}</div>` : nothing}
+            <p class="sure">${t('ai.limit.honest')}</p>
+            <div class="links"><a href="https://platform.claude.com/settings/limits" target="_blank" rel="noopener noreferrer">${t('ai.limit.console')}</a></div></div>`;
     }
 
     #mine(e: Mine) {
@@ -391,9 +507,9 @@ export class AssistantPanel extends ShElement {
         return html`<div class="it">
             ${a.pieces.map(p => this.#piece(p))}
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
-            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
+            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost', 'spent', 'limit'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`, {sum: this.#money(a.usage.usd ?? 0)})}</div>` : nothing}
             ${a.end === 'full' && !this.chat.elsewhere ? html`<button class="btn outline take" @click=${this.#anew}>${t('ai.new')}</button>` : nothing}
-            ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
+            ${a.end === 'key' || a.end === 'model' || a.end === 'limit' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
             ${a.end === 'login' && !letIn(this.server) ? html`<button class="btn primary go" id="sign-again" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button>` : goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true, detail: this.chat.canUndo(a) ? a.steps : 0}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
@@ -456,8 +572,9 @@ export class AssistantPanel extends ShElement {
                 ${MODELS.map(m => html`<button class="model" role="radio" data-model=${m.id} aria-checked=${s.model === m.id} @click=${() => this.#set({model: m.id})}>
                     <span>${m.name}</span><small>${t(`ai.setup.${m.id}`)}<br>${t('ai.setup.price', {in: m.price.in.toLocaleString(language()), out: m.price.out.toLocaleString(language())})}</small></button>`)}</div>
             <div><span class="label">${t('ai.setup.effort')}</span>
-                <div class="seg fill" role="radiogroup" aria-label=${t('ai.setup.effort')}>${EFFORTS.map(x => html`<button role="radio" data-effort=${x} aria-checked=${s.effort === x} @click=${() => this.#set({effort: x})}>${t(`ai.setup.effort.${x}`)}</button>`)}</div>
+                ${this.#efforts()}
                 ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
+            ${this.#limits()}
             <button class="btn primary" id="start" ?disabled=${!this.#ready} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
             <div class="private"><span class="label">${t('ai.setup.private')}</span>
                 ${(this.server && !(s.key && !this.server.key) ? ['sent.server', 'others', this.server.login ? 'key.login' : 'key.server', this.server.projects ? 'there' : 'here', 'kept'] : ['sent', 'others', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
@@ -500,7 +617,7 @@ export class AssistantPanel extends ShElement {
 
     #talk() {
         const {chat} = this, {photos, text} = chat.draft;
-        return html`
+        return html`${this.#notes()}
             <div class="talk scroll" aria-live="polite" @scroll=${(e: Event) => { const x = e.target as HTMLElement; this.#follow = x.scrollHeight - x.scrollTop - x.clientHeight < 40; }}>
                 ${chat.entries.length ? chat.entries.map(e => (e.who === 'me' ? this.#mine(e) : this.#answer(e))) : html`<div class="intro">
                     ${this.#past()}
@@ -515,7 +632,7 @@ export class AssistantPanel extends ShElement {
                 ${this.#kept()}
                 ${this.#pause()}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
-                <div class="box">
+                <div class="box">${this.#pop()}
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
                         <button aria-label=${t('ai.detach', {name: p.name})} @click=${() => { chat.draft.photos = chat.draft.photos.filter(x => x !== p); this.#keep(); this.requestUpdate(); }}><sh-icon name="close" size="16"></sh-icon></button></div>`)}
                         ${Array.from({length: this.reading}, () => html`<div class="thumb" role="status" aria-label=${t('ai.reading')}><span class="spin"></span></div>`)}</div>` : nothing}
@@ -523,7 +640,8 @@ export class AssistantPanel extends ShElement {
                         @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !this.phone) { e.preventDefault(); this.#send(); } }}></textarea>
                     <div class="bar">
                         <div class="ways">${this.phone ? html`<button class="btn text" id="shoot" @click=${() => this.#pick('camera')}><sh-icon name="camera"></sh-icon>${t('ai.camera')}</button>` : nothing}
-                        <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button></div>
+                        <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button>${this.#ready ? this.#model() : nothing}</div>
+                        ${this.#ring()}
                         ${chat.busy ? html`<button class="btn primary" id="stop" data-tip=${t('ai.stop')} data-tip-side="end" aria-label=${t('ai.stop')} @click=${() => chat.stop()}><sh-icon name="stop" size="16"></sh-icon></button>`
                             : html`<button class="btn primary" id="send" data-tip=${t('ai.send')} data-tip-side="end" aria-label=${t('ai.send')} ?disabled=${chat.elsewhere !== null || this.reading > 0 || (!photos.length && !text.trim())} @click=${() => this.#send()}><sh-icon name="send"></sh-icon></button>`}
                     </div>

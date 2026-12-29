@@ -25,6 +25,33 @@ function bench() {
 const HOUSE = {op: 'house', x: 0, y: 0, width: 10, depth: 8, storeys: 1, attic_knee: 0.8, roof: 'gable', pitch: 42, ridge: 'horizontal', covering: {material: 'roof-tiles', color: '#7a3b2e'}};
 
 describe('the operations of the assistant', () => {
+    it('does the same to several, and one thing several times in a row, each with its own answer', () => {
+        const {b, go} = bench();
+        const r = go(HOUSE, {op: 'opening', type: 'window', at: [1.5, 0.18], width: 0.8, repeat: {times: 3, step: [2, 0]}, as: 'win'}, {op: 'item', type: 'chair-wood', at: [2, 3], facing: 'top', repeat: {times: 4, step: [0.7, 0]}});
+        expect(r.lines.filter(l => l.includes('NOT DONE'))).toEqual([]);
+        expect(r.lines.map(l => l.split(' ')[0])).toEqual(['1', '2.1', '2.2', '2.3', '3.1', '3.2', '3.3', '3.4']);
+        const chairs = Object.values(b.doc.items);
+        expect(chairs.map(c => c.x).toSorted((a, c) => a - c)).toEqual([2, 2.7, 3.4, 4.1]);
+        const same = go({op: 'set_opening', opening: ['win1', 'win2', 'nix', 'win3'], height: 1.1}, {op: 'set_opening', opening: 'win2', height: 1.2});
+        expect(same).toMatchObject({done: 4, failed: 1});
+        expect(same.lines[2]).toMatch(/^1\.3 /);
+        const windows = Object.values(b.doc.openings).filter(o => Math.abs(o.width - 0.8) < 1e-9);
+        expect(windows.map(o => o.height).toSorted()).toEqual([1.1, 1.1, 1.2]);
+        // half a repetition is said to be wrong, not guessed at
+        const bad = go({op: 'item', type: 'chair-wood', at: [2, 5], repeat: {times: 3}});
+        expect(bad.lines.join()).toContain('repeat');
+        expect(go({op: 'set_opening', opening: [], height: 1}).failed).toBe(1);
+    });
+    it('writes notes down, replaces and removes them, and says when there is no room', () => {
+        const {b, go} = bench();
+        expect(go({op: 'note', text: 'Bad ist 2,40 m breit,  sagt die Person'}, {op: 'note', text: 'Küche gelb (photo2)'}).lines).toEqual(['1 note: n1 written down', '2 note: n2 written down']);
+        go({op: 'note', note: 'n1', text: 'Bad ist 2,45 m breit'}, {op: 'note', note: 'n2'});
+        expect(b.doc.notes).toEqual([{id: 'n1', text: 'Bad ist 2,45 m breit'}]);
+        expect(go({op: 'note', text: 'x'.repeat(300)}, {op: 'note', note: 'n9', text: 'a'}, {op: 'note'})).toMatchObject({done: 0, failed: 3});
+        expect(go(...Array.from({length: 40}, (_, i) => ({op: 'note', text: `Nr. ${i}`})))).toMatchObject({done: 39, failed: 1});
+        go(...b.doc.notes!.map(n => ({op: 'note', note: n.id})));
+        expect('notes' in b.doc).toBe(false);
+    });
     it('builds a house with its roof from outside measures', () => {
         const {b, go} = bench(), r = go(HOUSE);
         expect(r.lines.join('\n')).not.toContain('NOT DONE');

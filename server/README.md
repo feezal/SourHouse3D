@@ -11,6 +11,7 @@ server that delivers the page itself.
 - The page's requests to the model go through it. It adds the key and passes them on to `https://api.anthropic.com/v1/messages`, nowhere else.
 - It writes no requests, no answers, no photos and no key into its log.
 - Other web pages cannot use it from your browser. Give the key a spending limit in the Anthropic Console all the same.
+- It adds up what the key was used for in this month and can stop at an amount (assistant settings, *Cost limit*; off by default). See [below](#cost-limit).
 
 | Variable | |
 |---|---|
@@ -76,6 +77,12 @@ The conversation with the assistant lies with its house, with its photos, and an
 device at a time lets the model answer; one that has gone away blocks the others for 45 seconds at most. A new conversation removes the old one at once and its
 photos after about two days; until something new is said, the device that did it can bring the old one back.
 A deleted house takes its conversation along. Project files contain nothing of it. `backup.mjs` copies it too.
+
+## Cost limit
+
+`SH_DATA/spent.json` has the limit for a month, the month, and what was spent in it, in dollars. The amount is an estimate: the tokens Anthropic reports with each answer, times the price list in
+`spent.mjs`. It is checked before a request is passed on, never within an answer, so several answers at once can go a little beyond it. It counts everybody who uses the key through this server,
+and nothing the key is used for elsewhere. A new month (by the clock of the server) begins at zero. Whoever may change the key may change the limit. Only the limit in the Anthropic Console is a hard one.
 
 ## Behind a web server
 

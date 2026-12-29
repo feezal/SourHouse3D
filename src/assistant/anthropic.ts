@@ -1,9 +1,9 @@
 // Claude, straight from the browser with the person's own key; or through their server, where there is one that keeps the key.
 import type Anthropic from '@anthropic-ai/sdk';
-import type {Content, Dump, Hearing, Opening, Provider, Result, Session, ToolSpec, Turn, Usage} from './provider.ts';
+import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn, Usage} from './provider.ts';
 import {ProviderError} from './provider.ts';
 import {answers, findServer, OURS, signedOut} from '../io/server.ts';
-import {dollars, type AssistantSettings} from './settings.ts';
+import {dollars, reachedHere, spendHere, type AssistantSettings} from './settings.ts';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -22,7 +22,7 @@ const SILENCE = 30_000, TICK = 5000;
  */
 const CACHE = {type: 'ephemeral', ttl: '1h'} as const;
 
-/** what a conversation is held with from its first word to its last: changed in between, the model's own thoughts would no longer be valid */
+/** What a conversation is held with. The words and tools stay from the first to the last. Model and effort may be changed between two messages: thoughts the next model cannot read are left out on the other side. */
 interface Head { system: string; tools: ToolSpec[]; model: AssistantSettings['model']; effort: AssistantSettings['effort'] }
 
 const part = (c: Content): Part =>
@@ -40,13 +40,12 @@ export function kept(content: readonly Block[]): Block[] {
 }
 
 export function anthropic(settings: () => AssistantSettings): Provider {
-    const provider: Provider = {
+    return {
         open(o, dump?: Dump): Session {
             const history = [...(dump?.said ?? [])] as Beta[], now = settings();
-            // the model is held for a conversation: what it thought is readable to itself only
-            const head = (dump?.head as Head | undefined) ?? {...o, model: now.model, effort: now.effort};
-            const {system, tools, model, effort} = head, small = model.includes('haiku');
-            const body = (): Stream => ({
+            let head: Head = (dump?.head as Head | undefined) ?? {...o, model: now.model, effort: now.effort};
+            const {system, tools} = head;
+            const body = ({model, effort}: Head, small = model.includes('haiku')): Stream => ({
                 model, max_tokens: ROOM, messages: history,
                 // marked by itself: the next conversation, or this one begun anew, finds the instructions still there
                 system: [{type: 'text', text: system, cache_control: CACHE}],
@@ -71,17 +70,28 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                     const spoke = history.findLastIndex(m => m.role === 'user' && Array.isArray(m.content) && !m.content.some(b => b.type === 'tool_result'));
                     return history.slice(spoke + 1).filter(m => m.role === 'assistant').length;
                 },
-                price: (u: Usage) => dollars(model, u),
-                anew: (next: Opening) => provider.open(next, {head: {...next, model, effort} satisfies Head, said: []}),
+                price: (u: Usage, next = false) => dollars(next ? settings().model : head.model, u),
+                get switched() {
+                    const s = settings();
+                    return s.model !== head.model || s.effort !== head.effort;
+                },
+                adopt() {
+                    const {model, effort} = settings();
+                    head = {...head, model, effort};
+                },
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
-                    const line = new Line(), server = await findServer();
+                    const line = new Line(), server = await findServer(), {model} = head;
+                    // with the key on the server the server counts, for everybody who uses it
+                    const own = !server?.key;
+                    if (own && reachedHere()) throw new ProviderError('limit', '');
                     // the server puts its own key in the place of this one
                     const client = new Claude({...(server?.key ? {apiKey: 'on-the-server', baseURL: server.base, defaultHeaders: OURS} : {apiKey: settings().key}), dangerouslyAllowBrowser: true, fetch: line.fetch});
                     for (let tried = 0; ; tried++) {
                         try {
-                            const turn = await line.watched(signal, s => once(client, body(), history, hear, s));
-                            return {...turn, usage: {...turn.usage, usd: dollars(model, turn.usage)}};
+                            const turn = await line.watched(signal, s => once(client, body(head), history, hear, s, broken => { if (own) spendHere(dollars(model, broken)); })), usd = dollars(model, turn.usage);
+                            if (own) spendHere(usd);
+                            return {...turn, usage: {...turn.usage, usd}};
                         } catch (e) {
                             if (signal.aborted) throw new DOMException('stopped', 'AbortError');
                             // an abort that is not the person's: the line was dead
@@ -94,7 +104,6 @@ export function anthropic(settings: () => AssistantSettings): Provider {
             };
         },
     };
-    return provider;
 }
 
 /**
@@ -137,19 +146,27 @@ class Line {
     }
 }
 
-async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hearing, signal: AbortSignal): Promise<Turn> {
+const used = (u: Anthropic.Beta.Messages.BetaUsage): Usage => ({in: u.input_tokens, out: u.output_tokens, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, long: u.cache_creation?.ephemeral_1h_input_tokens ?? 0});
+
+/** `broken`: told what an answer has used that did not come to its end; what had been written until then is estimated */
+async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hearing, signal: AbortSignal, broken: (u: Usage) => void): Promise<Turn> {
     const stream = client.beta.messages.stream(body, {signal});
     let asked: {id: string; name: string} | null = null;
     stream.on('text', delta => hear.text(delta));
+    let begun: Usage | null = null, letters = 0;
     stream.on('streamEvent', e => {
+        if (e.type === 'message_start') begun = used(e.message.usage);
+        else if (e.type === 'content_block_delta') letters += (e.delta.type === 'text_delta' ? e.delta.text : e.delta.type === 'thinking_delta' ? e.delta.thinking : e.delta.type === 'input_json_delta' ? e.delta.partial_json : '').length;
         if (e.type !== 'content_block_start') return;
         asked = e.content_block.type === 'tool_use' ? {id: e.content_block.id, name: e.content_block.name} : null;
         if (asked) hear.call(asked.id, asked.name, {});
     });
     stream.on('inputJson', (_, soFar) => { if (asked) hear.call(asked.id, asked.name, soFar); });
     stream.on('contentBlock', b => { if (b.type === 'thinking' && b.thinking.trim()) hear.note(b.thinking.trim()); });
-    const m = await stream.finalMessage(), u = m.usage;
-    const usage = {in: u.input_tokens, out: u.output_tokens, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, long: u.cache_creation?.ephemeral_1h_input_tokens ?? 0};
+    const m = await stream.finalMessage().catch((e: unknown) => {
+        if (begun) broken({...begun, out: Math.max(begun.out, Math.ceil(letters / 3))});
+        throw e;
+    }), usage = used(m.usage);
     const stop = m.stop_reason;
     // half an answer that nobody stands behind does not go into the conversation
     if (stop === 'refusal') return {calls: [], stop: 'refused', usage};
@@ -172,6 +189,7 @@ async function explained(Claude: typeof Anthropic, e: unknown, through: boolean)
         signedOut();
         return new ProviderError('login', text);
     }
+    if (e instanceof Claude.PermissionDeniedError && text.includes('limit_reached')) return new ProviderError('limit', '');
     if (e instanceof Claude.AuthenticationError || e instanceof Claude.PermissionDeniedError) return new ProviderError('key', text);
     if (e instanceof Claude.RateLimitError) return new ProviderError('rate', text);
     if (e instanceof Claude.NotFoundError) return new ProviderError('model', text);

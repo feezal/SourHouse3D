@@ -4,6 +4,7 @@ import {freeze} from 'immer';
 import {openingSpecs} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
 import {emptyHome} from '../model/doc.ts';
+import {readNotes} from '../model/notes.ts';
 import type {Step} from '../model/store.ts';
 import type {HomeDoc} from '../model/types.ts';
 
@@ -154,6 +155,10 @@ export function readHome(input: unknown): ReadHome {
     const doc: Obj = {
         ...raw, format: `sourhouse/${VERSION}`, id: given('id', str) ?? fresh.id, name: given('name', str) ?? '', site, levels: unique,
     };
+    const notes = readNotes(raw['notes']);
+    if (notes.length) doc['notes'] = notes;
+    else delete doc['notes'];
+    if (Array.isArray(raw['notes']) && raw['notes'].length > notes.length) problems.push('notes');
     for (const [key, {need, may}] of Object.entries(ENTITIES)) {
         const out: Obj = {}, rec = isObj(raw[key]) ? raw[key] : {};
         for (const [id, e] of Object.entries(rec)) {

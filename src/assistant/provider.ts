@@ -40,9 +40,9 @@ export interface Hearing {
 
 /**
  * Where the way was blocked: `nonet`: this device has no network; `server`: the person's own server does not answer; `line`: a line that broke, and nobody
- * knows where; `offline`: the vendor cannot be reached. `busy` is the vendor's own trouble.
+ * knows where; `offline`: the vendor cannot be reached. `busy` is the vendor's own trouble. `limit`: the person's own limit for a month.
  */
-export type Trouble = 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'nonet' | 'server' | 'line' | 'login' | 'large' | 'model' | 'other';
+export type Trouble = 'limit' | 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'nonet' | 'server' | 'line' | 'login' | 'large' | 'model' | 'other';
 export class ProviderError extends Error {
     readonly why: Trouble;
     constructor(why: Trouble, message: string) {
@@ -63,10 +63,12 @@ export interface Session {
     dump(): Dump;
     /** How many turns the model has taken since the person spoke last. */
     rounds(): number;
-    /** what so many tokens cost with the model of this session, in dollars */
-    price(usage: Usage): number;
-    /** A new beginning with the same model: with these words and tools, and nothing said yet. */
-    anew(o: Opening): Session;
+    /** what so many tokens cost with the model of this session, in dollars; `next`: with the one that is set now */
+    price(usage: Usage, next?: boolean): number;
+    /** Something else is set now than this session is held with: then nothing of what was said is at hand for the next request. */
+    readonly switched: boolean;
+    /** From here on with what is set now. What was said stays word for word. */
+    adopt(): void;
 }
 export interface Opening { system: string; tools: ToolSpec[] }
 /** So long after the beginning of a request what was said before is still at hand on the other side (ms). After that all of it is paid for again. */

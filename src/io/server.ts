@@ -16,6 +16,8 @@ export interface Server {
     ends: string;
     by: string;
     at: number;
+    /** what its key was used for in this month and where to stop, in dollars (0: nowhere); undefined: an older one, or not signed in */
+    spent?: {limit: number; usd: number};
 }
 /** tells the server that it is this page that asks: other pages cannot send it */
 export const OURS = {'x-sourhouse': '1'};
@@ -44,7 +46,7 @@ export const letIn = (s: Server | null | undefined): s is Server => Boolean(s &&
 
 /** The session is over, whoever noticed it. */
 export function signedOut(): void {
-    if (known?.user) learn({...known, user: null, projects: false, key: false, ends: ''});
+    if (known?.user) learn({...known, user: null, projects: false, key: false, ends: '', spent: undefined});
 }
 /** nobody answered */
 export class Unreachable extends Error {}
@@ -94,8 +96,8 @@ async function request(path: string, init: RequestInit = {}): Promise<Server | n
         if (init.method) throw new Error(`the server said ${r.status}`);
         return null;
     }
-    const {login, user, projects, key, ends = '', by = '', at = 0} = said;
-    return {base: base(), login: login === true, user: user ?? null, projects: projects === true, key: key === true, ends, by, at};
+    const {login, user, projects, key, ends = '', by = '', at = 0, spent} = said;
+    return {base: base(), login: login === true, user: user ?? null, projects: projects === true, key: key === true, ends, by, at, ...(spent ? {spent: {limit: spent.limit, usd: spent.usd}} : {})};
 }
 /** Is there one? Asked once, and again with `anew`. */
 export async function findServer(anew = false): Promise<Server | null> {
@@ -112,6 +114,8 @@ export async function findServer(anew = false): Promise<Server | null> {
 }
 export const storeKey = async (key: string): Promise<Server | null> =>
     learn(await request('key', {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify({key})}));
+export const storeLimit = async (month: number): Promise<Server | null> =>
+    learn(await request('limit', {method: 'PUT', headers: {'content-type': 'application/json'}, body: JSON.stringify({month})}));
 export const removeKey = async (): Promise<Server | null> => learn(await request('key', {method: 'DELETE'}));
 export const signOut = async (): Promise<Server | null> => learn(await request('logout', {method: 'POST'}));
 /** The page goes to the provider and comes back signed in; in this window, or an app on the home screen would lose it. */

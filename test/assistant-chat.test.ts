@@ -12,6 +12,7 @@ import {reconcileRooms} from '../src/geom/rooms.ts';
 import {findServer} from '../src/io/server.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
+import {readSettings, spentHere, writeSettings} from '../src/assistant/settings.ts';
 import {importModel} from '../src/io/sh3d-import/read-asset.ts';
 import {Store} from '../src/model/store.ts';
 import {namelessTable} from './sh3d-import-home.ts';
@@ -26,10 +27,10 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     const editor = new Editor(new Store(emptyHome('Test')));
     editor.store.addReconciler(reconcileRooms);
     const log: ({say: Content[]} | {answer: Result[]})[] = [];
-    const opened: (Dump | undefined)[] = [], anew: number[] = [];
+    const opened: (Dump | undefined)[] = [], now = {model: 'a', held: 'a', ask: 0};
     const provider: Provider = {
         open: (_, dump) => (opened.push(dump), {
-            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, rounds: () => 1, price: u => u.write / 1e5, anew: o => (anew.push(o.system.length), log.length = 0, provider.open(o)), back: n => void log.splice(n), dump: () => ({head: 'head', said: log}),
+            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, rounds: () => 1, price: u => u.write / 1e5 + u.read / 1e6, get switched() { return now.model !== now.held; }, adopt: () => void (now.held = now.model), back: n => void log.splice(n), dump: () => ({head: 'head', said: log}),
             turn: async (hear, signal) => {
                 const next = script.shift();
                 if (!next) throw new Error('the script is over');
@@ -39,11 +40,11 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
             },
         }),
     };
-    const chat = new Chat(editor, provider, async () => null);
+    const chat = new Chat(editor, provider, async () => null, null, null, null, null, () => now.ask);
     const last = () => chat.entries.at(-1) as Answer;
     const words = (i: number) => (log[i] as {say: Content[]}).say.map(c => (c.kind === 'text' ? c.text : c.kind)).join('\n');
     const results = (i: number) => (log[i] as {answer: Result[]}).answer;
-    return {opened, anew, provider, editor, store: editor.store, chat, log, last, words, results};
+    return {opened, now, provider, editor, store: editor.store, chat, log, last, words, results};
 }
 
 /** a keeper as the browser has one */
@@ -285,7 +286,7 @@ describe('after a long pause', () => {
         vi.advanceTimersByTime(6000);
         expect(told).toHaveBeenCalled();
         expect(s.chat.pause!.tokens).toBe(300_000);
-        expect(s.chat.pause!.costs.all).toBeCloseTo(3);
+        expect(s.chat.pause!.costs.all).toBeCloseTo(3.6);
         expect(s.chat.pause!.costs.recap).toBeLessThan(0.6);
         expect(s.chat.pause!.costs.new).toBeLessThanOrEqual(s.chat.pause!.costs.recap);
         const few = setup(() => turn('done'));
@@ -298,8 +299,8 @@ describe('after a long pause', () => {
         await s.chat.send('Bau das Bad, 2,40 m breit', [photo]);
         later(HOUR + 1);
         await s.chat.send('Und das Fenster?');
-        expect(s.anew).toHaveLength(1);
-        const words = s.words(0);
+        expect(s.opened).toHaveLength(2);
+        const words = s.words(2);
         expect(words).toMatch(/^<recap>[\s\S]*photos \(photo1\)[\s\S]*Person: Bau das Bad, 2,40 m breit \[photo1 \(bad\.jpg\)\]\nAssistant: → Haus bauen \[[^\]]*w1[\s\S]*Das Bad ist 2,40 m breit\.\n<\/recap>\n<state>\nHouse "Test"[\s\S]*Und das Fenster\?$/);
         expect(s.chat.entries.map(e => (e.who === 'me' ? [e.text, e.begins?.way] : e.end))).toEqual([['Bau das Bad, 2,40 m breit', undefined], 'done', ['Und das Fenster?', 'recap'], 'done']);
         expect(s.chat.photos.has('photo1')).toBe(true);
@@ -320,15 +321,15 @@ describe('after a long pause', () => {
         expect(s.chat.entries).toHaveLength(4);
         later(HOUR + 1);
         await s.chat.send('Drittens');
-        expect(s.words(0)).toContain('Person: Zweitens\nAssistant: Neu.');
-        expect(s.words(0)).not.toContain('Erstens');
+        expect(s.words(2)).toContain('Person: Zweitens\nAssistant: Neu.');
+        expect(s.words(2)).not.toContain('Erstens');
     });
     it('sends everything again when that is wanted', async () => {
         const s = setup(long(), long());
         await s.chat.send('Eins');
         later(HOUR + 1);
         await s.chat.send('Zwei', [], 'all');
-        expect([s.anew.length, s.opened.length, s.log.length]).toEqual([0, 1, 2]);
+        expect([s.opened.length, s.log.length]).toEqual([1, 2]);
         expect(s.words(1)).not.toContain('recap');
     });
     it('is as before when the new beginning is not answered, and nothing written is lost', async () => {
@@ -344,7 +345,7 @@ describe('after a long pause', () => {
         expect(s.last().end).toBe('offline');
         await s.chat.resume(s.last());
         expect(s.last().end).toBe('done');
-        expect(s.words(0)).toContain('<recap>');
+        expect(s.words(1)).toContain('<recap>');
     });
     it('goes for a conversation from before any of this was kept too', async () => {
         const s = setup(long('Weiter.')), {keeper, all} = shelf(), house = s.store.doc.id;
@@ -357,7 +358,7 @@ describe('after a long pause', () => {
         await chat.wake();
         expect(chat.pause).not.toBeNull();
         // the price of what was used before is filled in
-        expect(chat.usage.usd).toBeCloseTo(3.18);
+        expect(chat.usage.usd).toBeCloseTo(3.80, 1);
         await chat.send('Weiter');
         expect(s.words(0)).toContain('Person: Alt\nAssistant: Gebaut.');
         expect(chat.entries).toHaveLength(4);
@@ -368,6 +369,65 @@ describe('after a long pause', () => {
         const text = recap(talk);
         expect(text.length).toBeLessThan(26_000);
         for (let i = 0; i < 40; i++) expect(text).toContain(`Wunsch ${i}\n`);
+    });
+});
+
+describe('another model, the choice when it is wanted, and what an answer may cost', () => {
+    const large = (write: number, read = 0) => (): Turn => ({stop: 'done', calls: [], usage: {in: 0, out: 1000, read, write}});
+    it('switches at once in a small conversation and asks in a large one', async () => {
+        const s = setup(large(20_000), large(300_000), large(1));
+        await s.chat.send('Eins');
+        expect(s.chat.pause).toBeNull();
+        s.now.model = 'b';
+        // the instructions alone are larger than what was said: nothing would be saved
+        expect(s.chat.pause).toBeNull();
+        await s.chat.send('Zwei');
+        expect([s.now.held, s.opened.length]).toEqual(['b', 1]);
+        expect(s.chat.pause).toBeNull();
+        s.now.model = 'a';
+        expect(s.chat.pause).toMatchObject({why: 'model', cold: true, tokens: 301_000});
+        // set back: nothing has happened
+        s.now.model = 'b';
+        expect(s.chat.pause).toBeNull();
+        s.now.model = 'a';
+        await s.chat.send('Drei', [], 'all');
+        expect([s.now.held, s.opened.length]).toEqual(['a', 1]);
+    });
+    it('puts the choice there when somebody asks for it, and away again', async () => {
+        const s = setup(large(100_000), () => turn('done'));
+        await s.chat.send('Eins');
+        expect(s.chat.weight).toMatchObject({cold: false, tokens: 101_000});
+        expect(s.chat.weight!.costs.all).toBeCloseTo(0.303);
+        s.chat.choose('new');
+        expect([s.chat.pause?.why, s.chat.way]).toEqual(['asked', 'new']);
+        s.chat.choose('all');
+        expect([s.chat.pause, s.chat.way]).toEqual([null, 'recap']);
+        s.chat.choose('recap');
+        await s.chat.send('Zwei');
+        expect(s.words(1)).toContain('<recap>');
+        expect(s.chat.pause).toBeNull();
+    });
+    it('stops before the next request when the answer has cost as much as was said, and goes on for as much again', async () => {
+        const dear = (id: string) => (): Turn => ({stop: 'tools', calls: [build(id, 'Bauen', {op: 'site', name: id})], usage: {in: 0, out: 1, read: 0, write: 0, usd: 0.6}});
+        const s = setup(dear('a'), dear('b'), dear('c'), dear('d'), () => turn('done'));
+        s.now.ask = 1;
+        await s.chat.send('Bau');
+        expect([s.last().end, s.last().steps, s.store.doc.name]).toEqual(['spent', 2, 'b']);
+        expect(s.chat.canResume(s.last())).toBe(true);
+        await s.chat.resume(s.last());
+        expect([s.last().end, s.last().steps]).toEqual(['spent', 4]);
+        s.now.ask = 0;
+        await s.chat.resume(s.last());
+        expect(s.last().end).toBe('done');
+        expect(s.chat.entries).toHaveLength(2);
+    });
+    it('can go on after the limit of the month, with nothing lost', async () => {
+        const s = setup(() => { throw new ProviderError('limit', ''); }, () => turn('done'));
+        await s.chat.send('Bau');
+        expect([s.last().end, s.chat.canResume(s.last())]).toEqual(['limit', true]);
+        await s.chat.resume(s.last());
+        expect(s.last().end).toBe('done');
+        expect(s.words(0)).toContain('Bau');
     });
 });
 
@@ -404,7 +464,7 @@ describe('the way to Claude', () => {
         await import('@anthropic-ai/sdk');
         vi.useFakeTimers();
         try {
-            const session = anthropic(() => ({key: 'k', model: 'claude-opus-5-6', effort: 'low', here: false})).open({system: 's', tools: []}), heard: string[] = [];
+            const session = anthropic(() => ({key: 'k', model: 'claude-opus-5-6', effort: 'low', here: false, ask: 0, month: 0})).open({system: 's', tools: []}), heard: string[] = [];
             session.say([{kind: 'text', text: 'x'}]);
             const answer = session.turn({text: x => void heard.push(x), note: () => undefined, call: () => undefined, again: () => void heard.push('again')}, new AbortController().signal);
             await vi.advanceTimersByTimeAsync(6000);
@@ -422,6 +482,45 @@ describe('the way to Claude', () => {
             vi.unstubAllGlobals();
         }
     });
+    it('counts what is spent from this browser, stops at the limit, and takes another model from one message to the next', async () => {
+        const kept = new Map<string, string>([['sh.assistant', JSON.stringify({key: 'k', month: 0.01})]]), bodies: {model: string; messages: unknown[]; system: unknown}[] = [];
+        const sse = [['message_start', {message: {id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 1000, output_tokens: 1}}}],
+            ['content_block_start', {index: 0, content_block: {type: 'text', text: ''}}], ['content_block_delta', {index: 0, delta: {type: 'text_delta', text: 'Da.'}}], ['content_block_stop', {index: 0}],
+            ['message_delta', {delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 100}}], ['message_stop', {}]].map(([type, e]) => `event: ${type as string}\ndata: ${JSON.stringify({type, ...(e as object)})}\n\n`).join('');
+        vi.stubGlobal('localStorage', {getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v)});
+        vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => (bodies.push(JSON.parse(init.body as string) as never), new Response(sse, {headers: {'content-type': 'text/event-stream'}})));
+        try {
+            await findServer(true);
+            const session = anthropic(readSettings).open({system: 's', tools: []}), hear = {text: () => undefined, note: () => undefined, call: () => undefined, again: () => undefined};
+            const ask = () => {
+                session.say([{kind: 'text', text: 'x'}]);
+                return session.turn(hear, new AbortController().signal).then(t => t.usage.usd, (e: ProviderError) => e.why);
+            };
+            expect(await ask()).toBeCloseTo(0.006);
+            expect(spentHere()).toBeCloseTo(0.006);
+            writeSettings({model: 'claude-sonnet-5-6'});
+            expect([session.switched, session.price({in: 1e6, out: 0, read: 0, write: 0}), session.price({in: 1e6, out: 0, read: 0, write: 0}, true)]).toEqual([true, 4, 2]);
+            session.adopt();
+            expect(session.switched).toBe(false);
+            expect(await ask()).toBeCloseTo(0.003);
+            writeSettings({model: 'claude-opus-5-6'});
+            session.adopt();
+            await ask();
+            // what was said before goes along word for word
+            expect(bodies.map(b => b.model)).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6']);
+            expect(bodies[2]!.system).toEqual(bodies[0]!.system);
+            // 1.5 cents, with a limit of one
+            expect(await ask()).toBe('limit');
+            expect(bodies).toHaveLength(3);
+            writeSettings({month: 1});
+            expect(await ask()).toBeCloseTo(0.006);
+            // another month
+            kept.set('sh.assistant.spent', JSON.stringify({month: '2020-01', usd: 50}));
+            expect(spentHere()).toBe(0);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
     it('says whose trouble it is: Anthropic\'s own, or that of the server on the way there', async () => {
         const json = (type: string, message = 'm') => JSON.stringify({type: 'error', error: {type, message}}), theirs = {'x-sourhouse-from': 'anthropic'};
         let next: () => Response;
@@ -432,7 +531,7 @@ describe('the way to Claude', () => {
             ? new Response(JSON.stringify({service: 'sourhouse', login: false, user: null, projects: true, key: true}), {headers: {'content-type': 'application/json'}}) : next()));
         try {
             await findServer(true);
-            const session = anthropic(() => ({key: '', model: 'claude-opus-5-6', effort: 'low', here: false})).open({system: 's', tools: []});
+            const session = anthropic(() => ({key: '', model: 'claude-opus-5-6', effort: 'low', here: false, ask: 0, month: 0})).open({system: 's', tools: []});
             session.say([{kind: 'text', text: 'x'}]);
             const why = async (status: number, body: string, headers: Record<string, string> = {}): Promise<string> => {
                 next = () => new Response(body, {status, headers: {'content-type': status === 200 ? 'text/event-stream' : 'application/json', 'x-should-retry': 'false', ...headers}});
@@ -441,6 +540,8 @@ describe('the way to Claude', () => {
             // the web server before ours, and ours
             for (const status of [500, 502, 503, 504]) expect(await why(status, '<html>Bad Gateway</html>', {'content-type': 'text/html'}), `${status}`).toBe('server');
             expect(await why(502, json('api_error', 'the server cannot reach Anthropic'))).toBe('offline');
+            expect(await why(403, json('limit_reached'))).toBe('limit');
+            expect(await why(403, json('permission_error'), theirs)).toBe('key');
             // passed on
             for (const status of [500, 503, 529]) expect(await why(status, json('api_error'), theirs), `${status}`).toBe('busy');
             expect(await why(529, json('overloaded_error'))).toBe('busy');

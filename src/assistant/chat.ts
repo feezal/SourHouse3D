@@ -20,10 +20,10 @@ export type Piece =
     | {kind: 'text'; text: string}
     | {kind: 'note'; text: string}
     | {kind: 'step'; id: string; tool: string; /** the model's own words for it, if it has any */ summary: string; state: StepState; picture?: string; /** another house was looked at */ about?: About; /** how long it took (ms) */ ms?: number; /** the short names of what it made or changed */ names?: string[]};
-/** `lost`: the page was thrown away in the middle of it */
-export type End = 'done' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
+/** `lost`: the page was thrown away in the middle of it; `spent`: it has cost as much as the person wants to be asked at */
+export type End = 'done' | 'spent' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
 /** nothing is wrong with what was said, only the way was blocked: it can go on from there */
-const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'nonet', 'server', 'line', 'login', 'rate', 'busy', 'key', 'credit'];
+const RESUMABLE: readonly (End | undefined)[] = ['lost', 'spent', 'limit', 'offline', 'nonet', 'server', 'line', 'login', 'rate', 'busy', 'key', 'credit'];
 
 export interface Mine {
     who: 'me';
@@ -54,6 +54,8 @@ export interface Answer {
     rounds?: Round[];
     /** how long it took altogether, tools included (ms) */
     ms?: number;
+    /** it had cost so much when the person last said it may go on (dollars) */
+    granted?: number;
     /** so many pieces belong to turns the model knows it has finished */
     solid: number;
 }
@@ -70,8 +72,10 @@ const byDocument = ({store}: Editor): Where => ({
 
 /** What is kept over a reload. Documents are not in here, only what they are recognised by. */
 interface Memory { entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; /** missing in older ones */ seen?: Known | null; after: string; session: Dump['head'] }
-/** The conversation has been left for so long that going on with all of it is dear. What each way costs at least with the next message, in dollars. */
-export interface Pause { tokens: number; costs: Record<Way, number> }
+/** What the next message costs at least, whichever way it goes on, in dollars. */
+export interface Weight { tokens: number; costs: Record<Way, number>; /** nothing of what was said is at hand any more: all of it is paid for anew */ cold: boolean }
+/** Going on with all of it is dear, because it was left for so long or another model is set; or the person has asked for the choice. */
+export interface Pause extends Weight { why: 'time' | 'model' | 'asked' }
 /** Is it the same house as before the reload? */
 function mark(doc: HomeDoc | null): string {
     if (!doc) return '';
@@ -111,6 +115,10 @@ export class Chat {
     #cold: ReturnType<typeof setTimeout> | undefined;
     /** the way that is taken when the person just goes on writing */
     way: Way = 'recap';
+    /** the person wants to choose, although nothing makes it necessary */
+    #wanted = false;
+    /** An answer stops and asks when it has cost so much (dollars); 0: never. */
+    readonly #ask: () => number;
     #where: Where;
     /** the house this conversation is about */
     #house: Id;
@@ -138,8 +146,9 @@ export class Chat {
     #listeners = new Set<() => void>();
     #off: () => void;
 
-    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null, library: Library | null = null) {
+    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null, library: Library | null = null, ask: () => number = () => 0) {
         this.#library = library;
+        this.#ask = ask;
         this.#keeper = keeper;
         this.#editor = editor;
         this.#provider = provider;
@@ -231,6 +240,7 @@ export class Chat {
         this.#known = null;
         this.#seen = null;
         this.way = 'recap';
+        this.#wanted = false;
         clearTimeout(this.#cold);
         this.#count = 0;
         this.elsewhere = null;
@@ -291,19 +301,38 @@ export class Chat {
         for (const e of this.entries.toReversed()) if (e.who === 'it' && e.rounds?.length) return e.rounds.at(-1)!.at;
         return 0;
     }
-    #weighed: {answer: Answer; doc: HomeDoc; costs: Record<Way, number>; tokens: number} | null = null;
-    /** Is a choice due before the next message? null: no, it just goes on. */
-    get pause(): Pause | null {
+    /** How much the model has before it, in tokens. */
+    get size(): number {
+        return this.#session ? sizeOf(this.entries, this.#session.rounds()) : 0;
+    }
+    #weighed: {answer: Answer; doc: HomeDoc; tokens: number; fresh: number; recap: number} | null = null;
+    /** null: nothing has been said that would weigh anything, or an answer is going on. */
+    get weight(): Weight | null {
         const session = this.#session, last = this.entries.at(-1), {doc, levelId} = this.#editor.store;
-        if (!session || last?.who !== 'it' || !last.end || last.end === 'full' || this.busy || this.elsewhere || Date.now() - this.#lastAsked < HOLDS) return null;
+        if (!session || last?.who !== 'it' || !last.end || last.end === 'full' || this.busy || this.elsewhere) return null;
         // it is asked at every stroke of a key
         if (this.#weighed?.answer !== last || this.#weighed.doc !== doc) {
-            const cost = (tokens: number): number => session.price(firstWrite(tokens));
-            const tokens = sizeOf(this.entries, session.rounds()), fresh = tokensOf(systemText().length + JSON.stringify(TOOLS).length + overview(doc, this.#refs, levelId).length);
-            this.#weighed = {answer: last, doc, tokens, costs: {all: cost(tokens), new: cost(fresh), recap: cost(fresh + tokensOf(recap(this.entries).length))}};
+            this.#weighed = {answer: last, doc, tokens: this.size, fresh: tokensOf(systemText().length + JSON.stringify(TOOLS).length + overview(doc, this.#refs, levelId).length), recap: tokensOf(this.#recap().length)};
         }
-        const {costs, tokens} = this.#weighed;
-        return costs.all - costs.recap >= MATTERS ? {costs, tokens} : null;
+        const {tokens, fresh, recap} = this.#weighed, cold = session.switched || Date.now() - this.#lastAsked >= HOLDS;
+        const cost = (n: number): number => session.price(firstWrite(n), true);
+        return {tokens, cold, costs: {all: cold ? cost(tokens) : session.price({in: 0, out: 0, read: 3 * tokens, write: 0}, true), new: cost(fresh), recap: cost(fresh + recap)}};
+    }
+    /** Is a choice due before the next message? null: no, it just goes on. */
+    get pause(): Pause | null {
+        const w = this.weight;
+        if (!w || !w.tokens) return null;
+        if (this.#wanted) return {...w, why: 'asked'};
+        return w.cold && w.costs.all - w.costs.recap >= MATTERS ? {...w, why: Date.now() - this.#lastAsked >= HOLDS ? 'time' : 'model'} : null;
+    }
+    /** Puts the choice before the person with this way chosen; `all`: they do not want it any more. */
+    choose(way: Way): void {
+        this.way = way === 'all' && this.#wanted ? 'recap' : way;
+        this.#wanted = way !== 'all';
+        this.#tell();
+    }
+    #recap(): string {
+        return recap(this.entries, this.#editor.store.doc.notes?.length);
     }
     /** What was said on other devices comes here, and the other way round. Not while an answer is given here: then this is the place where it goes on. */
     #meet(): Promise<void> {
@@ -473,18 +502,20 @@ export class Chat {
         photos = this.#named(photos);
         const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING, solid: 0};
         // another device may have gone on in the meantime, and then there is nothing to choose any more
-        const was = this.#session, knew = this.#known, seen = this.#seen, begins = way !== 'all' && this.pause ? {way, text: way === 'recap' ? recap(this.entries) : ''} : undefined;
+        const was = this.#session, knew = this.#known, seen = this.#seen, begins = way !== 'all' && this.pause ? {way, text: way === 'recap' ? this.#recap() : ''} : undefined;
         this.way = 'recap';
+        this.#wanted = false;
         const mine: Mine = {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb})), ...(this.#sharing && knownServer()?.user?.name ? {by: knownServer()!.user!.name} : {}), ...(begins ? {begins} : {})};
         this.entries = [...this.entries, mine, answer];
         for (const p of photos) this.photos.set(p.id, p);
         const opening = {system: systemText(), tools: TOOLS};
         if (begins) {
-            // a new conversation takes the model that is set now, one that goes on keeps its own
-            this.#session = begins.way === 'recap' && was ? was.anew(opening) : this.#provider.open(opening);
+            this.#session = this.#provider.open(opening);
             this.#known = this.#seen = null;
         }
         const session = this.#session ??= this.#provider.open(opening), from = session.mark();
+        // another model or thoroughness was set in the meantime
+        if (session.switched) session.adopt();
         this.draft = {text: '', photos: []};
         session.say(this.#words(text, photos, begins));
         const run = this.#run(session, answer);
@@ -537,6 +568,7 @@ export class Chat {
             session.say([{kind: 'text', text: '<state>\nThe connection broke while you were working. The house may contain more than you were told. Use read_house, then go on where you were.\n</state>'}]);
             this.#known = this.#editor.store.doc;
         }
+        if (a.end === 'spent') a.granted = a.usage.usd ?? 0;
         delete a.end;
         delete a.detail;
         await this.#run(session, a);
@@ -621,6 +653,8 @@ export class Chat {
 
     async #loop(session: Session, place: Workplace, answer: Answer, signal: AbortSignal): Promise<End> {
         for (let round = 0; round < ROUNDS; round++) {
+            // only before a request: what has been asked for is paid for, so it is heard to its end
+            if (this.#ask() > 0 && (answer.usage.usd ?? 0) - (answer.granted ?? 0) >= this.#ask()) return 'spent';
             const from = answer.pieces.length, at = Date.now(), turn = await session.turn(this.#hearing(answer, from, signal), signal);
             (answer.rounds ??= []).push({at, ms: Date.now() - at, ...turn.usage});
             answer.usage = sum(answer.usage, turn.usage);
