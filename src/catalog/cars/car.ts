@@ -1,71 +1,127 @@
 // From the data of a car to its parts in the catalogue: skin, wheels, cabin, mirrors, and what the plan shows.
-import {MeshBuilder, type MeshData, type V3} from '../../geom/mesh.ts';
+import {MeshBuilder, type V3} from '../../geom/mesh.ts';
 import type {Finish} from '../../model/types.ts';
-import {Model, Plan, lacquer, linePath, metal, plain, plastic, polyPath, rectOutline, type P2} from '../kit/index.ts';
-import type {ItemPart, ItemSize, ItemType, PlanPath, SlotSpec} from '../types.ts';
-import {PLATE, bodyField, cabinField, curve, leave, net, type Boxes, type Field, type Net} from './body.ts';
-import {cut, type Piece} from './cut.ts';
-import type {CarData, CarSlot, CutSlot, Pair, Region} from './types.ts';
+import {Model, Plan, linePath, plain, polyPath, rectOutline, roundPath, type P2} from '../kit/index.ts';
+import type {ItemPart, ItemType, PlanPath} from '../types.ts';
+import {OPEN, carEntry, cardOf} from './card.ts';
+import {PLATE, REACH, bodyField, cabinField, curve, leave, net, normalAt, type Boxes, type Field, type Net} from './body.ts';
+import {cut, part, type Piece} from './cut.ts';
+import type {CarData, CutSlot, Pair, Region, WheelDesign} from './types.ts';
 
 const DARK: Finish = {material: 'plastic', color: '#17181a', params: {gloss: 'matt'}};
+const CABIN: Finish = {material: 'plastic', color: '#303236', params: {gloss: 'satin'}};
 const HOUSING: Finish = {material: 'lacquer', color: '#16191c', params: {gloss: 'high'}};
-/** how far a front door opens */
-const OPEN = 65;
+const MIRROR: Finish = {material: 'metal', params: {kind: 'chrome'}};
+const AMBER: Finish = {material: 'lacquer', color: '#e58a1c', params: {gloss: 'high'}};
+const LENS: Finish = {material: 'glass', color: '#eef5f6', params: {opacity: 0.13}};
+const DISC: Finish = {material: 'metal', color: '#8d9093', params: {kind: 'steel'}};
+const BARREL: Finish = {material: 'metal', color: '#4a4d50', params: {kind: 'aluminium'}};
+/** what the skin is cut into that nobody chooses */
+const FIXED: Partial<Record<CutSlot, Finish>> = {gap: DARK, housing: HOUSING, mirror: MIRROR, amber: AMBER, lens: LENS};
+interface Skin { body: Field; cabin: Field; pieces: Piece[]; lining: Net[]; keep: ((p: V3[]) => boolean)[]; frame?: (p: V3) => number; tub: Region[] }
 
-const slots = (c: CarData): SlotSpec[] => ([
-    ['paint', 'Lack', 'Paint', {material: 'car-paint', color: c.paint}],
-    ['glass', 'Scheiben', 'Windows', {material: 'glass', color: '#1b2226', params: {opacity: 0.62}}],
-    ['trim', 'Anbauteile', 'Trim', plastic('#26282b', 'matt')],
-    ['rims', 'Felgen', 'Rims', c.rim.dark ? lacquer('#3a3d41', 'high') : metal('aluminium')],
-    ['rubber', 'Reifen', 'Tyres', plain('rubber', '#28292b')],
-    ['seats', 'Sitze', 'Seats', {material: 'leather', color: '#34363a'}],
-    ['lights', 'Scheinwerfer', 'Headlights', lacquer('#eef3f6', 'high')],
-    ['tail', 'Rückleuchten', 'Tail lights', lacquer('#a01e1c', 'high')],
-    ['plate', 'Kennzeichen', 'Number plate', plastic('#ecece8')],
-] as [CarSlot, string, string, Finish][]).map(([id, de, en, finish]) => ({id, label: {de, en}, finish}));
+/** Negative in what stands of an open car's cabin: the windscreen and its frame. */
+function frameOf(c: CarData): (p: V3) => number {
+    const k = c.cabin, screen = curve(k.screen), wide = Math.max(...k.side.map(p => p[1]));
+    return ([x, y, q]) => q - screen(y)[0] - k.bow[0] * Math.min(1.1, Math.abs(x) / wide) ** 2.2 - c.open!.frame;
+}
 
-interface Skin { body: Field; cabin: Field; pieces: Piece[]; lining: Net[]; keep: ((p: V3[]) => boolean)[] }
+/** What a joint, a pane and a strip always are, unless the car says otherwise. */
+function usual(r: Region): Region {
+    if (r.depth !== undefined) return r;
+    if (r.slot === 'gap' && r.line) return {...r, depth: 0.005, lip: 0.003};
+    if (r.slot === 'glass' && r.of === 'cabin' && r.on === 'side') return {...r, depth: 0.004, lip: 0.004, rim: 'trim'};
+    return r;
+}
+const regionsOf = (c: CarData): Region[] => [...panes(c, 'screen'), ...panes(c, 'back'), ...c.regions.map(usual)];
+const round = (q: number, y: number, w: number, h: number): Pair[] => [[q, y - h], [q + w, y - h], [q + w, y + h], [q - w, y + h], [q - w, y - h], [q, y - h]];
 
-const regionsOf = (c: CarData): Region[] => [...panes(c, 'screen'), ...panes(c, 'back'), ...c.regions];
-
-function skin(c: CarData): Skin {
-    const L = c.length, H = c.height, half = c.width / 2, body = bodyField(c), cabin = cabinField(c), {under, deck} = c.body;
+function skin(c: CarData, open: boolean): Skin {
+    const L = c.length, H = c.height, half = c.width / 2, body = bodyField(c), full = cabinField(c), {under, deck} = c.body;
+    const frame = c.open ? frameOf(c) : undefined, cabin: Field = open && frame ? (x, y, q) => Math.max(full(x, y, q), frame([x, y, q])) : full;
     const top = Math.max(...deck.map(p => p[1]));
     const bodyBox: Boxes = {in: [[0, under + 0.28, 0.5], [half - 0.42, Math.max(under + 0.3, top - 0.36), L - 0.5]], out: [[0, under - 0.06, -0.04], [half + 0.06, top + 0.08, L + 0.04]]};
     const s = curve(c.cabin.screen), r = curve(c.cabin.back), low = c.cabin.side[0]![0], y = low + 0.16;
     const cabinBox: Boxes = {in: [[0, low - 0.02, s(y)[0] + 0.35], [0.3, y, r(y)[0] - 0.3]], out: [[0, low - 0.1, s(low)[0] - 0.05], [half + 0.05, H + 0.05, r(low)[0] + 0.05]]};
-    const b = net(body, bodyBox, [10, 16, 66]), k = net(cabin, cabinBox, [8, 11, 34]);
+    const b = net(body, bodyBox, [9, 23, 74]), k = net(full, cabinBox, [8, 10, 28]);
     // what is well inside the other one is not seen
     const keep = [(p: V3[]) => p.some(q => cabin(...q) > -0.04), (p: V3[]) => p.some(q => body(...q) > -0.02)];
-    const arches = c.axles.map((a): Region => ({of: 'body', on: 'side', slot: 'none', shape: ring(a.q, a.tyre.r, a.tyre.r + c.arch.gap)}));
-    const lips = c.arch.lip ? c.axles.map((a): Region => ({of: 'body', on: 'side', slot: 'trim', shape: ring(a.q, a.tyre.r, a.tyre.r + c.arch.gap + c.arch.lip!)})) : [];
+    const arches = c.axles.flatMap((a): Region[] => {
+        const big = a.tyre.r + c.arch.gap, at = (r: number, n = 28): Pair[] => ring(a.q, a.tyre.r, r, n);
+        return [
+            ...(c.arch.lip ? [{of: 'body', on: 'side', slot: 'trim', shape: at(big + c.arch.lip)} as const] : []),
+            // the flank rises to the rim of the arch: the net alone is too coarse to show that
+            {of: 'body', on: 'side', slot: 'same', shape: at(big + REACH)},
+            {of: 'body', on: 'side', slot: 'same', shape: at(big + REACH * 0.4)},
+            {of: 'body', on: 'side', slot: 'none', shape: at(big, 56)},
+        ];
+    });
+    const handles = c.doors.map((d): Region => ({of: 'body', on: 'side', slot: 'same', shape: round(...d.handle, 0.1, 0.03).slice(1), r: 0.028, depth: 0.012, lip: 0.014}));
+    const lines = (c.body.lines ?? []).map((l): Region => {
+        const y = curve(l.at), n = Math.ceil((l.to - l.from) / 0.15);
+        return {of: 'body', on: 'side', slot: 'same', line: Array.from({length: n + 1}, (_, i): Pair => [l.from + ((l.to - l.from) * i) / n, y(l.from + ((l.to - l.from) * i) / n)[0]]), width: 0.006};
+    });
+    const flap: Region = {of: 'body', on: 'side', slot: 'gap', only: c.filler.side, line: round(c.filler.q, c.filler.y, 0.068, 0.062), r: 0.022, width: 0.004, depth: 0.004, lip: 0.002};
+    // the opening over the seats, its edge rolled in
+    const tub: Region[] = open && c.open ? [{of: 'body', on: 'top', slot: 'same', shape: c.open.tub, r: c.open.r, depth: 0.03, lip: 0.03}, {of: 'body', on: 'top', slot: 'none', shape: c.open.tub, r: c.open.r}] : [];
     const own = (of: Region['of']) => regionsOf(c).filter(q => q.of === of);
-    const skinned = cut(b, [...own('body'), ...lips, ...arches], L, keep[0]!);
+    const skinned = cut(b, [...lines, ...own('body'), ...handles, flap, ...arches, ...tub], L, keep[0]!, body);
     // what one sees of it through the windows is no paint
-    for (const p of skinned) if (cabin(...[0, 1, 2].map(k => p.c.reduce((s, q) => s + q.p[k]!, 0) / p.c.length) as V3) < -0.03) p.slot = 'gap';
-    return {body, cabin, lining: [net(body, bodyBox, [4, 7, 24]), net(cabin, cabinBox, [4, 6, 14])], keep, pieces: [...skinned, ...cut(k, own('cabin'), L, keep[1]!)]};
+    const mid = (p: Piece): V3 => [0, 1, 2].map(k => p.c.reduce((s, q) => s + q.p[k]!, 0) / p.c.length) as V3;
+    // …and under an open car's windscreen the top of the dashboard is seen, as far as the opening over the seats
+    const dash = tub.length ? Math.min(...c.open!.tub.map(p => p[0])) + 0.06 : 0;
+    for (const p of skinned) {
+        const at = mid(p);
+        if (cabin(...at) < -0.03 || (at[2] < dash && p.slot === 'paint' && full(...at) < -0.03)) p.slot = 'gap';
+    }
+    let roof = cut(k, own('cabin'), L, keep[1]!, full);
+    if (frame) {
+        const {in: stands, out: hood} = part(roof, frame);
+        for (const p of hood) if (p.slot === 'paint') p.slot = 'hood';
+        roof = open ? stands : [...stands, ...hood];
+    }
+    return {body, cabin: full, lining: [net(body, bodyBox, [4, 7, 24]), net(full, cabinBox, [4, 6, 14])], keep, pieces: [...skinned, ...roof], ...(open && frame ? {frame} : {}), tub};
 }
 /** Windscreen or rear window with its dark rim. Its edges follow the bow of the glass; a flat one is drawn from above, a steep one from ahead or behind. */
 function panes(c: CarData, which: 'screen' | 'back'): Region[] {
     const k = c.cabin, s = which === 'screen' ? 1 : -1, p = k.panes[which], line = curve(k[which]), side = curve(k.side), taper = curve(k.taper), bow = k.bow[s > 0 ? 0 : 1], wide = Math.max(...k.side.map(v => v[1]));
     const flat = Math.abs(line(p.low)[0] - line(p.high)[0]) > p.high - p.low;
-    const edge = (y: number, inset: number): V3[] => Array.from({length: 7}, (_, i) => {
-        const end = side(y)[0] - taper(line(y)[0])[0] - inset, x = i ? (end * i) / 6 : -0.1, q = line(y)[0] + s * bow * (Math.abs(x) / wide) ** 2.2;
+    const edge = (y: number, inset: number): V3[] => Array.from({length: 9}, (_, i) => {
+        const end = side(y)[0] - taper(line(y)[0])[0] - inset, x = i ? (end * i) / 8 : -0.1, q = line(y)[0] + s * bow * (Math.abs(x) / wide) ** 2.2;
         return [x, y, q];
     });
     const shape = (out: number): Pair[] => [...edge(p.low - out, p.side - out), ...edge(p.high + out, p.side - out).reverse()].map(([x, y, q]): Pair => (flat ? [q, x] : [x, y]));
     const on = flat ? 'top' : s > 0 ? 'front' : 'rear';
-    return [{of: 'cabin', on, slot: 'housing', shape: shape(p.rim), r: 0.03}, {of: 'cabin', on, slot: 'glass', shape: shape(0), r: 0.03}];
+    // the glass lies a little deeper than the body around it, in a black seal
+    return [{of: 'cabin', on, slot: 'housing', shape: shape(p.rim + 0.006), r: 0.03, depth: 0.004, lip: 0.004, rim: 'trim'}, {of: 'cabin', on, slot: 'glass', shape: shape(0), r: 0.03}];
 }
 const ring = (q: number, y: number, r: number, n = 40): P2[] => Array.from({length: n}, (_, i): P2 => [q + r * Math.cos((2 * Math.PI * i) / n), y + r * Math.sin((2 * Math.PI * i) / n)]);
 
-/** Adds a triangle or a flat piece on both sides of the car; `q` becomes the item's depth. */
-function both(b: MeshBuilder, L: number, c: readonly {p: V3; n: V3}[], flip = false): void {
-    for (const side of [1, -1]) {
+/** A mesh in which points that are the same are one: the pieces of the skin come one by one, each with its own corners. */
+class Sewn {
+    readonly mesh = new MeshBuilder();
+    readonly at: V3[] = [];
+    #known = new Map<string, number>();
+    vertex(p: V3, n: V3, u: number, v: number): number {
+        const key = `${Math.round(p[0] * 2e4)},${Math.round(p[1] * 2e4)},${Math.round(p[2] * 2e4)},${Math.round(n[0] * 200)},${Math.round(n[1] * 200)},${Math.round(n[2] * 200)}`;
+        let i = this.#known.get(key);
+        if (i === undefined) {
+            this.#known.set(key, i = this.mesh.vertex(p, n, u, v));
+            this.at.push(p);
+        }
+        return i;
+    }
+}
+/** Adds a triangle or a flat piece on both sides of the car, or on one; `q` becomes the item's depth. */
+function both(b: Sewn, L: number, c: readonly {p: V3; n: V3}[], flip = false, only?: 1 | -1): void {
+    for (const side of only ? [only] : [1, -1]) {
         const i = c.map(({p, n}) => b.vertex([p[0] * side, p[1], L / 2 - p[2]], [n[0] * side, n[1], -n[2]], p[2], p[1]));
         for (let k = 1; k + 1 < i.length; k++) {
-            if (side > 0 !== flip) b.triangle(i[0]!, i[k]!, i[k + 1]!);
-            else b.triangle(i[0]!, i[k + 1]!, i[k]!);
+            // a sliver that became next to nothing when its corners were sewn to their neighbours
+            const [o, u, v] = [b.at[i[0]!]!, b.at[i[k]!]!, b.at[i[k + 1]!]!], e = [u[0] - o[0], u[1] - o[1], u[2] - o[2]], f = [v[0] - o[0], v[1] - o[1], v[2] - o[2]];
+            if (Math.hypot(e[1]! * f[2]! - e[2]! * f[1]!, e[2]! * f[0]! - e[0]! * f[2]!, e[0]! * f[1]! - e[1]! * f[0]!) < 2e-7) continue;
+            if (side > 0 !== flip) b.mesh.triangle(i[0]!, i[k]!, i[k + 1]!);
+            else b.mesh.triangle(i[0]!, i[k + 1]!, i[k]!);
         }
     }
 }
@@ -75,32 +131,60 @@ function wideAt(f: Field, c: CarData, q: number, y: number): number {
     return f(0, y, q) > 0 ? 0 : leave(f, [0, y, q], [c.width / 2 + 0.2, y, q])[0];
 }
 
-function wheels(m: Model, c: CarData, f: Field): void {
-    const L = c.length;
-    for (const a of c.axles) {
-        const {r, w, rim} = a.tyre, z = L / 2 - a.q, big = r + c.arch.gap + 0.0015;
+/** The openings of a wheel's face between its spokes, around its middle; `R` is where the face ends. */
+function openings(design: WheelDesign, R: number): P2[][] {
+    const deg = Math.PI / 180, out: P2[][] = [];
+    /** between two radii, from one angle to another at each of them */
+    const window = (at: number, ri: number, ro: number, wi: number, wo: number): void => {
+        const pts: V3[] = [], n = Math.max(1, Math.round(wo / 14));
+        for (let i = 0; i <= n; i++) { const a = (at - wo / 2 + (wo * i) / n) * deg; pts.push([Math.sin(a) * ro, Math.cos(a) * ro, 0]); }
+        const k = Math.max(1, Math.round(wi / 20));
+        for (let i = k; i >= 0; i--) { const a = (at - wi / 2 + (wi * i) / k) * deg; pts.push([Math.sin(a) * ri, Math.cos(a) * ri, 0]); }
+        out.push(roundPath(pts, Math.min(0.012, (ro - ri) * 0.2, wi * deg * ri * 0.35), 2, true).map(([x, y]): P2 => [x, y]));
+    };
+    const ro = R - 0.016;
+    if (design === 'twin') for (let i = 0; i < 5; i++) {
+        window(i * 72 + 36, R * 0.37, ro, 36, 55);
+        window(i * 72, R * 0.52, ro, 5, 6.5);
+    } else if (design === 'star') for (let i = 0; i < 5; i++) window(i * 72 + 36, R * 0.42, ro, 30, 57);
+    else if (design === 'multi') for (let i = 0; i < 10; i++) window(i * 36 + 18, R * 0.36, ro, 20, 29.5);
+    else for (let i = 0; i < 5; i++) window(i * 72 + 36, R * 0.7, ro, 30, 34);
+    return out;
+}
+
+/** A wheel lying on its inner side: y runs outwards. `brake`: with disc and caliper, the caliper on this side (±1). */
+function wheel(m: Model, tyre: CarData['axles'][0]['tyre'], design: WheelDesign, brake?: {finish: Finish; side: number}): void {
+    const {r, w, rim} = tyre, t = w / 2, d = r - rim;
+    const tread: P2[] = [[r - 0.01, -t + 0.016], [r, -t + 0.044]];
+    for (const y of [0]) tread.push([r, y - 0.008], [r - 0.006, y - 0.004], [r - 0.006, y + 0.004], [r, y + 0.008]);
+    tread.push([r, t - 0.044], [r - 0.01, t - 0.016]);
+    m.slot('rubber').lathe([0, 0, 0], [[rim - 0.006, -t + 0.02], [rim + 0.012, -t + 0.004], [rim + d * 0.5, -t], [r - 0.032, -t + 0.004], ...tread, [r - 0.032, t - 0.004], [rim + d * 0.5, t], [rim + 0.012, t - 0.004], [rim - 0.006, t - 0.02]], {seg: 28, crease: 50});
+    const metal = m.slot('rims'), dark = m.slot('dark', {finish: DARK});
+    // the lip of the rim and its barrel, which one sees between the spokes
+    metal.lathe([0, 0, 0], [[rim - 0.004, t - 0.02], [rim + 0.007, t - 0.012], [rim + 0.007, t - 0.005], [rim, t - 0.001], [rim - 0.01, t - 0.005], [rim - 0.016, t - 0.03]], {seg: 28, crease: 40});
+    m.slot('barrel', {finish: BARREL}).lathe([0, 0, 0], [[rim - 0.016, t - 0.03], [rim - 0.028, -t * 0.55]], {seg: 24});
+    dark.cylinder([0, -t * 0.55, 0], rim - 0.026, 0.004, {seg: 24, edge: 0});
+    if (brake) {
+        m.slot('disc', {finish: DISC}).cylinder([0, -0.016, 0], rim * 0.68, 0.026, {seg: 24, edge: 0}).cylinder([0, 0.01, 0], rim * 0.36, t - 0.05, {seg: 14, edge: 0});
+        m.slot('caliper', {finish: brake.finish}).box([0, -0.03, brake.side * rim * 0.58], [rim * 0.7, 0.075, rim * 0.3], {r: 0.014, seg: 1});
+    }
+    const face = rim - 0.012, n = 32;
+    metal.extrude([0, t - 0.04, 0], Array.from({length: n}, (_, i): P2 => [Math.sin((2 * Math.PI * i) / n) * face, Math.cos((2 * Math.PI * i) / n) * face]), 0.024, {holes: openings(design, face), crease: 50});
+    metal.cylinder([0, t - 0.018, 0], rim * 0.2, 0.012, {seg: 20, top: rim * 0.16, edge: 0.003});
+    if (design !== 'aero') for (let i = 0; i < 5; i++) dark.cylinder([Math.sin(i * 1.2566 + 0.63) * rim * 0.28, t - 0.018, Math.cos(i * 1.2566 + 0.63) * rim * 0.28], 0.009, 0.006, {seg: 6, edge: 0});
+}
+
+function wheels(m: Model, c: CarData, f: Field, design: WheelDesign): void {
+    const L = c.length, caliper: Finish = {material: 'lacquer', color: c.caliper ?? '#3b3d40', params: {gloss: 'high'}};
+    c.axles.forEach((a, axle) => {
+        const {r} = a.tyre, z = L / 2 - a.q, big = r + c.arch.gap + 0.0015;
         for (const side of [1, -1]) {
-            m.group({at: [side * (a.track / 2), r, z], roll: side * 90}, () => {
-                // y now runs outwards
-                const t = w / 2, d = r - rim;
-                m.slot('rubber').lathe([0, 0, 0], [[rim - 0.01, -t + 0.01], [rim + d * 0.35, -t], [r - 0.025, -t + 0.006], [r, -t + 0.03], [r, t - 0.03], [r - 0.02, t], [rim, t - 0.008], [rim - 0.012, t - 0.03]], {seg: 32, crease: 35});
-                const metal = m.slot('rims');
-                metal.lathe([0, 0, 0], [[rim - 0.012, t - 0.05], [rim + 0.004, t - 0.01], [rim - 0.012, t - 0.008], [rim - 0.022, t - 0.04]], {seg: 32, crease: 35});
-                m.slot('dark', {finish: DARK}).lathe([0, 0, 0], [[rim - 0.022, t - 0.04], [rim - 0.03, -t * 0.3]], {seg: 32, crease: 35});
-                m.slot('dark', {finish: DARK}).cylinder([0, -t * 0.3, 0], rim - 0.02, 0.004, {seg: 24, edge: 0});
-                m.slot('disc', {finish: {material: 'metal', params: {kind: 'steel'}}}).cylinder([0, -t * 0.28, 0], rim * 0.72, 0.02, {seg: 28, edge: 0});
-                metal.cylinder([0, t - 0.085, 0], rim * 0.24, 0.055, {seg: 20, top: rim * 0.17, edge: 0.004});
-                const n = c.rim.spokes, legs = c.rim.twin ? [-1, 1] : [0];
-                for (let i = 0; i < n; i++) for (const e of legs) {
-                    const wide = rim * (c.rim.twin ? 0.17 : 0.22), u = (2 * Math.PI * i) / n, v = u + (e * 0.62 * Math.PI) / n * 0.62;
-                    const from: V3 = [Math.sin(u + e * 0.12) * rim * 0.16, t - 0.052, Math.cos(u + e * 0.12) * rim * 0.16], to: V3 = [Math.sin(v) * (rim - 0.014), t - 0.03, Math.cos(v) * (rim - 0.014)];
-                    metal.bar([from, to], wide, 0.026, {up: [0, 1, 0]});
-                }
-            });
+            // the caliper sits behind the front axle and ahead of the rear one
+            m.group({at: [side * (a.track / 2), r, z], roll: side * 90}, () => wheel(m, a.tyre, design, {finish: caliper, side: axle ? 1 : -1}));
             // the dark inside of the arch, from the skin inwards
             const b = new MeshBuilder(), n = 36, start = Math.asin(Math.max(-1, Math.min(1, (c.body.under - r) / big)));
             for (let i = 0; i <= n; i++) {
-                const u = start + ((Math.PI - 2 * start) * i) / n, q = a.q + Math.cos(u) * big, y = r + Math.sin(u) * big, x = (wideAt(f, c, q, Math.max(y, c.body.under + 0.02)) || c.width / 2 - 0.08) + 0.002;
+                const u = start + ((Math.PI - 2 * start) * i) / n, q = a.q + Math.cos(u) * big, y = r + Math.sin(u) * big, x = (wideAt(f, c, q, Math.max(y, c.body.under + 0.02)) || c.width / 2 - 0.08) - 0.001;
                 const at = (v: number): V3 => [side * v, y, L / 2 - q], nn: V3 = [0, -Math.sin(u), Math.cos(u)];
                 b.vertex(at(x), nn);
                 b.vertex(at(c.width / 2 - 0.4), nn);
@@ -116,30 +200,67 @@ function wheels(m: Model, c: CarData, f: Field): void {
             }), {normal: [side, 0, 0]});
             m.slot('dark', {finish: DARK}).add(b.build());
         }
-    }
+    });
 }
 
 function cabinInside(m: Model, c: CarData): void {
-    const z = (q: number): number => c.length / 2 - q, half = c.width / 2, floor = m.slot('dark', {finish: DARK}), seats = m.slot('seats');
-    const from = c.dash.q;
+    const z = (q: number): number => c.length / 2 - q, half = c.width / 2, floor = m.slot('dark', {finish: DARK}), trim = m.slot('cabin', {finish: CABIN}), seats = m.slot('seats');
+    const from = c.dash.q, first = c.seats[0]!;
     floor.box([0, c.body.under + 0.01, z(c.length / 2)], [2 * half - 0.8, 0.1, c.length - 0.7], {r: 0});
     floor.box([0, c.body.under + 0.005, z((c.axles[0].q + c.axles[1].q) / 2)], [2 * half - 0.2, 0.2, c.axles[1].q - c.axles[0].q - 2 * (c.axles[1].tyre.r + c.arch.gap) - 0.04], {r: 0});
-    // the dashboard, from the windscreen's foot to the wheel
-    const s = curve(c.cabin.screen)(c.dash.y)[0] + 0.06;
-    floor.box([0, c.dash.y - 0.3, z((s + from) / 2)], [2 * half - 0.3, 0.3, from - s], {r: 0.06, seg: 2});
-    floor.box([0, c.seats[0]!.y - 0.12, z((from + c.seats[0]!.q) / 2)], [0.22, 0.2, c.seats[0]!.q - from + 0.1], {r: 0.03, seg: 1});
-    m.group({at: [half * 0.42, c.dash.y - 0.02, z(from + 0.13)], tilt: -24}, () => {
-        const w = Array.from({length: 24}, (_, i): V3 => [0.18 * Math.cos((i / 12) * Math.PI), 0.18 * Math.sin((i / 12) * Math.PI), 0]);
-        floor.tube(w, 0.015, {closed: true, sides: 6}).box([0, -0.05, 0], [0.34, 0.07, 0.03], {r: 0.01, seg: 1});
+    // the dashboard, from the windscreen's foot to the wheel, with the hood over the dials and a screen in the middle
+    const s = curve(c.cabin.screen)(c.dash.y)[0] + 0.06, x = half * 0.42;
+    trim.box([0, c.dash.y - 0.3, z((s + from) / 2)], [2 * half - 0.3, 0.3, from - s], {r: 0.06, seg: 3});
+    trim.box([x, c.dash.y - 0.03, z(from - 0.13)], [0.38, 0.085, 0.24], {r: 0.035, seg: 1});
+    m.slot('housing', {finish: HOUSING}).box([0, c.dash.y - 0.075, z(from + 0.012)], [0.3, 0.15, 0.014], {r: 0.006, seg: 1, tilt: -12});
+    // the tunnel between the seats and an armrest on it
+    trim.box([0, first.y - 0.14, z((from + first.q) / 2)], [0.22, 0.2, first.q - from + 0.1], {r: 0.03, seg: 1});
+    seats.box([0, first.y + 0.06, z(first.q - 0.24)], [0.2, 0.06, 0.34], {r: 0.025, seg: 2});
+    m.group({at: [x, c.dash.y - 0.04, z(from + 0.15)], tilt: -24}, () => {
+        const w = Array.from({length: 24}, (_, i): V3 => [0.185 * Math.cos((i / 12) * Math.PI), 0.185 * Math.sin((i / 12) * Math.PI), 0]);
+        trim.tube(w, 0.016, {closed: true, sides: 8}).box([0, -0.035, -0.012], [0.35, 0.05, 0.024], {r: 0.01, seg: 1}).box([0, -0.17, -0.012], [0.05, 0.16, 0.024], {r: 0.01, seg: 1});
+        trim.box([0, -0.07, -0.04], [0.13, 0.12, 0.06], {r: 0.03, seg: 2}).cylinder([0, -0.03, -0.16], 0.035, 0.14, {tilt: 90, seg: 8});
     });
-    for (const row of c.seats) for (const x of row.bench ? [0] : [-half * 0.42, half * 0.42]) {
-        const w = row.bench ? 2 * half - 0.5 : 0.5;
-        seats.box([x, row.y - 0.17, z(row.q - 0.27)], [w, 0.17, 0.52], {r: 0.05, seg: 1});
-        m.group({at: [x, row.y - 0.05, z(row.q)], tilt: 18}, () => {
-            seats.box([0, 0, 0], [w * 0.94, row.back, 0.12], {r: 0.05, seg: 1});
-            for (const h of row.bench ? [-0.42, 0.42] : [0]) seats.box([h, row.back + 0.03, 0.01], [0.26, 0.16, 0.09], {r: 0.04, seg: 1});
-        });
-    }
+    c.seats.forEach((row, i) => {
+        for (const sx of row.bench ? [0] : [-x, x]) {
+            const w = row.bench ? 2 * half - 0.5 : 0.5, heads = row.bench ? [-w * 0.32, 0, w * 0.32] : [0];
+            seats.box([sx, row.y - 0.17, z(row.q - 0.27)], [w, 0.17, 0.52], {r: 0.05, seg: 1});
+            // the bolsters at the cushion's sides
+            for (const e of [-1, 1]) seats.box([sx + e * (w / 2 - 0.04), row.y - 0.1, z(row.q - 0.27)], [0.08, 0.13, 0.46], {r: 0.035, seg: 1});
+            m.group({at: [sx, row.y - 0.05, z(row.q)], tilt: 18}, () => {
+                seats.box([0, 0, 0], [w * 0.96, row.back * 0.66, 0.13], {r: 0.05, seg: 1});
+                seats.box([0, row.back * 0.5, 0.004], [w * (row.bench ? 0.94 : 0.84), row.back * 0.5, 0.11], {r: 0.05, seg: 1});
+                if (!row.bench) for (const e of [-1, 1]) seats.box([e * (w / 2 - 0.05), 0.06, -0.035], [0.08, row.back * 0.6, 0.1], {r: 0.035, seg: 1});
+                for (const h of heads) {
+                    seats.box([h, row.back + 0.045, 0.012], [0.25, 0.17, 0.1], {r: 0.045, seg: 1});
+                    for (const e of [-0.05, 0.05]) floor.cylinder([h + e, row.back - 0.02, 0.012], 0.006, 0.08, {seg: 6, edge: 0});
+                }
+            });
+        }
+        // behind the last row the boot is covered
+        const end = curve(c.cabin.back)(row.y + row.back * 0.7)[0] - 0.12;
+        if (i === c.seats.length - 1 && end - row.q > 0.3) floor.box([0, row.y + row.back * 0.7, z((row.q + 0.16 + end) / 2)], [2 * half - 0.42, 0.02, end - row.q - 0.16], {r: 0});
+    });
+}
+
+/** Two wipers at rest on the windscreen, and one on the rear window where the car has it. */
+function wipers(m: Model, c: CarData, cabin: Field): void {
+    const k = c.cabin, L = c.length, side = curve(k.side), taper = curve(k.taper), arm = m.slot('dark', {finish: DARK});
+    const one = (which: 'screen' | 'back', from: number, to: number): void => {
+        const line = curve(k[which]), p = k.panes[which], s = which === 'screen' ? 1 : -1, wide = side(p.low)[0] - taper(line(p.low)[0])[0] - p.side;
+        /** on the glass, lifted off it */
+        const on = (x: number, y: number, lift: number): {p: V3; n: V3} => {
+            const q = line(y)[0], a = leave(cabin, [x * wide, y, q + s * 0.5], [x * wide, y, q - s * 0.7]), n = normalAt(cabin, a);
+            return {p: [a[0] + n[0] * lift, a[1] + n[1] * lift, L / 2 - a[2] - n[2] * lift], n: [n[0], n[1], -n[2]]};
+        };
+        const y = p.low + 0.03, blade = Array.from({length: 7}, (_, i) => on(from + ((to - from) * i) / 6, y + 0.012 * Math.sin((Math.PI * i) / 6), 0.02));
+        arm.bar(blade.map(v => v.p), 0.012, 0.03, {up: blade[0]!.n, r: 0.004});
+        arm.tube([on(from + 0.02, p.low - 0.012, 0.012).p, on(from + (to - from) * 0.3, y - 0.01, 0.04).p, on(from + (to - from) * 0.55, y, 0.045).p], 0.007, {sides: 6});
+        arm.sphere(on(from + 0.02, p.low - 0.012, 0).p, 0.02, {seg: 8});
+    };
+    one('screen', -0.04, 0.78);
+    one('screen', -0.94, -0.2);
+    if (c.rearWiper) one('back', -0.03, 0.5);
 }
 
 /** How far behind the car's end a plate has to be so that no part of it is in the body. */
@@ -148,53 +269,85 @@ function plateAt(f: Field, L: number, y: number, end: number): number {
     return Math.max(0, Math.min(...[0, 0.03, 0.055, 0.08, 0.11].map(d => back(y + d))) - PLATE);
 }
 
-/** Everything of a car at its own size. */
-function build(c: CarData): ItemPart[] {
-    const L = c.length, m = new Model(), {body, cabin, pieces, lining, keep} = skin(c);
-    const by = new Map<CutSlot, MeshBuilder>();
+/** The body of a car at its own size, with all that is fixed to it. */
+function shell(c: CarData, open = false): {parts: ItemPart[]; body: Field} {
+    const L = c.length, m = new Model(), {body, cabin, pieces, lining, keep, frame, tub} = skin(c, open);
+    const by = new Map<CutSlot, Sewn>();
     for (const p of pieces) {
         let b = by.get(p.slot);
-        if (!b) by.set(p.slot, b = new MeshBuilder());
-        both(b, L, p.c);
+        if (!b) by.set(p.slot, b = new Sewn());
+        both(b, L, p.c, false, p.side);
     }
     for (const [slot, b] of by) {
-        if (slot === 'gap') m.slot('gap', {finish: DARK}).add(b.build());
-        else if (slot === 'housing') m.slot('housing', {finish: HOUSING}).add(b.build());
-        else m.slot(slot, slot === 'glass' ? {glass: true} : {}).add(b.build());
+        const fixed = FIXED[slot];
+        if (fixed) m.slot(slot, slot === 'lens' ? {finish: fixed, glass: true} : {finish: fixed}).add(b.mesh.build());
+        else m.slot(slot, slot === 'glass' ? {glass: true} : {}).add(b.mesh.build());
     }
     // what one sees of the skin from inside: dark, a little further in, and open where the windows are
-    const inner = new MeshBuilder(), open = regionsOf(c).filter(r => r.of === 'cabin' && r.slot === 'glass').map((r): Region => ({...r, slot: 'none'}));
+    const inner = new Sewn(), glazed = regionsOf(c).filter(r => r.of === 'cabin' && r.slot === 'glass').map((r): Region => ({of: r.of, on: r.on, slot: 'none', ...(r.shape ? {shape: r.shape} : {}), ...(r.r ? {r: r.r} : {})}));
     const q0 = c.cabin.screen[0]![1], q1 = c.cabin.back[0]![1], floor = c.seats[0]!.y - 0.1;
     const seen = [(p: V3[]) => keep[0]!(p) && p.every(q => q[1] > floor && q[2] > q0 && q[2] < q1 && q[0] > 0.3), keep[1]!];
     lining.forEach((n, i) => {
-        for (const p of cut(n, i ? open : [], L, seen[i]!)) both(inner, L, p.c.map(q => ({p: [Math.max(0, q.p[0] - q.n[0] * 0.03), q.p[1] - q.n[1] * 0.03, q.p[2] - q.n[2] * 0.03] as V3, n: [-q.n[0], -q.n[1], -q.n[2]] as V3})), true);
+        let all = cut(n, i ? glazed : tub.slice(1), L, seen[i]!);
+        if (i && frame) {
+            // what stands of an open car's cabin is as thick as skin and lining are apart, and closed along its edge
+            const cutOff = part(all, frame), rim = new Sewn();
+            all = cutOff.in;
+            for (const [a, b] of cutOff.edge) {
+                const far = (q: {p: V3; n: V3}): {p: V3; n: V3} => ({p: [q.p[0] - q.n[0] * 0.03, q.p[1] - q.n[1] * 0.03, q.p[2] - q.n[2] * 0.03], n: q.n});
+                // seen from both sides; a piece runs clockwise seen from outside, as the net's do
+                const fa = far(a), fb = far(b), u = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]], v = [fa.p[0] - a.p[0], fa.p[1] - a.p[1], fa.p[2] - a.p[2]];
+                const n: V3 = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!], l = Math.hypot(...n) || 1, out: V3 = [-n[0] / l, -n[1] / l, -n[2] / l], back: V3 = [n[0] / l, n[1] / l, n[2] / l];
+                both(rim, L, [a, b, fb, fa].map(q => ({p: q.p, n: out})));
+                both(rim, L, [fa, fb, b, a].map(q => ({p: q.p, n: back})));
+            }
+            m.slot('trim').add(rim.mesh.build());
+        }
+        for (const p of all) both(inner, L, p.c.map(q => ({p: [Math.max(0, q.p[0] - q.n[0] * 0.03), q.p[1] - q.n[1] * 0.03, q.p[2] - q.n[2] * 0.03] as V3, n: [-q.n[0], -q.n[1], -q.n[2]] as V3})), true);
     });
-    m.slot('dark', {finish: DARK}).add(inner.build());
+    m.slot('dark', {finish: DARK}).add(inner.mesh.build());
 
-    wheels(m, c, body);
     cabinInside(m, c);
+    wipers(m, c, cabin);
 
     const [mw, mh, md] = c.mirror.size, z = L / 2 - c.mirror.q, x = c.mirrors / 2 - mw / 2, foot = wideAt(cabin, c, c.mirror.q, c.mirror.y) || wideAt(body, c, c.mirror.q, c.mirror.y) || c.width / 2 - 0.1;
     for (const a of [-1, 1]) {
         m.slot('paint').box([a * x, c.mirror.y, z], [mw, mh, md], {r: Math.min(mh, md) * 0.42, seg: 4, turn: a * 8});
-        m.slot('housing', {finish: HOUSING}).extrude([a * x, c.mirror.y + mh * 0.18, z - md / 2 - 0.002], rectOutline(mw * 0.76, mh * 0.64, mh * 0.2).map(([u, v]): P2 => [u, v + mh * 0.32]), 0.005, {axis: 'z', turn: a * 8});
+        m.slot('mirror', {finish: MIRROR}).extrude([a * x, c.mirror.y + mh * 0.18, z - md / 2 - 0.002], rectOutline(mw * 0.8, mh * 0.68, mh * 0.2).map(([u, v]): P2 => [u, v + mh * 0.32]), 0.005, {axis: 'z', turn: a * 8});
         m.slot('trim').box([a * (foot + x) / 2, c.mirror.y - 0.012, z + 0.01], [Math.max(0.04, x - foot + 0.06), 0.035, 0.07], {r: 0.012, seg: 1});
         for (const d of c.doors) {
             const [q, y] = d.handle, w = wideAt(body, c, q, y);
-            if (w) m.slot('paint').box([a * (w + 0.008), y - 0.013, L / 2 - q], [0.03, 0.026, 0.2], {r: 0.011, seg: 2});
+            if (w) m.slot('paint').box([a * (w + 0.003), y - 0.012, L / 2 - q], [0.02, 0.024, 0.19], {r: 0.009, seg: 2});
         }
         if (c.rails) {
             const {from, to, x: rx} = c.rails, on = (q: number, up: number): V3 => {
                 const p = leave(cabin, [rx, c.cabin.side[0]![0] + 0.2, q], [rx, c.height + 0.1, q]);
                 return [a * rx, p[1] + up, L / 2 - q];
             };
-            m.slot('trim').bar(Array.from({length: 13}, (_, i) => on(from + ((to - from) * i) / 12, i % 12 ? 0.028 : 0.002)), 0.032, 0.024, {r: 0.008});
+            m.slot('bright').bar(Array.from({length: 13}, (_, i) => on(from + ((to - from) * i) / 12, i % 12 ? 0.028 : 0.002)), 0.032, 0.024, {r: 0.008});
         }
     }
     for (const [y, end] of [[c.plates.front, 1], [c.plates.rear, -1]] as const) {
         m.slot('plate').box([0, y, end * (L / 2 - PLATE / 2 - plateAt(body, L, y, end))], [0.52, 0.11, PLATE], {r: 0.004, seg: 1});
     }
-    return m.parts();
+    if (c.exhaust) for (const x of c.exhaust.x) {
+        const {y, r} = c.exhaust, end = leave(body, [x, Math.max(y, c.body.under + 0.04), L - 0.7], [x, Math.max(y, c.body.under + 0.04), L + 0.1])[2] + 0.012;
+        m.group({at: [x, y, L / 2 - end + 0.14], tilt: 90}, () => {
+            m.slot('mirror', {finish: MIRROR}).lathe([0, 0, 0], [[r, 0], [r, 0.134], [r - 0.002, 0.14], [r - 0.005, 0.138]], {seg: 16});
+            m.slot('dark', {finish: DARK}).lathe([0, 0, 0], [[r - 0.005, 0.138], [r - 0.005, 0.02], [0, 0.02]], {seg: 16});
+        });
+    }
+    if (c.spare !== undefined) {
+        // the spare wheel on the tail door: the body ends where it begins
+        const tyre = c.axles[1].tyre, spare = new Model();
+        spare.group({at: [0, c.spare, -L / 2 + tyre.w / 2], tilt: 90}, () => wheel(spare, tyre, c.rim.design));
+        for (const p of spare.parts()) m.slot(p.slot === 'rubber' ? 'spare' : p.slot, p.slot === 'rubber' ? {finish: plain('rubber', '#242526')} : p.finish ? {finish: p.finish} : {}).add(p.mesh);
+    }
+    if (c.fin !== undefined) {
+        const y = leave(cabin, [0, c.cabin.side[0]![0] + 0.2, c.fin], [0, c.height + 0.1, c.fin])[1];
+        m.slot('paint').extrude([0, y - 0.006, L / 2 - c.fin], [[0.085, 0], [-0.08, 0], [-0.08, 0.026], [-0.05, 0.042], [-0.01, 0.036], [0.05, 0.014]], 0.036, {axis: 'x', r: 0.005, seg: 1});
+    }
+    return {parts: m.parts(), body};
 }
 
 /** The outline from above, over all heights, front to back on the right-hand side: [x, z]. */
@@ -230,30 +383,24 @@ function symbol(c: CarData): PlanPath[] {
     }
     return p.paths;
 }
-/** With both front doors wide open. */
-const openWidth = (c: CarData): number => c.width + 2 * (c.doors[0]!.to - c.doors[0]!.from) * Math.sin((OPEN * Math.PI) / 180);
-
-const scaled = (m: MeshData, k: V3): MeshData => ({...m, positions: m.positions.map((v, i) => v * k[i % 3]!)});
-const metres = (v: number): {de: string; en: string} => ({de: `${v.toFixed(2).replace('.', ',')} m`, en: `${v.toFixed(2)} m`});
-
+/** The catalogue's entry of a car with its shape. */
 export function carType(c: CarData): ItemType {
-    const own: ItemSize = {w: c.mirrors, d: c.length, h: c.height};
-    // a car has one size: it is built once, and drawn once, when it is first asked for
-    let parts: ItemPart[] | undefined, paths: PlanPath[] | undefined;
-    return {
-        id: c.id, name: c.name, category: 'vehicles', mount: 'floor', keywords: ['auto', 'pkw', 'car', 'garage', 'stellplatz', ...c.keywords],
-        size: own, min: own, max: own, resize: {w: false, d: false, h: false}, oneSize: true, slots: slots(c),
-        facts: () => [
-            {id: 'width', label: {de: 'Breite ohne Spiegel', en: 'Width without mirrors'}, value: metres(c.width)},
-            {id: 'doors', label: {de: 'Breite mit offenen Türen', en: 'Width with doors open'}, value: metres(openWidth(c))},
-            {id: 'wheelbase', label: {de: 'Radstand', en: 'Wheelbase'}, value: metres(c.axles[1].q - c.axles[0].q)},
-        ],
-        build: s => {
-            parts ??= build(c);
-            const k: V3 = [s.w / own.w, s.h / own.h, s.d / own.d];
-            // only a file from elsewhere can ask for another size
-            return k.every(v => Math.abs(v - 1) < 1e-6) ? parts : parts.map(p => ({...p, mesh: scaled(p.mesh, k)}));
+    // a car has one size: its body is built once, when it is first asked for, and each kind of wheels once
+    const bodies = new Map<boolean, ReturnType<typeof shell>>(), sets = new Map<string, ItemPart[]>();
+    let paths: PlanPath[] | undefined;
+    return carEntry(cardOf(c), {
+        build: (design, open) => {
+            const key = `${design}|${open}`;
+            let all = sets.get(key);
+            if (!all) {
+                let body = bodies.get(open);
+                if (!body) bodies.set(open, body = shell(c, open));
+                const m = new Model();
+                wheels(m, c, body.body, design);
+                sets.set(key, all = [...body.parts, ...m.parts()]);
+            }
+            return all;
         },
         symbol: () => paths ??= symbol(c),
-    };
+    });
 }

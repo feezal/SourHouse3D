@@ -1,9 +1,11 @@
-import {describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {anthropic, kept} from '../src/assistant/anthropic.ts';
-import {Chat, type Answer} from '../src/assistant/chat.ts';
+import {Chat, type Answer, type Entry} from '../src/assistant/chat.ts';
 import type {Draft, Kept, Keeper} from '../src/assistant/keep.ts';
 import {operationText, systemText} from '../src/assistant/knowledge.ts';
+import {recap} from '../src/assistant/recap.ts';
+import {Refs} from '../src/assistant/refs.ts';
 import {ProviderError, type Call, type Content, type Dump, type Hearing, type Provider, type Result, type Turn} from '../src/assistant/provider.ts';
 import {allItemTypes, registerItemType} from '../src/catalog/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
@@ -24,10 +26,10 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     const editor = new Editor(new Store(emptyHome('Test')));
     editor.store.addReconciler(reconcileRooms);
     const log: ({say: Content[]} | {answer: Result[]})[] = [];
-    const opened: (Dump | undefined)[] = [];
+    const opened: (Dump | undefined)[] = [], anew: number[] = [];
     const provider: Provider = {
         open: (_, dump) => (opened.push(dump), {
-            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, back: n => void log.splice(n), dump: () => ({head: 'head', said: log}),
+            say: c => void log.push({say: c}), answer: r => void log.push({answer: r}), mark: () => log.length, rounds: () => 1, price: u => u.write / 1e5, anew: o => (anew.push(o.system.length), log.length = 0, provider.open(o)), back: n => void log.splice(n), dump: () => ({head: 'head', said: log}),
             turn: async (hear, signal) => {
                 const next = script.shift();
                 if (!next) throw new Error('the script is over');
@@ -41,7 +43,7 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     const last = () => chat.entries.at(-1) as Answer;
     const words = (i: number) => (log[i] as {say: Content[]}).say.map(c => (c.kind === 'text' ? c.text : c.kind)).join('\n');
     const results = (i: number) => (log[i] as {answer: Result[]}).answer;
-    return {opened, provider, editor, store: editor.store, chat, log, last, words, results};
+    return {opened, anew, provider, editor, store: editor.store, chat, log, last, words, results};
 }
 
 /** a keeper as the browser has one */
@@ -118,6 +120,9 @@ describe('the conversation', () => {
         s.store.update('mine', d => void (d.name = 'Meins'));
         await s.chat.send('3');
         expect(s.words(3)).toContain('has changed the house');
+        expect(s.words(3)).toContain('changed House "Meins"');
+        // only what is different, not the walls it has built itself
+        expect(s.words(3)).not.toContain('outer wall');
     });
     it('answers every call when it is stopped, so that the conversation can go on', async () => {
         const s = setup(() => { s.chat.stop(); return turn('tools', build('a', 'x', HOUSE), build('b', 'y', HOUSE)); }, () => turn('done'));
@@ -258,6 +263,111 @@ describe('the conversation', () => {
         await s.chat.send('x');
         s.store.load(emptyHome('Anderes'));
         expect(s.chat.entries).toHaveLength(0);
+    });
+});
+
+describe('after a long pause', () => {
+    const HOUR = 3_600_000, much = {in: 0, out: 1000, read: 200_000, write: 99_000};
+    const long = (say = 'Fertig.') => (hear: Hearing): Turn => { hear.text(say); return {stop: 'done', calls: [], usage: much}; };
+    const photo = {id: 'photo1', name: 'bad.jpg', kind: 'picture', data: '', width: 1, height: 1, thumb: '', original: new Blob([])} as const;
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+    beforeEach(() => void vi.useFakeTimers({toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true}));
+    afterEach(() => void vi.useRealTimers());
+
+    it('asks how to go on, but not before the time is over, and not for a short conversation', async () => {
+        const s = setup(long(), () => turn('done')), told = vi.fn();
+        await s.chat.send('Bau');
+        expect(s.chat.pause).toBeNull();
+        s.chat.subscribe(told);
+        vi.advanceTimersByTime(HOUR - 5000);
+        expect([s.chat.pause, told.mock.calls.length]).toEqual([null, 0]);
+        // it appears by itself while the page is open
+        vi.advanceTimersByTime(6000);
+        expect(told).toHaveBeenCalled();
+        expect(s.chat.pause!.tokens).toBe(300_000);
+        expect(s.chat.pause!.costs.all).toBeCloseTo(3);
+        expect(s.chat.pause!.costs.recap).toBeLessThan(0.6);
+        expect(s.chat.pause!.costs.new).toBeLessThanOrEqual(s.chat.pause!.costs.recap);
+        const few = setup(() => turn('done'));
+        await few.chat.send('Bau');
+        later(5 * HOUR);
+        expect(few.chat.pause).toBeNull();
+    });
+    it('goes on with what was said when one just writes on, keeps what is on the screen, and the photos', async () => {
+        const s = setup(() => ({...turn('tools', build('a', 'Haus bauen', HOUSE)), usage: much}), long('Das Bad ist 2,40 m breit.'), long('Ja.'));
+        await s.chat.send('Bau das Bad, 2,40 m breit', [photo]);
+        later(HOUR + 1);
+        await s.chat.send('Und das Fenster?');
+        expect(s.anew).toHaveLength(1);
+        const words = s.words(0);
+        expect(words).toMatch(/^<recap>[\s\S]*photos \(photo1\)[\s\S]*Person: Bau das Bad, 2,40 m breit \[photo1 \(bad\.jpg\)\]\nAssistant: → Haus bauen \[[^\]]*w1[\s\S]*Das Bad ist 2,40 m breit\.\n<\/recap>\n<state>\nHouse "Test"[\s\S]*Und das Fenster\?$/);
+        expect(s.chat.entries.map(e => (e.who === 'me' ? [e.text, e.begins?.way] : e.end))).toEqual([['Bau das Bad, 2,40 m breit', undefined], 'done', ['Und das Fenster?', 'recap'], 'done']);
+        expect(s.chat.photos.has('photo1')).toBe(true);
+        expect([s.chat.pause, s.chat.way]).toEqual([null, 'recap']);
+        // the next word is an ordinary one
+        expect(s.chat.usage.out).toBe(3000);
+    });
+    it('begins anew without what was said, and a recap later knows only what came after', async () => {
+        const s = setup(long('Alt.'), long('Neu.'), long());
+        await s.chat.send('Erstens');
+        later(HOUR + 1);
+        s.chat.way = 'new';
+        await s.chat.send('Zweitens');
+        const second = s.opened.length;
+        expect(second).toBe(2);
+        expect(s.words(1)).not.toContain('Erstens');
+        expect(s.words(1)).toContain('House "Test"');
+        expect(s.chat.entries).toHaveLength(4);
+        later(HOUR + 1);
+        await s.chat.send('Drittens');
+        expect(s.words(0)).toContain('Person: Zweitens\nAssistant: Neu.');
+        expect(s.words(0)).not.toContain('Erstens');
+    });
+    it('sends everything again when that is wanted', async () => {
+        const s = setup(long(), long());
+        await s.chat.send('Eins');
+        later(HOUR + 1);
+        await s.chat.send('Zwei', [], 'all');
+        expect([s.anew.length, s.opened.length, s.log.length]).toEqual([0, 1, 2]);
+        expect(s.words(1)).not.toContain('recap');
+    });
+    it('is as before when the new beginning is not answered, and nothing written is lost', async () => {
+        const s = setup(long(), () => { throw new ProviderError('other', 'no'); }, () => { throw new ProviderError('offline', 'gone'); }, long('Da.'));
+        await s.chat.send('Eins');
+        later(HOUR + 1);
+        await s.chat.send('Zwei', [photo]);
+        expect(s.last().end).toBe('other');
+        expect([s.chat.draft.text, s.chat.draft.photos.length]).toEqual(['Zwei', 1]);
+        expect(s.chat.entries.some(e => e.who === 'me' && e.begins)).toBe(false);
+        // the line broke: it goes on from the recap
+        await s.chat.send('Zwei');
+        expect(s.last().end).toBe('offline');
+        await s.chat.resume(s.last());
+        expect(s.last().end).toBe('done');
+        expect(s.words(0)).toContain('<recap>');
+    });
+    it('goes for a conversation from before any of this was kept too', async () => {
+        const s = setup(long('Weiter.')), {keeper, all} = shelf(), house = s.store.doc.id;
+        const usage = {in: 8, out: 985, read: 624_000, write: 318_000};
+        all.set(house, {photos: [], said: [{say: []}, {answer: []}], head: {
+            usage, count: 2, refs: new Refs().dump(), known: 'other', after: '', session: 'head',
+            entries: [{who: 'me', id: 1, text: 'Alt', photos: []}, {who: 'it', id: 2, pieces: [{kind: 'text', text: 'Gebaut.'}], end: 'done', steps: 0, after: null, undone: false, usage, solid: 1}],
+        }});
+        const chat = new Chat(s.editor, s.provider, async () => null, keeper);
+        await chat.wake();
+        expect(chat.pause).not.toBeNull();
+        // the price of what was used before is filled in
+        expect(chat.usage.usd).toBeCloseTo(3.18);
+        await chat.send('Weiter');
+        expect(s.words(0)).toContain('Person: Alt\nAssistant: Gebaut.');
+        expect(chat.entries).toHaveLength(4);
+    });
+    it('shortens old answers in a recap, never what the person said', () => {
+        const talk = Array.from({length: 40}, (_, i): Entry[] => [{who: 'me', id: 2 * i, text: `Wunsch ${i}`, photos: []},
+            {who: 'it', id: 2 * i + 1, pieces: [{kind: 'note', text: 'laut gedacht'}, {kind: 'text', text: 'lang '.repeat(400)}], end: 'done', steps: 0, after: null, undone: false, usage, solid: 0}]).flat();
+        const text = recap(talk);
+        expect(text.length).toBeLessThan(26_000);
+        for (let i = 0; i < 40; i++) expect(text).toContain(`Wunsch ${i}\n`);
     });
 });
 

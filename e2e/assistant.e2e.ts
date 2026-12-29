@@ -2,11 +2,11 @@ import {expect, test, type Page, type Route} from '@playwright/test';
 
 // The model is played by this file: nothing here ever reaches a real one.
 type Block = {type: 'text'; text: string} | {type: 'thinking'; thinking: string; signature: string} | {type: 'tool_use'; id: string; name: string; input: unknown};
-interface Sent { model: string; messages: {role: string; content: {type: string; tool_use_id?: string; is_error?: boolean; content?: {type: string; text?: string; source?: {data: string}}[]; text?: string; source?: {media_type: string; data: string}}[]}[]; system: string; betas?: unknown }
+interface Sent { model: string; messages: {role: string; content: {type: string; tool_use_id?: string; is_error?: boolean; content?: {type: string; text?: string; source?: {data: string}}[]; text?: string; source?: {media_type: string; data: string}}[]}[]; system: unknown; betas?: unknown }
 
-function stream(blocks: Block[]): string {
+function stream(blocks: Block[], write = 20_000): string {
     const tools = blocks.some(b => b.type === 'tool_use');
-    const events: [string, object][] = [['message_start', {message: {id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 1200, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 20000}}}]];
+    const events: [string, object][] = [['message_start', {message: {id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 1200, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: write, cache_creation: {ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: write}}}}]];
     blocks.forEach((b, index) => {
         if (b.type === 'text') events.push(['content_block_start', {index, content_block: {type: 'text', text: ''}}], ['content_block_delta', {index, delta: {type: 'text_delta', text: b.text}}]);
         else if (b.type === 'thinking') events.push(['content_block_start', {index, content_block: {type: 'thinking', thinking: '', signature: ''}}], ['content_block_delta', {index, delta: {type: 'thinking_delta', thinking: b.thinking}}], ['content_block_delta', {index, delta: {type: 'signature_delta', signature: b.signature}}]);
@@ -19,7 +19,7 @@ function stream(blocks: Block[]): string {
     events.push(['message_delta', {delta: {stop_reason: tools ? 'tool_use' : 'end_turn', stop_sequence: null}, usage: {output_tokens: 900}}], ['message_stop', {}]);
     return events.map(([type, e]) => `event: ${type}\ndata: ${JSON.stringify({type, ...e})}\n\n`).join('');
 }
-async function model(page: Page, script: Block[][], sent: Sent[] = [], headers: Record<string, string>[] = []): Promise<Sent[]> {
+async function model(page: Page, script: Block[][], sent: Sent[] = [], headers: Record<string, string>[] = [], write?: number): Promise<Sent[]> {
     await page.route('https://api.anthropic.com/**', async (route: Route) => {
         const cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
         if (route.request().method() === 'OPTIONS') return route.fulfill({status: 204, headers: cors});
@@ -27,7 +27,7 @@ async function model(page: Page, script: Block[][], sent: Sent[] = [], headers: 
         headers.push(await route.request().allHeaders());
         const next = script.shift();
         if (!next) return route.fulfill({status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({type: 'error', error: {type: 'authentication_error', message: 'invalid x-api-key'}})});
-        return route.fulfill({status: 200, headers: cors, contentType: 'text/event-stream', body: stream(next)});
+        return route.fulfill({status: 200, headers: cors, contentType: 'text/event-stream', body: stream(next, write)});
     });
     return sent;
 }
@@ -111,7 +111,7 @@ test('builds a room from a photo, looks at it, and takes it back', async ({page}
     const text = sent[2]!.messages.at(-1)!.content[0]!.content![0]!.text!;
     expect(text).not.toContain('NOT DONE');
     // the same instructions in every request, or nothing would be cached
-    expect(new Set(sent.map(s => s.system)).size).toBe(1);
+    expect(new Set(sent.map(s => JSON.stringify(s.system))).size).toBe(1);
     expect(JSON.stringify(sent.map(s => s.messages))).not.toContain('sk-ant-test');
 
     const count = () => page.evaluate(() => Object.keys(window.sourhouse.editor.store.doc.items).length);
@@ -147,7 +147,7 @@ test('looks at the house without moving the person\'s own view, also when only t
     const shots = [sent[1]!, sent[3]!].flatMap(s => s.messages.at(-1)!.content.map(r => r.content!.find(c => c.type === 'image')!.source!.data));
     for (const [i, data] of shots.entries()) {
         const p = await picture(page, data);
-        expect([p.w, p.h]).toEqual([1200, 800]);
+        expect([p.w, p.h]).toEqual([756, 504]);
         expect(p.colours).toBeGreaterThan(20);
         if (process.env['SH_SHOTS']) (await import('node:fs')).writeFileSync(`${process.env['SH_SHOTS']}/demo-${i}.jpg`, Buffer.from(data, 'base64'));
     }
@@ -196,3 +196,69 @@ test('takes dropped files for itself and says what it cannot read', async ({page
     await expect(panel.locator('.box .thumb')).toHaveText(/PDF/);
     expect(await page.evaluate(() => Object.keys(window.sourhouse.editor.store.doc.underlays).length)).toBe(0);
 });
+
+for (const [name, size, dark] of [['desk', {width: 1440, height: 900}, false], ['dark', {width: 1440, height: 900}, true], ['phone', {width: 390, height: 844}, false]] as const) {
+    test(`asks after a long pause how to go on, with one click or none (${name})`, async ({browser}) => {
+        const context = await browser.newContext({viewport: size, locale: 'de-DE', colorScheme: dark ? 'dark' : 'light', hasTouch: name === 'phone', isMobile: name === 'phone'}), page = await context.newPage();
+        const say = (text: string): Block[] => [{type: 'text', text}];
+        const sent = await model(page, [say('Das Haus steht.'), say('Weiter geht es.'), say('Ganz neu.'), say('Mit allem.')], [], [], 300_000);
+        const errors: string[] = [], shot = async (what: string) => { if (process.env['SH_SHOTS']) await page.screenshot({path: `${process.env['SH_SHOTS']}/pause-${name}-${what}.png`}); };
+        page.on('pageerror', e => errors.push(String(e)));
+        await page.addInitScript(() => localStorage.setItem('sh.assistant', JSON.stringify({key: 'sk-ant-test'})));
+        await page.goto('/');
+        await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+        const panel = page.locator('sh-assistant-panel'), field = panel.locator('textarea'), card = panel.locator('.pause');
+        if (name !== 'phone') await page.locator('#assistant').first().click();
+        const later = async (hours: number) => {
+            await page.clock.setSystemTime(Date.now() + hours * 3_600_000);
+            // a stroke of a key is enough for it to be noticed; an open page notices by itself (test/assistant-chat.test.ts)
+            await field.fill('x');
+            await field.fill('');
+        };
+        await field.fill('Bau ein Haus');
+        await panel.locator('#send').click();
+        await expect(panel.locator('.it .text')).toHaveText('Das Haus steht.');
+        await expect(panel.locator('.spent')).toContainText('ca. 2,42 $');
+        await expect(card).toHaveCount(0);
+
+        await later(2);
+        await expect(card).toBeVisible();
+        await expect(card.locator('.way')).toHaveText([/^\s*Mit Zusammenfassung weiter\s*ca\.\s0,\d\d\s\$/, /^\s*Neu beginnen\s*ca\.\s0,\d\d\s\$/, /^\s*Alles nochmal senden\s*ca\.\s2,5\d\s\$/]);
+        await expect(card.locator('[aria-pressed="true"]')).toHaveAttribute('data-way', 'recap');
+        await shot('card');
+        // without words a click only chooses, and what is typed then goes that way
+        await card.locator('[data-way="new"]').click();
+        await expect(card.locator('[aria-pressed="true"]')).toHaveAttribute('data-way', 'new');
+        expect(sent).toHaveLength(1);
+        await card.locator('[data-way="recap"]').click();
+        await field.fill('Und das Dach?');
+        await expect(card).toBeVisible();
+        if (name === 'phone') await panel.locator('#send').click();
+        else await field.press('Enter');
+        await expect(panel.locator('.it .text').last()).toHaveText('Weiter geht es.');
+        await expect(card).toHaveCount(0);
+        expect(sent[1]!.messages).toHaveLength(1);
+        expect(JSON.stringify(sent[1]!.messages)).toContain('Bau ein Haus');
+        await expect(panel.locator('.begins')).toHaveText('Ab hier mit Zusammenfassung');
+        await panel.locator('.recap summary').click();
+        await expect(panel.locator('.recap div')).toContainText('Person: Bau ein Haus');
+        await expect(panel.locator('.me .bubble')).toHaveCount(2);
+        await shot('after');
+
+        // with words a click sends them that way at once
+        await later(4);
+        await field.fill('Etwas ganz anderes');
+        await card.locator('[data-way="new"]').click();
+        await expect(panel.locator('.it .text').last()).toHaveText('Ganz neu.');
+        expect(JSON.stringify(sent[2]!.messages)).not.toContain('Bau ein Haus');
+        await expect(panel.locator('.begins').last()).toHaveText('Hier neu begonnen');
+        await later(6);
+        await field.fill('Alles');
+        await card.locator('[data-way="all"]').click();
+        await expect(panel.locator('.it .text').last()).toHaveText('Mit allem.');
+        expect(sent[3]!.messages).toHaveLength(3);
+        await expect(panel.locator('.me .bubble')).toHaveCount(4);
+        expect(errors).toEqual([]);
+        await context.close();
+    });
+}

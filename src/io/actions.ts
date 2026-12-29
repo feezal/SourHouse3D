@@ -1,4 +1,5 @@
 // What the file menu can do.
+import {loadShapes} from '../catalog/index.ts';
 import type {Action, Editor} from '../app/editor.ts';
 import {t} from '../i18n/index.ts';
 import {download, fileName, whyNot, type Files} from './files.ts';
@@ -34,6 +35,14 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
     const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden});
 
     const own = () => (editor.settings.exportPictures ? {own: ownSource} : {});
+    // a car that nobody has looked at yet is a block until its shape is fetched
+    const shapes = async (): Promise<void> => {
+        if (await loadShapes(Object.values(store.doc.items).map(i => i.type))) editor.rebuild();
+    };
+    const whole = async () => {
+        await shapes();
+        return editor.model;
+    };
 
     return [
         act('file.new', 'plus', async () => void (await session.create())),
@@ -50,13 +59,13 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
         act('file.save', 'download', () => files.save(), {shortcut: 'Ctrl+S'}),
         act('file.saveAs', 'download', () => files.save(true), {shortcut: 'Ctrl+Shift+S'}),
         // the exporters are only loaded when somebody exports
-        save('file.export.feezal', 'house', '-feezal.glb', 'model/gltf-binary', async () => (await (await import('./feezal.ts')).feezalGlb(store.doc, editor.model, own())).glb, true),
+        save('file.export.feezal', 'house', '-feezal.glb', 'model/gltf-binary', async () => (await (await import('./feezal.ts')).feezalGlb(store.doc, await whole(), own())).glb, true),
         save('file.export.glb', 'cube', '.glb', 'model/gltf-binary', async () =>
-            (await (await import('./model-glb.ts')).modelGlb(store.doc, editor.model, (await import('./browser-image.ts')).jpegImage, own().own)).glb, true),
+            (await (await import('./model-glb.ts')).modelGlb(store.doc, await whole(), (await import('./browser-image.ts')).jpegImage, own().own)).glb, true),
         save('file.export.sh3d', 'file', '.sh3d', 'application/zip', async () =>
-            (await import('./sh3d-export.ts')).sh3dFile(store.doc, editor.model, (await import('./browser-image.ts')).jpegImage, own().own), true),
-        save('file.export.svg', 'plan', '.svg', 'image/svg+xml', async () => plan()),
+            (await import('./sh3d-export.ts')).sh3dFile(store.doc, await whole(), (await import('./browser-image.ts')).jpegImage, own().own), true),
+        save('file.export.svg', 'plan', '.svg', 'image/svg+xml', async () => (await shapes(), plan())),
         // 1 : 100 at 300 dpi
-        save('file.export.png', 'plan', '.png', 'image/png', () => pngOf(plan(), undefined, 300 / 25.4)),
+        save('file.export.png', 'plan', '.png', 'image/png', async () => (await shapes(), pngOf(plan(), undefined, 300 / 25.4))),
     ];
 }

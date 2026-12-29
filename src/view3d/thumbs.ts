@@ -94,6 +94,8 @@ export function renderThumbnail(typeId: string, pixels = 160, options: Thumbnail
 }
 
 async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promise<string | null> {
+    // a car's shape may still have to be fetched
+    await itemType(typeId)?.load?.();
     const type = itemType(typeId);
     // of a model that is not read yet there is nothing to see
     if (!type || type.pending) return null;

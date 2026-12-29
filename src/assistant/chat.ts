@@ -2,31 +2,41 @@
 import type {Editor} from '../app/editor.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {levelOf} from '../model/doc.ts';
-import {said, selectionText} from './describe.ts';
+import {knownOf, news, overview, said, selectionText, type Known} from './describe.ts';
 import {systemText} from './knowledge.ts';
 import type {Aside, Draft, Keeper, Kept, Unkept} from './keep.ts';
 import type {Photo} from './photos.ts';
-import {ProviderError, type Content, type Dump, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
+import {HOLDS, ProviderError, type Content, type Dump, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
 import type {About, Library} from './others.ts';
+import {firstWrite, MATTERS, recap, sizeOf, TAKEN_BACK, tokensOf, type Way} from './recap.ts';
 import {Refs} from './refs.ts';
 import {AGAIN, type Running, type Sharing} from './share.ts';
 import {t} from '../i18n/index.ts';
 import {knownServer} from '../io/server.ts';
-import {readHouse, TOOLS, useTool, type Photograph, type Workplace} from './tools.ts';
+import {TOOLS, useTool, type Photograph, type Workplace} from './tools.ts';
 
 export type StepState = 'coming' | 'running' | 'done' | 'partly' | 'failed';
 export type Piece =
     | {kind: 'text'; text: string}
     | {kind: 'note'; text: string}
-    | {kind: 'step'; id: string; tool: string; /** the model's own words for it, if it has any */ summary: string; state: StepState; picture?: string; /** another house was looked at */ about?: About};
+    | {kind: 'step'; id: string; tool: string; /** the model's own words for it, if it has any */ summary: string; state: StepState; picture?: string; /** another house was looked at */ about?: About; /** how long it took (ms) */ ms?: number; /** the short names of what it made or changed */ names?: string[]};
 /** `lost`: the page was thrown away in the middle of it */
 export type End = 'done' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
 /** nothing is wrong with what was said, only the way was blocked: it can go on from there */
 const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'nonet', 'server', 'line', 'login', 'rate', 'busy', 'key', 'credit'];
-/** what was said is itself the trouble: it is taken back and put into the field again */
-const TAKEN_BACK: readonly (End | undefined)[] = ['refused', 'large', 'model', 'other'];
 
-export interface Mine { who: 'me'; id: number; text: string; photos: {id: string; name: string; thumb: string}[]; /** where several people talk about the same house */ by?: string }
+export interface Mine {
+    who: 'me';
+    id: number;
+    text: string;
+    photos: {id: string; name: string; thumb: string}[];
+    /** where several people talk about the same house */
+    by?: string;
+    /** from here on the model knows nothing of what stands above but this */
+    begins?: {way: 'recap' | 'new'; text: string};
+}
+/** One request to the model. */
+export interface Round extends Usage { /** when it began */ at: number; /** how long it took */ ms: number }
 export interface Answer {
     who: 'it';
     id: number;
@@ -40,6 +50,10 @@ export interface Answer {
     after: HomeDoc | null;
     undone: boolean;
     usage: Usage;
+    /** missing in answers from before they were kept */
+    rounds?: Round[];
+    /** how long it took altogether, tools included (ms) */
+    ms?: number;
     /** so many pieces belong to turns the model knows it has finished */
     solid: number;
 }
@@ -55,7 +69,9 @@ const byDocument = ({store}: Editor): Where => ({
 });
 
 /** What is kept over a reload. Documents are not in here, only what they are recognised by. */
-interface Memory { entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; after: string; session: Dump['head'] }
+interface Memory { entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; /** missing in older ones */ seen?: Known | null; after: string; session: Dump['head'] }
+/** The conversation has been left for so long that going on with all of it is dear. What each way costs at least with the next message, in dollars. */
+export interface Pause { tokens: number; costs: Record<Way, number> }
 /** Is it the same house as before the reload? */
 function mark(doc: HomeDoc | null): string {
     if (!doc) return '';
@@ -68,7 +84,11 @@ function mark(doc: HomeDoc | null): string {
 /** A conversation that was ended here, as it was: it can be had back until something new is said, as long as the page is there. */
 interface Ended { house: Id; entries: Entry[]; usage: Usage; count: number; refs: Refs; known: HomeDoc | null; session: Session | null; photos: [string, Photo][]; /** it is gone from this browser's database */ cleared: Promise<void> }
 const NOTHING: Usage = {in: 0, out: 0, read: 0, write: 0};
-const sum = (a: Usage, b: Usage): Usage => ({in: a.in + b.in, out: a.out + b.out, read: a.read + b.read, write: a.write + b.write});
+const both = (a?: number, b?: number): number | undefined => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+function sum(a: Usage, b: Usage): Usage {
+    const long = both(a.long, b.long), usd = both(a.usd, b.usd);
+    return {in: a.in + b.in, out: a.out + b.out, read: a.read + b.read, write: a.write + b.write, ...(long === undefined ? {} : {long}), ...(usd === undefined ? {} : {usd})};
+}
 
 export class Chat {
     entries: Entry[] = [];
@@ -86,6 +106,11 @@ export class Chat {
     #count = 0;
     /** the house as the model knows it */
     #known: HomeDoc | null = null;
+    /** the same, line by line: this is there after a reload too. null: it has not been told anything yet */
+    #seen: Known | null = null;
+    #cold: ReturnType<typeof setTimeout> | undefined;
+    /** the way that is taken when the person just goes on writing */
+    way: Way = 'recap';
     #where: Where;
     /** the house this conversation is about */
     #house: Id;
@@ -129,7 +154,10 @@ export class Chat {
         }) ?? (() => undefined), sharing?.subscribe(house => { if (house === null || house === this.#house) void this.#meet(); }) ?? (() => undefined), this.#where.subscribe(() => this.#look()), editor.store.subscribe(e => {
             if (e === 'doc' || e === 'history') this.#tell();
         })];
-        this.#off = () => offs.forEach(f => f());
+        this.#off = () => {
+            clearTimeout(this.#cold);
+            offs.forEach(f => f());
+        };
     }
     /** Another house has its own conversation. An answer that is going on is stopped cleanly, and can be gone on with where it belongs. */
     #look(): void {
@@ -201,6 +229,9 @@ export class Chat {
         this.#session = null;
         this.#refs = new Refs();
         this.#known = null;
+        this.#seen = null;
+        this.way = 'recap';
+        clearTimeout(this.#cold);
         this.#count = 0;
         this.elsewhere = null;
         this.endedBy = null;
@@ -235,14 +266,44 @@ export class Chat {
             this.#count = m.count;
             this.#refs = Refs.from(m.refs);
             this.#known = m.known === now ? doc : null;
+            this.#seen = m.seen ?? null;
             for (const p of kept.photos) this.photos.set(p.id, p);
             this.#session = this.#provider.open({system: '', tools: []}, {head: m.session, said: kept.said});
+            const {price} = this.#session, priced = (u: Usage): Usage => (u.usd === undefined && u.out ? {...u, usd: price(u)} : u);
+            this.usage = priced(this.usage);
+            for (const e of this.entries) if (e.who === 'it') e.usage = priced(e.usage);
             const last = this.entries.at(-1);
             if (last?.who === 'it') {
                 if (m.after && m.after === now) last.after = doc;
                 if (!last.end && !this.elsewhere) this.#close(last, 'lost');
             }
         }
+        this.#wait();
+    }
+    /** The moment from which going on is dear comes by itself, while the page is open. */
+    #wait(): void {
+        clearTimeout(this.#cold);
+        const rest = this.#lastAsked + HOLDS - Date.now();
+        if (rest > 0) this.#cold = setTimeout(() => this.#tell(), rest);
+    }
+    /** when the model was asked last; 0: long ago, or nobody has kept it */
+    get #lastAsked(): number {
+        for (const e of this.entries.toReversed()) if (e.who === 'it' && e.rounds?.length) return e.rounds.at(-1)!.at;
+        return 0;
+    }
+    #weighed: {answer: Answer; doc: HomeDoc; costs: Record<Way, number>; tokens: number} | null = null;
+    /** Is a choice due before the next message? null: no, it just goes on. */
+    get pause(): Pause | null {
+        const session = this.#session, last = this.entries.at(-1), {doc, levelId} = this.#editor.store;
+        if (!session || last?.who !== 'it' || !last.end || last.end === 'full' || this.busy || this.elsewhere || Date.now() - this.#lastAsked < HOLDS) return null;
+        // it is asked at every stroke of a key
+        if (this.#weighed?.answer !== last || this.#weighed.doc !== doc) {
+            const cost = (tokens: number): number => session.price(firstWrite(tokens));
+            const tokens = sizeOf(this.entries, session.rounds()), fresh = tokensOf(systemText().length + JSON.stringify(TOOLS).length + overview(doc, this.#refs, levelId).length);
+            this.#weighed = {answer: last, doc, tokens, costs: {all: cost(tokens), new: cost(fresh), recap: cost(fresh + tokensOf(recap(this.entries).length))}};
+        }
+        const {costs, tokens} = this.#weighed;
+        return costs.all - costs.recap >= MATTERS ? {costs, tokens} : null;
     }
     /** What was said on other devices comes here, and the other way round. Not while an answer is given here: then this is the place where it goes on. */
     #meet(): Promise<void> {
@@ -314,7 +375,7 @@ export class Chat {
         if (!this.#keeper || !this.#session) return;
         const {head, said: words} = this.#session.dump(), last = this.entries.at(-1);
         const memory: Memory = {
-            usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), after: mark(last?.who === 'it' ? last.after : null), session: head,
+            usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), seen: this.#known ? knownOf(this.#known, this.#refs) : this.#seen, after: mark(last?.who === 'it' ? last.after : null), session: head,
             entries: this.entries.map(e => (e.who === 'it' ? {...e, after: null, pieces: e.pieces.map(p => ({...p}))} : e)),
         };
         const house = this.#house;
@@ -385,6 +446,7 @@ export class Chat {
         this.#known = was.known;
         this.#session = was.session;
         for (const [id, p] of was.photos) this.photos.set(id, p);
+        this.#wait();
         this.#tell();
         await was.cleared;
         if (this.#session === was.session) void this.#keep();
@@ -402,18 +464,29 @@ export class Chat {
         this.#tell();
     }
 
-    async send(text: string, photos: readonly Photo[] = []): Promise<void> {
+    /** `way`: how to go on where a choice is due (`pause`); by default as chosen before. */
+    async send(text: string, photos: readonly Photo[] = [], way: Way = this.way): Promise<void> {
         if (this.#moving) await this.#moving;
         if (this.busy || this.elsewhere || (this.#sharing && !(await this.#claim()))) return;
         this.#ended = null;
         this.endedBy = null;
         photos = this.#named(photos);
         const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING, solid: 0};
-        this.entries = [...this.entries, {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb})), ...(this.#sharing && knownServer()?.user?.name ? {by: knownServer()!.user!.name} : {})}, answer];
+        // another device may have gone on in the meantime, and then there is nothing to choose any more
+        const was = this.#session, knew = this.#known, seen = this.#seen, begins = way !== 'all' && this.pause ? {way, text: way === 'recap' ? recap(this.entries) : ''} : undefined;
+        this.way = 'recap';
+        const mine: Mine = {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb})), ...(this.#sharing && knownServer()?.user?.name ? {by: knownServer()!.user!.name} : {}), ...(begins ? {begins} : {})};
+        this.entries = [...this.entries, mine, answer];
         for (const p of photos) this.photos.set(p.id, p);
-        const session = this.#session ??= this.#provider.open({system: systemText(), tools: TOOLS}), from = session.mark();
+        const opening = {system: systemText(), tools: TOOLS};
+        if (begins) {
+            // a new conversation takes the model that is set now, one that goes on keeps its own
+            this.#session = begins.way === 'recap' && was ? was.anew(opening) : this.#provider.open(opening);
+            this.#known = this.#seen = null;
+        }
+        const session = this.#session ??= this.#provider.open(opening), from = session.mark();
         this.draft = {text: '', photos: []};
-        session.say(this.#words(text, photos, this.#place()));
+        session.say(this.#words(text, photos, begins));
         const run = this.#run(session, answer);
         // after the conversation: at every moment the words are in one place or the other
         this.keepDraft();
@@ -421,8 +494,14 @@ export class Chat {
         // what was not answered is not dragged along: it would be refused again with every word that follows
         if (!TAKEN_BACK.includes(answer.end) || this.#session !== session) return;
         session.back(from);
-        // the house may have been changed in the part that is forgotten
-        this.#known = null;
+        // what was changed in the part that is forgotten is told as news
+        this.#known = knew;
+        this.#seen = seen;
+        // nobody has answered to the new beginning: the old conversation is still the one
+        if (begins) {
+            this.#session = was;
+            delete mine.begins;
+        }
         if (!this.draft.text && !this.draft.photos.length) {
             this.draft = {text, photos: [...photos]};
             this.keepDraft();
@@ -481,7 +560,7 @@ export class Chat {
         return this.#ending = this.#answer(session, answer);
     }
     async #answer(session: Session, answer: Answer): Promise<void> {
-        const run = this.#running = new AbortController();
+        const run = this.#running = new AbortController(), began = Date.now();
         let end: End;
         const house = this.#house;
         this.#taken = false;
@@ -504,6 +583,8 @@ export class Chat {
         // the house was left, not the answer: it can go on when somebody comes back
         if (end === 'stopped' && (this.#taken || !this.#here)) end = 'lost';
         this.#close(answer, end);
+        answer.ms = (answer.ms ?? 0) + Date.now() - began;
+        this.#wait();
         // another conversation has begun meanwhile: this one is not kept any more
         if (this.#running !== run) return;
         this.#running = null;
@@ -513,15 +594,22 @@ export class Chat {
     }
 
     /** What the person says, with what they see while they say it. */
-    #words(text: string, photos: readonly Photo[], place: Workplace): Content[] {
+    #words(text: string, photos: readonly Photo[], begins?: Mine['begins']): Content[] {
         const {store} = this.#editor, doc = store.doc, out: Content[] = [];
+        if (begins?.way === 'recap') {
+            const there = [...this.photos.keys()].filter(id => !photos.some(p => p.id === id));
+            out.push({kind: 'text', text: `<recap>\nThis conversation was left for a while and goes on now. Here is what was said, without the pictures, the results of your tools and your thoughts. What the person asked for, decided and corrected still holds. For the house only the state below counts: it is as it is now.${there.length ? ` The photos (${there.join(', ')}) are still there: look at one again with zoom_photo when it matters (x 0, y 0, w 1, h 1 is all of it).` : ''}\n\n${begins.text}\n</recap>`});
+        }
         for (const p of photos) {
             out.push({kind: 'text', text: `${p.id} ${said(p.name)}${p.kind === 'picture' ? ` ${p.width}×${p.height}` : ' (PDF)'}:`});
             out.push(p.kind === 'pdf' ? {kind: 'pdf', data: p.data, name: p.id} : {kind: 'picture', data: p.data});
         }
         const state: string[] = [];
-        if (!this.#known) state.push(readHouse(place));
-        else if (this.#known !== doc) state.push('The person has changed the house since your last step. Use read_house before you rely on anything you remember.');
+        if (this.#known !== doc) {
+            const seen = this.#known ? knownOf(this.#known, this.#refs) : this.#seen, since = seen && news(doc, this.#refs, seen);
+            if (since === null) state.push(...(seen ? ['The house has changed a lot since your last step. This is how it is now:'] : []), overview(doc, this.#refs, store.levelId));
+            else if (since) state.push(`The person has changed the house since your last step. This is different now, everything else is as you know it:\n${since}`);
+        }
         const level = levelOf(doc, store.levelId);
         state.push(`On the screen: storey ${this.#refs.name('level', store.levelId)} ${said(level?.name ?? '')}.`);
         if (store.selection.length) state.push(`Selected ("this"): ${selectionText(doc, this.#refs, store.selection)}.`);
@@ -533,7 +621,8 @@ export class Chat {
 
     async #loop(session: Session, place: Workplace, answer: Answer, signal: AbortSignal): Promise<End> {
         for (let round = 0; round < ROUNDS; round++) {
-            const from = answer.pieces.length, turn = await session.turn(this.#hearing(answer, from, signal), signal);
+            const from = answer.pieces.length, at = Date.now(), turn = await session.turn(this.#hearing(answer, from, signal), signal);
+            (answer.rounds ??= []).push({at, ms: Date.now() - at, ...turn.usage});
             answer.usage = sum(answer.usage, turn.usage);
             this.usage = sum(this.usage, turn.usage);
             this.#tell();
@@ -556,12 +645,14 @@ export class Chat {
                 // so that the row is on the screen before the work begins
                 await new Promise(go => setTimeout(go, 0));
                 try {
-                    const before = this.#editor.store.doc, done = await useTool(c.name, c.input, place);
+                    const before = this.#editor.store.doc, began = Date.now(), done = await useTool(c.name, c.input, place);
+                    if (step) step.ms = Date.now() - began;
                     if (done.made) {
                         // the person has done something in between: then the steps are no longer in one row
                         answer.steps = answer.after && answer.after !== before ? 1 : answer.steps + 1;
                         answer.after = this.#known = done.made;
                     }
+                    if (step && done.names?.length) step.names = done.names;
                     if (step && done.picture) step.picture = done.picture;
                     if (step && done.about) step.about = done.about;
                     else if (step) delete step.about;

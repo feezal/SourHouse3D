@@ -20,7 +20,7 @@ import {plants} from './sets/plants.ts';
 import {outdoor} from './sets/outdoor.ts';
 import {decor} from './sets/decor.ts';
 import {smarthome} from './sets/smarthome.ts';
-import {vehicles} from './sets/vehicles.ts';
+import {carsInto, vehicles} from './sets/vehicles.ts';
 
 const types = new Map<string, ItemType>();
 for (const x of [seating, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
@@ -47,12 +47,19 @@ export function registerItemType(x: ItemType): void {
     types.set(x.id, x);
     version++;
 }
+carsInto(registerItemType);
 export function unregisterItemType(id: string): void {
     if (types.delete(id)) version++;
 }
 /** The looks of add-on sets, in place of those that were there before. The types that have looks are made anew, so whatever was built from them is too. */
 export function adoptLooks(looks: readonly Look[]): void {
     for (const x of metalTypes(looks)) registerItemType(x);
+}
+/** Fetches the shapes of these types where they are not there yet (cars). True if any arrived only now: what was built of them before is a stand-in. */
+export async function loadShapes(ids: Iterable<string>): Promise<boolean> {
+    const waiting = [...new Set(ids)].map(id => types.get(id)?.load).filter(l => l !== undefined);
+    await Promise.all(waiting.map(l => l()));
+    return waiting.length > 0;
 }
 /** What a new piece of a type starts with. */
 export const freshOf = (x: ItemType): {size: ItemSize; params?: Params} => x.fresh ?? {size: x.size};

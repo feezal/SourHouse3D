@@ -40,18 +40,39 @@ const meet = (a: number, b: number, r: number): number => {
 };
 const slant = (s: number): number => 1 / Math.sqrt(1 + s * s);
 
+/** By how much the rim of a wheel arch stands out of the flank unless the car says it, and over which way the flank comes up to it. */
+export const FLARE = 0.008;
+export const REACH = 0.09;
+/** how far inside the rim of its arch a tyre stands at least */
+const INSIDE = 0.012;
 /** The front number plate is the foremost of a car; the body begins this far behind it. */
 export const PLATE = 0.012;
 
 export function bodyField(c: CarData): Field {
     const b = c.body, half = c.width / 2, r = b.round;
     const deck = curve(b.deck), crown = curve(b.crown), plan = curve(b.plan), flank = curve(b.flank), nose = curve(b.nose), tail = curve(b.tail);
+    const flare = c.arch.flare ?? FLARE, lines = (b.lines ?? []).map(l => ({...l, y: curve(l.at)}));
+    const ease = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
     return (x, y, q) => {
-        let wide = plan(q)[0] - flank(y)[0];
+        // the widest places are the rims of the wheel arches; the flank stands back from them a little
+        let wide = plan(q)[0] - flank(y)[0] - flare, cover = 0;
+        for (const a of c.axles) {
+            const out = Math.hypot(q - a.q, y - a.tyre.r) - a.tyre.r - c.arch.gap;
+            if (out < REACH) wide += out <= 0 ? flare : flare * (1 - out / REACH) ** 2;
+            // a tyre never stands proud of its arch: where the wing is too narrow there, it is drawn out over it
+            if (out < 0.25) cover = (a.track + a.tyre.w) / 2 + INSIDE - 1.5 * Math.max(0, out) ** 2;
+        }
+        // a line along the flank is an edge: the skin stands out there and falls back above and below
+        for (const l of lines) {
+            if (q <= l.from || q >= l.to) continue;
+            const dy = y - l.y(q)[0], k = dy >= 0 ? 1 - dy / l.up : 1 + dy / l.down;
+            if (k > 0) wide += l.by * k * k * ease((q - l.from) / 0.25) * ease((l.to - q) / 0.25);
+        }
         for (const s of b.swell ?? []) {
             const u = (q - s.at[0]) / s.reach[0], v = (y - s.at[1]) / s.reach[1], k = u * u + v * v;
             if (k < 1) wide += s.by * (1 - k) ** 2;
         }
+        if (cover) wide = meet(wide, cover, 0.012);
         const side = x - wide, k = Math.min(1.1, Math.abs(x) / half);
         const [dy, ds] = deck(q), top = (y - dy + crown(q)[0] * k ** 2.4) * slant(ds);
         const [nq, ns] = nose(y), [tq, ts] = tail(y), [na, np] = b.bow.nose, [ta, tp] = b.bow.tail;
@@ -76,7 +97,7 @@ export function cabinField(c: CarData): Field {
 }
 
 export function normalAt(f: Field, [x, y, q]: V3): V3 {
-    const h = 0.004;
+    const h = 0.0015;
     return norm3([f(x + h, y, q) - f(x - h, y, q), f(x, y + h, q) - f(x, y - h, q), f(x, y, q + h) - f(x, y, q - h)]);
 }
 /** Where the way from `a` (inside) to `b` (outside) leaves the body. */

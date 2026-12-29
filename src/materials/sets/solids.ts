@@ -39,7 +39,7 @@ export const solids: MaterialDef[] = [
         id: 'car-paint', name: t('Autolack', 'Car paint'), category: 'paint', uses: ['outdoor'], keywords: ['autolack', 'metallic', 'lack', 'fahrzeug', 'car', 'paint'],
         color: '#8b9094', tintable: true, swatches: car, roughness: 0.2, metalness: 0.35,
         params: [select('kind', t('Art', 'Kind'), 'metallic', [['metallic', 'Metallic', 'Metallic'], ['solid', 'Uni', 'Solid'], ['matt', 'Matt', 'Matt']])],
-        look: f => (f.params?.kind === 'matt' ? {roughness: 0.55, metalness: 0.3} : f.params?.kind === 'solid' ? {roughness: 0.14, metalness: 0} : {roughness: 0.22, metalness: 0.35}),
+        look: f => (f.params?.kind === 'matt' ? {roughness: 0.55, metalness: 0.3} : f.params?.kind === 'solid' ? {roughness: 0.3, metalness: 0, coat: 1} : {roughness: 0.34, metalness: 0.5, coat: 1}),
     },
     {
         id: 'plastic', name: t('Kunststoff', 'Plastic'), category: 'plastic', uses: ['furniture', 'outdoor', 'joinery'], keywords: ['kunststoff', 'plastik', 'fenster', 'rahmen', 'pvc', 'plastic', 'upvc'],

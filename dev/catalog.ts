@@ -6,12 +6,13 @@
 //   &addon=/x.json                      with an add-on set (docs/addon-sets.md)
 //   &view=back|front|top|side            another view than 3/4 from the front; &yaw=30&pitch=20
 //   &views=0/5,90/4,38/14              several views of each, as yaw/pitch
+//   &same=1                              all at the scale of the largest, on one ground line
 //   &cols=5&cell=280                     the grid
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {poseOf} from '../src/build/motion.ts';
 import type {Part} from '../src/build/types.ts';
-import {adoptLooks, allItemTypes, itemType, resolveParams, slotsOf} from '../src/catalog/index.ts';
+import {adoptLooks, allItemTypes, itemType, loadShapes, resolveParams, slotsOf} from '../src/catalog/index.ts';
 import {looksOf} from '../src/io/addon-sets.ts';
 import type {ItemSize, ItemType} from '../src/catalog/types.ts';
 import {finishLook, materialDef} from '../src/materials/index.ts';
@@ -26,6 +27,8 @@ const ids = (q.get('ids') ?? '').split(',').filter(Boolean);
 let types = wanted.flatMap(s => sets[`../src/catalog/sets/${s}.ts`]?.[s] ?? allItemTypes().filter(x => x.category === s));
 if (ids.length) types = ids.map(id => itemType(id)).filter(x => x !== undefined);
 else if (!wanted.length) types = allItemTypes();
+// cars are blocks until their shapes have been fetched
+if (await loadShapes(types.map(x => x.id))) types = types.map(x => itemType(x.id) ?? x);
 const given = JSON.parse(q.get('params') ?? '{}') as Record<string, number | string | boolean>;
 
 interface Entry { type: ItemType; size: ItemSize; params: Record<string, number | string | boolean>; label: string }
@@ -55,9 +58,8 @@ function material(f: Finish, flags: {glass?: boolean; glow?: boolean; doubleSide
     if (old) return old;
     const def = materialDef(f.material), look = finishLook(f);
     const color = new THREE.Color(look.color);
-    const m = new THREE.MeshStandardMaterial({
-        color, roughness: look.roughness, metalness: look.metalness, side: flags.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    });
+    const basic = {color, roughness: look.roughness, metalness: look.metalness, side: flags.doubleSided ? THREE.DoubleSide : THREE.FrontSide};
+    const m = look.coat ? new THREE.MeshPhysicalMaterial({...basic, clearcoat: look.coat, clearcoatRoughness: 0.1}) : new THREE.MeshStandardMaterial(basic);
     const opacity = flags.glass && look.opacity === 1 ? 0.3 : look.opacity;
     if (opacity < 1) Object.assign(m, {transparent: true, opacity, depthWrite: false, roughness: 0.05});
     if (flags.glow) Object.assign(m, {emissive: color, emissiveIntensity: 0.9});
@@ -93,6 +95,8 @@ const views: Record<string, [number, number]> = {front: [0, 8], back: [155, 25],
 const [yaw0, pitch0] = views[q.get('view') ?? '34'] ?? views['34']!;
 const angles = (q.get('views') ?? `${q.get('yaw') ?? yaw0}/${q.get('pitch') ?? pitch0}`).split(',').map(v => v.split('/').map(a => Number(a) * Math.PI / 180) as [number, number]);
 
+// all at one scale, standing on one line: to compare them
+const same = q.get('same') ? Math.max(...entries.map(e => Math.hypot(e.size.w, e.size.d, e.size.h) / 2)) : 0;
 const NS = 'http://www.w3.org/2000/svg';
 function symbol(e: Entry): SVGElement | undefined {
     const paths = e.type.symbol?.(e.size, e.params);
@@ -142,8 +146,8 @@ for (const e of entries) for (const [yaw, pitch] of angles) {
             scene.add(mesh);
             triangles += p.mesh.indices.length / 3;
         }
-        const {w, d, h} = e.size, big = Math.max(w, d, h), radius = Math.hypot(w, d, h) / 2;
-        const target = new THREE.Vector3(0, h / 2, 0);
+        const {w, d, h} = e.size, big = Math.max(w, d, h), radius = same || Math.hypot(w, d, h) / 2;
+        const target = new THREE.Vector3(0, same ? same * 0.26 : h / 2, 0);
         const plane = new THREE.Mesh(new THREE.PlaneGeometry(40 * big, 40 * big), new THREE.MeshStandardMaterial({color: '#d9d5cd', roughness: 1}));
         if (e.type.mount === 'wall') plane.position.set(0, h / 2, -d / 2 - 0.0005);
         else {

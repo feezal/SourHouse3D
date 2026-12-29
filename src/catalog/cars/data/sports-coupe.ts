@@ -1,9 +1,10 @@
-// A two-door sports coupé with its engine in the tail: short nose without a radiator grille, cabin forward, wide rear wings,
-// a rear window that ends in a flat, louvred engine deck with a tail edge. Measures: the middle of its class, lines of our own.
+// A two-door sports coupé with its engine behind the seats: short nose without a radiator grille, cabin forward, wide rear
+// wings, a rear window that ends in a flat, louvred engine deck with a tail edge. Measures: the middle of its class, lines of our own.
+import {beam, intake, lamp, red, strip} from '../draw.ts';
 import type {CarData} from '../types.ts';
 
 export const sportsCoupe: CarData = {
-    id: 'car-sports-coupe', name: {de: 'Sportwagen, Heckmotor', en: 'Sports car, rear engine'}, keywords: ['sportwagen', 'coupé', 'coupe', 'heckmotor', 'zweitürer', 'sports car'],
+    id: 'car-sports-coupe', name: {de: 'Sportwagen', en: 'Sports car'}, keywords: ['sportwagen', 'coupé', 'coupe', 'mittelmotor', 'heckmotor', 'zweitürer', 'zweisitzer', 'sports car', 'supercar'],
     length: 4.44, width: 1.87, mirrors: 2.03, height: 1.29,
     axles: [{q: 0.96, track: 1.58, tyre: {r: 0.335, w: 0.235, rim: 0.243}}, {q: 3.42, track: 1.56, tyre: {r: 0.35, w: 0.295, rim: 0.256}}],
     arch: {gap: 0.028},
@@ -17,6 +18,7 @@ export const sportsCoupe: CarData = {
         tail: [[0.13, 0.2], [0.22, 0.12], [0.34, 0.03], [0.45, 0], [0.56, 0.02], [0.68, 0.05], [0.78, 0.05], [0.86, 0.025], [0.92, 0.02]],
         bow: {nose: [0.32, 2.3], tail: [0.2, 2.6]},
         round: {shoulder: 0.1, corner: 0.22, sill: 0.04, edge: 0.05},
+        lines: [{at: [[1.3, 0.66], [2.4, 0.69], [3.3, 0.76]], from: 1.3, to: 3.4, by: 0.006, up: 0.05, down: 0.1}],
         swell: [{at: [0.96, 0.6], reach: [0.7, 0.4], by: 0.032}, {at: [3.42, 0.62], reach: [0.95, 0.46], by: 0.03}],
     },
     cabin: {
@@ -38,24 +40,23 @@ export const sportsCoupe: CarData = {
         {of: 'cabin', on: 'side', slot: 'gap', line: [[2.72, 0.9], [2.79, 1.05]], width: 0.016},
         {of: 'cabin', on: 'side', slot: 'gap', line: [[2.8, 0.9], [2.85, 1.01]], width: 0.016},
         // front: no radiator, only openings low down; slim lamps lying in the wings
-        {of: 'body', on: 'nose', slot: 'housing', shape: [[0.62, 0.5], [0.9, 0.52], [1.36, 0.615], [1.32, 0.645], [0.96, 0.6], [0.66, 0.545]], r: 0.02},
-        {of: 'body', on: 'nose', slot: 'lights', shape: [[0.73, 0.523], [0.82, 0.53], [0.82, 0.564], [0.73, 0.547]], r: 0.012},
-        {of: 'body', on: 'nose', slot: 'lights', shape: [[0.86, 0.535], [0.95, 0.548], [0.95, 0.588], [0.86, 0.571]], r: 0.012},
-        {of: 'body', on: 'nose', slot: 'lights', line: [[1.02, 0.572], [1.28, 0.625]], width: 0.013},
-        {of: 'body', on: 'nose', slot: 'trim', shape: [[0.56, 0.24], [0.94, 0.24], [1.06, 0.4], [0.9, 0.4], [0.62, 0.33]], r: 0.025},
-        {of: 'body', on: 'nose', slot: 'gap', line: [[0.62, 0.285], [0.98, 0.285]], width: 0.012},
-        {of: 'body', on: 'nose', slot: 'gap', line: [[0.7, 0.325], [1.0, 0.325]], width: 0.012},
-        {of: 'body', on: 'nose', slot: 'trim', shape: [[-0.1, 0.235], [0.44, 0.235], [0.5, 0.3], [-0.1, 0.31]], r: 0.02},
-        {of: 'body', on: 'nose', slot: 'gap', line: [[-0.1, 0.275], [0.44, 0.272]], width: 0.012},
+        lamp([[0.62, 0.5], [0.9, 0.52], [1.36, 0.615], [1.32, 0.645], [0.96, 0.6], [0.66, 0.545]], 0.02),
+        beam([[0.73, 0.523], [0.82, 0.53], [0.82, 0.564], [0.73, 0.547]], 0.012),
+        beam([[0.86, 0.535], [0.95, 0.548], [0.95, 0.588], [0.86, 0.571]], 0.012),
+        strip([[1.02, 0.572], [1.28, 0.625]], 0.013),
+        intake([[0.56, 0.24], [0.94, 0.24], [1.06, 0.4], [0.9, 0.4], [0.62, 0.33]], 0.025),
+        {of: 'body', on: 'nose', slot: 'trim', line: [[0.62, 0.285], [0.98, 0.285]], width: 0.014, depth: 0.012, lip: 0.004},
+        {of: 'body', on: 'nose', slot: 'trim', line: [[0.7, 0.33], [1.0, 0.33]], width: 0.014, depth: 0.012, lip: 0.004},
+        intake([[-0.1, 0.235], [0.44, 0.235], [0.5, 0.3], [-0.1, 0.31]], 0.02),
+        {of: 'body', on: 'nose', slot: 'trim', line: [[-0.1, 0.275], [0.46, 0.272]], width: 0.014, depth: 0.012, lip: 0.004},
         {of: 'body', on: 'nose', slot: 'trim', shape: [[-0.1, 0.1], [1.0, 0.1], [1.2, 0.18], [-0.1, 0.18]], r: 0},
         // tail: two short lamps a side, louvres over the engine, a dark lower part
-        {of: 'body', on: 'tail', slot: 'housing', shape: [[0.44, 0.655], [0.78, 0.665], [1.2, 0.7], [1.17, 0.755], [0.78, 0.745], [0.48, 0.725]], r: 0.02},
-        {of: 'body', on: 'tail', slot: 'tail', shape: [[0.5, 0.675], [0.68, 0.681], [0.7, 0.724], [0.52, 0.712]], r: 0.012},
-        {of: 'body', on: 'tail', slot: 'tail', shape: [[0.75, 0.684], [1.14, 0.713], [1.12, 0.738], [0.77, 0.728]], r: 0.012},
+        red([[0.44, 0.655], [0.78, 0.665], [1.2, 0.7], [1.17, 0.755], [0.78, 0.745], [0.48, 0.725]], 0.02),
+        strip([[0.5, 0.694], [0.78, 0.702], [1.14, 0.726]], 0.012, 0.03, 'tail', 'housing'),
         {of: 'body', on: 'tail', slot: 'trim', shape: [[-0.1, 0.05], [1.05, 0.05], [1.12, 0.28], [0.95, 0.36], [0.6, 0.4], [-0.1, 0.4]], r: 0.03},
         ...[0.1, 0.24, 0.38].map(x => ({of: 'body' as const, on: 'tail' as const, slot: 'gap' as const, line: [[x, 0.1], [x, 0.24]] as const, width: 0.02})),
         {of: 'body', on: 'tail', slot: 'rims', shape: [[0.52, 0.26], [0.72, 0.26], [0.72, 0.34], [0.52, 0.34]], r: 0.035},
-        {of: 'body', on: 'tail', slot: 'gap', shape: [[0.53, 0.27], [0.71, 0.27], [0.71, 0.33], [0.53, 0.33]], r: 0.028},
+        {of: 'body', on: 'tail', slot: 'gap', shape: [[0.53, 0.27], [0.71, 0.27], [0.71, 0.33], [0.53, 0.33]], r: 0.028, depth: 0.04, lip: 0.006},
         ...[3.78, 3.85, 3.92, 3.99, 4.06, 4.13].map(q => ({of: 'body' as const, on: 'top' as const, slot: 'gap' as const, line: [[q, -0.1], [q, 0.5]] as const, width: 0.026})),
         {of: 'body', on: 'side', slot: 'trim', line: [[1.3, 0.165], [3.06, 0.165]], width: 0.06},
         // joints
@@ -67,7 +68,11 @@ export const sportsCoupe: CarData = {
     doors: [{from: 1.4, to: 2.68, handle: [2.5, 0.72]}],
     seats: [{q: 2.4, y: 0.38, back: 0.56}, {q: 2.88, y: 0.44, back: 0.32}],
     dash: {q: 1.62, y: 0.8},
-    rim: {spokes: 10, dark: true},
+    rim: {design: 'multi', dark: true},
+    bright: 'black',
     plates: {front: 0.36, rear: 0.47},
+    filler: {side: 'right', q: 3.55, y: 0.835},
+    caliper: '#c9a227',
+    electric: false,
     paint: '#c8622a',
 };

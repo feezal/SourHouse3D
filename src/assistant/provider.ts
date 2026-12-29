@@ -10,7 +10,16 @@ export type Content =
 export interface Call { id: string; name: string; input: unknown }
 export interface Result { id: string; content: Content[]; failed: boolean }
 /** in millions of tokens it would be small numbers: tokens as they are */
-export interface Usage { in: number; out: number; read: number; write: number }
+export interface Usage {
+    in: number;
+    out: number;
+    read: number;
+    write: number;
+    /** so many of `write` were written for the long time, which costs more */
+    long?: number;
+    /** what it cost, in dollars, by the price list of that day; missing in what was kept before this was counted */
+    usd?: number;
+}
 
 export interface Turn {
     calls: Call[];
@@ -52,9 +61,18 @@ export interface Session {
     back(to: number): void;
     /** What it takes to go on after a reload, as plain data. `said` only grows at its end, and its entries never change. */
     dump(): Dump;
+    /** How many turns the model has taken since the person spoke last. */
+    rounds(): number;
+    /** what so many tokens cost with the model of this session, in dollars */
+    price(usage: Usage): number;
+    /** A new beginning with the same model: with these words and tools, and nothing said yet. */
+    anew(o: Opening): Session;
 }
+export interface Opening { system: string; tools: ToolSpec[] }
+/** So long after the beginning of a request what was said before is still at hand on the other side (ms). After that all of it is paid for again. */
+export const HOLDS = 3_600_000;
 export interface Dump { head: unknown; said: readonly unknown[] }
 export interface Provider {
     /** With a dump it goes on where that one was: with the same words, tools and model, whatever they are now. */
-    open(o: {system: string; tools: ToolSpec[]}, dump?: Dump): Session;
+    open(o: Opening, dump?: Dump): Session;
 }

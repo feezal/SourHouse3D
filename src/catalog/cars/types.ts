@@ -28,9 +28,13 @@ export type On =
     /** from above: [q, x] */
     | 'top';
 
-export type CarSlot = 'paint' | 'trim' | 'glass' | 'rims' | 'rubber' | 'lights' | 'tail' | 'plate' | 'seats';
-/** … and what nobody chooses: dark joints and the housings of the lamps, or nothing at all (a wheel arch) */
-export type CutSlot = CarSlot | 'gap' | 'housing' | 'none';
+export type CarSlot = 'paint' | 'trim' | 'bright' | 'glass' | 'rims' | 'rubber' | 'lights' | 'tail' | 'plate' | 'seats' | 'hood';
+/**
+ * … and what nobody chooses: dark joints, the housings of the lamps and their reflectors, the amber of an indicator, the clear
+ * glass over a lamp, nothing at all (a wheel arch), or what lies beneath (a ridge in the flank)
+ */
+export type CutSlot = CarSlot | 'gap' | 'housing' | 'mirror' | 'amber' | 'lens' | 'none' | 'same';
+export type WheelDesign = 'twin' | 'star' | 'multi' | 'aero';
 
 /** A piece of the skin in another material. Later ones lie on earlier ones. */
 export interface Region {
@@ -44,6 +48,16 @@ export interface Region {
     /** or a line, `width` wide */
     line?: readonly Pair[];
     width?: number;
+    /** It lies this deep in the skin (a joint, a lamp behind its glass), or stands out of it by as much if negative (a ridge)… */
+    depth?: number;
+    /** …and the skin goes down to it over this much around the outline (3 mm unless said)… */
+    lip?: number;
+    /** …in this material; without one, in what lies beneath. */
+    rim?: CutSlot;
+    /** clear glass lies over it where the skin was */
+    cover?: boolean;
+    /** on one side of the car only; the driver sits on the left */
+    only?: 'left' | 'right';
 }
 
 export interface Axle {
@@ -67,8 +81,8 @@ export interface CarData {
     mirrors: number;
     height: number;
     axles: readonly [Axle, Axle];
-    /** how much wider than the tyre the arch is cut, and a dark edge around it */
-    arch: {gap: number; lip?: number};
+    /** how much wider than the tyre the arch is cut, a dark edge around it, and by how much its rim stands out of the flank (8 mm unless said) */
+    arch: {gap: number; lip?: number; flare?: number};
     body: {
         /** height of the underside */
         under: number;
@@ -87,6 +101,11 @@ export interface CarData {
         bow: {nose: Pair; tail: Pair};
         /** radii: along the shoulder, at the front and rear corners, at the sill, along the edges of bonnet and tail */
         round: {shoulder: number; corner: number; sill: number; edge: number};
+        /**
+         * Lines along the flank that catch the light: at [q, y], between `from` and `to`, the skin stands out by `by` (or back, if
+         * negative) and is level with the flank again `up` above and `down` below.
+         */
+        lines?: readonly {at: Curve; from: number; to: number; by: number; up: number; down: number}[];
         /** wings that stand out: middle [q, y], reach [q, y], by how much */
         swell?: readonly {at: Pair; reach: Pair; by: number}[];
     };
@@ -117,8 +136,30 @@ export interface CarData {
     /** rows of seats: where the backs stand, height of the cushion, how high the backs are; `bench`: one across */
     seats: readonly {q: number; y: number; back: number; bench?: boolean}[];
     dash: {q: number; y: number};
-    rim: {spokes: number; twin?: boolean; dark?: boolean};
+    /** the wheels it comes with; the others can be chosen */
+    rim: {design: WheelDesign; dark?: boolean};
+    /** the strips around the windows */
+    bright: 'chrome' | 'black';
+    /** brake calipers in a colour of their own */
+    caliper?: string;
     plates: {front: number; rear: number};
     rails?: {from: number; to: number; x: number};
+    /** The flap for fuel or the charging plug: its middle. A cable to a wall box will end here. */
+    filler: {side: 'left' | 'right'; q: number; y: number};
+    /** cars of this class are commonly electric ones too */
+    electric: boolean;
+    /**
+     * An open car. `tub`: [q, x] the opening over the seats, seen from above, one half. The roof and the rear window of the
+     * cabin are then its fabric hood, which is down unless one closes it; open, the windscreen stands alone in a frame this thick.
+     */
+    open?: {tub: readonly Pair[]; r: number; frame: number};
+    /** tail pipes: where their middles are, sideways (both sides: give both) and up, and their radius */
+    exhaust?: {x: readonly number[]; y: number; r: number};
+    /** a short aerial on the roof, here */
+    fin?: number;
+    /** a spare wheel on the tail, its middle this high; it counts into the length */
+    spare?: number;
+    /** a wiper on the rear window */
+    rearWiper?: boolean;
     paint: string;
 }

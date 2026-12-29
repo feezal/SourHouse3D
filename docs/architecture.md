@@ -64,10 +64,15 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
   them, `stripStair` writes it back; sizes, handles and the ends are changed there, so the rectangle stays where it is and `x`, `y`, `rotation` stay the first step's.
-- **A car is a table** (`catalog/cars/data/`), built by one piece of code: the skin is a formula made of a few curves (`body.ts`), a coarse net is laid on it and takes its normals from the formula, so nothing
-  looks faceted; windows, lamps, joints and wheel arches are outlines cut out of the net (`cut.ts`), so their edges stay sharp. Another car is another table and a line in `sets/vehicles.ts`: at most
-  32,000 triangles and 8 kB of source, about 0.15 s to build, once. The tables are in the catalogue's chunk; loading them on their own is worth it from about 60 kB of them on. The cars are generic designs of their class with measures
-  typical of it: no maker's shapes, names or signs. One exists in one size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open.
+- **A car is a table** (`catalog/cars/data/`), built by one piece of code: the skin is a formula made of a few curves (`body.ts`), with lines along the flank that catch the light and wheel arches whose rims
+  stand out as far as the tyres need. A coarse net is laid on it and takes its normals from the formula, so nothing looks faceted. Windows, lamps, joints and wheel arches are outlines cut out of the net
+  (`cut.ts`), so their edges stay sharp; an outline may lie deeper than the skin, which then goes down to it over a slope: a joint is a groove, a lamp lies behind clear glass, a grille has slats. An open car
+  is the same skin, its cabin cut off behind the windscreen and an opening over the seats. `draw.ts` says the usual things shortly (a lamp, an intake, a joint). Another car is another table and a line in
+  `cars/all.ts` and in `sets/vehicles.ts`: at most 60,000 triangles and 9 kB of source, about 0.15 s to build, once; a test holds both lines together.
+- **Cars are fetched when the first one is asked for:** the catalogue knows a car by a card (`cars/card.ts`: name, measures, what can be chosen), which is all the search, the assistant and the inspector need. Its
+  `build` and `symbol` give a block of its size and fetch the tables and the tool in one piece (`ItemType.load`); when they are there, each car is another type under its id and the house is built again.
+  Pictures of the catalogue and the exports wait for `load` first (`loadShapes`). The cars are generic designs of their class with measures typical of it: no maker's shapes, names or signs. One exists in one
+  size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open. `filler` is where its flap is, for a charging cable to end at.
 - **An imported stair can become one of ours** (`geom/stair-model.ts` reads, `model/commands/stair-model.ts` converts). The treads are level surfaces that rise evenly; between two of them lies a front
   edge; parallel edges are a flight, what turns between flights is a bend. From that come a few plans that could be meant, each is laid out as our stair and compared with the piece from above, and the
   best one wins. `sure` means that it covers the piece closely: only those are converted by an import or by the one click for all; the others by the button in the panel, after a look. The stair keeps
@@ -155,6 +160,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
   refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
+- **What a conversation costs is mostly what is written into the model's cache**, not what is said. So: it is kept for an hour (writing is dearer than for five minutes, but
+  people pause for longer than that between two messages); a picture is made as small as its purpose allows before it is sent (`LOOKS`, `planSize` in `assistant/tools.ts`), because
+  nothing can be taken out afterwards; of a large house only the storey on the screen is told in full, and later what has become different (`overview`, `news` in
+  `assistant/describe.ts`; kept as a number for every line, so it works after a reload). After the hour a long conversation asks how to go on (`Chat.pause`): with a recap, anew, or
+  with everything. The recap (`assistant/recap.ts`) is put together from the visible words, without asking the model. What the person sees stays whole; `begins` at a message
+  says that the model knows nothing of what stands above but the recap. `SH_COST=1 npx vitest run test/assistant-cost.test.ts --reporter=verbose` plays a made-up conversation and shows what each measure saves.
 - **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation"
   (which can be taken back until something new is said),
   because a phone throws pages away as soon as the camera or another app needs the memory. The history is replayed exactly as it was; the key is never in it.

@@ -6,7 +6,7 @@ import {levelOf} from '../model/doc.ts';
 import {assetsOf, plainWalls} from '../model/commands/index.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {planSvg} from '../plan2d/export.ts';
-import {describe, outline, said as quoted} from './describe.ts';
+import {describe, facts, outline, overview, said as quoted} from './describe.ts';
 import {Bench, carryOut, OPERATIONS, type Source} from './operations.ts';
 import {listHouses, openOther, OtherProblem, preface, title, type About, type Library} from './others.ts';
 import {base64, cropPhoto, pictureOfSvg, type Photo} from './photos.ts';
@@ -38,10 +38,25 @@ export interface Done {
     picture?: string;
     /** what was looked at in another house, for the person to see */
     about?: About;
+    /** the short names of what was made or changed */
+    names?: string[];
     /** some operations were not possible */
     partly?: boolean;
     /** the document this made, if it made one */
     made?: HomeDoc;
+}
+
+/**
+ * How large a picture of the house is. It is paid for by its area (a token for every 28 × 28 pixels) and stays in the conversation, so it has to be right
+ * before it is sent: afterwards nothing may be changed any more. `normal` shows what stands where and in which colour, `high` the bars of a window.
+ */
+export const LOOKS = {normal: [756, 504], high: [1176, 784]} as const;
+/** The plan as large as its lettering needs: so many pixels for a metre, within these for the longer side. */
+const PLAN = {metre: 64, least: 560, most: 1008, high: 1400};
+/** `w`, `h`: the paper, in metres of the house */
+export function planSize(w: number, h: number, high = false): [number, number] {
+    const long = Math.max(w, h), side = high ? PLAN.high : Math.min(PLAN.most, Math.max(PLAN.least, long * PLAN.metre)), k = side / long;
+    return [Math.round(w * k), Math.round(h * k)];
 }
 
 const POINT: Schema = list(num(), '[x, y] in plan metres', 2, 2);
@@ -50,25 +65,26 @@ const share = (what: string): Schema => num(what, 0, 1);
 
 export const TOOLS: ToolSpec[] = [
     {
-        name: 'read_house', description: 'The house as it is now, in words and numbers, with the short names of everything in it. Everything, or one storey. Needed when the person has changed something since, or to look something up. With `house` another house of the person, which can only be read: first its outline, then the storeys you need with `level`.',
-        input: obj({level: str('only this storey; "all": every storey in full'), house: str('another house of the person: its name, or its short name (H1) from list_houses. Leave it out for the open house')}),
+        name: 'read_house', description: 'The house as it is now, in words and numbers, with the short names of everything in it: the storey on the screen and an outline of the others, or one storey in full with `level`. Only to look up what you have not been told: what the person changes is told to you, and what you change is in the results. With `house` another house of the person, which can only be read: first its outline, then the storeys you need with `level`.',
+        input: obj({level: str('only this storey, in full; "all": every storey in full, which is long'), house: str('another house of the person: its name, or its short name (H1) from list_houses. Leave it out for the open house')}),
     },
     {
         name: 'list_houses', description: 'The names of all houses of the person, with when, by whom and on what device each was changed. Only when they refer to another house and its name is not clear, or ask what houses there are.',
         input: obj({}),
     },
     {
-        name: 'change_house', description: 'Carries out a list of operations, one after the other, as one step the person can undo. What is not possible is left out and reported; the others are done. The operations and their fields are in your instructions.',
+        name: 'change_house', description: 'Carries out a list of operations, one after the other, as one step the person can undo. What is not possible is left out and reported; the others are done. The result names what was made and says what stands in the way of something: read it instead of looking. The operations and their fields are in your instructions.',
         input: obj({
             summary: str('two to six words in the language of the person: what this step does. They see it at once'),
             operations: {type: 'array', minItems: 1, maxItems: 300, items: {type: 'object', properties: {op: oneOf(Object.keys(OPERATIONS))}, required: ['op'], additionalProperties: true}},
         }, ['summary', 'operations']),
     },
     {
-        name: 'look', description: 'A picture of the house as it is now. "plan": the drawing of one storey. "house": the whole house from outside, from one side of the plan, a little from above. "eye": what a person sees from a point, in a room or outside; use it to compare with a photo. Of another house only the plan.',
+        name: 'look', description: 'A picture of the house as it is now. It costs time and money: ask for it when the numbers cannot tell you, and then for all the views you need at once, in the same turn as the change_house they show. "plan": the drawing of one storey. "house": the whole house from outside, from one side of the plan, a little from above. "eye": what a person sees from a point, in a room or outside; use it to compare with a photo. Of another house only the plan.',
         input: obj({
             view: oneOf(['plan', 'house', 'eye']), house: str('view plan: another house of the person, as in read_house'), level: str('plan and eye: the storey; default: the one on the screen'), side: oneOf(SIDES, 'house: the side of the plan one looks from; default bottom-left'),
             at: {...POINT, description: 'eye: where one stands, [x, y]'}, towards: {...POINT, description: 'eye: what one looks at, [x, y]'}, eye_height: num('eye: default 1.6', 0.1, 30),
+            detail: oneOf(['normal', 'high'], 'high: larger, only when something small decides, like the bars of a window or the pattern of a floor; otherwise leave it out'),
             tilt: num('eye: degrees up (+) or down (−); default −6', -80, 60), angle: num('eye: how wide the view is in degrees; a phone photo has about 65, its wide lens 100', 20, 110),
         }, ['view']),
     },
@@ -129,7 +145,7 @@ const another = (a: Record<string, unknown>): string | null => (typeof a['house'
 async function read(at: Workplace, a: Record<string, unknown>): Promise<Done> {
     const house = another(a), level = a['level'] as string | undefined, all = level?.toLowerCase() === 'all';
     const got = house === null ? null : await soon(at, openOther(at.library, at.refs, house));
-    if (!got || !('doc' in got)) return {content: said(`${got ? 'That is the open house itself.\n' : ''}${readHouse(at, all ? undefined : level)}`), failed: false};
+    if (!got || !('doc' in got)) return {content: said(`${got ? 'That is the open house itself.\n' : ''}${readHouse(at, level)}`), failed: false};
     const {doc, other, card} = got, only = level === undefined || all ? undefined : other.refs.level(doc, level);
     const text = only || all ? describe(doc, other.refs, undefined, only) : `${outline(doc, other.refs)}\nThis is the outline. Read a storey in full with level.`;
     return {content: said(`${preface(got)}\n${text}`), failed: false, about: {what: 'read', name: title(card), ...(only ? {storey: levelOf(doc, only)!.name} : {})}};
@@ -155,10 +171,16 @@ async function sources(at: Workplace, operations: readonly unknown[]): Promise<M
     return out;
 }
 
-export const readHouse = (at: Workplace, level?: string): string => {
-    const doc = at.editor.store.doc;
-    return describe(doc, at.refs, at.editor.store.levelId, level === undefined ? undefined : at.refs.level(doc, level));
+const readHouse = (at: Workplace, level?: string): string => {
+    const {doc, levelId} = at.editor.store;
+    if (level === undefined) return overview(doc, at.refs, levelId);
+    return describe(doc, at.refs, levelId, level.toLowerCase() === 'all' ? undefined : at.refs.level(doc, level));
 };
+/** The short names of what is different now, for those who read later what was done. */
+function touched(before: HomeDoc, after: HomeDoc, refs: Refs): string[] {
+    const was = facts(before, refs);
+    return [...facts(after, refs)].filter(([name, f]) => f.storey && was.get(name)?.line !== f.line).map(([name]) => name).slice(0, 12);
+}
 
 async function change(at: Workplace, summary: string, operations: unknown[]): Promise<Done> {
     const {editor} = at, {store} = editor, others = await sources(at, operations);
@@ -182,19 +204,23 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     const [only] = bench.touched;
     if (bench.touched.size === 1 && only !== store.levelId && levelOf(store.doc, only!)) store.setLevel(only!);
     if (empty) editor.lookAt({to: 'fit'});
-    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, ...about};
+    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, names: touched(before, store.doc, at.refs), ...about};
 }
 
 const inWall = (doc: HomeDoc, levelId: Id, p: Pt): boolean => plainWalls(doc, levelId).some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.05);
 
-const planOf = (doc: HomeDoc, levelId: Id): Promise<string> => pictureOfSvg(planSvg(doc, levelId, {dimensions: false, margin: 4, garden: false, roof: false}));
+/** the sheet is drawn at 1:100, so its millimetres are tenths of a metre */
+function planOf(doc: HomeDoc, levelId: Id, high: boolean): Promise<string> {
+    const svg = planSvg(doc, levelId, {dimensions: false, margin: 4, garden: false, roof: false}), [w, h] = ['width', 'height'].map(k => Number(new RegExp(`${k}="([\\d.]+)mm"`).exec(svg)![1]) / 10) as [number, number];
+    return pictureOfSvg(svg, Math.max(...planSize(w, h, high)));
+}
 
 async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
-    const house = another(a), got = house === null ? null : await soon(at, openOther(at.library, at.refs, house));
+    const house = another(a), got = house === null ? null : await soon(at, openOther(at.library, at.refs, house)), high = a['detail'] === 'high', [wide, tall] = LOOKS[high ? 'high' : 'normal'];
     if (got && 'doc' in got) {
         // in 3D there is one house at a time: a second scene beside it is more than a phone has room for
         if (a['view'] !== 'plan') throw new Problem('of another house there is only view "plan"; its form is in read_house: storeys, roof, pitch');
-        const {doc, other, card} = got, id = a['level'] === undefined ? mainLevel(doc) : other.refs.level(doc, a['level'] as string), data = await planOf(doc, id);
+        const {doc, other, card} = got, id = a['level'] === undefined ? mainLevel(doc) : other.refs.level(doc, a['level'] as string), data = await planOf(doc, id, high);
         return {
             content: [{kind: 'picture', data}, ...said(`${preface(got)}\nPlan of ${other.refs.name('level', id)}.`)], failed: false, picture: `data:image/jpeg;base64,${data}`,
             about: {what: 'plan', name: title(card), storey: levelOf(doc, id)!.name},
@@ -203,20 +229,20 @@ async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
     const {store} = at.editor, {doc} = store, fallback = levelOf(doc, at.levelId) ? at.levelId : store.levelId;
     const levelId = a['level'] === undefined ? fallback : at.refs.level(doc, a['level'] as string), level = levelOf(doc, levelId)!;
     const show = (data: string, text?: string): Done => ({content: [{kind: 'picture', data}, ...(text ? said(text) : [])], failed: false, picture: `data:image/jpeg;base64,${data}`});
-    if (a['view'] === 'plan') return show(await planOf(doc, levelId), `Plan of ${at.refs.name('level', levelId)}.`);
+    if (a['view'] === 'plan') return show(await planOf(doc, levelId, high), `Plan of ${at.refs.name('level', levelId)}.`);
     let blob: Blob | null, note = '';
     if (a['view'] === 'house') {
         // from the bottom one looks up the plan; the angle grows clockwise
         const i = SIDES.indexOf((a['side'] as string | undefined) ?? 'bottom-left');
-        blob = await at.photograph({yaw: i * Math.PI / 4, pitch: rad(-18)}, 1200, 800);
+        blob = await at.photograph({yaw: i * Math.PI / 4, pitch: rad(-18)}, wide, tall);
     } else {
         if (!a['at'] || !a['towards']) throw new Problem('view "eye" needs at and towards');
         const [p, q] = [a['at'], a['towards']].map(v => ({x: (v as number[])[0]!, y: (v as number[])[1]!})) as [Pt, Pt];
         if (Math.hypot(q.x - p.x, q.y - p.y) < 0.05) throw new Problem('at and towards are the same point');
         const inside = Object.values(doc.rooms).some(r => r.levelId === levelId && pointInPolygon(p, r.polygon));
-        const y = (inside ? level.elevation : doc.site.groundElevation) + ((a['eye_height'] as number | undefined) ?? 1.6), wide = rad((a['angle'] as number | undefined) ?? 70);
+        const y = (inside ? level.elevation : doc.site.groundElevation) + ((a['eye_height'] as number | undefined) ?? 1.6), open = rad((a['angle'] as number | undefined) ?? 70);
         if (inWall(doc, levelId, p)) note = 'You stand in a wall there; choose another point.';
-        blob = await at.photograph({eye: [p.x, y, p.y], yaw: Math.atan2(q.x - p.x, p.y - q.y), pitch: rad((a['tilt'] as number | undefined) ?? -6), fov: 2 * Math.atan(Math.tan(wide / 2) / 1.5) * 180 / Math.PI}, 1200, 800);
+        blob = await at.photograph({eye: [p.x, y, p.y], yaw: Math.atan2(q.x - p.x, p.y - q.y), pitch: rad((a['tilt'] as number | undefined) ?? -6), fov: 2 * Math.atan(Math.tan(open / 2) / 1.5) * 180 / Math.PI}, wide, tall);
     }
     if (!blob) throw new Problem('the 3D view is in use by the person just now; look at the plan instead');
     return show(await base64(blob), note);

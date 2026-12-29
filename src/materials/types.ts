@@ -38,6 +38,8 @@ export interface Look {
     opacity: number;
     /** metres */
     relief: number;
+    /** a clear coat over it, 0…1: it shines like glass whatever lies beneath (car paint) */
+    coat?: number;
 }
 
 export interface MaterialDef {

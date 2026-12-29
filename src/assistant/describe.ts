@@ -151,24 +151,77 @@ export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): str
         if (only && l.id !== only) out.push(`${head} — ${plainWalls(doc, l.id).length} walls, ${onLevel(doc.items, l.id).length} things, not listed`);
         else out.push(head, ...levelText(doc, l.id, refs));
     }
-    const own = current === undefined ? [] : offeredTypes(doc).filter(t => t.id.startsWith('asset:'));
+    if (current !== undefined && !only) out.push(...supplies(doc));
+    return out.join('\n');
+}
+/** What only this project or this server has to furnish with: the instructions know the catalogue everybody has. */
+function supplies(doc: HomeDoc): string[] {
+    const out: string[] = [], own = offeredTypes(doc).filter(t => t.id.startsWith('asset:'));
     const used = new Set(Object.values(doc.items).map(i => i.type));
     // those that stand in the house first: they are the ones somebody talks about
     if (own.length) out.push('## Imported and installed models (usable as item types; `name=…` are their parameters; of those in use the surfaces for `finishes`: name, own colour, share of what one sees, where. "all" = the whole piece)',
         ...own.toSorted((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))).slice(0, 80).map(t => [`${typeName(t.id)} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}${(t.params ?? []).map(p => (p.type === 'grid' ? '' : ` ${paramText(p)}`)).join('')}`, used.has(t.id) ? surfacesText(t) : ''].filter(Boolean).join(': ')));
-    if (current !== undefined) for (const t of allItemTypes()) {
+    for (const t of allItemTypes()) {
         const p = t.params?.find(q => q.id === LOOK);
         if (p?.type !== 'select' || p.options.length < 2) continue;
         out.push(`## Looks of ${t.id} on this server (parameter ${LOOK}; a new one starts with ${JSON.stringify(t.fresh?.params[LOOK] ?? p.default)})`,
             ...p.options.map(o => `${JSON.stringify(o.value)} ${said(o.label.en)}${t.grid ? ` ${sizesText(t.grid.rules({[LOOK]: o.value}))}` : ''}`.trimEnd()));
     }
-    return out.join('\n');
+    return out;
 }
 
-/** The house in a few lines: what there is on each storey, how large, and its roofs. For a first look, before one storey is read in full. */
-export function outline(doc: HomeDoc, refs: Refs): string {
+/** Up to this length a house is told in full: to look a storey up would cost more than to have been told. */
+const SMALL = 8000;
+/** The open house for a first look: everything of a small one; of a larger one the storey on the screen, and the others in a few lines. */
+export function overview(doc: HomeDoc, refs: Refs, current: Id): string {
+    const all = describe(doc, refs, current);
+    if (all.length <= SMALL || doc.levels.length < 2) return all;
+    return [outline(doc, refs, current), ...supplies(doc), 'Of the other storeys this is the outline. Read one in full with read_house and `level` before you change something there.'].join('\n');
+}
+
+/** Every line about the house under the short name of what it is about. */
+export function facts(doc: HomeDoc, refs: Refs): Map<string, {storey: string; line: string}> {
+    const out = new Map([['house', {storey: '', line: houseHead(doc)}]]);
+    for (const l of doc.levels) {
+        const storey = refs.name('level', l.id);
+        out.set(storey, {storey: '', line: storeyHead(doc, l, refs).slice(3)});
+        for (const line of levelText(doc, l.id, refs)) {
+            const name = /^\s*(?:- )?(?:[a-z-]+ )?([a-z]+\d+) /i.exec(line)?.[1];
+            if (name) out.set(name, {storey, line: line.trim()});
+        }
+    }
+    return out;
+}
+/** What was known of the house, small enough to be kept: a number for every line. */
+export type Known = Record<string, number>;
+export function sign(s: string): number {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+    return h;
+}
+export const knownOf = (doc: HomeDoc, refs: Refs): Known => Object.fromEntries([...facts(doc, refs)].map(([name, f]) => [name, sign(f.line)]));
+/** What has become different since then, as it is now. null when that is so much that the house had better be told anew. */
+export function news(doc: HomeDoc, refs: Refs, was: Known, longest = 6000): string | null {
+    const now = facts(doc, refs), out: string[] = [], gone = Object.keys(was).filter(name => !now.has(name));
+    let storey = '';
+    for (const [name, f] of now) {
+        if (was[name] === sign(f.line)) continue;
+        if (f.storey && f.storey !== storey) out.push(`On ${storey = f.storey}:`);
+        out.push(`${was[name] === undefined ? 'new' : 'changed'} ${f.line.replace(/^- /, '')}`);
+    }
+    if (gone.length) out.push(`Gone: ${gone.join(', ')}`);
+    const text = out.join('\n');
+    return text.length > longest ? null : text;
+}
+
+/** The house in a few lines: what there is on each storey, how large, and its roofs. For a first look, before one storey is read in full. `full`: this one is. */
+export function outline(doc: HomeDoc, refs: Refs, full?: Id): string {
     const out = [houseHead(doc)];
     for (const l of doc.levels) {
+        if (l.id === full) {
+            out.push(storeyHead(doc, l, refs, full), ...levelText(doc, l.id, refs));
+            continue;
+        }
         const walls = plainWalls(doc, l.id), rooms = onLevel(doc.rooms, l.id), b = boundsOf(walls.flatMap(w => [w.a, w.b]));
         const thick = [...new Set(walls.map(w => n(w.thickness)))], count = <T>(list: readonly T[], one: string, many: string) => (list.length ? [`${list.length} ${list.length === 1 ? one : many}`] : []);
         const openings = Object.values(doc.openings).filter(o => doc.walls[o.wallId]?.levelId === l.id);

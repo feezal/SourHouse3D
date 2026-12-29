@@ -143,6 +143,8 @@ export interface ItemType {
     /** what follows from size and parameters, for the inspector to show */
     facts?(size: ItemSize, params: Record<string, number | string | boolean>): {id: string; label: Text; value: Text}[];
     slots: SlotSpec[];
+    /** Its shape is not there yet: `build` and `symbol` give a stand-in and fetch it. This fetches it too and tells when it is there, as another type under the same id. */
+    load?(): Promise<void>;
     /** `hung`: by the number of the frame; only for types with `frames` */
     build(size: ItemSize, params: Record<string, number | string | boolean>, hung?: readonly (Hung | undefined)[]): ItemPart[];
     /** pictures of the person's own can hang in these */

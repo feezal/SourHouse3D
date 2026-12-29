@@ -1,9 +1,9 @@
 // Claude, straight from the browser with the person's own key; or through their server, where there is one that keeps the key.
 import type Anthropic from '@anthropic-ai/sdk';
-import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
+import type {Content, Dump, Hearing, Opening, Provider, Result, Session, ToolSpec, Turn, Usage} from './provider.ts';
 import {ProviderError} from './provider.ts';
 import {answers, findServer, OURS, signedOut} from '../io/server.ts';
-import type {AssistantSettings} from './settings.ts';
+import {dollars, type AssistantSettings} from './settings.ts';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -15,6 +15,12 @@ const ROOM = 64_000;
 const AGAIN = 2;
 /** a phone that was locked: so long after waking up nothing need come before the line counts as dead (ms) */
 const SILENCE = 30_000, TICK = 5000;
+
+/**
+ * People look at what was built, walk through a room, take a photo: minutes pass between two messages, and after five of them the whole conversation would be
+ * written into the cache once more. For an hour writing costs 2x instead of 1.25x of the input price, but each word is written once.
+ */
+const CACHE = {type: 'ephemeral', ttl: '1h'} as const;
 
 /** what a conversation is held with from its first word to its last: changed in between, the model's own thoughts would no longer be valid */
 interface Head { system: string; tools: ToolSpec[]; model: AssistantSettings['model']; effort: AssistantSettings['effort'] }
@@ -34,16 +40,18 @@ export function kept(content: readonly Block[]): Block[] {
 }
 
 export function anthropic(settings: () => AssistantSettings): Provider {
-    return {
+    const provider: Provider = {
         open(o, dump?: Dump): Session {
             const history = [...(dump?.said ?? [])] as Beta[], now = settings();
             // the model is held for a conversation: what it thought is readable to itself only
             const head = (dump?.head as Head | undefined) ?? {...o, model: now.model, effort: now.effort};
             const {system, tools, model, effort} = head, small = model.includes('haiku');
             const body = (): Stream => ({
-                model, max_tokens: ROOM, system, messages: history,
+                model, max_tokens: ROOM, messages: history,
+                // marked by itself: the next conversation, or this one begun anew, finds the instructions still there
+                system: [{type: 'text', text: system, cache_control: CACHE}],
                 tools: tools.map(({name, description, input}: ToolSpec) => ({name, description, input_schema: input as unknown as Anthropic.Beta.Messages.BetaTool.InputSchema, eager_input_streaming: true})),
-                cache_control: {type: 'ephemeral'},
+                cache_control: CACHE,
                 output_config: {effort},
                 // the notes between two tools are shown as they come; the small model has none
                 thinking: small ? {type: 'adaptive'} : {type: 'adaptive', display: 'updates'},
@@ -59,6 +67,12 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                 mark: () => history.length,
                 back: to => void history.splice(to),
                 dump: () => ({head, said: history}),
+                rounds: () => {
+                    const spoke = history.findLastIndex(m => m.role === 'user' && Array.isArray(m.content) && !m.content.some(b => b.type === 'tool_result'));
+                    return history.slice(spoke + 1).filter(m => m.role === 'assistant').length;
+                },
+                price: (u: Usage) => dollars(model, u),
+                anew: (next: Opening) => provider.open(next, {head: {...next, model, effort} satisfies Head, said: []}),
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
                     const line = new Line(), server = await findServer();
@@ -66,7 +80,8 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                     const client = new Claude({...(server?.key ? {apiKey: 'on-the-server', baseURL: server.base, defaultHeaders: OURS} : {apiKey: settings().key}), dangerouslyAllowBrowser: true, fetch: line.fetch});
                     for (let tried = 0; ; tried++) {
                         try {
-                            return await line.watched(signal, s => once(client, body(), history, hear, s));
+                            const turn = await line.watched(signal, s => once(client, body(), history, hear, s));
+                            return {...turn, usage: {...turn.usage, usd: dollars(model, turn.usage)}};
                         } catch (e) {
                             if (signal.aborted) throw new DOMException('stopped', 'AbortError');
                             // an abort that is not the person's: the line was dead
@@ -79,6 +94,7 @@ export function anthropic(settings: () => AssistantSettings): Provider {
             };
         },
     };
+    return provider;
 }
 
 /**
@@ -133,7 +149,7 @@ async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hear
     stream.on('inputJson', (_, soFar) => { if (asked) hear.call(asked.id, asked.name, soFar); });
     stream.on('contentBlock', b => { if (b.type === 'thinking' && b.thinking.trim()) hear.note(b.thinking.trim()); });
     const m = await stream.finalMessage(), u = m.usage;
-    const usage = {in: u.input_tokens, out: u.output_tokens, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0};
+    const usage = {in: u.input_tokens, out: u.output_tokens, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0, long: u.cache_creation?.ephemeral_1h_input_tokens ?? 0};
     const stop = m.stop_reason;
     // half an answer that nobody stands behind does not go into the conversation
     if (stop === 'refusal') return {calls: [], stop: 'refused', usage};

@@ -4,10 +4,11 @@ import type {PropertyValues} from 'lit';
 import {fmtWhen, language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
+import {WAYS, type Way} from '../assistant/recap.ts';
 import {findServer, knownServer, letIn, onServer, removeKey, storeKey, Unreachable, type Server} from '../io/server.ts';
 import {session} from '../io/index.ts';
 import {signIn} from './sign-in.ts';
-import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
+import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings} from '../assistant/settings.ts';
 import '../assistant/strings.ts';
 import {ShElement, controls} from './base.ts';
 import './icons.ts';
@@ -80,6 +81,22 @@ export class AssistantPanel extends ShElement {
         .kept p { margin: 0; flex: 1 1 100%; }
         .kept .btn { height: var(--sh-control-md); font-size: var(--sh-font-md); }
         :host([phone]) .kept .btn { height: var(--sh-touch); }
+        .pause { display: flex; flex-direction: column; gap: var(--sh-space-1); margin-bottom: var(--sh-space-2); padding: var(--sh-space-3); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-lg);
+            background: var(--sh-surface-sub); font-size: var(--sh-font-md); line-height: 1.4; }
+        .pause p { margin: 0 0 var(--sh-space-1); }
+        .way { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: var(--sh-space-2); width: 100%; min-height: var(--sh-control-md); padding: var(--sh-space-1) var(--sh-space-2); text-align: left;
+            border: 1px solid transparent; border-radius: var(--sh-radius-md); }
+        .way:hover { background: var(--sh-hover); }
+        .way[aria-pressed='true'] { border-color: var(--sh-primary); background: var(--sh-primary-soft); }
+        .way .num { color: var(--sh-text-muted); }
+        .way small { grid-column: 1 / -1; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        :host([phone]) .way { min-height: var(--sh-touch); font-size: var(--sh-font-lg); }
+        .begins { display: flex; align-items: center; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .begins::before, .begins::after { content: ''; flex: 1; border-top: 1px solid var(--sh-border); }
+        .recap summary { text-align: center; }
+        .recap div { margin-top: var(--sh-space-2); padding: var(--sh-space-2) var(--sh-space-3); max-height: 240px; overflow: auto; white-space: pre-wrap; background: var(--sh-surface-sub); border-radius: var(--sh-radius-md); }
+        :host([phone]) .recap summary { min-height: var(--sh-touch); line-height: var(--sh-touch); }
+        .spent { color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
         .past small { color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .tries { display: flex; flex-direction: column; gap: var(--sh-space-1); }
         .tries .btn { justify-content: flex-start; height: var(--sh-control-lg); font-size: var(--sh-font-lg); }
@@ -154,8 +171,6 @@ export class AssistantPanel extends ShElement {
     #offServer: (() => void) | undefined;
     /** stays at the end of the conversation unless somebody has scrolled up */
     #follow = true;
-    /** what this conversation is billed as */
-    #model: ModelId = readSettings().model;
 
     constructor() {
         super();
@@ -290,7 +305,7 @@ export class AssistantPanel extends ShElement {
     };
 
     // --- talking -------------------------------------------------------------------------------------------------
-    #send(): void {
+    #send(way: Way = this.chat.way): void {
         const field = this.#field(), text = field?.value.trim() ?? '';
         if (this.chat.busy || this.chat.elsewhere || this.reading || (!text && !this.chat.draft.photos.length)) return;
         if (!this.#ready) {
@@ -298,12 +313,11 @@ export class AssistantPanel extends ShElement {
             else this.setup = true;
             return;
         }
-        if (!this.chat.entries.length) this.#model = this.settings.model;
         clearTimeout(this.#later);
         if (this.phone) field?.blur();
         this.faults = [];
         this.#follow = true;
-        void this.chat.send(text, this.chat.draft.photos);
+        void this.chat.send(text, this.chat.draft.photos, way);
     }
     #try(id: string, photos: boolean): void {
         this.chat.draft.text = t(`ai.try.${id}.text`);
@@ -322,12 +336,37 @@ export class AssistantPanel extends ShElement {
     }
 
     #cost(): string {
-        const u = this.chat.usage, p = MODELS.find(m => m.id === this.#model)!.price, sum = (u.in * p.in + u.out * p.out + u.read * p.read + u.write * p.write) / 1e6;
-        return sum ? t('ai.cost', {sum: sum.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 2})}) : '';
+        const sum = this.chat.usage.usd;
+        return sum ? t('ai.cost', {sum: this.#money(sum)}) : '';
+    }
+    #money = (usd: number): string => usd.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    /** what an answer cost and how long it took: a line for the curious */
+    #spent(a: Answer) {
+        const s = Math.round((a.ms ?? 0) / 1000), took = a.ms === undefined ? '' : s < 60 ? `${s}\u00a0s` : `${Math.floor(s / 60)}\u00a0min ${s % 60}\u00a0s`;
+        const text = [a.usage.usd ? t('ai.about', {sum: this.#money(a.usage.usd)}) : '', took].filter(Boolean).join(' · ');
+        return a.end && a.usage.usd ? html`<div class="spent num" title=${t('ai.answer.tip')}>${text}</div>` : nothing;
+    }
+    /** The conversation has been left for a while: one click says how it goes on, and writing on without one takes the first way. */
+    #pause() {
+        const {chat} = this, {pause} = chat;
+        if (!pause || !this.#ready) return nothing;
+        const choose = (way: Way): void => {
+            chat.way = way;
+            if (chat.draft.text.trim() || chat.draft.photos.length) return this.#send(way);
+            if (!this.phone) this.focusField();
+            this.requestUpdate();
+        };
+        return html`<div class="pause" role="group" aria-labelledby="pause"><p id="pause" role="status">${t('ai.pause')}</p>
+            ${WAYS.map(w => html`<button class="way" data-way=${w} aria-pressed=${chat.way === w} @click=${() => choose(w)}>
+                <span>${t(`ai.pause.${w}`)}</span><span class="num" title=${t('ai.pause.tip')}>${t('ai.about', {sum: this.#money(pause.costs[w])})}</span>
+                ${chat.way === w ? html`<small>${t(`ai.pause.${w}.more`)}</small>` : nothing}</button>`)}</div>`;
     }
 
     #mine(e: Mine) {
-        return html`<div class="me">
+        const {begins} = e;
+        return html`${begins ? html`<div class="begins ${begins.way}"><span>${t(`ai.begins.${begins.way}`)}</span></div>
+            ${begins.text ? html`<details class="recap"><summary>${t('ai.begins.show')}</summary><div>${begins.text}</div></details>` : nothing}` : nothing}
+            <div class="me">
             ${e.photos.length ? html`<div class="thumbs">${e.photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}</div>`)}</div>` : nothing}
             ${e.by && e.by !== this.server?.user?.name ? html`<small class="by">${e.by}</small>` : nothing}
             ${e.text ? html`<div class="bubble">${e.text}</div>` : nothing}</div>`;
@@ -359,6 +398,7 @@ export class AssistantPanel extends ShElement {
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true, detail: this.chat.canUndo(a) ? a.steps : 0}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
             ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
+            ${this.#spent(a)}
         </div>`;
     }
 
@@ -473,6 +513,7 @@ export class AssistantPanel extends ShElement {
                 ${letIn(this.server) && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${chat.elsewhere ? html`<div class="elsewhere" role="status"><span class="spin"></span>${t('ai.elsewhere', {who: [chat.elsewhere.by, chat.elsewhere.kind].filter(Boolean).join(', ')})}</div>` : nothing}
                 ${this.#kept()}
+                ${this.#pause()}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
                 <div class="box">
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}

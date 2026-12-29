@@ -17,6 +17,11 @@ test('a car from the catalogue: found, placed, painted, and never stretched', as
     const cars = async () => Object.values((await doc()).items).filter(i => i.type.startsWith('car-'));
 
     if (!(await page.locator('sh-catalog-panel input').isVisible())) await page.locator('sh-tool-rail [data-tool=item]').click();
+    // found by kind: the estates in three sizes, the open ones
+    await page.locator('sh-catalog-panel input').fill('Kombi');
+    await expect(page.locator('sh-catalog-panel [data-item^=car-]')).toHaveCount(3);
+    await page.locator('sh-catalog-panel input').fill('Cabrio');
+    await expect(page.locator('sh-catalog-panel [data-item^=car-]')).toHaveCount(2);
     await page.locator('sh-catalog-panel input').fill('Kleinwagen');
     await page.locator('sh-catalog-panel [data-item=car-small-hatchback]').click();
     const plan = (await page.locator('sh-plan').boundingBox())!;
@@ -28,10 +33,15 @@ test('a car from the catalogue: found, placed, painted, and never stretched', as
     const car = (await cars())[0]!;
     await page.evaluate(id => (window as unknown as {sourhouse: {editor: {store: {select(r: object[]): void}}}}).sourhouse.editor.store.select([{kind: 'item', id}]), car.id);
 
+    // its shape is fetched when it is first needed: then it is no block any more, and has the wheels one can choose
+    const triangles = () => page.evaluate(id => (window as unknown as {sourhouse: {editor: {model: {parts: {ref: {id: string}; mesh: {indices: {length: number}}}[]}}}}).sourhouse.editor.model.parts
+        .filter(p => p.ref.id === id).reduce((s, p) => s + p.mesh.indices.length / 3, 0), car.id);
+    await expect.poll(triangles).toBeGreaterThan(20_000);
     const panel = page.locator('sh-inspector');
-    await expect(panel.locator('[data-section=facts]')).toContainText('Breite ohne Spiegel');
+    await expect(panel).toContainText('Felgen');
+    await expect(panel.locator('[data-section=options]')).toContainText('Breite ohne Spiegel');
     await expect(panel.locator('[data-field=width]').last()).toBeVisible();
-    await expect(panel.locator('[data-section=facts] [data-field=wheelbase]')).toHaveText('2,56 m');
+    await expect(panel.locator('[data-section=options] [data-field=wheelbase]')).toHaveText('2,56 m');
     // the plan shows both open doors of each side
     await expect(page.locator('sh-plan path.dash')).not.toHaveCount(0);
     expect((await cars())[0]).toMatchObject({w: 1.98, d: 4.06, h: 1.48});

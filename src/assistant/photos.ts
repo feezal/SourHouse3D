@@ -84,7 +84,7 @@ export async function cropPhoto(photo: Photo, x: number, y: number, w: number, h
 }
 
 /** An SVG as a picture the model can look at. */
-export async function pictureOfSvg(svg: string, longest = 1400): Promise<string> {
+export async function pictureOfSvg(svg: string, longest: number): Promise<string> {
     const img = new Image();
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     await img.decode();

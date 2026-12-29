@@ -1,7 +1,7 @@
 // Finishes → three.js materials, shared by everything with the same finish. A painted material starts with its plain colour and
 // gets its maps when the worker has painted them.
 import {
-    Color, DataTexture, DoubleSide, EquirectangularReflectionMapping, FrontSide, LinearFilter, LinearMipmapLinearFilter, MeshStandardMaterial, NoColorSpace, RGBAFormat,
+    Color, DataTexture, DoubleSide, EquirectangularReflectionMapping, FrontSide, LinearFilter, LinearMipmapLinearFilter, MeshPhysicalMaterial, MeshStandardMaterial, NoColorSpace, RGBAFormat,
     RepeatWrapping, SRGBColorSpace, UnsignedByteType, type Texture,
 } from 'three';
 import {rad} from '../geom/vec.ts';
@@ -84,10 +84,9 @@ export class MaterialLibrary {
             return known.material;
         }
         const def = materialDef(finish.material);
-        const {color, roughness, metalness, opacity} = finishLook(finish);
-        const m = new MeshStandardMaterial({
-            color: new Color(color), roughness, metalness, side: look.doubleSided ? DoubleSide : FrontSide,
-        });
+        const {color, roughness, metalness, opacity, coat} = finishLook(finish);
+        const basic = {color: new Color(color), roughness, metalness, side: look.doubleSided ? DoubleSide : FrontSide};
+        const m = coat ? new MeshPhysicalMaterial({...basic, clearcoat: coat, clearcoatRoughness: 0.1}) : new MeshStandardMaterial(basic);
         if (look.tone) m.color.multiplyScalar(look.tone);
         m.name = key;
         m.shadowSide = DoubleSide;
