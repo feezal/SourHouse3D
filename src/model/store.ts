@@ -110,6 +110,18 @@ export class Store {
         });
     }
 
+    /** What a recipe would make of a document, rooms and all, without touching the open one: for whoever tries several things first. */
+    derive(base: HomeDoc, recipe: Recipe): HomeDoc {
+        return this.#apply(base, recipe);
+    }
+    /** Takes over what was made with `derive`, as one step. */
+    adopt(label: string, next: HomeDoc): void {
+        this.update(label, d => {
+            const now = this.#doc as unknown as Record<string, unknown>, to = d as unknown as Record<string, unknown>;
+            for (const [k, v] of Object.entries(next)) if (now[k] !== v) to[k] = v;
+        });
+    }
+
     #push(e: Step): void {
         this.#undo.push(e);
         if (this.#undo.length > LIMIT) this.#undo.shift();

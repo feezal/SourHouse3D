@@ -5,6 +5,7 @@ import {NARROW, PHONE, ShElement, controls, dismissable, getPrefs, inspectorShow
 import type {LengthUnit} from './parse.ts';
 import {session} from '../io/index.ts';
 import {ICONS} from './icons.ts';
+import '../assistant/strings.ts';
 import './view-options.ts';
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -144,6 +145,8 @@ export class TopBar extends ShElement {
             </div>
 
             <span class="grow"></span>
+            <button class="btn" id="assistant" data-tip="${t('ai.open')}  ${shortcutLabel('Ctrl+I', lang)}" aria-label=${t('ai.name')} aria-pressed=${this.editor.actions.get('view.assistant')?.checked?.() ?? false}
+                @click=${() => this.editor.run('view.assistant')}><sh-icon name="assistant"></sh-icon></button>
             <button class="btn search" id="search" @click=${() => this.editor.run('view.palette')} aria-label=${t('ui.search')}>
                 <sh-icon name="search" size="16"></sh-icon><span>${t('ui.search')}</span><kbd>${shortcutLabel('Ctrl+K', lang)}</kbd></button>
             <div class="anchor">

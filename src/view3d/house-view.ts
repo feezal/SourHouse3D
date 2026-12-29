@@ -31,6 +31,9 @@ import {Walker} from './walk.ts';
 type Mode = 'none' | 'tool' | 'maybe' | 'turn' | 'pan' | 'touch' | 'look';
 interface Press { id: number; x: number; y: number; button: number; pointer: PlanPointer }
 
+/** From where a picture is taken: somebody's eyes, or the whole house from one direction. Angles in radians, as the camera has them. */
+export type Shot = {eye: [x: number, y: number, z: number]; yaw: number; pitch: number; fov: number} | {yaw: number; pitch: number};
+
 const UP = new Vector3(0, 1, 0);
 /** how many frames the picture at rest is made of; the first, live one counts for several so that nothing jumps */
 /** so long nothing has to move before the picture is refined (ms) */
@@ -295,16 +298,70 @@ export class HouseView extends LitElement {
 
     /** The picture without lines and outlines, as fine as it gets; default: as big as on the screen. */
     async screenshot(width = 0, height = 0): Promise<Blob | null> {
-        const stage = this.#stage!, picture = this.#picture!, cam = this.rig.camera, r = stage.renderer;
-        const w = Math.round(width || r.domElement.width), h = Math.round(height || r.domElement.height);
+        const c = this.#stage!.renderer.domElement;
         this.#draw(performance.now());
-        const was = {w: r.domElement.width, h: r.domElement.height, aspect: cam.aspect}, light = stage.daylight;
+        const blob = this.#capture(Math.round(width || c.width), Math.round(height || c.height), 64, 'image/png');
+        this.#resize();
+        return blob;
+    }
+
+    /** somebody wants a picture from there: the camera is lent out for one task */
+    #shot = false;
+    /**
+     * The house as it stands, by day, from any place, without moving the person's own camera. Null while they walk through it
+     * themselves: two pairs of eyes do not fit into one camera.
+     */
+    async photograph(shot: Shot, w: number, h: number): Promise<Blob | null> {
+        const rig = this.rig, house = this.#house, free = () => this.#stage && !this.#walker!.active && !this.editor.store.busy;
+        if (!house || !free()) return null;
+        house.sync();
+        // new finishes are painted by a worker; until then they are plain
+        for (const until = performance.now() + 6000; this.#materials!.busy && performance.now() < until;) await new Promise(go => setTimeout(go, 60));
+        if (!free()) return null;
+        const was = {position: rig.position.clone(), yaw: rig.yaw, pitch: rig.pitch, focus: rig.focus, fov: rig.camera.fov, aspect: rig.camera.aspect, reduced: rig.reduced};
+        const pose = (p: Pose, focus: number, fov: number, aspect: number): void => {
+            rig.position.copy(p.position);
+            Object.assign(rig, {yaw: p.yaw, pitch: p.pitch, focus});
+            rig.camera.fov = fov;
+            rig.resize(aspect);
+            rig.apply();
+        };
+        this.#shot = house.whole = rig.reduced = this.#lightStale = true;
+        try {
+            // first: what is measured below is what is to be seen
+            house.applyVisibility();
+            pose(was, was.focus, 'eye' in shot ? shot.fov : 38, w / h);
+            if ('eye' in shot) pose({position: new Vector3(...shot.eye), yaw: shot.yaw, pitch: shot.pitch}, 3, shot.fov, w / h);
+            else {
+                const {pose: p, focus} = rig.frame(this.#whole(), shot.yaw, shot.pitch, 0.86);
+                pose(p, focus, 38, w / h);
+            }
+            // the view may be hidden behind the plan
+            this.#width = w;
+            this.#height = h;
+            // the first one lets walls, roof and light arrive, the second one sees them there
+            this.#draw(performance.now());
+            this.#draw(performance.now());
+            return this.#capture(w, h, 16, 'image/jpeg');
+        } finally {
+            this.#shot = house.whole = false;
+            this.#lightStale = true;
+            pose(was, was.focus, was.fov, was.aspect);
+            house.applyVisibility();
+            this.#resize();
+            rig.reduced = was.reduced;
+        }
+    }
+
+    #capture(w: number, h: number, samples: number, type: string): Promise<Blob | null> {
+        const stage = this.#stage!, picture = this.#picture!, cam = this.rig.camera, r = stage.renderer;
+        const aspect = cam.aspect, light = stage.daylight;
         r.setPixelRatio(1);
         r.setSize(w, h, false);
         picture.resize(w, h);
         this.rig.resize(w / h);
         const o = {corners: 'deep' as const, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark};
-        for (let i = 0; i < 64; i++) {
+        for (let i = 0; i < samples; i++) {
             stage.refine(i, SKY_SHARE);
             this.#windows!.refine(i);
             cam.setViewOffset(w, h, halton(i, 2) - 0.5, halton(i, 3) - 0.5, w, h);
@@ -313,11 +370,10 @@ export class HouseView extends LitElement {
         cam.clearViewOffset();
         picture.show(this.#colors.selected, this.#colors.hovered, null, false);
         // in the same task, before the browser clears the canvas
-        const blob = new Promise<Blob | null>(go => r.domElement.toBlob(go, 'image/png'));
+        const blob = new Promise<Blob | null>(go => r.domElement.toBlob(go, type, 0.85));
         stage.live();
         this.#windows!.live();
-        this.rig.resize(was.aspect);
-        this.#resize();
+        this.rig.resize(aspect);
         return blob;
     }
 
@@ -896,10 +952,10 @@ export class HouseView extends LitElement {
         const site = this.editor.store.doc.site;
         if (this.#lightStale) {
             this.#lightStale = false;
-            if (stage.setTime(site, s.day, s.time, this.#materials!)) house.changed = true;
+            if (stage.setTime(site, s.day, this.#shot ? 13 : s.time, this.#materials!)) house.changed = true;
             if (this.#lamps!.setDark(stage.daylight.dark)) house.relight();
         }
-        this.#firstLook();
+        if (!this.#shot) this.#firstLook();
         // fanned out, the house is twice as high and only from the side the storeys stand apart; afterwards back to where one was
         if (s.levels !== this.#levels) {
             this.#levels = s.levels;
@@ -914,7 +970,7 @@ export class HouseView extends LitElement {
             }
         }
         if (!this.#walker!.active) this.rig.floor = Math.min(site.groundElevation, this.#floor()) + 0.25;
-        let busy = this.rig.update(dt);
+        let busy = !this.#shot && this.rig.update(dt);
         if (this.#walker!.active && this.#walker!.update(dt)) busy = true;
         if (house.openDoors(this.#walker!.active ? this.#walker!.feet : null, this.#walker!.going, dt, this.rig.reduced)) busy = true;
         this.rig.apply();
@@ -923,7 +979,7 @@ export class HouseView extends LitElement {
         house.enter(this.rig.position);
         if (house.aimWalls(this.rig.position)) busy = true;
         if (house.animate(dt, this.rig.reduced)) busy = true;
-        const walking = this.#walker!.active, windows = this.#windows!;
+        const walking = this.#walker!.active || this.#shot, windows = this.#windows!;
         if (windows.adapt(walking || house.within ? this.rig.position : null, dt, this.rig.reduced)) {
             busy = true;
             this.#stale = true;

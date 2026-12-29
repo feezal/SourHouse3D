@@ -1,0 +1,317 @@
+// The assistant beside the house: what was said, what it does, a field to write in, and the few things to set.
+import {css, html, nothing, type TemplateResult} from 'lit';
+import type {PropertyValues} from 'lit';
+import {language, t} from '../i18n/index.ts';
+import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
+import {ACCEPT, MAX_FILES, PhotoError, readPhoto, type Photo} from '../assistant/photos.ts';
+import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
+import '../assistant/strings.ts';
+import {ShElement, controls} from './base.ts';
+import './icons.ts';
+
+/** `photos`: it begins with choosing them */
+const TRIES = [{id: 'room', photos: true}, {id: 'house', photos: true}, {id: 'plan', photos: true}, {id: 'words', photos: false}] as const;
+
+/** Bold, lists and paragraphs, as text nodes: what a model writes is never read as markup. */
+function prose(text: string): TemplateResult[] {
+    const bold = (s: string) => s.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? html`<b>${x}</b>` : x));
+    return text.split(/\n{2,}/).filter(p => p.trim()).map(p => {
+        const lines = p.split('\n').map(l => l.replace(/^#+\s+/, ''));
+        return html`<p>${lines.map((l, i) => {
+            const item = /^\s*[-*•]\s+(.*)$/.exec(l);
+            return item ? html`<span class="li">${bold(item[1]!)}</span>` : html`${i ? html`<br>` : nothing}${bold(l)}`;
+        })}</p>`;
+    });
+}
+
+export class AssistantPanel extends ShElement {
+    static override properties = {chat: {attribute: false}, setup: {state: true}, photos: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}};
+    static override styles = [controls, css`
+        :host { display: flex; flex-direction: column; width: 372px; flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
+        header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
+        h2 { margin: 0; flex: 1; font: 600 var(--sh-font-lg) / 1 var(--sh-font); }
+        .talk { flex: 1; min-height: 0; padding: var(--sh-space-4); display: flex; flex-direction: column; gap: var(--sh-space-3); font-size: var(--sh-font-lg); line-height: 1.5; overflow-wrap: anywhere; }
+        .me { align-self: flex-end; max-width: 88%; display: flex; flex-direction: column; align-items: flex-end; gap: var(--sh-space-1); }
+        .me .bubble { background: var(--sh-hover); border-radius: var(--sh-radius-lg); padding: var(--sh-space-2) var(--sh-space-3); white-space: pre-wrap; }
+        .thumbs { display: flex; flex-wrap: wrap; gap: var(--sh-space-1); }
+        .thumb { position: relative; width: 56px; height: 56px; border-radius: var(--sh-radius-md); border: 1px solid var(--sh-border); overflow: hidden; display: grid; place-items: center; background: var(--sh-surface-sub);
+            color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
+        .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .thumb button { position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--sh-surface); color: var(--sh-text); box-shadow: var(--sh-shadow-1); }
+        .it { display: flex; flex-direction: column; gap: var(--sh-space-2); }
+        .it p { margin: 0; }
+        .it p + p { margin-top: var(--sh-space-2); }
+        .li { display: block; padding-left: var(--sh-space-4); position: relative; }
+        .li::before { content: '•'; position: absolute; left: var(--sh-space-1); color: var(--sh-text-muted); }
+        .note { color: var(--sh-text-muted); font-size: var(--sh-font-md); }
+        .step { display: flex; align-items: flex-start; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-md); line-height: 20px; }
+        .step .mark { width: 16px; height: 20px; display: grid; place-items: center; flex: none; }
+        .step.done .mark { color: var(--sh-success); }
+        .step.partly .mark { color: var(--sh-warn); }
+        .step.failed .mark { color: var(--sh-text-muted); }
+        .step .built { color: var(--sh-text); }
+        .step small { display: block; font-size: var(--sh-font-sm); }
+        .shot { display: block; margin-top: var(--sh-space-1); border-radius: var(--sh-radius-md); overflow: hidden; border: 1px solid var(--sh-border); }
+        .shot img { display: block; height: 84px; }
+        .shot.large img { height: auto; width: 100%; }
+        .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--sh-border-strong); border-top-color: var(--sh-primary); animation: spin 800ms linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+        .end { color: var(--sh-text-muted); font-size: var(--sh-font-md); }
+        .end.bad { color: var(--sh-danger); }
+        details { font-size: var(--sh-font-sm); color: var(--sh-text-muted); }
+        summary { cursor: pointer; }
+        .take { align-self: flex-start; font-size: var(--sh-font-md); height: var(--sh-control-md); }
+        .intro { margin: auto 0; display: flex; flex-direction: column; gap: var(--sh-space-3); }
+        .intro p { margin: 0; }
+        .tries { display: flex; flex-direction: column; gap: var(--sh-space-1); }
+        .tries .btn { justify-content: flex-start; height: var(--sh-control-lg); font-size: var(--sh-font-lg); }
+        .tries sh-icon { color: var(--sh-text-muted); }
+        footer { padding: var(--sh-space-2) var(--sh-space-3) var(--sh-space-3); }
+        .box { border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-lg); background: var(--sh-surface); padding: var(--sh-space-2); display: flex; flex-direction: column; gap: var(--sh-space-2); }
+        .box:focus-within { border-color: var(--sh-primary); }
+        textarea { font: 400 var(--sh-font-lg) / 1.45 var(--sh-font); color: inherit; background: none; border: 0; resize: none; padding: var(--sh-space-1); width: 100%; min-height: 48px; max-height: 180px; field-sizing: content; }
+        textarea:focus-visible { box-shadow: none; }
+        textarea::placeholder { color: var(--sh-text-muted); }
+        .bar { display: flex; align-items: center; justify-content: space-between; }
+        .bar .btn.primary { padding: 0; width: var(--sh-control-md); }
+        .fine { display: flex; justify-content: space-between; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding: var(--sh-space-2) var(--sh-space-1) 0; }
+        .fault { color: var(--sh-danger); font-size: var(--sh-font-sm); }
+        .drop { position: absolute; inset: var(--sh-space-2); border: 2px dashed var(--sh-primary); border-radius: var(--sh-radius-lg); background: var(--sh-primary-soft); pointer-events: none; z-index: 2; }
+        .setup { flex: 1; min-height: 0; padding: var(--sh-space-4); display: flex; flex-direction: column; gap: var(--sh-space-4); line-height: 1.5; }
+        .setup > * { flex: none; }
+        .setup p { margin: 0; }
+        .setup label, .setup .label { display: block; font-weight: 600; margin-bottom: var(--sh-space-1); }
+        .setup input { font: inherit; color: inherit; height: var(--sh-control-md); width: 100%; padding: 0 var(--sh-space-2); background: var(--sh-surface-sub); border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-md); }
+        .setup input:focus { border-color: var(--sh-primary); box-shadow: none; }
+        .setup .links { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sh-space-1); margin-top: var(--sh-space-1); }
+        a, .link { color: var(--sh-primary-text); text-decoration: none; }
+        a:hover, .link:hover { text-decoration: underline; }
+        .model { display: grid; grid-template-columns: 1fr auto; text-align: left; width: 100%; padding: var(--sh-space-2) var(--sh-space-3); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-md); margin-top: var(--sh-space-1); }
+        .model:hover { background: var(--sh-hover); }
+        .model[aria-checked='true'] { border-color: var(--sh-primary); background: var(--sh-primary-soft); }
+        .model small { grid-column: 1 / -1; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .private { font-size: var(--sh-font-sm); color: var(--sh-text-muted); display: flex; flex-direction: column; gap: var(--sh-space-2); }
+        .private .label { color: var(--sh-text); margin: 0; }
+        @media (max-width: 720px) { :host { position: absolute; inset: 0; width: auto; z-index: 12; border: 0; } }
+    `];
+    protected override watch = ['lang'] as const;
+    declare chat: Chat;
+    declare setup: boolean;
+    declare photos: Photo[];
+    declare faults: string[];
+    declare settings: AssistantSettings;
+    declare large: string | null;
+    declare over: boolean;
+    #off: (() => void) | null = null;
+    /** stays at the end of the conversation unless somebody has scrolled up */
+    #follow = true;
+    /** what this conversation is billed as */
+    #model: ModelId = readSettings().model;
+    #number = 0;
+
+    constructor() {
+        super();
+        this.settings = readSettings();
+        this.setup = !this.settings.key;
+        this.photos = [];
+        this.faults = [];
+        this.large = null;
+        this.over = false;
+    }
+    protected override willUpdate(changed: PropertyValues): void {
+        super.willUpdate(changed);
+        if (changed.has('chat')) this.#listen();
+    }
+    override connectedCallback(): void {
+        super.connectedCallback();
+        if (this.chat) this.#listen();
+    }
+    override disconnectedCallback(): void {
+        super.disconnectedCallback();
+        this.#off?.();
+        this.#off = null;
+    }
+    #listen(): void {
+        this.#off?.();
+        this.#off = this.chat.subscribe(() => this.requestUpdate());
+    }
+    protected override firstUpdated(): void {
+        this.focusField();
+    }
+    protected override updated(): void {
+        const talk = this.renderRoot.querySelector('.talk');
+        if (talk && this.#follow && this.chat.entries.length) talk.scrollTop = talk.scrollHeight;
+    }
+    focusField(): void {
+        this.renderRoot.querySelector<HTMLElement>('textarea, #key')?.focus();
+    }
+    #field(): HTMLTextAreaElement | null {
+        return this.renderRoot.querySelector('textarea');
+    }
+
+    // --- photos --------------------------------------------------------------------------------------------------
+    async #add(files: Iterable<File>): Promise<void> {
+        this.faults = [];
+        for (const f of files) {
+            if (this.photos.length >= MAX_FILES) {
+                this.faults = [...this.faults, t('ai.photo.many', {n: MAX_FILES})];
+                break;
+            }
+            // counted on over the whole conversation: the model calls them by these names
+            const id = `photo${++this.#number}`;
+            try {
+                this.photos = [...this.photos, await readPhoto(f, id)];
+            } catch (e) {
+                if (!(e instanceof PhotoError)) console.error(e);
+                this.faults = [...this.faults, t(`ai.photo.${e instanceof PhotoError ? e.why : 'broken'}`, {name: f.name})];
+            }
+        }
+    }
+    #drag = (e: DragEvent) => {
+        if (!e.dataTransfer?.types.includes('Files')) return;
+        // the window opens dropped files as projects and plans; here they are for the assistant
+        e.preventDefault();
+        e.stopPropagation();
+        this.over = e.type === 'dragover' || e.type === 'dragenter';
+        if (e.type === 'drop' && !this.setup) void this.#add([...e.dataTransfer.files]);
+    };
+    #paste = (e: ClipboardEvent) => {
+        const files = [...e.clipboardData?.files ?? []];
+        if (!files.length) return;
+        e.preventDefault();
+        void this.#add(files);
+    };
+
+    // --- talking -------------------------------------------------------------------------------------------------
+    #send(): void {
+        const field = this.#field(), text = field?.value.trim() ?? '';
+        if (this.chat.busy || (!text && !this.photos.length)) return;
+        if (!this.settings.key) {
+            this.setup = true;
+            return;
+        }
+        if (!this.chat.entries.length) this.#model = this.settings.model;
+        const photos = this.photos;
+        this.photos = [];
+        this.faults = [];
+        this.#follow = true;
+        if (field) field.value = '';
+        void this.chat.send(text, photos);
+    }
+    #try(id: string, photos: boolean): void {
+        const field = this.#field()!;
+        field.value = t(`ai.try.${id}.text`);
+        field.focus();
+        if (photos && !this.photos.length) this.#pick();
+        this.requestUpdate();
+    }
+    #pick(): void {
+        this.renderRoot.querySelector<HTMLInputElement>('#files')!.click();
+    }
+    #set(patch: Partial<AssistantSettings>): void {
+        this.settings = writeSettings(patch);
+    }
+
+    #cost(): string {
+        const u = this.chat.usage, p = MODELS.find(m => m.id === this.#model)!.price, sum = (u.in * p.in + u.out * p.out + u.read * p.read + u.write * p.write) / 1e6;
+        return sum ? t('ai.cost', {sum: sum.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 2})}) : '';
+    }
+
+    #mine(e: Mine) {
+        return html`<div class="me">
+            ${e.photos.length ? html`<div class="thumbs">${e.photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}</div>`)}</div>` : nothing}
+            ${e.text ? html`<div class="bubble">${e.text}</div>` : nothing}</div>`;
+    }
+    #piece(p: Piece) {
+        if (p.kind === 'text') return html`<div class="text">${prose(p.text)}</div>`;
+        if (p.kind === 'note') return html`<div class="note">${p.text}</div>`;
+        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'change_house', 'look', 'zoom_photo'].includes(p.tool);
+        const large = this.large === p.id;
+        return html`<div class="step ${p.state}">
+            <span class="mark">${going ? html`<span class="spin"></span>` : html`<sh-icon name=${p.state === 'failed' ? 'close' : p.state === 'partly' ? 'info' : 'check'} size="16"></sh-icon>`}</span>
+            <div><span class=${p.tool === 'change_house' ? 'built' : ''}>${p.summary || (known ? t(`ai.step.${p.tool}`) : p.tool)}</span>
+                ${p.state === 'partly' || p.state === 'failed' ? html`<small>${t(`ai.step.${p.state}`)}</small>` : nothing}
+                ${p.picture ? html`<button class="shot ${large ? 'large' : ''}" aria-label=${t('ai.step.picture')} aria-expanded=${large} @click=${() => (this.large = large ? null : p.id)}><img src=${p.picture} alt=""></button>` : nothing}
+            </div></div>`;
+    }
+    #answer(a: Answer) {
+        const last = a.pieces.at(-1), quiet = !a.end && !(last?.kind === 'step' && (last.state === 'coming' || last.state === 'running')) && last?.kind !== 'text';
+        return html`<div class="it">
+            ${a.pieces.map(p => this.#piece(p))}
+            ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
+            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
+            ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => (this.setup = true)}>${t('ai.settings')}</button>` : nothing}
+            ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
+            ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
+        </div>`;
+    }
+
+    #setup() {
+        const s = this.settings;
+        return html`<div class="setup scroll">
+            <p>${t('ai.setup.why')}</p>
+            <div><label for="key">${t('ai.setup.key')}</label>
+                <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" .value=${s.key}
+                    @input=${(e: Event) => this.#set({key: (e.target as HTMLInputElement).value.trim()})}
+                    @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && this.settings.key) this.#leaveSetup(); }}>
+                <div class="links"><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">${t('ai.setup.get')}</a>
+                    ${s.key ? html`<button class="link" id="remove-key" @click=${() => this.#set({key: ''})}>${t('ai.setup.remove')}</button>` : nothing}</div></div>
+            <div role="radiogroup" aria-label=${t('ai.setup.model')}><span class="label">${t('ai.setup.model')}</span>
+                ${MODELS.map(m => html`<button class="model" role="radio" data-model=${m.id} aria-checked=${s.model === m.id} @click=${() => this.#set({model: m.id})}>
+                    <span>${m.name}</span><small>${t(`ai.setup.${m.id}`)}<br>${t('ai.setup.price', {in: m.price.in.toLocaleString(language()), out: m.price.out.toLocaleString(language())})}</small></button>`)}</div>
+            <div><span class="label">${t('ai.setup.effort')}</span>
+                <div class="seg fill" role="radiogroup" aria-label=${t('ai.setup.effort')}>${EFFORTS.map(x => html`<button role="radio" data-effort=${x} aria-checked=${s.effort === x} @click=${() => this.#set({effort: x})}>${t(`ai.setup.effort.${x}`)}</button>`)}</div>
+                ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
+            <button class="btn primary" id="start" ?disabled=${!s.key} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
+            <div class="private"><span class="label">${t('ai.setup.private')}</span>
+                ${['sent', 'key', 'kept'].map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
+        </div>`;
+    }
+    #leaveSetup(): void {
+        this.setup = false;
+        void this.updateComplete.then(() => this.focusField());
+    }
+
+    #talk() {
+        const {chat} = this;
+        return html`
+            <div class="talk scroll" aria-live="polite" @scroll=${(e: Event) => { const x = e.target as HTMLElement; this.#follow = x.scrollHeight - x.scrollTop - x.clientHeight < 40; }}>
+                ${chat.entries.length ? chat.entries.map(e => (e.who === 'me' ? this.#mine(e) : this.#answer(e))) : html`<div class="intro">
+                    <p>${t('ai.empty')}</p>
+                    <div class="tries">${TRIES.map(x => html`<button class="btn outline" data-try=${x.id} @click=${() => this.#try(x.id, x.photos)}>
+                        <sh-icon name=${x.photos ? 'photo' : 'edit'} size="16"></sh-icon>${t(`ai.try.${x.id}`)}</button>`)}</div>
+                    <p class="note">${t('ai.empty.once')}</p></div>`}
+            </div>
+            <footer>
+                ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
+                <div class="box">
+                    ${this.photos.length ? html`<div class="thumbs">${this.photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
+                        <button aria-label=${t('ai.detach', {name: p.name})} @click=${() => (this.photos = this.photos.filter(x => x !== p))}><sh-icon name="close" size="16"></sh-icon></button></div>`)}</div>` : nothing}
+                    <textarea rows="2" aria-label=${t('ai.write')} placeholder=${t('ai.write')} @input=${() => this.requestUpdate()} @paste=${this.#paste}
+                        @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.#send(); } }}></textarea>
+                    <div class="bar">
+                        <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button>
+                        ${chat.busy ? html`<button class="btn primary" id="stop" data-tip=${t('ai.stop')} data-tip-side="end" aria-label=${t('ai.stop')} @click=${() => chat.stop()}><sh-icon name="stop" size="16"></sh-icon></button>`
+                            : html`<button class="btn primary" id="send" data-tip=${t('ai.send')} data-tip-side="end" aria-label=${t('ai.send')} ?disabled=${!this.photos.length && !this.#field()?.value.trim()} @click=${() => this.#send()}><sh-icon name="send"></sh-icon></button>`}
+                    </div>
+                </div>
+                <div class="fine"><span>${t('ai.hint')}</span><span class="num" data-tip=${t('ai.cost.tip')} data-tip-side="end">${this.#cost()}</span></div>
+                <input id="files" type="file" multiple accept=${ACCEPT} hidden @change=${(e: Event) => { const i = e.target as HTMLInputElement; void this.#add([...i.files ?? []]); i.value = ''; }}>
+            </footer>`;
+    }
+
+    override render() {
+        if (!this.chat) return nothing;
+        const {chat} = this;
+        return html`<div style="display: contents" @dragenter=${this.#drag} @dragover=${this.#drag} @dragleave=${this.#drag} @drop=${this.#drag}>
+            <header><h2>${t('ai.name')}</h2>
+                ${chat.entries.length ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.settings.key; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
+                <button class="btn" id="setup" data-tip=${t(this.setup && this.settings.key ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup = !this.setup)}><sh-icon name="gear"></sh-icon></button>
+                <button class="btn" id="close" data-tip=${t('ui.close')} data-tip-side="end" aria-label=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-assistant', {bubbles: true, composed: true}))}><sh-icon name="close"></sh-icon></button></header>
+            ${this.setup ? this.#setup() : this.#talk()}
+            ${this.over && !this.setup ? html`<div class="drop"></div>` : nothing}</div>`;
+    }
+}
+customElements.define('sh-assistant-panel', AssistantPanel);
+declare global { interface HTMLElementTagNameMap { 'sh-assistant-panel': AssistantPanel } }

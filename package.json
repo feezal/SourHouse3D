@@ -21,6 +21,7 @@
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "earcut": "^3.3.0",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",

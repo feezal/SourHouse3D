@@ -19,13 +19,17 @@ import './shortcuts.ts';
 import './catalog-panel.ts';
 import './materials-panel.ts';
 import './inspector.ts';
+import './assistant-panel.ts';
+import {anthropic} from '../assistant/anthropic.ts';
+import {Chat} from '../assistant/chat.ts';
+import {readSettings} from '../assistant/settings.ts';
 import '../plan2d/plan-view.ts';
 import '../view3d/house-view.ts';
 
 type Panel = 'catalog' | 'materials' | null;
 
 export class AppShell extends ShElement {
-    static override properties = {panel: {state: true}, overlay: {state: true}};
+    static override properties = {panel: {state: true}, overlay: {state: true}, assistant: {state: true}};
     static override styles = [controls, css`
         :host { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; background: var(--sh-canvas); }
         .main { display: flex; min-height: 0; min-width: 0; }
@@ -49,6 +53,9 @@ export class AppShell extends ShElement {
     protected override watch = ['settings', 'prefs', 'tool', 'store:doc', 'store:selection'] as const;
     declare panel: Panel;
     declare overlay: 'palette' | 'shortcuts' | null;
+    declare assistant: boolean;
+    /** kept while the panel is closed: it may be building */
+    #chat: Chat | null = null;
     #booted = false;
     #offKeys: (() => void) | null = null;
     #empty = true;
@@ -59,14 +66,19 @@ export class AppShell extends ShElement {
         super();
         this.panel = null;
         this.overlay = null;
+        this.assistant = false;
     }
 
     protected override willUpdate(changed: PropertyValues): void {
         super.willUpdate(changed);
-        setSidePanel(this.panel !== null);
+        setSidePanel(this.panel !== null || this.assistant);
         if (this.editor && !this.#booted) {
             this.#booted = true;
-            registerUiActions(this.editor, {openPalette: () => (this.overlay = 'palette'), openShortcuts: () => (this.overlay = 'shortcuts')});
+            const shown = () => this.assistant;
+            registerUiActions(this.editor, {
+                openPalette: () => (this.overlay = 'palette'), openShortcuts: () => (this.overlay = 'shortcuts'),
+                toggleAssistant: () => this.#toggleAssistant(), get assistant() { return shown(); },
+            });
             installTooltips();
             this.#offKeys = installKeyboard(this.editor, () => this.#closeOverlay());
             this.#empty = this.#isEmpty();
@@ -87,6 +99,8 @@ export class AppShell extends ShElement {
         PHONE?.removeEventListener('change', this.#onNarrow);
         TIGHT?.removeEventListener('change', this.#onNarrow);
         this.#offKeys?.();
+        this.#chat?.dispose();
+        this.#chat = null;
         this.#booted = false;
     }
     protected override changed(e: string): void {
@@ -110,6 +124,11 @@ export class AppShell extends ShElement {
             if (id === 'item' && PHONE?.matches) this.panel = null;
         }
         this.requestUpdate();
+    }
+
+    #toggleAssistant(): void {
+        this.#chat ??= new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null));
+        this.assistant = !this.assistant;
     }
 
     #isEmpty(): boolean {
@@ -179,6 +198,7 @@ export class AppShell extends ShElement {
                     ${this.#empty && !this.panel ? html`<sh-welcome .editor=${editor}></sh-welcome>` : nothing}
                     <sh-toasts .editor=${editor}></sh-toasts>
                 </div>
+                ${this.assistant && this.#chat ? html`<sh-assistant-panel .editor=${editor} .chat=${this.#chat} @sh-assistant=${() => this.#toggleAssistant()}></sh-assistant-panel>` : nothing}
                 ${inspectorShown(editor) ? html`<sh-inspector .editor=${editor}></sh-inspector>` : nothing}
             </div>
             <sh-status-bar .editor=${editor}></sh-status-bar>

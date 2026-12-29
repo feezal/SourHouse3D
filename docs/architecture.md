@@ -21,6 +21,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `tools/` | draw, select, move, place — same tools in both views | `types.ts`, `index.ts` |
 | `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
+| `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code
@@ -70,3 +71,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size
   and rotation.
+- **The assistant works with operations, not with the document** (`assistant/operations.ts`): house, room, opening, item…, in plan coordinates and sides of
+  the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
+  on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
+  and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
+- **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
+  lives in localStorage only. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
+  refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message. It is not kept over a reload.
+- **It looks at its own work** (`HouseView.photograph`): the camera is lent out for one synchronous task, by day and with the whole house shown, and is back
+  before the browser paints. Photos of the person are drawn anew before they are sent (size, no metadata); the originals stay here for `zoom_photo`.

@@ -78,11 +78,15 @@ async function onRoof(page: Page, along: number, into: number): Promise<{x: numb
     const slope = r.edges.find(e => e.type === 'slope') as {pitch: number}, x = Math.min(...r.footprint.map(p => p.x)) + along, y = Math.max(...r.footprint.map(p => p.y)) - into;
     return screen(page, [x, base + r.eave + into * Math.tan((slope.pitch * Math.PI) / 180), y]);
 }
-const handle = (page: Page, side: number) => page.evaluate(n => {
-    const all = [...(window as unknown as {view3d: HTMLElement}).view3d.shadowRoot!.querySelectorAll('svg.overlay .handle.edge')].map(h => h.getBoundingClientRect()).map(r => ({x: r.x + r.width / 2, y: r.y + r.height / 2}));
-    // 1: the one furthest to the right, 0: the highest
-    return all.reduce((a, b) => (n ? b.x > a.x : b.y < a.y) ? b : a);
-}, side);
+async function handle(page: Page, side: number): Promise<{x: number; y: number}> {
+    // the overlay is drawn with the next frame only
+    await expect(page.locator('sh-view3d svg.overlay .handle.edge')).not.toHaveCount(0);
+    return page.evaluate(n => {
+        const all = [...(window as unknown as {view3d: HTMLElement}).view3d.shadowRoot!.querySelectorAll('svg.overlay .handle.edge')].map(h => h.getBoundingClientRect()).map(r => ({x: r.x + r.width / 2, y: r.y + r.height / 2}));
+        // 1: the one furthest to the right, 0: the highest
+        return all.reduce((a, b) => (n ? b.x > a.x : b.y < a.y) ? b : a);
+    }, side);
+}
 
 test('on the roof by mouse: put down, dragged, more modules by pulling, and they follow the roof', async ({page}) => {
     await open(page);

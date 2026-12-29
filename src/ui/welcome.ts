@@ -1,4 +1,4 @@
-// The first moment: no dialog, one sentence over the empty lawn and three quiet ways in.
+// The first moment: no dialog, one sentence over the empty lawn and a few quiet ways in.
 import {css, html, nothing} from 'lit';
 import {t} from '../i18n/index.ts';
 import {ShElement, controls} from './base.ts';
@@ -11,7 +11,8 @@ export class Welcome extends ShElement {
         h1 { margin: 0; font: 600 26px / 1.15 var(--sh-font); letter-spacing: -0.02em; color: var(--sh-text); }
         p { margin: var(--sh-space-2) 0 var(--sh-space-4); max-width: 400px; color: var(--sh-text-muted); font-size: var(--sh-font-lg); line-height: 1.45; }
         .ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 var(--sh-space-1); margin-top: var(--sh-space-2); }
-        .btn.primary { pointer-events: auto; }
+        .first { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sh-space-2); }
+        .first .btn { pointer-events: auto; }
         /* only the buttons catch the pointer: the first drag may well begin on the card that asks for it */
         .ways .btn { pointer-events: auto; padding: 0 var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); height: var(--sh-control-sm); }
         .ways .btn:hover { color: var(--sh-text); }
@@ -23,7 +24,8 @@ export class Welcome extends ShElement {
         return html`
             <h1>${t('ui.welcome.title')}</h1>
             <p>${t('ui.welcome.sub')}</p>
-            <button class="btn primary" id="demo" @click=${() => this.editor.run('file.demo')}>${t('ui.welcome.demo')}</button>
+            <div class="first"><button class="btn primary" id="demo" @click=${() => this.editor.run('file.demo')}>${t('ui.welcome.demo')}</button>
+                ${has('view.assistant') ? html`<button class="btn outline" id="assistant" @click=${() => this.editor.run('view.assistant')}>${t('ui.welcome.assistant')}</button>` : nothing}</div>
             <div class="ways">
                 ${has('file.underlay') ? html`<button class="btn" id="underlay" @click=${() => this.editor.run('file.underlay')}>${t('ui.welcome.underlay')}</button>` : nothing}
                 ${has('file.open') ? html`<button class="btn" id="open" @click=${() => this.editor.run('file.open')}>${t('ui.welcome.open')}</button>` : nothing}

@@ -6,6 +6,10 @@ garden. Exact enough to draw a floor plan to scale, quick enough to have a house
 It is made for smart-home people. A finished house can go to the 3D house element of [feezal](https://github.com/feezal/feezal), where lamps,
 blinds and doors come to life. Everything runs in your browser; there is no server and no account.
 
+If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
+your own: only then do your messages, the photos you attach and a description of the house (with pictures of it) go from your browser to Anthropic.
+Without a key nothing leaves the browser.
+
 **Status:** a first prototype. The file format may still change; keep an exported copy of anything you care about.
 
 ## Try it

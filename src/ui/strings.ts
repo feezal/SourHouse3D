@@ -472,6 +472,7 @@ register({
         en: 'Drag a rectangle – walls, roof and rooms stand at once. Exact measures are simply typed.'},
     'ui.welcome.demo': {de: 'Beispielhaus ansehen', en: 'See the example house'},
     'ui.welcome.underlay': {de: 'Grundriss nachzeichnen', en: 'Trace a plan'},
+    'ui.welcome.assistant': {de: 'Aus Fotos bauen', en: 'Build from photos'},
     'ui.welcome.open': {de: 'Datei öffnen', en: 'Open a file'},
     'ui.welcome.sh3d': {de: 'Sweet Home 3D öffnen', en: 'Open Sweet Home 3D'},
 });

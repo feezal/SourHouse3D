@@ -81,6 +81,8 @@ export class HouseScene {
     #lampsOn: (ref: EntityRef) => {color: string; power: number} | null = () => null;
     #raycaster = new Raycaster();
     #within = false;
+    /** the house as it is, for a picture: every storey, the roof on, no wall out of the way */
+    whole = false;
     #geometries = new Geometries();
     #rev = 0;
     /** doors that stand open for whoever walks */
@@ -314,7 +316,7 @@ export class HouseScene {
     aimWalls(camera: Vector3): boolean {
         const s = this.#editor.settings, doc = this.#editor.store.doc;
         let moving = false;
-        const inside = s.camera === 'orbit' && s.levels !== 'all';
+        const inside = !this.whole && s.camera === 'orbit' && s.levels !== 'all';
         for (const w of this.#walls.values()) {
             let goal = Infinity;
             const lift = this.#levels.get(w.level.id)?.lift ?? 0;
@@ -373,7 +375,7 @@ export class HouseScene {
     applyVisibility(): void {
         const e = this.#editor, s = e.settings, doc = e.store.doc;
         const current = doc.levels.find(l => l.id === e.store.levelId);
-        const walk = s.camera === 'walk' || this.#within, held = this.#held();
+        const walk = s.camera === 'walk' || this.#within || this.whole, held = this.#held();
         doc.levels.forEach((l, i) => {
             const g = this.#levels.get(l.id);
             if (!g) return;

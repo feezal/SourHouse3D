@@ -20,6 +20,8 @@ function applyTheme(theme: Settings['theme']): void {
 export interface ShellHost {
     openPalette(): void;
     openShortcuts(): void;
+    toggleAssistant(): void;
+    readonly assistant: boolean;
 }
 
 /** Adds a storey next to the current one and goes there. */
@@ -80,6 +82,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'view.walk', label: 'ui.view.walk', words: 'ui.view.walk.words', icon: 'walk', group: 'view', shortcut: 'N', checked: () => s().camera === 'walk', run: () => editor.walk()},
         {id: 'view.fit', label: 'ui.view.fit', group: 'view', shortcut: 'Home', run: () => editor.lookAt({to: 'fit', press: true})},
         {id: 'view.inspector', label: 'ui.inspector.toggle', group: 'view', shortcut: 'Ctrl+.', checked: () => getPrefs().inspector, run: () => setPrefs({inspector: !getPrefs().inspector})},
+        {id: 'view.assistant', label: 'ai.name', words: 'ai.open', icon: 'assistant', group: 'view', shortcut: 'Ctrl+I', checked: () => host.assistant, run: () => host.toggleAssistant()},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},
         {id: 'view.language.de', label: 'Deutsch', group: 'view', checked: () => language() === 'de', run: () => setLanguage('de')},
