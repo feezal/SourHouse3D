@@ -52,6 +52,22 @@ describe('floors', () => {
     });
 });
 
+test('an air purifier says where it blows, wherever it stands and however large it is', async () => {
+    const type = itemType('table-air-purifier')!, put = (more: object) => change(d => { d.items['air'] = {id: 'air', levelId: ground, type: type.id, x: 3, y: 2, elevation: 0, rotation: 0, ...type.size, ...more}; });
+    const flow = async (more: object) => where(await nodesOf(put(more)), 'air')!.piece['airflow'] as {position: number[]; direction: number[]; size: number[]};
+    const floor = base.levels[0]!.elevation, back = 0.54 * 0.27, plain = await flow({});
+    expect(plain).toEqual({position: [3, expect.closeTo(floor + 0.55, 3), expect.closeTo(2 - back, 2)], direction: [0, 1, 0], size: [expect.closeTo(0.259, 3), expect.closeTo(0.07, 3)]});
+    // a quarter clockwise: its back looks to the right
+    const turned = await flow({rotation: 90, elevation: 0.1});
+    expect(turned.position).toEqual([expect.closeTo(3 + back, 2), expect.closeTo(floor + 0.65, 3), expect.closeTo(2, 3)]);
+    expect(turned.direction).toEqual([0, 1, 0]);
+    const large = await flow({w: 0.7, d: 0.6, h: 0.7, mirrored: true});
+    expect(large.size).toEqual([expect.closeTo(0.336, 3), expect.closeTo(0.078, 3)]);
+    expect(large.position[1]).toBeCloseTo(floor + 0.7, 3);
+    // nobody else has it
+    expect((await nodesOf(base)).flatMap(n => (n.extras?.['pieces'] as Extras[] | undefined) ?? []).some(p => 'airflow' in p && !String(p['catalogId']).endsWith('table-air-purifier'))).toBe(false);
+});
+
 test('an area of the garden lies where its surface is drawn', async () => {
     const square = (x: number): Zone['polygon'] => [{x, y: 20}, {x: x + 3, y: 20}, {x: x + 3, y: 23}, {x, y: 23}];
     const doc = change(d => {

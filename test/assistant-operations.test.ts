@@ -207,6 +207,15 @@ describe('what is said after an operation', () => {
         expect(go({op: 'item', type: 'pot-succulent', on: 't', at: [3.2, 3]}).lines[0]).not.toContain('air');
         expect(go({op: 'item', type: 'pot-succulent', on: 't', at: [6, 6]}).lines[0]).toMatch(/not over i1.*hangs in the air/);
     });
+    it('puts another piece in the place of one, which stays the same thing', () => {
+        const {b, go} = bench();
+        go(HOUSE, {op: 'item', type: 'lamp-floor', at: [3, 3], facing: 'left', name: 'Leselampe', as: 'l'});
+        const was = placed(b, 'l');
+        expect(go({op: 'set_item', item: 'l', type: 'lamp-paper', params: {shape: 'round'}})).toMatchObject({done: 1, failed: 0});
+        expect(placed(b, 'l')).toMatchObject({id: was.id, name: 'Leselampe', x: 3, y: 3, rotation: 90, type: 'lamp-paper', w: 0.22, params: {shape: 'round'}});
+        expect(go({op: 'set_item', item: 'l', type: 'nothing-like-it'})).toMatchObject({done: 0, failed: 1});
+        expect(placed(b, 'l').type).toBe('lamp-paper');
+    });
     it('takes along what stands on a thing, turned with it', () => {
         const {b, go} = bench();
         go(HOUSE, {op: 'item', type: 'table-dining', at: [3, 3], facing: 'bottom', as: 't'}, {op: 'item', type: 'pot-succulent', on: 't', at: [3.5, 3], as: 'p'}, {op: 'item', type: 'pouf', at: [3, 5], as: 'n'});

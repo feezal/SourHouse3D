@@ -18,6 +18,7 @@ import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../
 import {region, trianglesArea} from '../geom/region.ts';
 import {isOpenAbove, levelRooms} from '../geom/rooms.ts';
 import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets, stairStrip, stripLeast, stripStair, type StairEnd} from '../geom/stairs.ts';
+import {replaced} from '../tools/replace.ts';
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, rotate, roundPt, signedArea, sub} from '../geom/vec.ts';
 import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
@@ -785,9 +786,14 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_item: {
-        about: 'Moves or changes a thing.', fields: {item: str(), ...ITEM}, need: ['item'],
+        about: 'Moves or changes a thing. With `type` another piece takes its place and stays the same thing: name, place and links are kept, size and finishes are the new ones.', fields: {item: str(), type: str('id from the catalogue, to replace it'), ...ITEM}, need: ['item'],
         run(b, a) {
-            const was = b.doc.items[b.refs.get(b.doc, 'item', a['item'] as string)]!, riders = ridersOf(b.doc, was), it = shapeItem(b, was, a, false);
+            const itemId = b.refs.get(b.doc, 'item', a['item'] as string), other = has(a, 'type') ? itemTypeIn(a['type'] as string).id : null;
+            if (other !== null && other !== b.doc.items[itemId]!.type) {
+                const changed = replaced(b.doc, [itemId], other);
+                b.change(d => { for (const i of changed) d.items[i.id] = i; });
+            }
+            const was = b.doc.items[itemId]!, riders = ridersOf(b.doc, was), it = shapeItem(b, was, a, false);
             putItem(b, it, riders.length ? follow(was, it, riders) : []);
             return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}`;
         },

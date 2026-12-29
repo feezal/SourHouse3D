@@ -9,7 +9,9 @@ import {language, t, tx} from '../i18n/index.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
 import {renderThumbnail} from '../view3d/thumbs.ts';
 import {ShElement, controls, getPrefs} from './base.ts';
+import {forgetReplacing, replaceBy, replacing, stopReplacing} from './replacing.ts';
 import {placeItem} from './start.ts';
+import {titleOf} from './titles.ts';
 import {rowMenu} from './context-menu.ts';
 import {menuOfPiece} from './menus.ts';
 import './icons.ts';
@@ -124,10 +126,13 @@ export class CatalogPanel extends ShElement {
         .sizes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sh-space-1); padding: 0 0 var(--sh-space-1); }
         .sizes button { height: 24px; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-full); border: 1px solid var(--sh-border); font-size: var(--sh-font-xs); }
         .sizes button:hover { background: var(--sh-hover); }
+        .swap { margin: 0 var(--sh-space-3); padding: var(--sh-space-2) var(--sh-space-3); border-radius: var(--sh-radius-md); background: var(--sh-primary-soft); font-size: var(--sh-font-sm); line-height: 1.35; }
+        .swap b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+        .swap .btn { margin-top: var(--sh-space-1); }
         .more { width: 100%; justify-content: flex-start; margin-bottom: var(--sh-space-1); color: var(--sh-text-muted); }
         .empty { padding: var(--sh-space-6) var(--sh-space-3); color: var(--sh-text-muted); text-align: center; }
     `];
-    protected override watch = ['tool', 'lang', 'prefs', 'model'] as const;
+    protected override watch = ['tool', 'lang', 'prefs', 'model', 'store:selection'] as const;
     #offer = '';
     /** the house changes all the time, what is offered hardly ever */
     protected override changed(e: string): void {
@@ -136,7 +141,15 @@ export class CatalogPanel extends ShElement {
             if (now === this.#offer) return;
             this.#offer = now;
         }
+        // what is selected matters only while it waits to be replaced
+        if (e === 'store:selection' && !this.#swaps) return;
         this.requestUpdate();
+    }
+    #swaps = false;
+    /** a panel that is closed takes the question with it */
+    override disconnectedCallback(): void {
+        super.disconnectedCallback();
+        if (this.#swaps) forgetReplacing(this.editor);
     }
     declare category: CatalogCategory | 'all' | 'flatpack';
     /** asked for from outside (the garden menu's trees): shown when it changes */
@@ -168,7 +181,18 @@ export class CatalogPanel extends ShElement {
         const tool = this.editor.tool as {id: string; options?: {type?: string}} | null;
         return tool?.id === 'item' ? tool.options?.type : undefined;
     }
+    /** what was opened for this goes with it */
+    #leave(opened: boolean): void {
+        if (opened) this.dispatchEvent(new CustomEvent('sh-panel', {detail: null, bubbles: true, composed: true}));
+    }
+    /** While something waits to be replaced a click on a tile does that, and nothing is placed. */
+    #successor(x: ItemType) {
+        const {size} = freshOf(x), cm = (v: number) => Math.round(v * 100);
+        return html`<button class="tile" style="cursor: pointer" data-item=${x.id} title=${tx(x.name)} @click=${() => this.#leave(replaceBy(this.editor, x.id))}>
+            <sh-thumb .type=${x}></sh-thumb><div class="name">${tx(x.name)}</div><div class="size num">${cm(size.w)} × ${cm(size.d)} × ${cm(size.h)}</div></button>`;
+    }
     #tile(x: ItemType, active: string | undefined) {
+        if (this.#swaps) return this.#successor(x);
         const lang = language();
         const cm = (v: number) => Math.round(v * 100), {size} = freshOf(x), sizes = sizesFor(x);
         return html`<button class="tile" draggable="true" data-item=${x.id} aria-pressed=${active === x.id} title=${x.name[lang]}
@@ -188,7 +212,8 @@ export class CatalogPanel extends ShElement {
     }
 
     override render() {
-        const all = offeredTypes(this.editor.store.doc);
+        const old = replacing(this.editor), all = offeredTypes(this.editor.store.doc);
+        this.#swaps = old !== null;
         const cats = ORDER.filter(c => all.some(x => x.category === c));
         const words = fold(this.query).split(/\s+/).filter(Boolean);
         const active = this.#active();
@@ -207,9 +232,11 @@ export class CatalogPanel extends ShElement {
         // what comes flat-packed is a selection across the categories, so it keeps their headings
         const grouped = !words.length && (this.category === 'all' || together), shown = together ? list : all;
         return html`
-            <header><h2>${t('ui.catalog')}</h2>
+            <header><h2>${t(old ? 'edit.replace' : 'ui.catalog')}</h2>
                 <button class="btn" aria-label=${t('ui.close')} title=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-panel', {detail: null, bubbles: true, composed: true}))}>
                     <sh-icon name="close"></sh-icon></button></header>
+            ${old ? html`<div class="swap" data-replacing=${old.length}><b>${old.length > 1 ? t('edit.replace.many', {n: old.length}) : t('edit.replace.one', {name: titleOf(this.editor.store.doc, {kind: 'item', id: old[0]!}).name})}</b>
+                ${t('edit.replace.hint')}<br><button class="btn outline" data-act="cancel-replace" @click=${() => this.#leave(stopReplacing(this.editor))}>${t('edit.replace.cancel')}</button></div>` : nothing}
             <div class="top">
                 <input type="search" placeholder=${t('ui.catalog.search')} .value=${this.query} @input=${(e: InputEvent) => (this.query = (e.target as HTMLInputElement).value)}>
                 <div class="cats" role="radiogroup" @wheel=${(e: WheelEvent) => {

@@ -112,6 +112,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A plan to trace** (`Underlay`) is a picture with a middle, a width and a rotation; a PDF page becomes a picture when it is opened
   (`io/plan-files.ts`, `io/pdf.ts`: pdf.js, Apache-2.0, a chunk of its own with its worker, decoders and fonts, about 2.9 MB that nobody loads
   who opens no PDF). Views ask `io/pictures.ts` for it. A tool that needs exact points returns `loupe()` and gets a magnifier on the plan.
+- **Replacing a piece** (`tools/replace.ts`, the choice in `ui/replacing.ts` and the catalogue panel) changes its `type` and keeps its id, because feezal has bound devices to that; place, name and `props` stay, size,
+  parameters and finishes are the new ones. Where the new one stands, hangs or leans follows from its `mount` and from what is there.
 - **Pieces that open** to another size (sofa bed, day bed) say so in `ItemType.resized`; with `backStays` they grow away from the wall behind them, not around their middle.
   `ItemType.flatpack` marks what the catalogue shows together as flat-pack furniture, across the categories.
 - **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).

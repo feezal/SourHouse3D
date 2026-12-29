@@ -722,6 +722,8 @@ export class Inspector extends ShElement {
             ${type?.slots.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${propertiesOf(this.editor.store.doc, ref).filter(p => p.type === 'finish').map(p => this.#row(aloneRow(p), {prefix: 'slot-'}))}
             </section>` : nothing}
+            ${it.locked ? nothing : html`<section data-section="replace"><button class="btn outline" data-act="edit.replace" @click=${() => this.editor.run('edit.replace')}>
+                <sh-icon name="replace" size="16"></sh-icon>${t('edit.replace')}</button></section>`}
             ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
     }
 

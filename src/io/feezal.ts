@@ -1,7 +1,7 @@
 // The house for feezal's 3D element: a GLB in its runtime format `feezal-house/1` (docs/research/sh3d-and-feezal.md, part 4).
 // The extras beyond what feezal's own importer writes, and what feezal does with them: docs/feezal-format.md.
 import {t} from '../i18n/index.ts';
-import {itemType} from '../catalog/index.ts';
+import {itemType, resolveParams} from '../catalog/index.ts';
 import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
 import type {HouseModel, Motion, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
@@ -10,7 +10,7 @@ import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {runsOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
-import {add, area, dot, leftOf, mul, rad, sub} from '../geom/vec.ts';
+import {add, area, dot, leftOf, mul, rad, rotate, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} from '../model/types.ts';
 import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName, roomAt} from './entities.ts';
@@ -107,6 +107,14 @@ function projection(doc: HomeDoc, it: Item, floor: number): object {
     if (!itemType(it.type)?.picture) return {};
     const w = whiteOf(it);
     return {screen: {position: mm3([w.c.x, floor + w.y, w.c.y]), size: [mm(w.w), mm(w.h)], projectors: beamsOn(doc, it).map(x => x.projector.id)}};
+}
+
+/** Where a piece blows its air: for a reader that wants to show a breeze there. */
+function airflow(it: Item, floor: number): object {
+    const type = itemType(it.type), a = type?.airflow?.(it, resolveParams(type, it.params));
+    if (!a) return {};
+    const flip = it.mirrored ? -1 : 1, p = rotate({x: a.at[0] * flip, y: a.at[2]}, it.rotation), n = rotate({x: a.direction[0] * flip, y: a.direction[2]}, it.rotation);
+    return {airflow: {position: mm3([it.x + p.x, floor + it.elevation + a.at[1], it.y + p.y]), direction: mm3([n.x, a.direction[1], n.y]), size: a.size.map(mm)}};
 }
 
 /**
@@ -297,7 +305,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const to = whole ? lights : room?.auto ? furniture : outdoor;
             const extras = piece(whole ? 'light' : 'furniture', it.id, itemName(it), it.type, {
                 room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
-                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...props(it),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...props(it),
                 ...(whole ? shining : {}),
             });
             to.piece(extras, world(list.filter(p => !p.motion && !(apart && isLampPart(it, p.ref.part)))));

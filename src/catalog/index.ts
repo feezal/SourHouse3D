@@ -5,6 +5,7 @@ import {regrid, type Shaped} from './grid.ts';
 import type {Look} from './looks.ts';
 import {metalTypes} from './sets/metal.ts';
 import {seating} from './sets/seating.ts';
+import {gaming} from './sets/gaming.ts';
 import {flatpack} from './sets/flatpack.ts';
 import {household} from './sets/household.ts';
 import {lounge} from './sets/lounge.ts';
@@ -23,7 +24,7 @@ import {smarthome} from './sets/smarthome.ts';
 import {carsInto, vehicles} from './sets/vehicles.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
+for (const x of [seating, gaming, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }

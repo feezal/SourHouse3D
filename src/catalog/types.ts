@@ -175,6 +175,8 @@ export interface ItemType {
     picture?(size: ItemSize, params: Record<string, number | string | boolean>): {w: number; h: number; y: number; z: number};
     /** it hangs from its top: another ready-made size keeps that where it is */
     hangs?: boolean;
+    /** it moves air: the middle of the outlet and where the air goes, length 1 (both local), and the outlet's width and depth */
+    airflow?(size: ItemSize, params: Record<string, number | string | boolean>): {at: V3; direction: V3; size: [number, number]};
     /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */
     light?(size: ItemSize, params?: Params): ItemLight[];
     /** the lamp is only a part of it, made of these slots: the exports hand that on as a piece of its own with a name of its own (`Item.lightName`), so a home automation can switch the candles and not the tree */

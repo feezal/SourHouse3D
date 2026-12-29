@@ -1,7 +1,7 @@
 // Dining, coffee and side tables, desks.
 import type {V3} from '../../geom/mesh.ts';
 import {
-    Model, Plan, ellipseOutline, ellipsePath, lacquer, linePath, painted, plain, plastic, polyPath, rectPath, roundPath, spline, superOutline, wood,
+    Model, Plan, ellipseOutline, ellipsePath, lacquer, linePath, painted, plain, plastic, polyPath, rectOutline, rectPath, roundPath, spline, superOutline, wood,
 } from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import {board, drawers, front, inset} from '../kit/cabinet.ts';
@@ -148,6 +148,41 @@ const table = (o: Omit<ItemType, 'mount' | 'surface'> & {mount?: ItemType['mount
     ({mount: 'floor', surface: 1, ...o, keywords: [...WORDS, ...(o.keywords ?? [])]});
 const sizes = (h: number, ...s: [number, number][]): NonNullable<ItemType['sizes']> => s.map(([w, d]) => ({label: `${Math.round(w * 100)} × ${Math.round(d * 100)}`, size: {w, d, h}}));
 
+/** The air comes out of a long opening in the top, near the back; its middle, width and depth. */
+const airOutlet = ({w, d}: ItemSize): {z: number; w: number; d: number} => ({z: -d * 0.27, w: w * 0.48, d: d * 0.13});
+const controlAt = ({w, d}: ItemSize): P2 => [w * 0.24, d * 0.27];
+/** A round table that carries an air purifier under its top: air goes in through the ribs all round, and out at the top. */
+function purifierTable(size: ItemSize): Model {
+    const {w, d, h} = size, m = new Model(), k = d / w, t = 0.02, y = h - t, r = w * 0.39, low = h * 0.44, o = airOutlet(size), knob = controlAt(size);
+    const slit = rectOutline(o.w, o.d, o.d / 2, 8).map(([x, z]): P2 => [x, z + o.z]);
+    m.slot('top').extrude([0, y, 0], ellipseOutline(w / 2, d / 2, 72), t, {r: 0.006, holes: [slit]});
+    const body = m.slot('body'), grille = m.slot('grille'), ribs = [low + 0.03, y - 0.055] as const;
+    // the pan below, the head under the top, and the dark filter behind the ribs
+    body.lathe([0, 0, 0], [[0, low], [r - 0.03, low], [r - 0.008, low + 0.007], [r, low + 0.022], [r, ribs[0]], [r - 0.014, ribs[0]], [r - 0.014, ribs[0] - 0.002]], {seg: 56, squash: k, crease: 50})
+        .lathe([0, 0, 0], [[r - 0.014, ribs[1]], [r, ribs[1]], [r, y - 0.018], [r - 0.012, y - 0.004], [r - 0.012, y]], {seg: 56, squash: k, crease: 50});
+    const dark = m.slot('grille', {finish: plastic('#4d4e50', 'matt')});
+    dark.lathe([0, 0, 0], [[r - 0.013, ribs[0] - 0.001], [r - 0.013, ribs[1] + 0.001]], {seg: 48, squash: k});
+    for (let i = 0; i < 72; i++) {
+        const a = i / 72 * 2 * Math.PI;
+        grille.box([Math.cos(a) * (r - 0.007), ribs[0], Math.sin(a) * (r - 0.007) * k], [0.013, ribs[1] - ribs[0], 0.006], {r: 0, turn: i * 5});
+    }
+    // the outlet: a well in the top with slats across it and a rim round it
+    dark.extrude([0, y - 0.012, 0], slit, 0.004);
+    grille.tube(slit.map(([x, z]): V3 => [x, h - 0.0025, z]), 0.0035, {closed: true, sides: 6});
+    for (let i = 0; i < 5; i++) {
+        const q = (i - 2) / 5 * 0.94, half = o.w / 2 - o.d / 2 + Math.sqrt(0.25 - q * q) * o.d;
+        grille.box([0, h - 0.014, o.z + q * o.d], [2 * half, 0.011, 0.003], {r: 0});
+    }
+    for (const x of [-0.25, 0, 0.25]) grille.box([x * o.w, h - 0.0145, o.z], [0.003, 0.009, o.d * 0.97], {r: 0});
+    m.slot('control').cylinder([knob[0], h - 0.003, knob[1]], 0.026, 0.003, {edge: 0.001, seg: 32});
+    dark.cylinder([knob[0], h - 0.0005, knob[1] - 0.017], 0.0022, 0.0009, {edge: 0, seg: 10});
+    for (let i = 0; i < 4; i++) {
+        const a = (45 + i * 90) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a) * k;
+        m.slot('legs').leg([c * (r + 0.014), y + 0.001, s * (r + 0.014)], [c * (w / 2 - 0.013), 0, s * (w / 2 - 0.013)], 0.016, 0.011, {seg: 16});
+    }
+    return m;
+}
+
 export const tables: ItemType[] = [
     table({
         id: 'table-dining', name: {de: 'Esstisch', en: 'Dining table'}, category: 'dining', keywords: ['esstisch', 'küchentisch', 'esszimmer', 'dining', 'quadratisch', 'square'],
@@ -256,6 +291,24 @@ export const tables: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(ellipsePath(0, 0, w / 2, d / 2)).line(ellipsePath(0, 0, w / 2 - 0.015, d / 2 - 0.015)).paths,
+    }),
+    table({
+        id: 'table-air-purifier', name: {de: 'Beistelltisch mit Luftreiniger', en: 'Side table with air purifier'}, category: 'living',
+        keywords: ['beistelltisch', 'luftreiniger', 'luftreinigertisch', 'luftfilter', 'filter', 'lüfter', 'feinstaub', 'pollen', 'rund', 'side table', 'air purifier', 'air cleaner', 'smart home'],
+        size: {w: 0.54, d: 0.54, h: 0.55}, min: {w: 0.4, d: 0.4, h: 0.42}, max: {w: 0.75, d: 0.75, h: 0.75},
+        slots: [
+            top(wood('birch')), {id: 'legs', label: {de: 'Beine', en: 'Legs'}, finish: wood('birch')}, {id: 'body', label: {de: 'Gerät', en: 'Device'}, finish: plastic('#f1f0ec', 'matt')},
+            {id: 'grille', label: {de: 'Lüftungsgitter', en: 'Air grilles'}, finish: plastic('#c9c8c3', 'matt')}, {id: 'control', label: {de: 'Drehregler', en: 'Control knob'}, finish: plastic('#f1f0ec')},
+        ],
+        build: size => purifierTable(size).parts(), airflow: size => {
+            const {z, w, d} = airOutlet(size);
+            return {at: [0, size.h, z], direction: [0, 1, 0], size: [w, d]};
+        },
+        symbol: size => {
+            const {w, d} = size, o = airOutlet(size), k = controlAt(size), plan = new Plan().body(ellipsePath(0, 0, w / 2, d / 2)).soft(rectPath(0, o.z, o.w, o.d, o.d / 2)).line(ellipsePath(k[0], k[1], 0.026));
+            for (const t of [-0.17, 0.17]) plan.line(linePath([-o.w / 2 + o.d * 0.3, o.z + t * o.d], [o.w / 2 - o.d * 0.3, o.z + t * o.d]));
+            return plan.paths;
+        },
     }),
     table({
         id: 'table-console', name: {de: 'Konsolentisch', en: 'Console table'}, category: 'living', keywords: ['konsole', 'flur', 'diele', 'console'], snapBack: true,

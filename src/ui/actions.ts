@@ -5,6 +5,7 @@ import {addLevel, removeLevel} from '../model/commands/index.ts';
 import {language, setLanguage, t} from '../i18n/index.ts';
 import {planSvg} from '../plan2d/export.ts';
 import {registerObjectActions} from './object-actions.ts';
+import {replaceable, startReplacing} from './replacing.ts';
 import {PHONE, getPrefs, insistInspector, setPrefs} from './base.ts';
 import type {PanelId} from './dock.ts';
 
@@ -120,6 +121,11 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'view.panels.reset', label: 'dock.reset', words: 'dock.reset.words', icon: 'panel', group: 'view', enabled: () => host.arranged, run: () => host.resetPanels()},
         {id: 'view.assistant', label: 'ai.name', words: 'ai.open', icon: 'assistant', group: 'view', shortcut: 'Ctrl+I', checked: () => host.assistant, run: () => host.toggleAssistant()},
         {id: 'edit.rename', label: 'edit.rename', icon: 'edit', shortcut: 'F2', group: 'edit', enabled: () => editor.store.selection.length === 1, run: () => host.rename('selection')},
+        {id: 'edit.replace', label: 'edit.replace', words: 'edit.replace.words', icon: 'replace', group: 'object', enabled: () => replaceable(editor).length > 0, run: () => {
+            const there = host.panel() === 'catalog';
+            host.openPanel('catalog');
+            startReplacing(editor, !there);
+        }},
         {id: 'level.rename', label: 'level.rename', icon: 'edit', group: 'level', run: () => host.rename('level')},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},

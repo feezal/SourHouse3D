@@ -39,7 +39,7 @@ const DELETE = lines('edit.delete');
 
 export type MenuKey = EntityKind | 'drawnRoom' | 'many' | 'empty' | 'storey';
 export const MENUS: Record<MenuKey, readonly Block[]> = {
-    item: [lines('stair.convert', 'stair.convertAll', 'tree.candles'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    item: [lines('stair.convert', 'stair.convertAll', 'tree.candles'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror', 'edit.replace'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     wall: [{head: 'ui.menu.add', lines: [['tool.opening', 'ui.tool.opening.short']]}, lines('kind.split', 'view.materials'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     opening: [lines('opening.flipHinge', 'opening.flipSide'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     // a found room is the floor one points at: what one wants on the empty floor is here too
@@ -55,7 +55,7 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     underlay: [lines('underlay.scale', 'underlay.straighten', 'underlay.place'), lines('edit.rename', 'edit.lock', 'view.selection'), lines('underlay.delete')],
     many: [
         {head: 'ui.menu.align', row: true, lines: ['edit.align.left', 'edit.align.center', 'edit.align.right', 'edit.align.top', 'edit.align.middle', 'edit.align.bottom', 'edit.distribute.x', 'edit.distribute.y']},
-        lines('edit.duplicate', 'edit.rotate', 'edit.mirror'), lines('edit.cut', 'edit.copy'), lines('view.selection'), KEEP, DELETE,
+        lines('edit.duplicate', 'edit.rotate', 'edit.mirror', 'edit.replace'), lines('edit.cut', 'edit.copy'), lines('view.selection'), KEEP, DELETE,
     ],
     empty: [
         lines('edit.paste'),

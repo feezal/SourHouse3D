@@ -68,8 +68,11 @@ test('what is installed here reaches the own server, and from there another comp
         if (x === a) await expect.poll(known).toEqual([false]);
     }
     expect(existsSync(join(s.b.data, 'models')) && readdirSync(join(s.b.data, 'models')).length).toBeTruthy();
-    await b.page.evaluate(() => window.sourhouse.editor.run('file.models'));
-    await expect(dialog(b).locator('.pack')).toContainText('Offenes Regal');
+    // connecting starts the page anew, and what was opened before that is gone
+    await expect(async () => {
+        if (!await dialog(b).count()) await b.page.evaluate(() => window.sourhouse.editor.run('file.models'));
+        await expect(dialog(b).locator('.pack')).toContainText('Offenes Regal', {timeout: 2000});
+    }).toPass({timeout: 20_000});
     await dialog(b).locator('[data-do=remove]').click();
     await dialog(b).locator('[data-do=sure]').click();
     await expect.poll(known).toEqual([true]);

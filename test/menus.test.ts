@@ -71,7 +71,8 @@ test('no menu says a thing twice, what deletes comes last, and they stay short',
         const ids = idsOf(k), at = ids.findIndex(id => /\.delete$/.test(id));
         expect(new Set(ids).size, k).toBe(ids.length);
         if (at >= 0) expect(at, k).toBe(ids.length - 1);
-        expect(MENUS[k].filter(b => !b.row).flatMap(b => b.lines).length, k).toBeLessThanOrEqual(14);
+        // three of a piece are only for some (stairs that were imported, conifers), so nobody ever sees them all
+        expect(MENUS[k].filter(b => !b.row).flatMap(b => b.lines).filter(l => !/^(stair|tree)\./.test(String(l))).length, k).toBeLessThanOrEqual(12);
     }
 });
 

@@ -65,6 +65,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | door, window | `shutter` | see below |
 | projector | `projector: {screen, throw, distance, lens, picture: {position, size, angle}}` | `screen`: id of the screen the picture lands on, `null` for a bare wall; `lens` and `position` (the middle of the picture) absolute, `size: [width, height]`; `angle` as for pieces: the way the picture looks into the room |
 | screen | `screen: {position, size, projectors}` | its white area when it is lowered (the cloth itself is a `moving` node, `roll`), and the ids of the projectors that throw on it |
+| air purifier | `airflow: {position, direction, size}` | optional, **read by later versions of feezal only** (6.1.0 leaves it alone): where the piece blows its air. `position`: the middle of the outlet, absolute; `direction`: where the air goes, length 1; `size: [width, depth]` of the outlet in metres, its width along that of the piece (`angle`). The side table with an air purifier has it |
 
 A fence or railing is in `furniture` with the id of its `room` when most of it runs through or along that room, else in `outdoor`; a hedge around the house is outdoors. Areas are always in `outdoor`,
 furniture and stairs go by where they stand.

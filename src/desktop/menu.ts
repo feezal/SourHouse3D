@@ -10,7 +10,7 @@ export const ORDER: Record<MenuId, Entry[]> = {
     file: ['file.new', 'file.open', 'recent', 'file.projects', 'file.demo', null, 'file.save', 'file.saveAs', 'file.duplicate', null, 'file.import.sh3d', 'file.import.model', 'file.underlay', null,
         {label: 'desktop.export', of: 'file.export.'}, null, 'file.server'],
     edit: ['edit.undo', 'edit.redo', null, 'edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete', null, 'edit.selectAll', 'edit.rename'],
-    object: ['edit.rotate', 'edit.rotate.back', 'edit.mirror', 'edit.mirror.y', null, {label: 'desktop.align', of: 'edit.align.'}, {label: 'desktop.distribute', of: 'edit.distribute.'}, null, 'edit.lock', 'edit.hide', 'edit.showAll', null],
+    object: ['edit.rotate', 'edit.rotate.back', 'edit.mirror', 'edit.mirror.y', 'edit.replace', null, {label: 'desktop.align', of: 'edit.align.'}, {label: 'desktop.distribute', of: 'edit.distribute.'}, null, 'edit.lock', 'edit.hide', 'edit.showAll', null],
     view: ['view.layout.2d', 'view.layout.split', 'view.layout.3d', 'view.layout.toggle', null, 'view.fit', 'view.selection', 'view.whole', 'view.walk', null,
         {label: 'desktop.levels', of: 'view.levels.'}, {label: 'desktop.walls', of: 'view.walls.'}, 'view.roof', 'view.ceilings', 'view.furniture', 'view.floors', 'view.grid', 'view.dimensions', 'view.snap', null,
         'view.catalog', 'view.materials', 'view.inspector', 'view.assistant', 'view.panels.reset', null, {label: 'ui.theme', of: 'view.theme.'}, {label: 'ui.language', of: 'view.language.'}],
