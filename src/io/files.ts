@@ -13,6 +13,8 @@ export type FileHandle = FileSystemFileHandle & {
     queryPermission?(o: {mode: 'readwrite'}): Promise<PermissionState>;
     requestPermission?(o: {mode: 'readwrite'}): Promise<PermissionState>;
 };
+/** what the text of a model package says of itself (packages/format.ts) */
+const PACKAGES = 'sourhouse-models/';
 interface PickerType { description: string; accept: Record<string, string[]> }
 interface Pickers {
     showSaveFilePicker?(o: {suggestedName: string; types: PickerType[]; id?: string}): Promise<FileHandle>;
@@ -185,8 +187,11 @@ export class Files {
             if (ext === EXTENSION && handle && await disk?.again(handle)) return;
             if (ext === EXTENSION || ext === '.json') {
                 const bytes = new Uint8Array(await file.arrayBuffer());
+                const text = ext === '.json' ? new TextDecoder().decode(bytes) : '', models = types.find(x => x.ext.includes('sourmodel'));
+                // a description of models has no other name when an AI hands it out
+                if (models && text.slice(0, 20_000).includes(PACKAGES)) return void (await models.open(this.editor, [file]));
                 // a bare home.json is welcome too: it is what somebody finds who unpacks the file
-                const p = ext === '.json' ? {...parseHome(new TextDecoder().decode(bytes)), assets: new Map<Id, Uint8Array>()} : unpackProject(bytes);
+                const p = ext === '.json' ? {...parseHome(text), assets: new Map<Id, Uint8Array>()} : unpackProject(bytes);
                 for (const [id, b] of p.assets) await putBytes(id, b);
                 const name = p.doc.name || file.name.slice(0, -ext.length);
                 if (!(await this.session.openNew({...p.doc, name}))) return;

@@ -14,6 +14,7 @@ import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
 import {offerNear} from '../tools/near.ts';
+import './own-model.ts';
 import './grid-editor.ts';
 import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
@@ -718,7 +719,8 @@ export class Inspector extends ShElement {
                 : facts.length ? html`<section data-section="facts">${facts.map(f => html`<div class="fact"><span>${tx(f.label)}</span><span class="num" data-field=${f.id}>${tx(f.value)}</span></div>`)}</section>` : nothing}
             ${type?.slots.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${propertiesOf(this.editor.store.doc, ref).filter(p => p.type === 'finish').map(p => this.#row(aloneRow(p), {prefix: 'slot-'}))}
-            </section>` : nothing}`;
+            </section>` : nothing}
+            ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
     }
 
     /** What a projector does where it stands: the picture, and what is wrong with it. A ceiling piece without a ceiling says so. */

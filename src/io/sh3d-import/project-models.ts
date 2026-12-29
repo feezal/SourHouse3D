@@ -1,6 +1,8 @@
 // Keeps the catalogue in step with the open project: its imported models are types there as long as it is open.
 import type {Editor} from '../../app/editor.ts';
-import {registerItemType, unregisterItemType} from '../../catalog/index.ts';
+import {itemType, registerItemType, unregisterItemType} from '../../catalog/index.ts';
+import {isInstalled, onWanted} from '../../catalog/installed.ts';
+import {typeOf} from '../../packages/type.ts';
 import type {Asset, Id} from '../../model/types.ts';
 import {getAsset, onAssets} from '../assets.ts';
 import {Reader} from './client.ts';
@@ -25,6 +27,9 @@ export class ProjectModels {
             this.#assets = null;
             this.#sync();
         });
+        onWanted(a => {
+            if (!this.#known.has(a.id) || this.#known.get(a.id) === 'missing') void this.#read([a]);
+        });
         this.#sync();
     }
 
@@ -32,7 +37,7 @@ export class ProjectModels {
     add(list: readonly NewAsset[]): void {
         for (const a of list) {
             if (!a.model) continue;
-            registerItemType(itemTypeOf(a.asset, a.model, a.meta ?? {}));
+            registerItemType(a.pack ? typeOf({asset: a.asset, pack: a.pack, model: a.pack.models[0]!}, a.model) : itemTypeOf(a.asset, a.model, a.meta ?? {}));
             this.#known.set(a.asset.id, 'ready');
         }
     }
@@ -43,10 +48,11 @@ export class ProjectModels {
         this.#assets = assets;
         // undo may bring a model back: what is registered stays until another project is opened
         const used = Object.values(assets).filter(a => a.kind === 'model');
-        const fresh = used.filter(a => !this.#known.has(a.id));
+        // an installed one is there already, if only as an empty place
+        const fresh = used.filter(a => !this.#known.has(a.id) && (itemType(typeId(a.id))?.pending ?? true));
         if (this.#project !== this.#editor.store.doc.id) {
             this.#project = this.#editor.store.doc.id;
-            for (const id of this.#known.keys()) if (!assets[id]) {
+            for (const id of this.#known.keys()) if (!assets[id] && !isInstalled(id)) {
                 unregisterItemType(typeId(id));
                 this.#known.delete(id);
             }
@@ -58,7 +64,7 @@ export class ProjectModels {
     async #read(list: Asset[]): Promise<void> {
         for (const a of list) {
             this.#known.set(a.id, 'reading');
-            registerItemType(itemTypeOf(a, null, {}));
+            if (!itemType(typeId(a.id))) registerItemType(itemTypeOf(a, null, {}));
         }
         this.#redraw();
         const queue = [...list], readers = Array.from({length: Math.min(4, list.length, Math.max(1, (navigator.hardwareConcurrency || 4) >> 1))}, () => new Reader());
@@ -68,10 +74,10 @@ export class ProjectModels {
                 try {
                     const bytes = await getAsset(id);
                     if (!bytes) throw new Error('its bytes are not here');
-                    const {data, meta} = await reader.ask<'asset'>({what: 'asset', bytes, asset: id, format});
+                    const {data, meta, pack} = await reader.ask<'asset'>({what: 'asset', bytes, asset: id, format});
                     // another project may have been opened meanwhile
                     if (this.#known.get(id) !== 'reading') continue;
-                    registerItemType(itemTypeOf(a, data, meta));
+                    registerItemType(pack ? typeOf({asset: a, pack, model: pack.models[0]!}, data) : itemTypeOf(a, data, meta));
                     this.#known.set(id, 'ready');
                     this.#redraw();
                 } catch (e) {

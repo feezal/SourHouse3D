@@ -1,4 +1,5 @@
 // The whole import: the bytes of a .sh3d in, a document with its assets and a report out. No DOM: it runs in a worker and in Node.
+import type {PackageDef} from '../../packages/format.ts';
 import {zipSync} from 'fflate';
 import type {CatalogCategory} from '../../catalog/types.ts';
 import {floorsOver, isBelowStorey, roomsOfGraph, type FoundRoom} from '../../geom/rooms.ts';
@@ -26,7 +27,7 @@ export interface ImportReport {
     /** what was simplified or left out, and how often */
     lost: Partial<Record<Lost, number>>;
 }
-export interface NewAsset { asset: Asset; bytes: Uint8Array; model?: ModelData; meta?: ModelMeta }
+export interface NewAsset { asset: Asset; bytes: Uint8Array; model?: ModelData; meta?: ModelMeta; /** as a piece of a package */ pack?: PackageDef }
 export interface ImportedHome { doc: HomeDoc; assets: NewAsset[]; report: ImportReport }
 export interface ImportOptions {
     fileName?: string;

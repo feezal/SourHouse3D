@@ -15,6 +15,11 @@ const listeners = new Set<(id: Id) => void>();
 /** in memory only: the browser did not take them */
 const homeless = new Set<Id>();
 
+type Source = (id: Id) => Promise<Uint8Array<ArrayBuffer> | undefined>;
+/** where else bytes may be: the installed models have a database of their own */
+let elsewhere: Source | null = null;
+export const alsoFrom = (source: Source): void => void (elsewhere = source);
+
 /** Keeps the bytes and gives back the entry for `doc.assets`. In memory at once, in the database when the promise is done. */
 export async function putAsset(bytes: Uint8Array, meta: Omit<Asset, 'id'>): Promise<Asset> {
     const id = contentId(bytes);
@@ -41,10 +46,9 @@ export async function getAsset(id: Id): Promise<Uint8Array<ArrayBuffer> | undefi
     try {
         const row = await (await db()).get('assets', id);
         if (row) memory.set(id, row.bytes);
-        return row?.bytes;
-    } catch {
-        return undefined;
-    }
+        if (row) return row.bytes;
+    } catch { /* then perhaps there */ }
+    return elsewhere?.(id).catch(() => undefined);
 }
 /** Tries once more to store what the browser did not take. False: some of these are still in memory only and gone with the page. */
 export async function keepAssets(ids: readonly Id[]): Promise<boolean> {

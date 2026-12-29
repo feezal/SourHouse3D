@@ -42,7 +42,7 @@ test('what comes flat-packed is found together, by its own word and by what it i
     expect(await tiles.count()).toBeLessThan(all / 2);
     await page.waitForTimeout(1500);
     await shot(page, 'flatpack-catalogue');
-    for (const [word, id] of [['Ohrensessel', 'armchair-wing'], ['Drahtkorb', 'basket-shelf'], ['Schlafcouch', 'sofa-bed'], ['Tagesbett', 'bed-day'], ['Mitnahmemöbel', 'cube-shelf']] as const) {
+    for (const [word, id] of [['Ohrensessel', 'armchair-wing'], ['Drahtkorb', 'basket-shelf'], ['Schlafcouch', 'sofa-bed'], ['Tagesbett', 'bed-day'], ['Klapptisch', 'table-gateleg'], ['Raumteiler', 'room-divider'], ['Spielzeug', 'toy-storage'], ['Bettkasten', 'bed-double'], ['Mitnahmemöbel', 'cube-shelf']] as const) {
         await panel.locator('input').fill(word);
         await expect(panel.locator(`[data-item=${id}]`), word).toHaveCount(1);
     }

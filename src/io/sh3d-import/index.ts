@@ -5,6 +5,7 @@ import type {HomeDoc} from '../../model/types.ts';
 import {besideStair, isModelStair, modelStairs, modelsBack, stairsFromModels, type Converted} from '../../model/commands/index.ts';
 import {placeItem} from '../../ui/start.ts';
 import {stairsAnswered, toldText} from '../../ui/stair-models.ts';
+import {LIMITS} from '../../packages/format.ts';
 import {pickFile, putAsset, registerFileType, session} from '../index.ts';
 import {Reader} from './client.ts';
 import {ImportError} from './fault.ts';
@@ -113,6 +114,8 @@ export function registerImport(editor: Editor): void {
         });
         // one piece is wanted now; many are for later
         if (assets.length === 1) placeItem(editor, typeId(assets[0]!.asset.id));
+        const heavy = assets.find(a => (a.model?.triangles ?? 0) > LIMITS.triangles.glb);
+        if (heavy) return editor.notify(`${t('import.models.one', {name: heavy.asset.name})}. ${t('models.heavy', {n: Math.round(heavy.model!.triangles).toLocaleString(language())})}`, 'error');
         const text = assets.length === 1 ? t('import.models.one', {name: assets[0]!.asset.name}) : t('import.models.many', {n: assets.length});
         editor.notify(missing ? `${text}. ${t('import.models.missing', {n: missing})}` : text, 'success');
     });

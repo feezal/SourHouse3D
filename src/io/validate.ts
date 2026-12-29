@@ -101,7 +101,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     assets: {
         need: {name: str, kind: one('model', 'image'), format: str},
-        may: {size: v => list(nonNeg)(v) && (v as unknown[]).length === 3, pixels: panes, creator: str, license: str},
+        may: {size: v => list(nonNeg)(v) && (v as unknown[]).length === 3, pixels: panes, creator: str, license: str, origin: str},
     },
 };
 /** A kind only a newer version knows: shown as the plainest of ours rather than lost. */

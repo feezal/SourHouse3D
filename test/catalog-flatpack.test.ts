@@ -5,6 +5,7 @@ import {resizeItem} from '../src/model/commands/index.ts';
 import type {Item} from '../src/model/types.ts';
 import {lounge} from '../src/catalog/sets/lounge.ts';
 import {flatpack} from '../src/catalog/sets/flatpack.ts';
+import {household} from '../src/catalog/sets/household.ts';
 import {checkSet} from './catalog-kit.ts';
 
 checkSet('seats and beds that change', lounge.filter(x => x.id !== 'bed-day'), {maxTriangles: 9500, slack: 0.035});
@@ -13,6 +14,7 @@ checkSet('day-bed', lounge.filter(x => x.id === 'bed-day'), {slack: 0.09});
 checkSet('small household furniture', flatpack.filter(x => x.id !== 'bench-toys'), {slack: 0.035});
 // its box can be pulled out
 checkSet('bench with toys', flatpack.filter(x => x.id === 'bench-toys'), {slack: 0.25});
+checkSet('small pieces', household, {slack: 0.015});
 
 it('what is pulled out to a bed keeps its back where it is, however it is turned, and is as before when pushed back', () => {
     for (const id of ['sofa-bed', 'bed-day']) for (const rotation of [0, 90, 200]) {
@@ -37,4 +39,16 @@ it('ready-made sizes of one piece can be told apart, and lie within what it can 
             expect(s.size[k], `${x.id} ${k}`).toBeLessThanOrEqual((x.max?.[k] ?? Infinity) + 1e-9);
         }
     }
+});
+
+it('a leaf put up makes the folding table wider, and put down again it is what it was', () => {
+    const type = itemType('table-gateleg')!, w = (from: string, to: string, at: number): number => reshaped(type, {...type.size, w: at}, {...resolveParams(type), leaves: from}, {...resolveParams(type), leaves: to}).size.w;
+    expect(w('none', 'one', 0.26)).toBeCloseTo(0.89, 6);
+    expect(w('one', 'both', 0.89)).toBeCloseTo(1.52, 6);
+    expect(w('both', 'none', 1.52)).toBeCloseTo(0.26, 6);
+});
+
+it('a bed keeps its mattress whether it stands on legs, has boxes or is closed below', () => {
+    const type = itemType('bed-double')!, of = (under: string) => type.build(type.size, resolveParams(type, {under})).find(p => p.slot === 'mattress')!.mesh.positions;
+    for (const under of ['boxes', 'chest']) expect([...of(under)]).toEqual([...of('none')]);
 });

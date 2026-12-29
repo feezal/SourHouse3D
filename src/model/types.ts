@@ -357,6 +357,8 @@ export interface Asset {
     pixels?: [number, number];
     creator?: string;
     license?: string;
+    /** a piece of a model package: `<package>/<model>`, the same in all its versions */
+    origin?: string;
 }
 
 /** A plan picture to trace over. */

@@ -60,10 +60,11 @@ async function keep(next, user) {
 }
 const login = LOGIN ? await makeLogin({url: PAGE.href, issuer: SH_OIDC_ISSUER, client: SH_OIDC_CLIENT_ID, secret: readFileSync(SH_OIDC_CLIENT_SECRET_FILE, 'utf8').trim(), data: SH_DATA}) : null;
 
-let projects = null;
+let projects = null, packages = null;
 if (LOGIN || SH_OPEN === 'yes') {
     const {makeProjects} = await import('./projects.mjs').catch(e => (e.code === 'ERR_MODULE_NOT_FOUND' ? stop('server/house.mjs is missing: "npm run build" in the folder above makes it') : Promise.reject(e)));
     projects = await makeProjects({data: SH_DATA, ...(SH_HELD ? {held: Number(SH_HELD)} : {})});
+    packages = (await import('./packages.mjs').catch(e => (e.code === 'ERR_MODULE_NOT_FOUND' ? stop('server/models.mjs is missing: "npm run build" in the folder above makes it') : Promise.reject(e)))).makePackages({data: SH_DATA});
     const sweep = () => projects.sweep().catch(e => console.error('tidying up failed:', e.code ?? e.name));
     void sweep();
     setInterval(sweep, 6 * 3600_000).unref();
@@ -168,6 +169,9 @@ const server = http.createServer((req, res) => {
     if (what === 'POST /v1/messages' && (search === '' || search === '?beta=true')) return void (allowed('ask') && ask(req, res, search));
     // nobody who may not see the houses learns that there are any
     if (projects && what === 'GET /sets') return void (allowed('sets') && readSets(join(SH_DATA, 'sets')).then(sets => json(res, 200, {sets}), broken));
+    if (packages && /^\/models(\/|$)/.test(path) && search === '') {
+        return void (allowed('models') && packages(user, req.method, path, req, res).then(known => { if (!known) fail(res, 404, 'not_found_error', 'there is nothing here'); }, broken));
+    }
     if (projects && /^\/(projects|assets|events)(\/|$)/.test(path) && search === '') {
         return void (allowed('list') && projects.handle(user, req.method, path, req, res).then(known => { if (!known) fail(res, 404, 'not_found_error', 'there is nothing here'); }, broken));
     }

@@ -4,6 +4,8 @@ import {
 } from 'three';
 import {catalogVersion, freshOf, itemType, resolveParams, slotsOf} from '../catalog/index.ts';
 import type {Finish} from '../model/types.ts';
+import {poseOf} from '../build/motion.ts';
+import type {Part} from '../build/types.ts';
 import {MaterialLibrary} from './materials.ts';
 import {geometryOf} from './crowd.ts';
 import {SkyLight} from './sky.ts';
@@ -93,7 +95,8 @@ export function renderThumbnail(typeId: string, pixels = 160, options: Thumbnail
 
 async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promise<string | null> {
     const type = itemType(typeId);
-    if (!type) return null;
+    // of a model that is not read yet there is nothing to see
+    if (!type || type.pending) return null;
     // let the page breathe between two pictures
     await new Promise(go => setTimeout(go, 0));
     const {renderer, scene, camera, lamps, ground, materials, idle} = (studio ??= open());
@@ -101,10 +104,16 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     materials.begin();
     for (const part of type.build(size, params)) {
         const finish = o.finishes?.[part.slot] ?? slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};
-        const m = new Mesh(geometryOf(part.mesh), materials.get(finish, {
+        const pose = part.motion ? poseOf({mesh: part.mesh, motion: part.motion, state: part.state ?? 0, node: {position: part.pivot ?? [0, 0, 0], rotationY: 0}} as Part) : null;
+        const m = new Mesh(geometryOf(pose?.mesh ?? part.mesh), materials.get(finish, {
             ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}),
         }));
         m.castShadow = m.receiveShadow = !part.glass && !part.glow;
+        if (pose) {
+            m.rotation.order = 'YXZ';
+            m.rotation.set(pose.rotationX, pose.rotationY, 0);
+            m.position.set(...pose.position);
+        }
         group.add(m);
     }
     materials.end();

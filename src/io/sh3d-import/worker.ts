@@ -1,4 +1,9 @@
 // Everything slow about foreign files happens here, so the house stays fluid meanwhile.
+import {checkPieces} from '../../packages/check.ts';
+import {openPackage, withoutFiles, writePackage} from '../../packages/file.ts';
+import type {ModelDef, PackageDef} from '../../packages/format.ts';
+import type {Problem} from '../../packages/read.ts';
+import type {Asset} from '../../model/types.ts';
 import {ImportError, type ImportFault} from './fault.ts';
 import {importHome, type ImportedHome, type ImportOptions, type NewAsset} from './import.ts';
 import {importLibrary} from './library.ts';
@@ -10,8 +15,12 @@ export type Job =
     | {id: number; what: 'home'; bytes: Uint8Array; options: Pick<ImportOptions, 'fileName' | 'names'>}
     | {id: number; what: 'library'; bytes: Uint8Array; language: string}
     | {id: number; what: 'model'; bytes: Uint8Array; name: string}
+    /** a model package: `text` when it was pasted */
+    | {id: number; what: 'package'; bytes: Uint8Array; language: 'de' | 'en'; text?: boolean}
     | {id: number; what: 'asset'; bytes: Uint8Array; asset: string; format: string};
-export interface Results { home: ImportedHome; library: {assets: NewAsset[]; missing: number}; model: NewAsset; asset: Loaded }
+export interface Results { home: ImportedHome; library: {assets: NewAsset[]; missing: number}; model: NewAsset; asset: Loaded; package: CheckedPackage }
+/** `file`: the package as it is kept and passed on, without whatever else was in it */
+export interface CheckedPackage { pack: PackageDef | null; problems: Problem[]; file?: Uint8Array<ArrayBuffer>; pieces: {asset: Asset; bytes: Uint8Array<ArrayBuffer>; model: ModelDef; triangles: number; data?: ModelData}[] }
 export type Answer =
     | {id: number; progress: {phase: 'read' | 'walls' | 'models'; done: number; total: number}}
     | {id: number; result: Results[Job['what']]}
@@ -49,8 +58,15 @@ async function run(job: Job): Promise<[Results[Job['what']], Transferable[]]> {
         const r = await importModel(job.name, job.bytes, decodePicture);
         return [r, buffers([r.model], [r])];
     }
+    if (job.what === 'package') {
+        const read = openPackage(job.bytes), {pack, problems, files} = job.text ? withoutFiles(read) : read;
+        if (!pack) return [{pack, problems, pieces: []}, []];
+        const seen = await checkPieces(pack, files, {decode: decodePicture, lang: job.language, tell: (d, n) => tell('models', d, n)}), all = [...problems, ...seen.problems];
+        const pieces = seen.pieces.map(c => ({asset: c.piece.asset, model: c.piece.model, bytes: c.bytes, triangles: c.triangles, ...(c.data ? {data: c.data} : {})}));
+        return [{pack: all.some(p => p.grave) ? null : pack, problems: all, file: writePackage(pack, files), pieces}, buffers(pieces.map(p => p.data))];
+    }
     const r = await readAsset(job.asset, job.format, job.bytes, decodePicture);
-    return [r, buffers([r.data])];
+    return [r, buffers([r.data ?? undefined])];
 }
 
 scope.onmessage = async ({data: job}) => {

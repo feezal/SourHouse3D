@@ -4,6 +4,8 @@ Whoever runs the [optional server](../server/README.md) can add looks of their o
 no code, no pictures, no addresses. It lies in the folder `sets` of the server's `SH_DATA` as `<name>.json` (a–z, 0–9, `-`), and is read when a page opens;
 nothing needs to be restarted. Without a server there are no sets, and nothing is missing.
 
+A set changes how the furniture *we* build looks, for everybody on that server. Whole pieces of furniture come as [model packages](models/README.md), which a person installs in the app.
+
 - `server/sets.mjs` passes the files on (`GET /api/sets`), read-only, to whoever may see the houses.
 - `src/io/addon-sets.ts` asks for them at the start and after signing in, and keeps the last ones in the browser, so they are there without a connection.
 - `src/catalog/looks.ts` checks every value. A set with a mistake is left out as a whole; the console says where the mistake is.

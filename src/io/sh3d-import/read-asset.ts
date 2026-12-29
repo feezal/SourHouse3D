@@ -3,11 +3,18 @@ import {strFromU8, unzipSync} from 'fflate';
 import type {Asset} from '../../model/types.ts';
 import {r4} from '../../geom/vec.ts';
 import {contentId} from '../content-id.ts';
+import {openPackage} from '../../packages/file.ts';
+import {ASSET, type PackageDef} from '../../packages/format.ts';
+import {GlbError} from '../../packages/glb.ts';
+import {packLone} from '../../packages/lone.ts';
+import {readModel} from '../../packages/read-model.ts';
+import {pieceOf} from '../../packages/type.ts';
 import {ImportError} from './fault.ts';
 import {categoryOf, isRoofName, packModel, type NewAsset} from './import.ts';
 import {buildModel, readObj, type DecodePicture, type ModelData, type ModelMeta, type Raw} from './model.ts';
 
-export interface Loaded { data: ModelData; meta: ModelMeta }
+/** `pack`: a piece of a model package, and nothing but it; `data` is null when that is a recipe */
+export interface Loaded { data: ModelData | null; meta: ModelMeta; pack?: PackageDef }
 
 export async function readAsset(id: string, format: string, bytes: Uint8Array, decode?: DecodePicture): Promise<Loaded> {
     if (format === 'glb') {
@@ -15,6 +22,13 @@ export async function readAsset(id: string, format: string, bytes: Uint8Array, d
         const data = await buildModel(raw, {}, files, decode, id);
         if (!data) throw new ImportError('model');
         return {data, meta: {}};
+    }
+    if (format === ASSET) {
+        // the house may come from anywhere: the piece is looked at like a package
+        const {pack, files} = openPackage(bytes), m = pack?.models[0];
+        if (!m) throw new ImportError('model');
+        const glb = m.glb ? files.get(m.glb) : undefined;
+        return {pack: pack!, meta: {}, data: glb ? (await readModel({asset: {id} as Asset, model: m}, glb, decode)).data : null};
     }
     let zip: Record<string, Uint8Array>;
     try {
@@ -40,13 +54,33 @@ export function unitOf(size: readonly number[], glb: boolean): number {
     return max > 1000 ? 0.001 : max > 12 ? 0.01 : 1;
 }
 
+async function lone(bytes: Uint8Array, label: string, decode?: DecodePicture): Promise<{pack?: NewAsset; right?: ImportError}> {
+    try {
+        const {pack, files} = packLone(bytes, label, categoryOf(label)), {bytes: own, asset, model} = pieceOf(pack, pack.models[0]!, files);
+        return {pack: {asset, bytes: own, model: (await readModel({asset, model}, bytes, decode)).data, meta: {}, pack}};
+    } catch (e) {
+        if (!(e instanceof GlbError)) throw e;
+        const right = new ImportError(`glb.${e.why}`, e.message);
+        if (['outside', 'empty', 'large', 'small'].includes(e.why)) throw right;
+        return {right};
+    }
+}
+
 /** An OBJ (alone or in a ZIP with its materials and pictures) or a GLB that the user gives us. */
 export async function importModel(name: string, bytes: Uint8Array, decode?: DecodePicture): Promise<NewAsset> {
     const glb = strFromU8(bytes.subarray(0, 4), true) === 'glTF';
     const label = title(name), meta: ModelMeta = {category: categoryOf(label), mount: 'floor', ...(isRoofName(label) ? {roof: true} : {})};
     let raw: Raw | null, files = new Map<string, Uint8Array>(), obj = '';
-    if (glb) ({raw, files} = await (await import('./glb.ts')).readGlb(bytes));
-    else {
+    if (glb) {
+        const {pack, right} = await lone(bytes, label, decode);
+        if (pack) return pack;
+        // more than a package may have, or packed in a way only the large loader knows: it is taken as it is
+        try {
+            ({raw, files} = await (await import('./glb.ts')).readGlb(bytes));
+        } catch {
+            throw right;
+        }
+    } else {
         if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
             try {
                 for (const [k, v] of Object.entries(unzipSync(bytes, {filter: f => /\.(obj|mtl|jpe?g|png)$/i.test(f.name) && !f.name.includes('__MACOSX')}))) files.set(plain(k), v);

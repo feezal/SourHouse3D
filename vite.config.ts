@@ -20,5 +20,6 @@ export default defineConfig(({mode}) => ({
     server: {host: true, port: 5273, strictPort: false},
     preview: {host: true, port: 5273, strictPort: false},
     build: {target: 'es2022', chunkSizeWarningLimit: 1600, ...(mode === 'desktop' ? {outDir: 'desktop/page', emptyOutDir: true} : {})},
-    test: {include: ['test/**/*.test.ts'], environment: 'node'},
+    // no test is slow alone, but several build the whole catalogue, and on a busy machine that takes four times as long
+    test: {include: ['test/**/*.test.ts'], environment: 'node', testTimeout: 20_000},
 }));

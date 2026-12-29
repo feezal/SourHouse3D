@@ -6,7 +6,7 @@ export const ANYBODY = Object.freeze({id: '', name: ''});
 
 /**
  * @param user {id, name}, or null: somebody who has not signed in
- * @param what 'ask' the model, 'change-key', 'list' (houses at all), 'sets' (what is added to the catalogue here), 'create', 'read', 'write', 'delete' one
+ * @param what 'ask' the model, 'change-key', 'list' (houses at all), 'sets' (what is added to the catalogue here), 'models' (the installed model packages), 'install' or remove one, 'create', 'read', 'write', 'delete' one
  * @param project its record (with `owner`), where it is about one
  */
 // eslint-disable-next-line no-unused-vars

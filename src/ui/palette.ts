@@ -1,6 +1,6 @@
 // Ctrl+K: one field for every command, tool, piece of furniture and material, in both languages.
 import {css, html, nothing} from 'lit';
-import {allItemTypes} from '../catalog/index.ts';
+import {offeredTypes} from '../catalog/installed.ts';
 import {allMaterials} from '../materials/index.ts';
 import {language, t} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
@@ -54,7 +54,7 @@ export class Palette extends ShElement {
             if (c.way !== 'palette') continue;
             out.push({group: c.group, label: c.label, hay: c.hay, icon: c.icon, hint: c.of ?? shortcutLabel(c.shortcut, lang), disabled: !c.enabled(), run: () => c.run()});
         }
-        for (const x of allItemTypes()) {
+        for (const x of offeredTypes(editor.store.doc)) {
             out.push({group: 'ui.search.items', label: x.name[lang], hay: `${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`, icon: 'item',
                 hint: t(`ui.cat.${x.category}`), run: () => placeItem(editor, x.id)});
         }

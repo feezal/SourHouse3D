@@ -57,12 +57,18 @@ sourhouse3d --data-dir /var/lib/sourhouse3d --backup /a/new/folder
 ```
 
 The copy can be used as `SH_DATA`. The key and the sessions are not in it. The server refuses to write when less than 300 MB are free.
-From a checkout it needs `npm run build` once in the main folder, which writes `server/house.mjs`: the part of the program that reads and checks houses.
+From a checkout it needs `npm run build` once in the main folder, which writes `server/house.mjs` and `server/models.mjs`: the parts of the program that read and check houses and models.
 
 ## Add-on sets
 
 A folder `sets` in `SH_DATA` may hold JSON files that add looks to the catalogue's furniture for everybody who can sign in here: [the format](../docs/addon-sets.md).
 The server only reads them; there is no request that changes one. A browser keeps the last ones it got and shows them without a connection. A backup contains them.
+
+## Models
+
+[Model packages](../docs/models/README.md) somebody installs in the app are kept in `SH_DATA/models` and are there on all devices. Everybody who may see the houses here may install and
+remove them, in the app. Each package is checked before it is kept, at most 32 MB each and 300 of them; nothing in it is ever run. Houses do not need this folder: they have in themselves what
+they show. `sourhouse3d --check-model <file> [--picture <file.png>] [--set name=value]` looks at a package without a server.
 
 ## Conversations
 

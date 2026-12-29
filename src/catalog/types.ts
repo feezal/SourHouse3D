@@ -11,7 +11,7 @@ export type CatalogCategory =
     | 'lighting' | 'kids' | 'decor' | 'outdoor' | 'plants' | 'smarthome' | 'vehicles';
 
 export type ParamSpec =
-    | {id: string; label: Text; type: 'number'; default: number; min: number; max: number; step: number; unit?: 'm' | '°' | ''}
+    | {id: string; label: Text; type: 'number'; default: number; min: number; max: number; step: number; unit?: 'm' | '°' | '%' | ''}
     | {id: string; label: Text; type: 'boolean'; default: boolean}
     | {id: string; label: Text; type: 'select'; default: string; options: {value: string; label: Text}[]};
 /** columns, rows and what is in their cells, as one text (grid.ts); edited in the picture of the front */
@@ -96,6 +96,8 @@ export interface PlanPath {
 
 export interface ItemType {
     id: string;
+    /** its model has not been read yet: building it asks for that, and another type takes its place when it is there */
+    pending?: boolean;
     name: Text;
     category: CatalogCategory;
     /** words for the search, both languages, lower case */

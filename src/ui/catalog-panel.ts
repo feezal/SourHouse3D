@@ -2,7 +2,8 @@
 import {LitElement, css, html, nothing} from 'lit';
 import type {PropertyValues} from 'lit';
 import {unsafeSVG} from 'lit/directives/unsafe-svg.js';
-import {allItemTypes, catalogVersion, freshOf, resolveParams, sizesFor} from '../catalog/index.ts';
+import {catalogVersion, freshOf, resolveParams, sizesFor} from '../catalog/index.ts';
+import {installedTurn, offeredTypes, want} from '../catalog/installed.ts';
 import type {CatalogCategory, ItemSize, ItemType} from '../catalog/types.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
@@ -77,6 +78,8 @@ export class Thumb extends LitElement {
         this.#seen = new IntersectionObserver(entries => {
             if (!entries.some(e => e.isIntersecting)) return;
             this.#seen?.disconnect();
+            // an installed model is read when somebody sees its tile; the type that comes then is a new one
+            if (this.type.pending) return want(this.type);
             void renderThumbnail(id, 192).then(url => {
                 pictures.set(key, url);
                 if (this.type.id === id) this.url = url;
@@ -121,9 +124,20 @@ export class CatalogPanel extends ShElement {
         .sizes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sh-space-1); padding: 0 0 var(--sh-space-1); }
         .sizes button { height: 24px; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-full); border: 1px solid var(--sh-border); font-size: var(--sh-font-xs); }
         .sizes button:hover { background: var(--sh-hover); }
+        .more { width: 100%; justify-content: flex-start; margin-bottom: var(--sh-space-1); color: var(--sh-text-muted); }
         .empty { padding: var(--sh-space-6) var(--sh-space-3); color: var(--sh-text-muted); text-align: center; }
     `];
-    protected override watch = ['tool', 'lang', 'prefs'] as const;
+    protected override watch = ['tool', 'lang', 'prefs', 'model'] as const;
+    #offer = '';
+    /** the house changes all the time, what is offered hardly ever */
+    protected override changed(e: string): void {
+        if (e === 'model') {
+            const now = `${catalogVersion()}|${installedTurn()}|${Object.keys(this.editor.store.doc.assets).length}`;
+            if (now === this.#offer) return;
+            this.#offer = now;
+        }
+        this.requestUpdate();
+    }
     declare category: CatalogCategory | 'all' | 'flatpack';
     /** asked for from outside (the garden menu's trees): shown when it changes */
     declare start: string;
@@ -174,7 +188,7 @@ export class CatalogPanel extends ShElement {
     }
 
     override render() {
-        const all = allItemTypes();
+        const all = offeredTypes(this.editor.store.doc);
         const cats = ORDER.filter(c => all.some(x => x.category === c));
         const words = fold(this.query).split(/\s+/).filter(Boolean);
         const active = this.#active();
@@ -211,6 +225,7 @@ export class CatalogPanel extends ShElement {
             </div>
             <div class="body scroll">
                 ${all.length === 0 ? html`<div class="empty">${t('ui.catalog.none')}</div>` : list.length === 0 ? html`<div class="empty">${t('ui.catalog.empty')}</div>` : nothing}
+                ${words.length ? nothing : html`<button class="btn text more" id="models" @click=${() => this.editor.run('file.models')}><sh-icon name="plus" size="16"></sh-icon>${t('models.more')}</button>`}
                 ${grouped && !together && recent.length ? html`<h4>${t('ui.catalog.recent')}</h4><div class="grid">${recent.map(x => this.#tile(x, undefined))}</div>` : nothing}
                 ${grouped
                     ? cats.filter(c => shown.some(x => x.category === c)).map(c => html`<h4>${t(`ui.cat.${c}`)}</h4><div class="grid">${shown.filter(x => x.category === c).map(x => this.#tile(x, active))}</div>`)

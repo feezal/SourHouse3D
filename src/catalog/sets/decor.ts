@@ -293,7 +293,7 @@ export const decor: ItemType[] = [
         symbol: ({w, d}, p) => new Plan().body(rectPath(0, 0, w, d)).line(linePath([-w / 2, d / 2 - LIP], [w / 2, d / 2 - LIP]), ...onLedge({w, d, h: 0.07}, p).map((f, i) => rectPath(f.x, leaning(d, i), f.w, 0.016))).paths,
     }),
     decor_({
-        id: 'mirror', name: {de: 'Spiegel', en: 'Mirror'}, keywords: ['spiegel', 'garderobenspiegel', 'ganzkörperspiegel', 'mirror'], mount: 'wall', snapBack: true, elevation: 0.6, size: {w: 0.6, d: 0.03, h: 1.4}, min: {w: 0.15, d: 0.015, h: 0.2}, max: {w: 3, d: 0.08, h: 2.6},
+        id: 'mirror', name: {de: 'Spiegel', en: 'Mirror'}, keywords: ['spiegel', 'garderobenspiegel', 'ganzkörperspiegel', 'mirror'], mount: 'wall', snapBack: true, elevation: 0.6, size: {w: 0.6, d: 0.03, h: 1.4}, sizes: [[0.6, 1.4], [0.65, 1.5], [0.4, 1.5], [0.8, 0.6]].map(([w, h]) => ({label: `${Math.round(w! * 100)} × ${Math.round(h! * 100)}`, size: {w: w!, d: 0.03, h: h!}})), min: {w: 0.15, d: 0.015, h: 0.2}, max: {w: 3, d: 0.08, h: 2.6},
         slots: [slot('mirror', 'Spiegel', 'Mirror', plain('mirror')), slot('frame', 'Rahmen', 'Frame', BLACK)],
         build: ({w, d, h}) => {
             const m = new Model();
@@ -304,7 +304,7 @@ export const decor: ItemType[] = [
         symbol: thin,
     }),
     decor_({
-        id: 'mirror-round', name: {de: 'Spiegel, rund', en: 'Mirror, round'}, keywords: ['spiegel', 'rund', 'mirror'], mount: 'wall', snapBack: true, elevation: 1.2, size: {w: 0.7, d: 0.035, h: 0.7}, min: {w: 0.2, d: 0.02, h: 0.2}, max: {w: 1.6, d: 0.08, h: 1.8},
+        id: 'mirror-round', name: {de: 'Spiegel, rund', en: 'Mirror, round'}, keywords: ['spiegel', 'rund', 'mirror'], mount: 'wall', snapBack: true, elevation: 1.2, size: {w: 0.7, d: 0.035, h: 0.7}, sizes: [0.5, 0.7, 0.8, 1].map(w => ({label: `⌀ ${Math.round(w * 100)}`, size: {w, d: 0.035, h: w}})), min: {w: 0.2, d: 0.02, h: 0.2}, max: {w: 1.6, d: 0.08, h: 1.8},
         slots: [slot('mirror', 'Spiegel', 'Mirror', plain('mirror')), slot('frame', 'Rahmen', 'Frame', metal('brass'))],
         build: ({w, d, h}) => {
             const m = new Model(), t = 0.008;

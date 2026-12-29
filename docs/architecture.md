@@ -15,6 +15,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `geom/` | pure plan geometry: wall joints, rooms, roofs, stairs | `vec.ts`, `mesh.ts`, `walls.ts`, `rooms.ts`, `roof.ts` |
 | `build/` | document → `Part[]` (mesh + finish + reference to the entity), incremental through `PartCache` | `house.ts` |
 | `catalog/` | furniture that builds itself from size and parameters, and its plan symbols | `types.ts`, `index.ts`, `sets/` |
+| `packages/` | model packages: furniture as data from outside, read, checked and built; the checker's pictures. Pure, also in the server and the command | `format.ts`, `read.ts`, `recipe.ts`, `type.ts` |
 | `materials/` | the material library, painted procedurally at real scale | `types.ts`, `index.ts`, `sets/` |
 | `view3d/` | `<sh-view3d>`: three.js scene from the parts, camera, light, picking, overlay | `house-view.ts` |
 | `plan2d/` | `<sh-plan>`: SVG plan, symbols, pan and zoom, picking, overlay | `plan-view.ts` |
@@ -115,6 +116,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A piece made of compartments** (`catalog/grid.ts`) keeps its structure in one parameter, as one line of text: widths of the columns, then per row its height and a word per
   cell (`400 800 / 200 drawer drawer#93a08c / 400 - flap`). So undo, copying, files, the server and the assistant need nothing of their own for it. The inspector shows it
   as a front view (`ui/grid-editor.ts`). The outside size always follows from it: typing one stretches the lines, or offers the nearest there are.
+- **Models from outside are data** ([docs/models](models/README.md)): the format has names and a version of its own and is translated to the kit in `packages/recipe.ts` only, so the kit may change.
+  Formulas are read by a parser of our own; every count has a limit. A house keeps the pieces it shows as assets (format `sourmodel`, one piece each, named by content), so a removed or
+  updated package changes no house: `catalog/installed.ts` brings a piece into the document with its first use and out with its last. `io/models/` keeps what is installed, and shares it through the server.
 - **How such a piece looks is data** (`catalog/looks.ts`): section of the frame, sizes, colours, ready-made pieces. Further looks come from [add-on sets](addon-sets.md);
   a house stores only their id and is whole without them.
 - **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,

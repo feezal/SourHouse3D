@@ -26,6 +26,8 @@ export interface ModelMeta {
     category?: CatalogCategory;
     mount?: 'floor' | 'wall' | 'ceiling';
     elevation?: number;
+    /** metres at both ends of a side (left/right, underside/top, back/front) that keep their shape when the piece grows; only what is between stretches */
+    keep?: {w?: [number, number]; h?: [number, number]; d?: [number, number]};
 }
 
 export interface ModelSlot {
@@ -41,14 +43,16 @@ export interface ModelSlot {
     metres?: [number, number];
     angle?: number;
 }
-export interface ModelPart { slot: number; positions: Float32Array; normals: Float32Array; uvs: Float32Array | null; indices: Uint32Array }
+/** A part that moves, as in the kit (Motion): its point in the unit box; how far, in radians or metres; `along`: x, y or z */
+export interface ModelMove { how: 'turns' | 'tips' | 'slides'; at: [number, number, number]; by: number; along: 0 | 1 | 2 }
+export interface ModelPart { move?: ModelMove; slot: number; positions: Float32Array; normals: Float32Array; uvs: Float32Array | null; indices: Uint32Array }
 export interface ModelData {
     /** natural size in metres */
     size: [number, number, number];
     slots: ModelSlot[];
     parts: ModelPart[];
     symbol: Contour[];
-    lights: {x: number; y: number; z: number; color?: string}[];
+    lights: {x: number; y: number; z: number; color?: string; spot?: boolean}[];
     triangles: number;
     /** triangles of the file when foliage was thinned out */
     from?: number;
@@ -245,14 +249,25 @@ function fit(parts: readonly ModelPart[]): V {
     return size;
 }
 
+const placed = (p: Float32Array, to: (v: readonly number[]) => V): Float32Array => {
+    const out = new Float32Array(p.length);
+    for (let k = 0; k + 2 < p.length; k += 3) out.set(to([p[k]!, p[k + 1]!, p[k + 2]!]), k);
+    return out;
+};
 export function fileOf(files: ReadonlyMap<string, Uint8Array>, name: string): Uint8Array | undefined {
     const plain = name.replaceAll('\\', '/').replace(/^.*\//, '').toLowerCase();
     for (const [k, v] of files) if (k.toLowerCase() === plain) return v;
     return undefined;
 }
+/** degrees or millimetres, about or from a point in the file's own space */
+export interface RawMove { how: 'turns' | 'tips' | 'slides'; at: [number, number, number]; by: number; along: 0 | 1 | 2 }
 export interface Raw {
-    parts: (Omit<ObjPart, 'group'> & {group?: string})[];
+    parts: (Omit<ObjPart, 'group'> & {group?: string; move?: RawMove})[];
     materials: Map<string, MtlMaterial>;
+    /** only a GLB says these: materials that glow, lamps, and what is drawn on the plan instead of the piece */
+    glow?: string[];
+    lights?: {at: [number, number, number]; spot: boolean; color: string}[];
+    plan?: {positions: Float32Array; indices: Uint32Array}[];
 }
 /** The raw parts and materials of an OBJ, still by group: doors look into these. */
 export function readObj(obj: string, files: ReadonlyMap<string, Uint8Array>): Raw | null {
@@ -298,6 +313,7 @@ export async function buildModel(raw: Raw, meta: ModelMeta, files: ReadonlyMap<s
     }
     const slots: ModelSlot[] = [], ids = new Set<string>();
     let parts: ModelPart[] = [];
+    const moving = new Map<ModelPart, RawMove>();
     for (const [name, list] of byMaterial) {
         const m = raw.materials.get(name) ?? guessMaterial(name);
         let id = slotId(name);
@@ -311,12 +327,19 @@ export async function buildModel(raw: Raw, meta: ModelMeta, files: ReadonlyMap<s
             ...(meta.glow?.includes(name) ? {glow: true} : {}), ...(meta.backFace || got?.picture.cutout ? {doubleSided: true} : {}),
             ...(got ? {picture: got.picture} : {}), ...(over?.metres ? {metres: over.metres} : {}), ...(over?.angle ? {angle: over.angle} : {}),
         });
-        parts.push(join(list.map(p => (p.normals ? {...p, normals: p.normals} : makeNormals(p))), slots.length - 1));
+        const whole = list.map(p => ({part: p.normals ? {...p, normals: p.normals} : makeNormals(p), move: p.move})), moves = new Set(whole.map(p => p.move));
+        for (const move of moves) {
+            parts.push(join(whole.filter(p => p.move === move).map(p => p.part), slots.length - 1));
+            if (move) moving.set(parts.at(-1)!, move);
+        }
     }
     if (parts.length === 0) return null;
     // Sweet Home 3D fits the whole model, hidden materials included
     if (meta.rotation) transform(parts, meta.rotation as M3);
+    const frame = box(parts);
     let size = fit(parts);
+    const unit = ([x, y, z]: readonly number[]): V => [(x! - frame.min[0]) / (size[0] || 1) - 0.5, (y! - frame.min[1]) / (size[1] || 1), (z! - frame.min[2]) / (size[2] || 1) - 0.5];
+    for (const [p, m] of moving) p.move = {...m, at: unit(m.at), by: m.how === 'slides' ? m.by / 1000 : (m.by * Math.PI) / 180};
     if (meta.tilt) {
         const {pitch, roll, size: s, mirrored} = meta.tilt;
         const cp = Math.cos(-pitch), sp = Math.sin(-pitch), cr = Math.cos(-roll), sr = Math.sin(-roll);
@@ -327,7 +350,10 @@ export async function buildModel(raw: Raw, meta: ModelMeta, files: ReadonlyMap<s
     parts = parts.filter(p => !hidden.has(slots[p.slot]!.name));
     if (parts.length === 0) return null;
     const {parts: light, from} = thinFoliage(parts);
-    const lights = [...(meta.lights ?? [])];
+    const lights: ModelData['lights'] = [...(meta.lights ?? []), ...(raw.lights ?? []).map(l => {
+        const [x, y, z] = unit(l.at);
+        return {x: x + 0.5, y: z + 0.5, z: y, color: l.color, ...(l.spot ? {spot: true} : {})};
+    })];
     if (lights.length === 0) {
         const glowing = light.filter(p => slots[p.slot]!.glow);
         if (glowing.length > 0) {
@@ -336,7 +362,7 @@ export async function buildModel(raw: Raw, meta: ModelMeta, files: ReadonlyMap<s
         }
     }
     return {
-        size, slots, parts: light, symbol: contours(light, size[0] || 0.01, size[2] || 0.01), lights,
+        size, slots, parts: light, symbol: contours(raw.plan?.map(p => ({indices: p.indices, positions: placed(p.positions, unit)})) ?? light, size[0] || 0.01, size[2] || 0.01), lights,
         triangles: light.reduce((s, p) => s + p.indices.length / 3, 0), ...(from ? {from} : {}),
     };
 }

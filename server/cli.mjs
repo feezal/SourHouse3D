@@ -18,6 +18,11 @@ const HELP = `sourhouse3d ${VERSION}: model your own house in the browser
 
   sourhouse3d --backup <folder>  copies all houses into a new folder, also while the server runs
 
+  sourhouse3d --check-model <file>   looks at a model package (.sourmodel, or its JSON) and says what is wrong with it
+    --picture <file.png>         draws it: front, right side, three-quarter view and plan; needs one picture for each model,
+                                 so with several of them the id is added to the name
+    --set <name>=<value>         with this size or parameter in the picture, e.g. --set width=1200 --set open=100
+
   As a service (systemd, needs root):
     --install                    sets up and starts the service sourhouse3d; again after an update by hand
     --update [version]           installs a newer version with npm and restarts the service
@@ -37,6 +42,7 @@ let it;
 try {
     it = parseArgs({allowPositionals: true, options: {
         port: {type: 'string'}, listen: {type: 'string'}, 'data-dir': {type: 'string'}, url: {type: 'string'}, open: {type: 'boolean'}, backup: {type: 'string'},
+        'check-model': {type: 'string'}, picture: {type: 'string'}, set: {type: 'string', multiple: true},
         install: {type: 'boolean'}, update: {type: 'boolean'}, status: {type: 'boolean'}, uninstall: {type: 'boolean'}, purge: {type: 'boolean'}, 'dry-run': {type: 'boolean'},
         version: {type: 'boolean', short: 'v'}, help: {type: 'boolean', short: 'h'},
     }});
@@ -49,11 +55,16 @@ if (positionals.length > (v.update ? 1 : 0)) wrong(`what is "${positionals.at(-1
 if (v.purge && !v.uninstall) wrong('--purge belongs to --uninstall');
 if (v['dry-run'] && !service.length) wrong('--dry-run belongs to --install, --update, --status or --uninstall');
 
+if ((v.picture || v.set) && !v['check-model']) wrong('--picture and --set belong to --check-model');
+
 if (v.help) console.log(HELP);
 else if (v.version) console.log(VERSION);
 else if (service.length) {
     const {perform} = await import('./service.mjs');
     process.exitCode = perform(service[0], {version: VERSION, node: process.execPath, cli: fileURLToPath(import.meta.url), wanted: positionals[0], purge: v.purge, dry: v['dry-run']});
+} else if (v['check-model'] !== undefined) {
+    const {checkModel} = await import('./check-model.mjs');
+    process.exitCode = await checkModel(v['check-model'], {picture: v.picture, set: v.set});
 } else {
     const {env} = process;
     env.SH_DATA = v['data-dir'] ?? (env.SH_DATA || join(env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'sourhouse3d'));

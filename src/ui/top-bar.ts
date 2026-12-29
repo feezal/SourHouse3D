@@ -230,6 +230,7 @@ export class TopBar extends ShElement {
                         ${this.#part('file', 'folder', () => html`${files.filter(a => !OF_HOUSE.includes(a.id)).map(a => this.#item(a.id, t(a.label), FILE_ICONS[a.id] ?? 'file'))}${this.#pictures()}`)}
                         ${this.#part('view', 'eye', () => html`<sh-view-options .editor=${this.editor} style="padding: var(--sh-space-2)"></sh-view-options>`)}
                         ${this.#part('settings', 'gear', () => how)}` : html`${how}<hr>`}
+                    ${this.#item('help.models', t('help.models'), 'assistant')}
                     ${TOUCH?.matches ? nothing : this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}
                     ${user ? html`<hr><div class="head" id="who">${t('sign.who', {name: user.name})}</div>
                         ${there === 'none' ? nothing : html`<p class="state">${t(`ui.save.${state}`)}</p>`}

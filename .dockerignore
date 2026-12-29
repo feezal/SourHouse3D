@@ -13,4 +13,5 @@
 !server
 server/node_modules
 server/house.mjs
+server/models.mjs
 server/version.json

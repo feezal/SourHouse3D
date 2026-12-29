@@ -8,8 +8,8 @@ export const KEY = /^[\x21-\x7e]{20,400}$/;
 const BACK = /^(content-type|request-id|retry-after|retry-after-ms|x-should-retry|anthropic-ratelimit-.*)$/;
 const TO_MODEL = ['content-type', 'anthropic-version', 'anthropic-beta', 'accept'];
 /** what of the page's request the server may hear, and what of its answer the page */
-const ON = /^(accept|content-type|anthropic-(version|beta)|x-(sourhouse|device|base|have|token))$/, OFF = /^(set-cookie|content-encoding|content-length|transfer-encoding|connection|content-security-policy)$/;
-const PASSED = /^\/(status|key|logout|v1\/messages|projects|assets|events)(\/|$)/;
+const ON = /^(accept|content-type|anthropic-(version|beta)|x-(sourhouse|device|base|have|token|replaces))$/, OFF = /^(set-cookie|content-encoding|content-length|transfer-encoding|connection|content-security-policy)$/;
+const PASSED = /^\/(status|key|logout|v1\/messages|projects|assets|models|events)(\/|$)/;
 /** and what is only read there */
 const READ = /^\/sets$/;
 

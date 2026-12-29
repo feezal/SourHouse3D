@@ -6,6 +6,7 @@ import type {Look} from './looks.ts';
 import {metalTypes} from './sets/metal.ts';
 import {seating} from './sets/seating.ts';
 import {flatpack} from './sets/flatpack.ts';
+import {household} from './sets/household.ts';
 import {lounge} from './sets/lounge.ts';
 import {tables} from './sets/tables.ts';
 import {beds} from './sets/beds.ts';
@@ -22,7 +23,7 @@ import {smarthome} from './sets/smarthome.ts';
 import {vehicles} from './sets/vehicles.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, lounge, tables, beds, storage, modular, flatpack, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
+for (const x of [seating, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }

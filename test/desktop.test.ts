@@ -119,6 +119,9 @@ describe('the assistant and the own server', () => {
         expect((await api(page('/sets'))).status).toBe(200);
         expect((await api(page('/sets', {method: 'PUT', body: '{}'}))).status).toBe(404);
         expect((await api(page('/sets/x'))).status).toBe(404);
+        // installed models are passed on, with what they replace
+        expect((await api(page('/models/shelf', {method: 'PUT', body: '{}', headers: {'x-replaces': 'abc'}}))).status).toBe(200);
+        expect((toServer.mock.calls.at(-1) as unknown as [string, {headers: Record<string, string>}])[1].headers['x-replaces']).toBe('abc');
         toServer.mockRejectedValueOnce(new Error('gone'));
         expect((await api(page('/projects'))).status).toBe(502);
     });

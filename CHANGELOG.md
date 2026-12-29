@@ -16,8 +16,12 @@ The first version with a number. A development version: the file format may stil
 - **Modular metal furniture and a desk with a metal frame:** a sideboard, a shelf, a TV bench or a mobile pedestal is one piece. Click a compartment in the front
   view and give it a door, a flap, drawers, glass or a colour of its own; add columns and rows, or leave compartments out for a stepped shelf.
 - **Flat-pack furniture in the common sizes of shops**, together under "Flat-pack" at the end of the catalogue's row of groups: a modular sofa, sofa beds and a day
-  bed that are pulled out by one switch, a wing chair, a reversible children's bed, a shelf with wire baskets, a toy bench, a picture ledge for pictures of your own, and
-  many more sizes and looks for sofas, desks, shoe cabinets, sideboards and shelves.
+  bed that are pulled out by one switch, a wing chair, a reversible children's bed, a shelf with wire baskets, a toy bench, a picture ledge for pictures of your own,
+  a folding table, a nest of tables, a trolley, a clothes rack, toy storage, a folding screen and other small pieces, and many more sizes and looks for beds (with storage below), sofas,
+  desks, drawer units, sideboards, shelves, mirrors and boxes.
+- **Models from others, or from an AI:** furniture comes as a file (`.sourmodel`), as pasted text or as GLB from Blender, is shown before it is taken, and is then in the
+  catalogue of every house. The app has [instructions](docs/models/for-ai.md) to copy into a chat with any AI, `sourhouse3d --check-model` checks a package and draws it,
+  and your own models can be passed on with author and licence ([how](docs/models/README.md)). Doors and drawers of a GLB open, by the names of its objects.
 - **Add-on sets:** whoever runs the server can add further looks for furniture as files of data; the app fetches them after the login
   ([how](docs/addon-sets.md)).
 - **Cars in their real size:** a small hatchback, a rear-engined sports car and a large SUV, each with an outline, mirrors and the reach of its open doors in the plan, so one sees

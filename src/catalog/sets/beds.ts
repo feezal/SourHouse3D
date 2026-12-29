@@ -70,17 +70,27 @@ const sizesOf = (add: ItemSize, ...ws: number[]) => ws.map(w => ({label: `${Math
 
 /** Low frame on legs; the headboard is slatted wood, a padded one or a plain board. `plain`: no headboard. */
 function bed({w, d, h}: ItemSize, p: Params, noHead = false): Model {
-    const m = new Model(), f = m.slot('frame'), rail = 0.025, head = noHead ? rail : 0.06, back = -d / 2, x = w / 2;
-    const [low, high] = [0.17, 0.33], soft = p.head === 'soft', s = soft ? m.slot('head') : f;
+    const m = new Model(), f = m.slot('frame'), rail = p.sides === 'wide' ? 0.068 : 0.025, head = noHead ? rail : 0.06, back = -d / 2, x = w / 2;
+    const chest = p.under === 'chest', [low, high] = [chest ? 0.02 : 0.17, 0.33], soft = p.head === 'soft', s = soft ? m.slot('head') : f;
     for (const k of [-1, 1]) f.box([k * (x - rail / 2), low, head / 2], [rail, high - low, d - head], {r: 0.004});
     f.box([0, low, d / 2 - rail / 2], [w - 2 * rail, high - low, rail], {r: 0.004});
     if (noHead) f.box([0, low, back + head - rail / 2], [w - 2 * rail, high - low, rail], {r: 0.004});
     f.box([0, low + 0.02, head / 2], [w - 2 * rail, 0.03, d - head - 2 * rail], {r: 0});
-    for (const a of [-1, 1]) {
+    if (p.under === 'boxes') {
+        // two on each long side, on the floor between the legs
+        const len = d - head - 0.24, one = len / 2 - 0.006, z0 = back + head + 0.12;
+        for (const k of [-1, 1]) for (const i of [0, 1]) {
+            const z = z0 + len * (i + 0.5) / 2, deep = Math.min(w / 2 - 0.02, 0.65);
+            f.box([k * (x - 0.012 - deep / 2), 0.012, z], [deep, low - 0.02, one], {r: 0.003});
+            m.slot('grip', {finish: {material: 'paint', color: '#25262a'}}).box([k * (x - 0.0118), low - 0.04, z], [0.001, 0.022, 0.12], {r: 0});
+        }
+    }
+    if (chest) f.box([0, 0, head / 2], [w - 0.06, low + 0.002, d - head - 0.06], {r: 0});
+    for (const a of chest ? [] : [-1, 1]) {
         f.leg([a * (x - 0.06), low + 0.005, d / 2 - 0.06], [a * (x - 0.05), 0, d / 2 - 0.05], 0.027, 0.017);
         if (p.head !== 'slats') f.leg([a * (x - 0.06), low + 0.005, back + 0.1], [a * (x - 0.05), 0, back + 0.05], 0.027, 0.017);
     }
-    if (w > 1.3) f.leg([0, low + 0.02, 0], [0, 0, 0], 0.024);
+    if (w > 1.3 && !chest) f.leg([0, low + 0.02, 0], [0, 0, 0], 0.024);
     if (soft) {
         const n = Math.max(2, Math.round(w / 0.45));
         s.box([0, 0.1, back + 0.018], [w, h - 0.115, 0.036], {r: 0.012});
@@ -158,7 +168,14 @@ const headParam: ParamSpec = {
         {value: 'soft', label: {de: 'Gepolstert', en: 'Padded'}},
     ],
 };
-const bedSymbol = (head: number, side: number) => ({w, d}: ItemSize, p: Params) =>
+const underParam: ParamSpec = {
+    id: 'under', label: {de: 'Unter dem Bett', en: 'Under the bed'}, type: 'select', default: 'none', options: [
+        {value: 'none', label: {de: 'Frei', en: 'Open'}}, {value: 'boxes', label: {de: 'Bettkästen', en: 'Storage boxes'}}, {value: 'chest', label: {de: 'Geschlossen, mit Stauraum', en: 'Closed, with storage'}},
+    ],
+};
+const sidesParam: ParamSpec = {id: 'sides', label: {de: 'Rahmen', en: 'Frame'}, type: 'select', default: 'slim', options: [{value: 'slim', label: {de: 'Schmal', en: 'Slim'}}, {value: 'wide', label: {de: 'Breit', en: 'Wide'}}]};
+const kitted = (...list: [number, ItemSize, string, string, Params][]) => list.map(([w, size, de, en, params]) => ({label: {de: `${w} × 200, ${de}`, en: `${w} × 200, ${en}`}, size, params}));
+const bedSymbol = (head: number, slim: number) => ({w, d}: ItemSize, p: Params, side = p.sides === 'wide' ? 0.07 : slim) =>
     mattressSymbol(new Plan().body(rectPath(0, 0, w, d, 0.02)).line(linePath([-w / 2, -d / 2 + head], [w / 2, -d / 2 + head])), w - 2 * side, -d / 2 + head, d / 2 - side, p.bedding === true).paths;
 const bedOf = (o: Pick<ItemType, 'id' | 'name' | 'size' | 'slots'> & Partial<ItemType>): ItemType => ({
     category: 'sleeping', mount: 'floor', snapBack: true, params: [headParam, beddingParam], min: {w: 0.8, d: 1.5, h: 0.75}, max: {w: 2.4, d: 2.4, h: 1.5},
@@ -169,12 +186,19 @@ const headSlot: SlotSpec = {id: 'head', label: {de: 'Polster', en: 'Padding'}, f
 
 export const beds: ItemType[] = [
     bedOf({
-        id: 'bed-double', name: {de: 'Doppelbett', en: 'Double bed'}, keywords: ['doppelbett', 'ehebett', '180', '160'], size: {w: 1.86, d: 2.1, h: 0.95},
+        id: 'bed-double', flatpack: true, name: {de: 'Doppelbett', en: 'Double bed'}, keywords: ['doppelbett', 'ehebett', '180', '160', 'bettkasten', 'stauraum', 'polsterbett'], size: {w: 1.86, d: 2.1, h: 0.95},
+        sizes: [...sizesOf({w: 0.06, d: 0.1, h: 0.95}, 0.9, 1, 1.2, 1.4, 1.6, 1.8, 2), ...kitted(
+            [140, {w: 1.56, d: 2.09, h: 1}, 'Bettkästen', 'storage boxes', {head: 'board', under: 'boxes', sides: 'wide'}],
+            [160, {w: 1.76, d: 2.09, h: 1}, 'Bettkästen', 'storage boxes', {head: 'board', under: 'boxes', sides: 'wide'}],
+            [140, {w: 1.47, d: 2.12, h: 0.95}, 'gepolstert', 'padded', {head: 'soft', under: 'boxes', sides: 'slim'}],
+            [160, {w: 1.66, d: 2.1, h: 0.95}, 'mit Stauraum', 'closed storage', {head: 'board', under: 'chest', sides: 'slim'}])],
+        params: [headParam, underParam, sidesParam, beddingParam],
         slots: [bodySlot(wood()), headSlot, ...linen('#c9d0cc')],
     }),
     bedOf({
-        id: 'bed-single', name: {de: 'Einzelbett', en: 'Single bed'}, keywords: ['einzelbett', '90', '100', 'gästebett', 'jugendbett'], size: {w: 0.96, d: 2.1, h: 0.85},
-        params: [{...headParam, default: 'board'} as ParamSpec, beddingParam], slots: [bodySlot(lacquer()), headSlot, ...linen('#8fa3b3')],
+        id: 'bed-single', flatpack: true, name: {de: 'Einzelbett', en: 'Single bed'}, keywords: ['einzelbett', '90', '100', 'gästebett', 'jugendbett', 'bettkasten', 'stauraum'], size: {w: 0.96, d: 2.1, h: 0.85},
+        sizes: [...sizesOf({w: 0.06, d: 0.1, h: 0.95}, 0.9, 1, 1.2, 1.4, 1.6, 1.8, 2), ...kitted([90, {w: 1.05, d: 2.09, h: 1}, 'Bettkästen', 'storage boxes', {head: 'board', under: 'boxes', sides: 'wide'}])],
+        params: [{...headParam, default: 'board'} as ParamSpec, underParam, sidesParam, beddingParam], slots: [bodySlot(lacquer()), headSlot, ...linen('#8fa3b3')],
     }),
     bedOf({
         id: 'bed-low', name: {de: 'Bett ohne Kopfteil', en: 'Bed without headboard'}, keywords: ['futonbett', 'plattformbett', 'gästebett', 'futon'], size: {w: 1.46, d: 2.1, h: 0.62},

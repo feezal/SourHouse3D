@@ -1,12 +1,13 @@
 // Storage without a brand: wardrobes, chests, sideboards, shelves, the hall, the cellar.
 import type {Finish} from '../../model/types.ts';
 import type {ItemSize, ItemType, SlotSpec} from '../types.ts';
-import {Model, Plan, ellipsePath, linePath, metal, plastic, rectPath, roundPath, wood} from '../kit/index.ts';
+import {Model, Plan, ellipsePath, linePath, metal, painted, plastic, rectPath, roundPath, wood} from '../kit/index.ts';
 import type {V3} from '../../geom/mesh.ts';
 import {
-    BLACK, BOOKS, DECO, FRONT, FRONT_STYLES, OAK, WHITE, board, books, carcass, choice, doors, drawers, flag, front, handleParam, inset, random, shares, slots, split,
+    BLACK, BOOKS, DECO, GLASS, FRONT, FRONT_STYLES, OAK, WHITE, board, books, carcass, choice, doors, drawers, flag, front, handleParam, inset, random, shares, slots, split,
 } from '../kit/cabinet.ts';
 import type {FrontOpts, FrontStyle, HandleKind, Span} from '../kit/cabinet.ts';
+import {fabricBox} from './modular.ts';
 
 type Params = Record<string, number | string | boolean>;
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
@@ -138,7 +139,11 @@ const sideboard = board3('sideboard', {de: 'Sideboard', en: 'Sideboard'}, ['anri
         ['157 × 47 × 88, Landhaus', '157 × 47 × 88, country', {w: 1.57, d: 0.47, h: 0.88}, {layout: 'mixed', front: 'frame', base: 'legs', handle: 'knob'}])],
 }, 'mixed');
 const highboard = board3('highboard', {de: 'Highboard', en: 'Highboard'}, ['anrichte', 'vitrine', 'wohnzimmer', 'highboard'], {w: 1.1, d: 0.42, h: 1.35}, {sizes: sizes(0.42, 1.35, 0.6, 1.1, 1.6), max: {w: 2, d: 0.6, h: 1.6}}, 'glass');
-const vitrine = board3('display-cabinet', {de: 'Vitrine', en: 'Display cabinet'}, ['glasschrank', 'geschirr', 'esszimmer', 'vitrine', 'cabinet'], {w: 0.95, d: 0.4, h: 1.95}, {sizes: sizes(0.4, 1.95, 0.55, 0.95), max: {w: 1.6, d: 0.6, h: 2.3}}, 'vitrine');
+const vitrine = board3('display-cabinet', {de: 'Vitrine', en: 'Display cabinet'}, ['glasschrank', 'geschirr', 'esszimmer', 'vitrine', 'cabinet'], {w: 0.95, d: 0.4, h: 1.95}, {flatpack: true, sizes: [...sizes(0.4, 1.95, 0.55, 0.95), ...kitted(['57 × 47 × 150, Metall', '57 × 47 × 150, metal', {w: 0.57, d: 0.47, h: 1.5}, {layout: 'vitrine', make: 'metal', base: 'legs', handle: 'knob'}])],
+    max: {w: 1.6, d: 0.6, h: 2.3},
+}, 'vitrine');
+vitrine.params!.push(choice('make', 'Bauart', 'Made of', {wood: ['Holz', 'Wood'], metal: ['Metall', 'Metal']}));
+vitrine.wears = (p): Record<string, Finish> => (p['make'] === 'metal' ? {body: painted('#3c4643'), front: painted('#3c4643'), handle: painted('#3c4643')} : {});
 
 const bookcase: ItemType = {
     ...floor, category: 'living', id: 'bookcase', name: {de: 'Bücherregal', en: 'Bookcase'}, keywords: ['regal', 'bücher', 'wohnwand', 'shelf', 'raumteiler'], size: {w: 1.2, d: 0.32, h: 2}, sizes: sizes(0.32, 2, 0.6, 0.9, 1.2, 1.8, 2.4),
@@ -183,15 +188,20 @@ const wallShelf: ItemType = {
     symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d)).paths,
 };
 const ladder: ItemType = {
-    ...floor, id: 'industrial-shelf', name: {de: 'Regal mit Metallgestell', en: 'Metal-frame shelf'}, keywords: ['regal', 'industrie', 'loft', 'metall', 'shelf'], size: {w: 0.9, d: 0.35, h: 1.8}, min: {w: 0.3, d: 0.2, h: 0.5}, max: {w: 2.4, d: 0.6, h: 2.4}, surface: 1,
-    params: [count('rows', 'Böden', 'Boards', 5, 2, 8)], slots: slots('top', {metal: BLACK}),
+    ...floor, id: 'industrial-shelf', name: {de: 'Regal mit Metallgestell', en: 'Metal-frame shelf'}, flatpack: true, keywords: ['regal', 'industrie', 'loft', 'metall', 'glasregal', 'shelf'], size: {w: 0.9, d: 0.35, h: 1.8},
+    sizes: [...sizes(0.35, 1.8, 0.6, 0.9, 1.2), ...kitted(...([['51', 0.51, 1.75, 5], ['100', 1, 1.75, 5], ['100', 1, 0.93, 3]] as const).map(([n, w, h, rows]): [string, string, ItemSize, Params] =>
+        [`${n} × 36 × ${cm(h)}, Glas`, `${n} × 36 × ${cm(h)}, glass`, {w, d: 0.36, h}, {boards: 'glass', rows}]))], min: {w: 0.3, d: 0.2, h: 0.5}, max: {w: 2.4, d: 0.6, h: 2.4}, surface: 1,
+    params: [count('rows', 'Böden', 'Boards', 5, 2, 8), choice('boards', 'Aus', 'Made of', {wood: ['Holz', 'Wood'], glass: ['Glas', 'Glass']})], slots: slots('top', {metal: BLACK}),
+    wears: (p): Record<string, Finish> => (p.boards === 'glass' ? {top: GLASS} : {}),
     build({w, d, h}, p) {
         const m = new Model(), s = m.slot('metal'), q = 0.022, n = Math.round(Number(p.rows));
         for (const x of [-1, 1]) for (const z of [-1, 1]) s.box([x * (w / 2 - q / 2), 0, z * (d / 2 - q / 2)], [q, h, q], {r: 0.001});
         for (let i = 0; i < n; i++) {
             const y = 0.12 + i * (h - 0.12 - 0.024) / (n - 1);
             for (const x of [-1, 1]) board(s, [x * (w / 2 - q / 2) - q / 2, x * (w / 2 - q / 2) + q / 2], [y - 0.018, y], inset([-d / 2, d / 2], q));
-            board(m.slot('top'), inset([-w / 2, w / 2], q + 0.001), [y - 0.004, y + 0.02], inset([-d / 2, d / 2], 0.004), 0.0015);
+            board(p.boards === 'glass' ? m.slot('top', {glass: true}) : m.slot('top'), inset([-w / 2, w / 2], q + 0.001), p.boards === 'glass' ? [y, y + 0.007] : [y - 0.004, y + 0.02], inset([-d / 2, d / 2], 0.004), 0.0015);
+            // glass lies on a rail in front and behind, the boards of wood carry themselves
+            if (p.boards === 'glass') for (const z of [-1, 1]) board(s, inset([-w / 2, w / 2], q), [y - 0.018, y], [z * (d / 2 - q / 2) - 0.007, z * (d / 2 - q / 2) + 0.007]);
         }
         for (const f of [-1, 1]) s.tube([[f * (w / 2 - q), 0.14, -d / 2 + 0.006], [-f * (w / 2 - q), h - 0.05, -d / 2 + 0.006]], 0.003, {sides: 4});
         return m.parts();
@@ -346,24 +356,31 @@ const hallBench: ItemType = {
 /* ---------- office, boxes ---------- */
 
 const pedestal: ItemType = {
-    ...floor, category: 'office', snapBack: false, id: 'drawer-unit', name: {de: 'Rollcontainer', en: 'Drawer unit'}, keywords: ['büro', 'schreibtisch', 'container', 'schubladen', 'office'], size: {w: 0.42, d: 0.55, h: 0.58}, min: {w: 0.3, d: 0.35, h: 0.4}, max: {w: 0.6, d: 0.8, h: 0.8}, surface: 1,
-    params: [handleParam('bow')], slots: slots('body', 'front', 'handle', {legs: BLACK}),
+    ...floor, category: 'office', snapBack: false, id: 'drawer-unit', flatpack: true, name: {de: 'Rollcontainer', en: 'Drawer unit'}, keywords: ['büro', 'schreibtisch', 'container', 'schubladen', 'schubladenelement', 'papier', 'office'], size: {w: 0.42, d: 0.55, h: 0.58},
+    sizes: [...sizes(0.55, 0.58, 0.42), ...kitted(
+        ['40 × 47 × 56, drei Schubladen', '40 × 47 × 56, three drawers', {w: 0.4, d: 0.47, h: 0.56}, {rows: '3', castors: true, handle: 'none'}],
+        ['36 × 58 × 70, fünf Schubladen', '36 × 58 × 70, five drawers', {w: 0.36, d: 0.58, h: 0.7}, {rows: '5', castors: false, handle: 'none'}],
+        ['36 × 48 × 116, neun Schubladen', '36 × 48 × 116, nine drawers', {w: 0.36, d: 0.48, h: 1.16}, {rows: '9', castors: false, handle: 'none'}],
+        ['67 × 48 × 66, flache Schubladen', '67 × 48 × 66, shallow drawers', {w: 0.67, d: 0.48, h: 0.66}, {rows: '6', castors: false, handle: 'none'}])],
+    min: {w: 0.3, d: 0.35, h: 0.4}, max: {w: 0.8, d: 0.8, h: 1.3}, surface: 1,
+    params: [choice('rows', 'Schubladen', 'Drawers', {auto: ['Nach der Höhe', 'By its height'], ...Object.fromEntries([3, 4, 5, 6, 7, 8, 9].map(n => [n, [String(n), String(n)] as [string, string]]))}, 'auto'), flag('castors', 'Auf Rollen', 'On castors', true), handleParam('bow')], slots: slots('body', 'front', 'handle', {legs: BLACK}),
     build({w, d, h}, p) {
         const m = new Model(), z = d / 2 - FRONT;
-        for (const x of [-1, 1]) for (const q of [-1, 1]) m.slot('legs').cylinder([x * (w / 2 - 0.05) - 0.011, 0.024, q * (d / 2 - 0.06)], 0.024, 0.022, {roll: 90, seg: 18});
+        if (p.castors) for (const x of [-1, 1]) for (const q of [-1, 1]) m.slot('legs').cylinder([x * (w / 2 - 0.05) - 0.011, 0.024, q * (d / 2 - 0.06)], 0.024, 0.022, {roll: 90, seg: 18});
+        else board(m.slot('body'), inset([-w / 2, w / 2], 0.004), [0, 0.05], [-d / 2, z - 0.02]);
         board(m.slot('body'), [-w / 2, w / 2], [0.05, h], [-d / 2, z - 0.001], 0.002);
-        drawers(m, [-w / 2, w / 2], [0.05, h - 0.004], z, [0.6, 1, 1, 1.4].slice(0, h > 0.5 ? 4 : 3), {handle: p.handle as HandleKind, pull: 'middle'});
+        drawers(m, [-w / 2, w / 2], [0.05, h - 0.004], z, p.rows === 'auto' ? [0.6, 1, 1, 1.4].slice(0, h > 0.5 ? 4 : 3) : Array<number>(Number(p.rows)).fill(1), {handle: p.handle as HandleKind, pull: 'middle'});
         return m.parts();
     },
     symbol: size => plan(size),
 };
 const filing: ItemType = {
-    ...floor, category: 'office', id: 'filing-cabinet', name: {de: 'Aktenschrank', en: 'Filing cabinet'}, keywords: ['büro', 'ordner', 'akten', 'rollladenschrank', 'office', 'folders'], size: {w: 0.8, d: 0.42, h: 1.2}, sizes: [...sizes(0.42, 1.2, 0.8, 1.2), ...sizes(0.42, 1.95, 0.8, 1.2)], min: {w: 0.4, d: 0.35, h: 0.7}, max: {w: 1.6, d: 0.6, h: 2.2}, surface: 1,
-    params: [choice('kind', 'Türen', 'Doors', {open: ['Offen mit Ordnern', 'Open, with folders'], half: ['Unten Türen', 'Doors below'], doors: ['Türen', 'Doors']}, 'half')], slots: [...slots('body', 'front', 'handle'), ...BOOKS],
+    ...floor, category: 'office', id: 'filing-cabinet', flatpack: true, name: {de: 'Aktenschrank', en: 'Filing cabinet'}, keywords: ['büro', 'schiebetüren', 'sliding doors', 'ordner', 'akten', 'rollladenschrank', 'office', 'folders'], size: {w: 0.8, d: 0.42, h: 1.2}, sizes: [...sizes(0.42, 1.2, 0.8, 1.2), ...sizes(0.42, 1.95, 0.8, 1.2), ...kitted(['160 × 45 × 120, Schiebetüren', '160 × 45 × 120, sliding doors', {w: 1.6, d: 0.45, h: 1.2}, {kind: 'sliding'}])], min: {w: 0.4, d: 0.35, h: 0.7}, max: {w: 1.8, d: 0.6, h: 2.2}, surface: 1,
+    params: [choice('kind', 'Türen', 'Doors', {open: ['Offen mit Ordnern', 'Open, with folders'], half: ['Unten Türen', 'Doors below'], doors: ['Türen', 'Doors'], sliding: ['Schiebetüren', 'Sliding doors']}, 'half')], slots: [...slots('body', 'front', 'handle'), ...BOOKS],
     build({w, d, h}, p) {
         const m = new Model(), z = d / 2 - FRONT, inner = carcass(m, 'body', [-w / 2, w / 2], [0.05, h], [-d / 2, z - 0.001], {t: 0.019, r: 0.001}), rows = split(inner.y, Math.max(1, Math.round((h - 0.05) / 0.37)));
         board(m.slot('body'), inset([-w / 2, w / 2], 0.01), [0, 0.05], [-d / 2 + 0.01, d / 2 - 0.04]);
-        const closed = p.kind === 'doors' ? rows.length : p.kind === 'half' ? Math.ceil(rows.length / 2) : 0, rnd = random(11);
+        const slides = p.kind === 'sliding', closed = p.kind === 'doors' || slides ? rows.length : p.kind === 'half' ? Math.ceil(rows.length / 2) : 0, rnd = random(11);
         rows.forEach((y, k) => {
             if (k) board(m.slot('body'), inner.x, [y[0] - 0.01, y[0] + 0.01], [inner.z[0], z - 0.01]);
             if (k < closed) return;
@@ -375,7 +392,13 @@ const filing: ItemType = {
                 board(m.slot('deco2'), inset(s, 0.012), [from + 0.12, from + 0.26], [z - 0.012, z - 0.0113]);
             }
         });
-        if (closed) doors(m, [-w / 2, w / 2], [0.05, closed === rows.length ? h : rows[closed]![0]], z, {handle: 'bar', grip: h > 1.5 && closed === rows.length ? 'mid' : 'high'});
+        if (slides) {
+            // two leaves on two tracks, the left one before the right one; each has a grip let into it
+            const lap = 0.03, y: Span = [0.05, h];
+            front(m, [0, w / 2], y, z, {t: 0.008});
+            front(m, [-w / 2, lap], y, z + 0.0095, {t: 0.0085});
+            for (const [x, face] of [[-w / 2 + 0.05, d / 2 - 0.0002], [w / 2 - 0.05, z + 0.0082]] as const) m.slot('handle').box([x, (0.05 + h) / 2 - 0.08, face], [0.022, 0.16, 0.001], {r: 0});
+        } else if (closed) doors(m, [-w / 2, w / 2], [0.05, closed === rows.length ? h : rows[closed]![0]], z, {handle: 'bar', grip: h > 1.5 && closed === rows.length ? 'mid' : 'high'});
         // the size counts the doors' plane also where there are none
         else board(m.slot('body'), [-w / 2, w / 2], [h - 0.019, h], [z - 0.001, d / 2]);
         return m.parts();
@@ -383,13 +406,35 @@ const filing: ItemType = {
     symbol: size => plan(size),
 };
 const box: ItemType = {
-    ...floor, snapBack: false, id: 'storage-box', name: {de: 'Aufbewahrungsbox', en: 'Storage box'}, keywords: ['kiste', 'box', 'korb', 'karton', 'spielzeug', 'crate'], size: {w: 0.4, d: 0.3, h: 0.25}, min: {w: 0.12, d: 0.1, h: 0.08}, max: {w: 1.4, d: 0.8, h: 0.8}, surface: 1,
-    params: [choice('kind', 'Art', 'Type', {crate: ['Holzkiste', 'Wooden crate'], lid: ['Box mit Deckel', 'Box with lid']})], slots: [slot('box', 'Box', 'Box', wood('pine')), slot('lid', 'Deckel', 'Lid', {material: 'fabric', color: '#8d9a94'})],
+    ...floor, snapBack: false, id: 'storage-box', flatpack: true, name: {de: 'Aufbewahrungsbox', en: 'Storage box'}, keywords: ['kiste', 'box', 'korb', 'karton', 'spielzeug', 'stoffbox', 'faltbox', 'klarsichtbox', 'crate'], size: {w: 0.4, d: 0.3, h: 0.25},
+    sizes: [...sizes(0.3, 0.25, 0.4), ...kitted(
+        ['33 × 38 × 33, Stoff', '33 × 38 × 33, fabric', {w: 0.33, d: 0.38, h: 0.33}, {kind: 'cloth'}], ['39 × 28 × 28, durchsichtig', '39 × 28 × 28, clear', {w: 0.39, d: 0.28, h: 0.28}, {kind: 'clear'}],
+        ['57 × 39 × 42, durchsichtig', '57 × 39 × 42, clear', {w: 0.57, d: 0.39, h: 0.42}, {kind: 'clear'}])], min: {w: 0.12, d: 0.1, h: 0.08}, max: {w: 1.4, d: 0.8, h: 0.8}, surface: 1,
+    params: [choice('kind', 'Art', 'Type', {crate: ['Holzkiste', 'Wooden crate'], lid: ['Box mit Deckel', 'Box with lid'], cloth: ['Stoffbox', 'Fabric box'], clear: ['Durchsichtig mit Deckel', 'Clear with lid']})],
+    slots: [slot('box', 'Box', 'Box', wood('pine')), slot('lid', 'Deckel', 'Lid', {material: 'fabric', color: '#8d9a94'}), ...slots(...DECO)],
+    wears: (p): Record<string, Finish> => (p.kind === 'cloth' ? {box: {material: 'fabric', color: '#7f8a86', params: {weave: 'plain'}}} : p.kind === 'clear' ? {box: GLASS, lid: plastic('#eef0ef')} : {}),
     build({w, d, h}, p) {
         const m = new Model(), s = m.slot('box');
         if (p.kind === 'lid') {
             board(m.slot('lid'), inset([-w / 2, w / 2], 0.004), [0, h - 0.02], inset([-d / 2, d / 2], 0.004), 0.004);
             m.slot('lid').box([0, h - Math.min(0.06, h * 0.3), 0], [w, Math.min(0.06, h * 0.3), d], {r: 0.004});
+            return m.parts();
+        }
+        if (p.kind === 'cloth') {
+            fabricBox(m, 'box', [-w / 2, w / 2], [0, h], [-d / 2, d / 2]);
+            return m.parts();
+        }
+        if (p.kind === 'clear') {
+            const g = m.slot('box', {glass: true}), x = inset([-w / 2, w / 2], 0.014), z = inset([-d / 2, d / 2], 0.014), top = h - 0.022, rnd = random(7);
+            board(g, x, [0, 0.004], z);
+            for (const q of [[x[0], x[0] + 0.004], [x[1] - 0.004, x[1]]] as Span[]) board(g, q, [0.004, top], z);
+            for (const q of [[z[0], z[0] + 0.004], [z[1] - 0.004, z[1]]] as Span[]) board(g, inset(x, 0.004), [0.004, top], q);
+            m.slot('lid').slab([0, top, 0], [w, h - top, d], {corner: 0.02, r: 0.005});
+            for (const q of split(inset(x, 0.02), w > 0.45 ? 2 : 1, 0.015)) for (let y = 0.006, i = 0; y < top * 0.72; i++) {
+                const t = 0.035 + rnd() * 0.03;
+                m.slot(DECO[i % 3]!).box([(q[0] + q[1]) / 2, y, 0], [q[1] - q[0], t, z[1] - z[0] - 0.05 - rnd() * 0.02], {r: 0.01, seg: 1});
+                y += t + 0.001;
+            }
             return m.parts();
         }
         board(s, inset([-w / 2, w / 2], 0.01), [0, 0.01], inset([-d / 2, d / 2], 0.01));

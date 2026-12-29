@@ -1,9 +1,10 @@
 // The house in words and numbers, for a model that cannot see it.
 import {allItemTypes, itemType} from '../catalog/index.ts';
+import {offeredTypes} from '../catalog/installed.ts';
 import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
 import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
-import type {ItemType} from '../catalog/types.ts';
+import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
@@ -136,6 +137,12 @@ const storeyHead = (doc: HomeDoc, l: HomeDoc['levels'][number], refs: Refs, curr
     `## Storey ${refs.name('level', l.id)} ${said(l.name)}: floor at ${n(l.elevation)}, clear height ${n(l.height)}, floor ${n(l.slab)} thick${l.id === current ? ' (the one on the screen)' : ''}`;
 const houseHead = (doc: HomeDoc): string => `House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}.`;
 
+export function paramText(p: ParamSpec): string {
+    if (p.type === 'number') return `${p.id}=${p.min}..${p.max}(${p.default})`;
+    const all = p.type === 'boolean' ? ['true', 'false'] : p.options.map(o => o.value), usual = String(p.default);
+    return `${p.id}=${[usual, ...all.filter(v => v !== usual)].join('/')}`;
+}
+
 /** `current`: the storey on the screen, undefined for a house that is not open. */
 export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): string {
     const out = [houseHead(doc)];
@@ -144,11 +151,11 @@ export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): str
         if (only && l.id !== only) out.push(`${head} — ${plainWalls(doc, l.id).length} walls, ${onLevel(doc.items, l.id).length} things, not listed`);
         else out.push(head, ...levelText(doc, l.id, refs));
     }
-    const own = current === undefined ? [] : allItemTypes().filter(t => t.id.startsWith('asset:'));
+    const own = current === undefined ? [] : offeredTypes(doc).filter(t => t.id.startsWith('asset:'));
     const used = new Set(Object.values(doc.items).map(i => i.type));
     // those that stand in the house first: they are the ones somebody talks about
-    if (own.length) out.push('## Imported models in this project (usable as item types; of those in use the surfaces for `finishes`: name, own colour, share of what one sees, where. "all" = the whole piece)',
-        ...own.toSorted((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))).slice(0, 80).map(t => [`${typeName(t.id)} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}`, used.has(t.id) ? surfacesText(t) : ''].filter(Boolean).join(': ')));
+    if (own.length) out.push('## Imported and installed models (usable as item types; `name=…` are their parameters; of those in use the surfaces for `finishes`: name, own colour, share of what one sees, where. "all" = the whole piece)',
+        ...own.toSorted((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))).slice(0, 80).map(t => [`${typeName(t.id)} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}${(t.params ?? []).map(p => (p.type === 'grid' ? '' : ` ${paramText(p)}`)).join('')}`, used.has(t.id) ? surfacesText(t) : ''].filter(Boolean).join(': ')));
     if (current !== undefined) for (const t of allItemTypes()) {
         const p = t.params?.find(q => q.id === LOOK);
         if (p?.type !== 'select' || p.options.length < 2) continue;

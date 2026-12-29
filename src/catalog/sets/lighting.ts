@@ -64,13 +64,21 @@ const panel: ItemType = {
     light: ({w}) => (w > 0.9 ? [point(-w / 4, -0.05, 0, 0.6, NEUTRAL), point(w / 4, -0.05, 0, 0.6, NEUTRAL)] : [point(0, -0.05, 0, 1.1, NEUTRAL)]),
 };
 
-const SHADES = {dome: ['Kuppel', 'Dome'], cone: ['Kegel', 'Cone'], drum: ['Zylinder', 'Drum'], globe: ['Glaskugel', 'Globe'], wide: ['Flacher Schirm', 'Wide'], basket: ['Geflecht', 'Woven'], bulb: ['Glühlampe', 'Bare bulb']} as Record<string, [string, string]>;
+const SHADES = {dome: ['Kuppel', 'Dome'], cone: ['Kegel', 'Cone'], drum: ['Zylinder', 'Drum'], globe: ['Glaskugel', 'Globe'], wide: ['Flacher Schirm', 'Wide'], basket: ['Geflecht', 'Woven'], paper: ['Papierkugel', 'Paper globe'], bulb: ['Glühlampe', 'Bare bulb']} as Record<string, [string, string]>;
 /** A pendant's shade filling w × w × sh from `y` up; returns nothing, hangs its bulb inside. */
 function hang(m: Model, kind: string, x: number, z: number, y: number, w: number, sh: number, seg = 40): void {
     const r = w / 2, s = m.slot('shade'), at: [number, number, number] = [x, y, z], t = 0.003;
     const shell = (pts: P2[]) => s.lathe(at, [...pts, ...pts.map(([a, b]): P2 => [Math.max(0, a - t), b]).reverse()], {seg, crease: 30});
     if (kind === 'globe') glowing(m).lathe(at, Array.from({length: 13}, (_, i): P2 => [r * Math.sin(Math.PI * i / 12), sh / 2 * (1 - Math.cos(Math.PI * i / 12))]), {seg: Math.min(32, seg), crease: 60});
-    else if (kind === 'bulb') {
+    else if (kind === 'paper') {
+        // paper on hoops: the outline swells a little between one and the next
+        const n = seg < 30 ? 14 : 30, open = 0.14;
+        glowing(m).lathe(at, Array.from({length: n + 1}, (_, i): P2 => {
+            const a = Math.PI * (open + (1 - 2 * open) * i / n), k = i % 2 ? 1 : 0.985;
+            return [r * Math.sin(a) * k, sh / 2 * (1 - Math.cos(a) / Math.cos(Math.PI * open))];
+        }), {seg: Math.min(32, seg), crease: 20});
+        return;
+    } else if (kind === 'bulb') {
         glowing(m).lathe(at, [[0, 0], [r * 0.6, sh * 0.06], [r * 0.95, sh * 0.25], [r, sh * 0.38], [r * 0.85, sh * 0.55], [r * 0.45, sh * 0.8], [r * 0.4, sh]], {seg: 24, crease: 60});
         m.slot('body').cylinder([x, y + sh * 0.92, z], r * 0.5, sh * 0.35);
         return;
@@ -96,11 +104,13 @@ function hang(m: Model, kind: string, x: number, z: number, y: number, w: number
     }
 }
 const pendant: ItemType = {
-    ...ceiling, id: 'lamp-pendant', name: {de: 'Pendelleuchte', en: 'Pendant light'}, keywords: ['lampe', 'hängelampe', 'esstisch', 'pendelleuchte', 'pendant'],
-    size: {w: 0.45, d: 0.45, h: 1.1}, min: {w: 0.08, d: 0.08, h: 0.25}, max: {w: 1.2, d: 1.2, h: 3}, params: [choice('shape', 'Schirm', 'Shade', SHADES)],
+    ...ceiling, id: 'lamp-pendant', flatpack: true, name: {de: 'Pendelleuchte', en: 'Pendant light'}, keywords: ['lampe', 'hängelampe', 'esstisch', 'pendelleuchte', 'papierlampe', 'reispapier', 'bambus', 'pendant'],
+    size: {w: 0.45, d: 0.45, h: 1.1}, sizes: ([['paper', 'Papierkugel', 'paper globe', 0.45], ['paper', 'Papierkugel', 'paper globe', 0.6], ['basket', 'Geflecht', 'woven', 0.27], ['basket', 'Geflecht', 'woven', 0.5], ['dome', 'Kuppel', 'dome', 0.45]] as const)
+        .map(([shape, de, en, w]) => ({label: {de: `${de}, ⌀ ${Math.round(w * 100)}`, en: `${en[0]!.toUpperCase()}${en.slice(1)}, ⌀ ${Math.round(w * 100)}`}, size: {w, d: w, h: 1.1}, params: {shape}})),
+    min: {w: 0.08, d: 0.08, h: 0.25}, max: {w: 1.2, d: 1.2, h: 3}, params: [choice('shape', 'Schirm', 'Shade', SHADES)],
     slots: [shade(metal('black')), body(metal('brass')), cable, bulb],
     build({w, h}, p) {
-        const m = new Model(), kind = String(p.shape), k = kind === 'globe' ? 1 : kind === 'wide' ? 0.36 : kind === 'cone' ? 0.8 : kind === 'bulb' ? 1.4 : kind === 'basket' ? 0.72 : 0.56, sh = Math.min(w * k, h - 0.12);
+        const m = new Model(), kind = String(p.shape), k = kind === 'globe' ? 1 : kind === 'paper' ? 0.92 : kind === 'wide' ? 0.36 : kind === 'cone' ? 0.8 : kind === 'bulb' ? 1.4 : kind === 'basket' ? 0.72 : 0.56, sh = Math.min(w * k, h - 0.12);
         hang(m, kind, 0, 0, 0, w, sh);
         m.slot('cable').cylinder([0, sh, 0], 0.003, h - sh - 0.02);
         m.slot('body').cylinder([0, h - 0.028, 0], Math.min(0.05, w / 2), 0.028);

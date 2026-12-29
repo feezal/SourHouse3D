@@ -9,6 +9,7 @@ playwright-report/
 !public/**
 .claude/settings.local.json
 server/house.mjs
+server/models.mjs
 server/version.json
 *.tgz
 # the desktop application: its page, its icons and what is packed are made

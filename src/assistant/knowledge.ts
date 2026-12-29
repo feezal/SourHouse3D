@@ -2,8 +2,8 @@
 // every conversation (it is cached), so nothing about the house or the person stands in here.
 import {builtInTypes} from '../catalog/index.ts';
 import {gridText} from '../catalog/grid.ts';
-import type {ParamSpec} from '../catalog/types.ts';
 import {allMaterials} from '../materials/index.ts';
+import {paramText} from './describe.ts';
 import {OPERATIONS} from './operations.ts';
 import type {Schema} from './schema.ts';
 
@@ -35,11 +35,6 @@ export const operationText = (): string => Object.entries(OPERATIONS).map(([op, 
     `### ${op}\n${o.about}\n${Object.entries(o.fields).map(([k, v]) => field(k, v, o.need.includes(k))).join('; ')}`).join('\n');
 
 /** the usual value comes first, or in brackets */
-function paramText(p: ParamSpec): string {
-    if (p.type === 'number') return `${p.id}=${p.min}..${p.max}(${p.default})`;
-    const all = p.type === 'boolean' ? ['true', 'false'] : p.options.map(o => o.value), usual = String(p.default);
-    return `${p.id}=${[usual, ...all.filter(v => v !== usual)].join('/')}`;
-}
 /** of no use to somebody who copies a photo */
 const dull = new Set(['seed']);
 

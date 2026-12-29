@@ -146,12 +146,12 @@ const rectSymbol = ({w, d}: ItemSize) => new Plan().body(rectPath(0, 0, w, d, 0.
 const WORDS = ['tisch', 'table'];
 const table = (o: Omit<ItemType, 'mount' | 'surface'> & {mount?: ItemType['mount']}): ItemType =>
     ({mount: 'floor', surface: 1, ...o, keywords: [...WORDS, ...(o.keywords ?? [])]});
-const sizes = (h: number, ...s: [number, number][]) => s.map(([w, d]) => ({label: `${Math.round(w * 100)} × ${Math.round(d * 100)}`, size: {w, d, h}}));
+const sizes = (h: number, ...s: [number, number][]): NonNullable<ItemType['sizes']> => s.map(([w, d]) => ({label: `${Math.round(w * 100)} × ${Math.round(d * 100)}`, size: {w, d, h}}));
 
 export const tables: ItemType[] = [
     table({
         id: 'table-dining', name: {de: 'Esstisch', en: 'Dining table'}, category: 'dining', keywords: ['esstisch', 'küchentisch', 'esszimmer', 'dining', 'quadratisch', 'square'],
-        size: {w: 1.8, d: 0.9, h: 0.75}, sizes: sizes(0.75, [0.8, 0.8], [1.2, 0.8], [1.4, 0.9], [1.6, 0.9], [2, 1], [2.4, 1]),
+        size: {w: 1.8, d: 0.9, h: 0.75}, sizes: sizes(0.75, [0.8, 0.8], [1.2, 0.8], [1.4, 0.9], [1.6, 0.9], [2, 1], [2.4, 1]).concat([{label: {de: '140 × 80, Höhe 105', en: '140 × 80, 105 high'}, size: {w: 1.4, d: 0.8, h: 1.05}, params: {frame: 'square'}}]),
         min: {w: 0.6, d: 0.6, h: 0.65}, max: {w: 3.6, d: 1.4, h: 1.1}, params: [frameParam('sled')], slots: [top(wood()), legs(BLACK)],
         build: (s, p) => rectTable(s, p).parts(), symbol: rectSymbol,
     }),
@@ -163,7 +163,7 @@ export const tables: ItemType[] = [
     }),
     table({
         id: 'table-round', name: {de: 'Esstisch, rund', en: 'Dining table, round'}, category: 'dining', keywords: ['esstisch', 'rund', 'round', 'tulip'],
-        size: {w: 1.2, d: 1.2, h: 0.75}, sizes: sizes(0.75, [0.8, 0.8], [1, 1], [1.1, 1.1], [1.3, 1.3], [1.5, 1.5]),
+        size: {w: 1.2, d: 1.2, h: 0.75}, sizes: sizes(0.75, [0.8, 0.8], [1, 1], [1.1, 1.1], [1.3, 1.3], [1.5, 1.5]).concat([{label: {de: '⌀ 103, Säule', en: '⌀ 103, drum foot'}, size: {w: 1.03, d: 1.03, h: 0.75}, params: {frame: 'column'}}]),
         min: {w: 0.6, d: 0.6, h: 0.65}, max: {w: 2, d: 2, h: 1.1}, params: [roundFrame], slots: [top(wood()), legs(wood())],
         build: (s, p) => roundTable(s, p).parts(), symbol: roundSymbol,
     }),
@@ -316,7 +316,7 @@ export const tables: ItemType[] = [
     }),
     table({
         id: 'desk-sit-stand', name: {de: 'Schreibtisch, höhenverstellbar', en: 'Sit-stand desk'}, category: 'office', keywords: ['schreibtisch', 'höhenverstellbar', 'stehschreibtisch', 'elektrisch', 'gaming', 'standing'], snapBack: true,
-        size: {w: 1.6, d: 0.8, h: 0.74}, sizes: [{label: 'Sitzen', size: {w: 1.6, d: 0.8, h: 0.74}}, {label: 'Stehen', size: {w: 1.6, d: 0.8, h: 1.12}}, {label: '180 × 80', size: {w: 1.8, d: 0.8, h: 0.74}}],
+        size: {w: 1.6, d: 0.8, h: 0.74}, sizes: [{label: 'Sitzen', size: {w: 1.6, d: 0.8, h: 0.74}}, {label: 'Stehen', size: {w: 1.6, d: 0.8, h: 1.12}}, {label: '180 × 80', size: {w: 1.8, d: 0.8, h: 0.74}}, {label: {de: '160 × 80, tief gestellt', en: '160 × 80, set low'}, size: {w: 1.6, d: 0.8, h: 0.68}}],
         min: {w: 1, d: 0.6, h: 0.62}, max: {w: 2.2, d: 1, h: 1.28},
         slots: [top(wood()), legs(painted('#ecebe7')), {id: 'panel', label: {de: 'Bedienteil', en: 'Controls'}, finish: plastic('#2a2b2e')}],
         build: ({w, d, h}) => {
