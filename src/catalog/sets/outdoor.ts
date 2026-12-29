@@ -401,28 +401,6 @@ function car({w, d, h}: ItemSize, p: Params): Model {
     for (const a of [-1, 1]) m.slot('plate').box([0, belt * 0.56, a * (L / 2 - 0.012)], [0.52, 0.11, 0.024], {r: 0.004});
     return m;
 }
-function bicycle({w, d, h}: ItemSize): Model {
-    const m = new Model(), r = Math.min(0.35, h * 0.33), zf = d / 2 - r, zr = -d / 2 + r, f = m.slot('paint'), steel = m.slot('steel'), rubber = m.slot('rubber');
-    const bb: V3 = [0, r * 0.85, zr + 0.42], low: V3 = [0, h * 0.66, zf - 0.19], high: V3 = [0, h * 0.84, zf - 0.245], seat: V3 = [0, h * 0.8, zr + 0.25];
-    for (const z of [zf, zr]) {
-        const ring = (k: number): V3[] => range(36).map(i => [0, r + Math.cos((i / 36) * TAU) * k, z + Math.sin((i / 36) * TAU) * k]);
-        rubber.tube(ring(r - 0.018), 0.018, {closed: true, sides: 8});
-        steel.tube(ring(r - 0.045), 0.009, {closed: true, sides: 6}).cylinder([-0.04, r, z], 0.02, 0.08, {roll: 90, seg: 10});
-        for (const i of range(14)) { const a = (i / 14) * TAU; steel.tube([[i % 2 ? 0.02 : -0.02, r, z], [0, r + Math.cos(a) * (r - 0.045), z + Math.sin(a) * (r - 0.045)]], 0.0012, {sides: 3}); }
-    }
-    f.tube([bb, seat], 0.016).tube([[0, h * 0.74, zr + 0.267], [0, h * 0.79, zf - 0.23]], 0.016).tube([bb, low], 0.019).tube([low, high], 0.02);
-    for (const a of [-1, 1]) {
-        f.tube([bb, [a * 0.055, r, zr]], 0.009).tube([[0, h * 0.72, zr + 0.272], [a * 0.055, r, zr]], 0.008).tube([[a * 0.03, h * 0.65, zf - 0.185], [a * 0.055, r + 0.1, zf - 0.03], [a * 0.055, r, zf]], 0.011);
-        rubber.tube([[a * (w / 2 - 0.13), h - 0.02, zf - 0.33], [a * (w / 2), h - 0.02, zf - 0.37]], 0.017).box([a * 0.125, bb[1] - a * 0.13, bb[2] + a * 0.12], [0.1, 0.02, 0.07]);
-        steel.tube([[a * 0.07, bb[1], bb[2]], [a * 0.075, bb[1] - a * 0.12, bb[2] + a * 0.12]], 0.009);
-    }
-    steel.tube([[-w / 2 + 0.1, h - 0.02, zf - 0.345], [-0.12, h - 0.013, zf - 0.25], [0.12, h - 0.013, zf - 0.25], [w / 2 - 0.1, h - 0.02, zf - 0.345]], 0.012).tube([high, [0, h - 0.013, zf - 0.25]], 0.012).tube([seat, [0, h * 0.89, zr + 0.225]], 0.013).cylinder([0.05, bb[1], bb[2]], 0.09, 0.006, {roll: 90, seg: 24});
-    rubber.extrude([0, h * 0.88, zr + 0.23], [[-0.075, -0.13], [0.075, -0.13], [0.06, -0.02], [0.018, 0.14], [-0.018, 0.14], [-0.06, -0.02]], 0.045, {r: 0.015});
-    // the kickstand
-    steel.tube([[-0.02, r * 0.8, zr + 0.36], [-0.14, 0.008, zr + 0.3]], 0.007);
-    return m;
-}
-
 // ---- the list ----
 
 const out = (t: Omit<ItemType, 'category' | 'mount' | 'build'> & Partial<Pick<ItemType, 'mount' | 'category'>> & {make(s: ItemSize, p: Params): Model}): ItemType => {
@@ -560,10 +538,5 @@ export const outdoor: ItemType[] = [
         params: [choice('body', 'Bauform', 'Body', [['saloon', 'Limousine', 'Saloon'], ['suv', 'SUV / Kombi', 'SUV / estate'], ['van', 'Van', 'Van']])],
         slots: [slot('paint', 'Lack', 'Paint', lacquer('#5d7386', 'high')), slot('glass', 'Scheiben', 'Windows', lacquer('#22282c', 'high')), slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#28292b')), slot('rims', 'Felgen', 'Rims', metal('steel')), slot('lights', 'Scheinwerfer', 'Headlights', lacquer('#e4e8ea', 'high')), slot('tail', 'Rückleuchten', 'Tail lights', lacquer('#8f2623', 'high')), slot('trim', 'Zierteile', 'Trim', plastic('#2a2c2e', 'matt')), slot('plate', 'Kennzeichen', 'Number plate', plastic('#e9e9e4'))],
         make: car, symbol: ({w, d}) => new Plan().body(polyPath(superOutline(w - 0.1, d, 5, 40))).soft(rectPath(0, -d * 0.08, w * 0.72, d * 0.4, 0.1)).line(linePath([-w * 0.4, d * 0.22], [w * 0.4, d * 0.22])).paths,
-    }),
-    out({
-        id: 'bicycle', category: 'vehicles', name: {de: 'Fahrrad', en: 'Bicycle'}, keywords: ['rad', 'bike', 'e-bike'], ...near({w: 0.6, d: 1.78, h: 1.05}, 1.4),
-        slots: [slot('paint', 'Rahmen', 'Frame', lacquer('#3f6b60', 'high')), slot('steel', 'Metall', 'Metal', metal('steel')), slot('rubber', 'Reifen, Sattel, Griffe', 'Tyres, saddle, grips', plain('rubber', '#28292b'))], make: bicycle,
-        symbol: ({w, d}) => new Plan().body(ellipsePath(0, d / 2 - 0.35, 0.025, 0.35), ellipsePath(0, -d / 2 + 0.35, 0.025, 0.35)).line(linePath([-w / 2, d / 2 - 0.68], [w / 2, d / 2 - 0.68]), linePath([0, -d / 2 + 0.35], [0, d / 2 - 0.35])).soft(ellipsePath(0, -d / 2 + 0.55, 0.07, 0.13)).paths,
     }),
 ];

@@ -23,9 +23,10 @@ import {outdoor} from './sets/outdoor.ts';
 import {decor} from './sets/decor.ts';
 import {smarthome} from './sets/smarthome.ts';
 import {carsInto, vehicles} from './sets/vehicles.ts';
+import {bikesInto, twoWheelers} from './sets/two-wheelers.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, gaming, printers, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, vehicles].flat()) {
+for (const x of [seating, gaming, printers, lounge, tables, beds, storage, modular, flatpack, household, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome, twoWheelers, vehicles].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }
@@ -50,6 +51,7 @@ export function registerItemType(x: ItemType): void {
     version++;
 }
 carsInto(registerItemType);
+bikesInto(registerItemType);
 export function unregisterItemType(id: string): void {
     if (types.delete(id)) version++;
 }

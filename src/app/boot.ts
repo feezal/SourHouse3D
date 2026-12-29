@@ -1,5 +1,6 @@
 // Puts the parts together before the shell is shown: reconcilers, tools, actions, the stored project.
 import {followRoofs} from '../catalog/on-roofs.ts';
+import {onBikes} from '../catalog/sets/two-wheelers.ts';
 import {onCars} from '../catalog/sets/vehicles.ts';
 import {dropUnseenPictures, holdKnees} from '../model/commands/index.ts';
 import {reconcileRooms} from '../geom/rooms.ts';
@@ -24,6 +25,7 @@ export async function boot(editor: Editor): Promise<void> {
     registerImport(editor);
     // cars stand as blocks until their shapes have been fetched
     onCars(() => editor.rebuild());
+    onBikes(() => editor.rebuild());
     await Promise.all([startSets(editor), registerModels(editor)]);
     await restore(editor);
     editor.setTool('select');

@@ -73,6 +73,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   `build` and `symbol` give a block of its size and fetch the tables and the tool in one piece (`ItemType.load`); when they are there, each car is another type under its id and the house is built again.
   Pictures of the catalogue and the exports wait for `load` first (`loadShapes`). The cars are generic designs of their class with measures typical of it: no maker's shapes, names or signs. One exists in one
   size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open. `filler` is where its flap is, for a charging cable to end at.
+- **A two-wheeler is a table too** (`catalog/bikes/layout.ts`): for a bicycle the measures of a maker's geometry sheet (wheelbase, chainstay, stack, angles, saddle and grip height, bar width) and a few words for
+  what it has. `bikeLayout` turns them into the frame's points, and into the room it takes as it stands: on its side stand it leans, so its box is not its handlebar's width; `reach` lists what goes
+  furthest. Size, plan symbol (handlebar in its true width) and what can be chosen come from there at once (`entry.ts`); the shapes are one set of parts for all kinds (`build.ts`, the scooters' skins in
+  `scooter.ts`), fetched like the cars' (`sets/two-wheelers.ts`, `loadBikes`). Frame size, the way it is parked and extras are parameters that change the size (`resized`). `socketOf` says where an
+  e-bike's charging plug goes in. About 15,000 triangles a bicycle, under 20,000 with child seat and basket, under 30,000 a scooter; `test/bikes.test.ts` holds shape and table together for every choice.
 - **An imported stair can become one of ours** (`geom/stair-model.ts` reads, `model/commands/stair-model.ts` converts). The treads are level surfaces that rise evenly; between two of them lies a front
   edge; parallel edges are a flight, what turns between flights is a bend. From that come a few plans that could be meant, each is laid out as our stair and compared with the piece from above, and the
   best one wins. `sure` means that it covers the piece closely: only those are converted by an import or by the one click for all; the others by the button in the panel, after a look. The stair keeps
