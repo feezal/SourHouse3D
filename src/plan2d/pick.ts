@@ -76,7 +76,8 @@ export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRe
         // the crown of a tree in the garden reaches over the house: who points into a room means the room
         if (inside.length && itemType(i.type)?.category === 'plants' && !inside.some(r => pointInPolygon(i, r.polygon)) && !o.selection.some(s => s.id === i.id)) continue;
         // what hangs overhead is taken after what stands below it
-        if (!i.hidden) test({kind: 'item', id: i.id}, itemRect(i), 0.1 + i.w * i.d + (isOverhead(i) ? 50 : 0), o.tolerance / 2);
+        // and what is deactivated after what is there
+        test({kind: 'item', id: i.id}, itemRect(i), 0.1 + i.w * i.d + (isOverhead(i) ? 50 : 0) + (i.hidden ? 40 : 0), o.tolerance / 2);
     }
     for (const [id, w] of outlines) {
         const at = lerp(w.wall.a, w.wall.b, 0.5);
@@ -86,7 +87,7 @@ export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRe
     for (const s of onLevel(doc.stairs, levelId)) if (!s.hidden) test({kind: 'stair', id: s.id}, stairLayoutOf(doc, s).outline, 100, o.tolerance / 2);
     for (const b of onLevel(doc.barriers, levelId)) {
         const e = edgeDistance(p, b.points, b.closed ?? false);
-        if (!b.hidden && e.d <= o.tolerance) direct.push({ref: {kind: 'barrier', id: b.id}, size: 0.08});
+        if (e.d <= o.tolerance) direct.push({ref: {kind: 'barrier', id: b.id}, size: b.hidden ? 0.09 : 0.08});
     }
 
     if (direct.length) {
@@ -102,7 +103,7 @@ export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRe
     const rooms = onLevel(doc.rooms, levelId).filter(r => !r.hidden && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
     if (rooms.length) return {kind: 'room', id: rooms.reduce((a, b) => (area(b.polygon) < area(a.polygon) ? b : a)).id, part: 'floor'};
     // later in the document = on top
-    const zone = onLevel(doc.zones, levelId).findLast(z => !z.hidden && pointInPolygon(p, z.polygon));
+    const zone = onLevel(doc.zones, levelId).findLast(z => pointInPolygon(p, z.polygon));
     if (zone) return {kind: 'zone', id: zone.id};
     const underlay = onLevel(doc.underlays, levelId).findLast(u => !u.locked && !u.hidden && pointInPolygon(p, pictureCorners(u)));
     return underlay ? {kind: 'underlay', id: underlay.id} : null;

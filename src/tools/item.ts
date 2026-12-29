@@ -19,7 +19,7 @@ import type {Hud, OverlayShape, PlanPointer} from './types.ts';
 export function surfaceAt(doc: HomeDoc, levelId: Id, p: Pt, skip: ReadonlySet<Id>, below = Infinity): number {
     let top = standingHeight(doc, levelId, p);
     for (const i of onLevel(doc.items, levelId)) {
-        const share = skip.has(i.id) ? undefined : itemType(i.type)?.surface;
+        const share = skip.has(i.id) || i.hidden ? undefined : itemType(i.type)?.surface;
         if (share === undefined) continue;
         const q = rotate(sub(p, i), -i.rotation);
         const h = i.elevation + i.h * share;
@@ -121,7 +121,7 @@ export function placeItem(
 function carrierAt(doc: HomeDoc, levelId: Id, p: Pt, skip: ReadonlySet<Id>, below = Infinity): Item | null {
     let best: Item | null = null, top = standingHeight(doc, levelId, p) + 0.05;
     for (const i of onLevel(doc.items, levelId)) {
-        const share = skip.has(i.id) ? undefined : itemType(i.type)?.surface, q = rotate(sub(p, i), -i.rotation), h = i.elevation + i.h * (share ?? 0);
+        const share = skip.has(i.id) || i.hidden ? undefined : itemType(i.type)?.surface, q = rotate(sub(p, i), -i.rotation), h = i.elevation + i.h * (share ?? 0);
         if (share === undefined || Math.abs(q.x) > i.w / 2 || Math.abs(q.y) > i.d / 2 || h <= top || h > below) continue;
         best = i;
         top = h;
@@ -175,7 +175,7 @@ function among(
 export function liftOnto(doc: HomeDoc, i: Item, skip: ReadonlySet<Id> = new Set()): void {
     const type = itemType(i.type);
     // only what is closed below; under a table there is room for things
-    if (type?.surface !== 1 || type.mount !== 'floor' || !type.snapBack || /^(table|desk)/.test(type.id) || i.h > 1.3) return;
+    if (i.hidden || type?.surface !== 1 || type.mount !== 'floor' || !type.snapBack || /^(table|desk)/.test(type.id) || i.h > 1.3) return;
     const top = i.elevation + i.h;
     for (const x of onLevel(doc.items, i.levelId)) {
         const t = itemType(x.type);

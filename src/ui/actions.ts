@@ -4,7 +4,8 @@ import {levelOf} from '../model/doc.ts';
 import {addLevel, removeLevel} from '../model/commands/index.ts';
 import {language, setLanguage, t} from '../i18n/index.ts';
 import {planSvg} from '../plan2d/export.ts';
-import {PHONE, getPrefs, setPrefs} from './base.ts';
+import {PHONE, getPrefs, insistInspector, setPrefs} from './base.ts';
+import type {PanelId} from './dock.ts';
 
 const SETTINGS_KEY = 'sh.settings';
 /** How one house is looked at, as opposed to how this person likes to work. */
@@ -22,6 +23,14 @@ export interface ShellHost {
     openShortcuts(): void;
     toggleAssistant(): void;
     readonly assistant: boolean;
+    /** the panel that stands beside the tools */
+    panel(): 'catalog' | 'materials' | null;
+    /** opens it; the one that is there already is put away, or brought to the front if another tab lies over it */
+    setPanel(p: 'catalog' | 'materials'): void;
+    /** true if it was behind another tab and is to be seen now */
+    front(id: PanelId): boolean;
+    resetPanels(): void;
+    readonly arranged: boolean;
 }
 
 /** Adds a storey next to the current one and goes there. */
@@ -96,7 +105,14 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'view.walk', label: 'ui.view.walk', words: 'ui.view.walk.words', icon: 'walk', group: 'view', shortcut: 'N', checked: () => s().camera === 'walk', run: () => editor.walk()},
         {id: 'view.fit', label: 'ui.view.fit', group: 'view', shortcut: 'Home', run: () => editor.lookAt({to: 'fit', press: true})},
         {id: 'view.whole', label: 'ui.view.whole', words: 'ui.view.whole.words', icon: 'whole', group: 'view', shortcut: 'Shift+Home', checked: () => seesWhole(editor), run: () => showWholeHouse(editor)},
-        {id: 'view.inspector', label: 'ui.inspector.toggle', group: 'view', shortcut: 'Ctrl+.', checked: () => getPrefs().inspector, run: () => setPrefs({inspector: !getPrefs().inspector})},
+        {id: 'view.inspector', label: 'ui.inspector.toggle', group: 'view', shortcut: 'Ctrl+.', checked: () => getPrefs().inspector, run: () => {
+            if (getPrefs().inspector && (insistInspector() || host.front('inspector'))) return;
+            setPrefs({inspector: !getPrefs().inspector});
+            if (getPrefs().inspector) host.front('inspector');
+        }},
+        {id: 'view.catalog', label: 'ui.catalog', icon: 'item', group: 'view', checked: () => host.panel() === 'catalog', run: () => host.setPanel('catalog')},
+        {id: 'view.materials', label: 'ui.materials', icon: 'paint', group: 'view', checked: () => host.panel() === 'materials', run: () => host.setPanel('materials')},
+        {id: 'view.panels.reset', label: 'dock.reset', words: 'dock.reset.words', icon: 'panel', group: 'view', enabled: () => host.arranged, run: () => host.resetPanels()},
         {id: 'view.assistant', label: 'ai.name', words: 'ai.open', icon: 'assistant', group: 'view', shortcut: 'Ctrl+I', checked: () => host.assistant, run: () => host.toggleAssistant()},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},

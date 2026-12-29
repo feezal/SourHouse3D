@@ -128,7 +128,7 @@ export class MaterialPicker extends LitElement {
         .which i.mixed { border-style: dashed; background: linear-gradient(135deg, transparent 47%, var(--sh-border-strong) 47% 53%, transparent 53%); }
         .switch[aria-checked='mixed']::after { transform: translateX(7px); }
         h4 { margin: var(--sh-space-3) 0 var(--sh-space-1); font: 500 var(--sh-font-xs) / 1.4 var(--sh-font); color: var(--sh-text-muted); }
-        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sh-space-2) var(--sh-space-1); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: var(--sh-space-2) var(--sh-space-1); }
         .mat { display: flex; flex-direction: column; align-items: center; gap: var(--sh-space-1); font-size: var(--sh-font-xs); line-height: 1.2; text-align: center;
             color: var(--sh-text-muted); padding: 2px 0; border-radius: var(--sh-radius-md); min-width: 0; }
         .mat i { width: 52px; height: 52px; border-radius: var(--sh-radius-md); border: 1px solid var(--sh-border); display: block;

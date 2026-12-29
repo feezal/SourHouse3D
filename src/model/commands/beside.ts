@@ -27,7 +27,7 @@ export function besideStep(doc: HomeDoc, refs: readonly EntityRef[], like?: Pt):
     const rooms = Object.values(doc.rooms).filter(r => r.levelId === list[0]!.levelId);
     const home = list.map(i => rooms.find(r => inside(i, r)));
     const mine = new Set(refs.map(r => r.id));
-    const others = Object.values(doc.items).filter(i => i.levelId === list[0]!.levelId);
+    const others = Object.values(doc.items).filter(i => i.levelId === list[0]!.levelId && (!i.hidden || refs.some(r => r.id === i.id)));
     // what lies on the floor or hangs above does not stand in the way
     const apart = (a: Item, b: Item) => a.h < 0.05 || b.h < 0.05 || a.elevation + a.h <= b.elevation + TOUCH || b.elevation + b.h <= a.elevation + TOUCH;
     const free = (v: Pt) => list.every((i, k) => {

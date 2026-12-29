@@ -9,6 +9,9 @@ import {onLevel} from '../model/doc.ts';
 import type {Finish, HomeDoc, Id, Pt} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
+/** switched off: the model must not look for it in a picture */
+const off = (e: {hidden?: boolean} | undefined): string => (e?.hidden ? ', deactivated (not in 3D)' : '');
+
 /** metres as short as they can be said without losing what is stored */
 export const n = (v: number): string => String(Math.round(v * 10000) / 10000);
 export const at = (p: Pt): string => `(${n(p.x)},${n(p.y)})`;
@@ -51,7 +54,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     for (const i of items) {
         const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${k}: ${finishText(f)}`).join('; ');
         const par = Object.entries(i.params ?? {}).map(([k, v]) => `${k}=${String(v)}`).join(' ');
-        out.push(`- ${refs.name('item', i.id)} ${i.type}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}`);
+        out.push(`- ${refs.name('item', i.id)} ${i.type}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         const ridge = ridgeOf(r), b = boundsOf(r.footprint)!;
@@ -59,8 +62,8 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) out.push(`  - ${refs.name('dormer', x.id)} dormer ${x.kind}, ${n(x.width)} wide, on edge ${x.edge} at ${n(x.along)}`);
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) out.push(`  - ${refs.name('roofWindow', x.id)} roof window ${n(x.width)}×${n(x.height)}, on edge ${x.edge} at ${n(x.along)}, sill ${n(x.sill)}`);
     }
-    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${z.kind} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}`);
-    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${b.style}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}`);
+    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${z.kind} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}${off(z)}`);
+    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${b.style}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
     return out.length ? out : ['Nothing on this storey yet.'];
 }
 
@@ -86,7 +89,7 @@ export function describe(doc: HomeDoc, refs: Refs, current: Id, only?: Id): stri
 export function selectionText(doc: HomeDoc, refs: Refs, sel: readonly {kind: Parameters<Refs['name']>[0]; id: Id}[]): string {
     return sel.slice(0, 20).map(r => {
         const i = r.kind === 'item' ? doc.items[r.id] : undefined, w = r.kind === 'wall' ? doc.walls[r.id] : undefined, room = r.kind === 'room' ? doc.rooms[r.id] : undefined;
-        const more = i ? ` (${itemType(i.type)?.id ?? i.type} at ${at(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
+        const more = i ? ` (${itemType(i.type)?.id ?? i.type} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
         return refs.name(r.kind, r.id) + more;
     }).join(', ');
 }

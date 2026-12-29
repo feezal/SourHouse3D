@@ -31,10 +31,10 @@ function freeAt(p: Pt, room: Pick<Room, 'polygon' | 'holes'>, H: number): {w: nu
     return {w: both(out.l, out.r), h: both(out.u, out.d)};
 }
 
-export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, furniture: boolean, lines: readonly [Pt, Pt][], keep?: ReadonlyMap<string, Pt>): void {
+export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, furniture: boolean, off: boolean, lines: readonly [Pt, Pt][], keep?: ReadonlyMap<string, Pt>): void {
     const things: Bounds[] = [];
     // rugs and the like are written on; what hangs is drawn dashed and is in the way all the same
-    if (furniture) for (const i of onLevel(doc.items, levelId)) if (!i.hidden && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
+    if (furniture) for (const i of onLevel(doc.items, levelId)) if ((off || !i.hidden) && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
     for (const s of onLevel(doc.stairs, levelId)) { const b = !s.hidden && boundsOf(stairLayoutOf(doc, s).outline); if (b) things.push(b); }
     // a ridge must not strike a name out
     for (const [a, b] of lines) {

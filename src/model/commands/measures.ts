@@ -258,7 +258,7 @@ export function itemClearance(doc: HomeDoc, item: Block, side: ItemSide, furnitu
         }
     }
     if (furniture) for (const other of Object.values(doc.items)) {
-        if (other.id === item.id || other.levelId !== item.levelId) continue;
+        if (other.id === item.id || other.levelId !== item.levelId || other.hidden) continue;
         if (other.elevation >= item.elevation + item.h || item.elevation >= other.elevation + other.h) continue;
         obstacle(itemCorners(other));
     }

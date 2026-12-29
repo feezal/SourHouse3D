@@ -13,7 +13,7 @@ import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, removeUnderlay, roofKindOf, setLevelHeight, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, removeUnderlay, roofKindOf, setLevelHeight, setOff, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
@@ -23,10 +23,10 @@ import {isCovered} from '../geom/overlap.ts';
 import {needsShaft} from '../geom/shafts.ts';
 import {betterSteps, betterStepsFor, flipStair, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
-import {floorToFloor, levelOf, onLevel} from '../model/doc.ts';
+import {COLLECTION, floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
 import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Item, Opening, OpeningType, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
-import {ShElement, controls, dismissable, getPrefs, rememberFinish} from './base.ts';
+import {ShElement, controls, dismissable, getPrefs, rememberFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
 import type {FinishEvent} from './material-picker.ts';
@@ -119,6 +119,8 @@ export class Inspector extends ShElement {
         .dot.warn, .hint .dot { background: var(--sh-warn); }
         .hint { display: flex; align-items: baseline; padding: 2px var(--sh-space-2); font-size: var(--sh-font-sm); line-height: 1.35; }
         .hint .dot { flex: none; }
+        .off { display: flex; flex-direction: column; gap: var(--sh-space-2); padding: var(--sh-space-2); border: 1px dashed var(--sh-off); border-radius: var(--sh-radius-md); font-size: var(--sh-font-sm); line-height: 1.35; }
+        .off b { color: var(--sh-off); font-weight: 600; }
         .dims { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sh-space-1); }
         .dims label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .dims span { color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding-left: var(--sh-space-2); }
@@ -129,7 +131,7 @@ export class Inspector extends ShElement {
         .row.slide input { flex: 1; min-width: 0; accent-color: var(--sh-primary-fill); }
         .row.slide .pct { width: 44px; text-align: right; font-size: var(--sh-font-sm); }
         .acts.lines span { display: flex; gap: 2px; }
-        .picker { position: fixed; right: calc(var(--sh-panel) + 8px); width: 304px; height: min(620px, calc(100vh - 96px)); z-index: 40; display: flex; flex-direction: column;
+        .picker { position: fixed; right: var(--sh-beside, calc(var(--sh-panel) + 8px)); width: 304px; height: min(620px, calc(100vh - 96px)); z-index: 40; display: flex; flex-direction: column;
             overflow: hidden; animation: pop var(--sh-duration) var(--sh-ease); }
         .picker sh-material-picker { flex: 1; min-height: 0; }
         header input.name { height: 24px; margin: 0 0 0 -5px; padding: 0 4px; width: calc(100% + 5px); background: none; font: 600 var(--sh-font-lg) / 1.3 var(--sh-font);
@@ -849,8 +851,19 @@ export class Inspector extends ShElement {
         }
     }
     #actions(canCopy = true) {
-        return html`${canCopy ? html`<button class="btn" data-act="duplicate" title=${t('ui.insp.duplicate')} aria-label=${t('ui.insp.duplicate')} @click=${() => this.#act('duplicate')}><sh-icon name="copy"></sh-icon></button>` : nothing}
+        const off = this.editor.actions.get('edit.hide');
+        return html`${off && (off.enabled?.() ?? true) ? html`<button class="btn ${off.checked?.() ? 'on' : ''}" data-act="edit.hide" data-tip="${t(off.label)}  ${shortcutLabel(off.shortcut, language())}"
+                aria-label=${t(off.label)} @click=${() => this.editor.run('edit.hide')}><sh-icon name=${off.icon ?? 'hide'}></sh-icon></button>` : nothing}
+            ${canCopy ? html`<button class="btn" data-act="duplicate" title=${t('ui.insp.duplicate')} aria-label=${t('ui.insp.duplicate')} @click=${() => this.#act('duplicate')}><sh-icon name="copy"></sh-icon></button>` : nothing}
             <button class="btn" data-act="delete" title=${t('ui.insp.delete')} aria-label=${t('ui.insp.delete')} @click=${() => this.#act('delete')}><sh-icon name="trash"></sh-icon></button>`;
+    }
+
+    /** What is deactivated says so, and what that means; of several, how many are. */
+    #offNote(sel: readonly EntityRef[]): TemplateResult | typeof nothing {
+        const off = sel.filter(r => isOff(this.editor.store.doc, r));
+        if (!off.length) return nothing;
+        return html`<section data-section="off"><div class="off"><span><b>${off.length === sel.length ? t('ui.insp.off') : t('ui.insp.off.some', {n: off.length, of: sel.length})}</b> ${t('ui.insp.off.note')}</span>
+            <button class="btn outline" data-act="activate" @click=${() => this.#apply(t('edit.activate'), d => void setOff(d, off, false))}><sh-icon name="eye" size="16"></sh-icon>${t('edit.activate')}</button></div></section>`;
     }
 
     /** Several things: what they are, what they share, and what can be done to all of them. */
@@ -873,7 +886,7 @@ export class Inspector extends ShElement {
         const turnable = sel.every(r => r.kind === 'item' || r.kind === 'stair' || r.kind === 'zone' || r.kind === 'barrier');
         const sharing = (items.length > 1 && items.length === sel.length) || (walls.length > 1 && walls.length === sel.length);
         // what can be done to all of them at once; actions about something else (a plan picture) are not for here
-        const acts = [...this.editor.actions.values()].filter(a => a.group === 'object' && a.id.startsWith('edit.') && a.id !== 'edit.showAll' && !/^edit\.(align|distribute)\./.test(a.id));
+        const acts = [...this.editor.actions.values()].filter(a => a.group === 'object' && a.id.startsWith('edit.') && a.id !== 'edit.showAll' && a.id !== 'edit.hide' && !/^edit\.(align|distribute)\./.test(a.id));
         const lines = [ALIGN_EDGES.slice(0, 3).map(e => `edit.align.${e}`), ALIGN_EDGES.slice(3).map(e => `edit.align.${e}`), ['edit.distribute.x', 'edit.distribute.y']];
         const button = (a: Action) => html`<button class="btn ${a.checked?.() ? 'on' : ''}" data-act=${a.id}
             data-tip=${t(a.label)} aria-label=${t(a.label)} ?disabled=${!(a.enabled?.() ?? true)} @click=${() => this.editor.run(a.id)}>
@@ -882,6 +895,7 @@ export class Inspector extends ShElement {
             <header><sh-icon class="big" name="select" size="24"></sh-icon>
                 <div class="kind"><small>${t('ui.insp.many', {n: sel.length})}</small><div class="title" style="cursor: default" title=${what}>${what}</div></div>${this.#actions()}</header>
             <div class="scroll">
+                ${this.#offNote(sel)}
                 ${acts.length ? html`<section data-section="actions"><div class="acts">${acts.filter(a => turnable || !/^edit\.(mirror|rotate)/.test(a.id)).map(button)}</div></section>` : nothing}
                 ${items.length > 1 ? html`<section data-section="align"><h4>${t('ui.insp.align')}</h4><div class="acts lines">
                     ${lines.map(ids => html`<span>${ids.map(id => this.editor.actions.get(id)).filter(a => a !== undefined).map(button)}</span>`)}</div></section>` : nothing}
@@ -903,6 +917,21 @@ export class Inspector extends ShElement {
     #manyFinishes(sel: readonly EntityRef[]): TemplateResult | typeof nothing {
         const rows = surfacesOf(this.editor.store.doc, sel);
         return rows.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${rows.map(s => this.#surface(s))}</section>` : nothing;
+    }
+
+    /** Everything in the house that is deactivated: in 3D it cannot be pointed at, and it may lie on another storey. */
+    #offList(): TemplateResult | typeof nothing {
+        const {store} = this.editor, {doc} = store;
+        const list = (['item', 'zone', 'barrier'] as const).flatMap(kind => Object.values<Item | Zone | Barrier>(doc[COLLECTION[kind]]).filter(e => e.hidden)
+            .map(e => ({ref: {kind, id: e.id}, name: this.#title({kind, id: e.id}, e).name, on: e.levelId === store.levelId ? null : levelOf(doc, e.levelId)})))
+            .sort((a, b) => Number(a.on !== null) - Number(b.on !== null) || a.name.localeCompare(b.name, language(), {numeric: true}));
+        if (!list.length) return nothing;
+        return html`<section data-section="off-list"><h4>${t('ui.insp.off')} (${list.length})</h4>
+            ${list.map(({ref, name, on}) => html`<div class="plan"><button class="room" data-off=${ref.id} @click=${() => { store.setLevel(entityOf(doc, ref)!.levelId); store.select([ref]); }}
+                    @pointerenter=${() => store.setHover(ref)} @pointerleave=${() => store.setHover(null)}><span>${name}</span>${on ? html`<span class="muted">${on.name}</span>` : nothing}</button>
+                <button class="btn" data-on=${ref.id} data-tip=${t('edit.activate')} aria-label="${t('edit.activate')}: ${name}" @click=${() => { store.setHover(null); this.#apply(t('edit.activate'), d => void setOff(d, [ref], false)); }}>
+                    <sh-icon name="eye-off" size="16"></sh-icon></button></div>`)}
+            <button class="btn add" data-act="edit.showAll" @click=${() => this.editor.run('edit.showAll')}><sh-icon name="eye" size="16"></sh-icon>${t('edit.showAll')}</button></section>`;
     }
 
     #overview(): TemplateResult {
@@ -951,6 +980,7 @@ export class Inspector extends ShElement {
                             <sh-icon name=${u.hidden ? 'eye-off' : 'eye'} size="16"></sh-icon></button></div>`)}
                     <button class="btn add" data-act="underlay" @click=${() => this.editor.run('file.underlay')}><sh-icon name="plus" size="16"></sh-icon>${t('file.underlay')}</button>
                 </section>` : nothing}
+                ${this.#offList()}
             </div>`;
     }
 
@@ -992,6 +1022,7 @@ export class Inspector extends ShElement {
                         }}>${title.name}</button>`}</div>
                 ${this.#actions(!autoRoom && ref.kind !== 'roof' && ref.kind !== 'underlay')}</header>
             <div class="scroll">
+                ${this.#offNote(sel)}
                 ${body}
             </div>`;
     }

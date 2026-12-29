@@ -17,12 +17,12 @@ import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayout
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, roundPt, signedArea, sub} from '../geom/vec.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, axisLength, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, plainWalls, remove, removeLevel,
-    setEavesHeight, setLevelHeight, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength,
+    addHouseBlock, addLevel, addRectangle, addWallChain, axisLength, canBeOff, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, plainWalls, remove, removeLevel,
+    setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength,
 } from '../model/commands/index.ts';
 import {DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
+import type {Barrier, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
 import {at, facing, finishText, n, said} from './describe.ts';
 import {Problem, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
@@ -216,7 +216,7 @@ function troubles(b: Bench, item: Item): void {
     const doc = b.doc, me = itemCorners(item), type = itemType(item.type), flat = (i: Item) => i.h < 0.06;
     const seat = (i: Item) => /chair|stool|bench/.test(i.type), table = (i: Item) => /table|desk|island/.test(i.type);
     for (const o of onLevel(doc.items, item.levelId)) {
-        if (o.id === item.id || flat(o) || flat(item) || Math.min(o.elevation + o.h, item.elevation + item.h) - Math.max(o.elevation, item.elevation) < 0.02) continue;
+        if (o.id === item.id || o.hidden || item.hidden || flat(o) || flat(item) || Math.min(o.elevation + o.h, item.elevation + item.h) - Math.max(o.elevation, item.elevation) < 0.02) continue;
         if ((seat(o) && table(item)) || (seat(item) && table(o))) continue;
         const both = intersectConvex(me, itemCorners(o));
         if (both && area(both) > 0.12 * Math.min(item.w * item.d, o.w * o.d)) b.note(`it stands in ${b.refs.name('item', o.id)} ${o.type}`);
@@ -751,6 +751,18 @@ export const OPERATIONS: Record<string, Operation> = {
                 (x as unknown as Record<string, Finish>)[field] = f;
             });
             return `${a['target'] as string} ${finishText(f)}`;
+        },
+    },
+    set_active: {
+        about: 'Deactivates things, ground areas and fences, or activates them again. Deactivated ones stay on the plan and keep all their values, but are not in 3D, not in pictures and in nobody\'s way. For trying the house without them; `remove` takes them away for good.',
+        fields: {targets: list(str(), '', 1, 200), active: bool()}, need: ['targets', 'active'],
+        run(b, a) {
+            const all = (a['targets'] as string[]).map(s => ({s, r: b.refs.find(b.doc, s)})), on = a['active'] as boolean;
+            const not = on ? undefined : all.find(({r}) => r.kind === 'level' || !canBeOff(b.doc, r as EntityRef));
+            if (not) throw new Problem(`${not.s} cannot be deactivated: only things, ground areas and fences can, and no imported stair`);
+            let count = 0;
+            b.change(d => void (count = setOff(d, all.flatMap(({r}) => (r.kind === 'level' ? [] : [r as EntityRef])), !on)));
+            return `${count} ${on ? 'activated' : 'deactivated'}`;
         },
     },
     remove: {

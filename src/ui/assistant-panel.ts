@@ -34,7 +34,7 @@ function prose(text: string): TemplateResult[] {
 export class AssistantPanel extends ShElement {
     static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, server: {state: true}, keying: {state: true}};
     static override styles = [controls, css`
-        :host { display: flex; flex-direction: column; width: 372px; flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
+        :host { display: flex; flex-direction: column; width: var(--sh-panel); flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
         h2 { margin: 0; flex: 1; font: 600 var(--sh-font-lg) / 1 var(--sh-font); }
         .talk { flex: 1; min-height: 0; padding: var(--sh-space-4); display: flex; flex-direction: column; gap: var(--sh-space-3); font-size: var(--sh-font-lg); line-height: 1.5; overflow-wrap: anywhere; }

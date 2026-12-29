@@ -11,6 +11,7 @@
 //   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
 //   hints     hiddenWindows
+//   off       canBeOff, isOff, switchable, setOff
 //   imported  isRailingModel, railingFromModel
 export * from './railing-model.ts';
 export * from './reshape.ts';
@@ -21,6 +22,7 @@ export * from './align.ts';
 export * from './beside.ts';
 export * from './covers.ts';
 export * from './measures.ts';
+export * from './off.ts';
 export * from './opening-kind.ts';
 export * from './stretch.ts';
 export * from './surfaces.ts';

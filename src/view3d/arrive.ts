@@ -83,7 +83,7 @@ export function eyeAt(doc: HomeDoc, levelId: Id, p: Pt, floor: number): number {
 /** Where to stand in a room of the house. Where nobody can stand upright, the highest places there are. */
 export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
     const cover = roofCover(doc, room.levelId), floor = doc.levels.find(l => l.id === room.levelId)?.elevation ?? 0;
-    const items = Object.values(doc.items).filter(i => i.levelId === room.levelId && i.elevation < EYE && i.elevation + i.h > 0.05);
+    const items = Object.values(doc.items).filter(i => i.levelId === room.levelId && !i.hidden && i.elevation < EYE && i.elevation + i.h > 0.05);
     const under = (p: Pt, top: number) => items.some(i => {
         const q = rotate(sub(p, i), -i.rotation);
         return i.elevation + i.h > top && Math.abs(q.x) < i.w / 2 && Math.abs(q.y) < i.d / 2;

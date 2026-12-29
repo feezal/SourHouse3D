@@ -2,7 +2,7 @@
 import {css, html} from 'lit';
 import {t} from '../i18n/index.ts';
 import type {Settings} from '../app/editor.ts';
-import {ShElement, controls} from './base.ts';
+import {PHONE, ShElement, controls, inspectorShown} from './base.ts';
 import './icons.ts';
 import './sun.ts';
 
@@ -25,7 +25,7 @@ export class ViewOptions extends ShElement {
         .chip:hover { background: var(--sh-hover); }
         .chip[aria-pressed='true'] { background: var(--sh-primary-soft); border-color: transparent; color: var(--sh-primary-text); }
     `];
-    protected override watch = ['settings', 'lang'] as const;
+    protected override watch = ['settings', 'lang', 'prefs'] as const;
 
     #seg<K extends 'levels' | 'wallView' | 'quality'>(key: K, values: readonly Settings[K][], prefix: string) {
         const s = this.editor.settings;
@@ -38,8 +38,20 @@ export class ViewOptions extends ShElement {
             <sh-icon name=${on ? 'eye' : 'eye-off'} size="16"></sh-icon>${t(label)}</button>`;
     }
 
+    /** the ways back to a panel that was closed; a phone has other ways */
+    #panels() {
+        const {actions} = this.editor, reset = actions.get('view.panels.reset');
+        const run = (id: string) => () => { this.editor.run(id); this.requestUpdate(); };
+        return html`<h4>${t('dock.panels')}</h4><div class="chips">
+            ${['view.inspector', 'view.assistant', 'view.catalog', 'view.materials'].map(id => {
+                const a = actions.get(id), on = id === 'view.inspector' ? inspectorShown(this.editor) : a?.checked?.() ?? false;
+                return a && html`<button class="chip" data-key=${id} aria-pressed=${on} @click=${run(id)}><sh-icon name=${on ? 'eye' : 'eye-off'} size="16"></sh-icon>${t(a.label)}</button>`;
+            })}
+            ${reset?.enabled?.() ? html`<button class="chip" data-key="view.panels.reset" @click=${run('view.panels.reset')}><sh-icon name="undo" size="16"></sh-icon>${t(reset.label)}</button>` : ''}</div>`;
+    }
+
     override render() {
-        const s = this.editor.settings;
+        const s = this.editor.settings, all = this.editor.actions.get('edit.showAll');
         return html`
             <h4>${t('ui.view.levels')}</h4>
             ${this.#seg('levels', ['current', 'all', 'exploded'], 'ui.view.levels')}
@@ -51,7 +63,9 @@ export class ViewOptions extends ShElement {
             <div class="chips">
                 ${this.#chip('showRoof', 'ui.view.roof')}${this.#chip('showCeilings', 'ui.view.ceilings')}${this.#chip('showFurniture', 'ui.view.furniture')}
                 ${this.#chip('showFloors', 'ui.view.floors')}${this.#chip('showDimensions', 'ui.view.dimensions')}${this.#chip('showGrid', 'ui.view.grid')}
+                ${all?.enabled?.() ? html`<button class="chip" data-key="all-on" @click=${() => { this.editor.run('edit.showAll'); this.requestUpdate(); }}><sh-icon name="eye-off" size="16"></sh-icon>${t('edit.showAll')}</button>` : ''}
             </div>
+            ${PHONE?.matches ? '' : this.#panels()}
             <h4>${t('ui.view.daylight')}</h4>
             <sh-daylight .editor=${this.editor}></sh-daylight>
             <h4>${t('ui.view.quality')}</h4>

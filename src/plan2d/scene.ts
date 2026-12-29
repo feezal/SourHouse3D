@@ -42,6 +42,8 @@ export interface SceneOptions {
     /** floors washed with their colour and hatched with their joints */
     floors: boolean;
     dimensions: boolean;
+    /** deactivated things are drawn, in their own look; without this (in files) they are left out like everywhere else outside the plan */
+    off?: boolean;
     /** false: the house alone, without what lies or stands around it */
     garden?: boolean;
     /** the plan pictures: where an asset's picture is, null while it is not there; without this (in files) they are left out */
@@ -107,7 +109,14 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     const indoors = (q: Pt): boolean => rooms.some(r => pointInPolygon(q, r.polygon) || r.polygon.some((a, i) => nearestOnSegment(q, a, r.polygon[(i + 1) % r.polygon.length]!).d < 0.1));
     const middleOf = (l: readonly Pt[]): Pt => (l[1] ? lerp(l[0]!, l[1], 0.5) : l[0]!);
 
-    if (garden) for (const z of onLevel(doc.zones, levelId)) if (!z.hidden) {
+    // the edge is what one looks for: dashed, so that it is told apart without its colour too
+    const ghost = (inner: string, edge: string, more = ''): string => (o.off ? `<g class="off">${inner}${p('off-edge', edge)}${more}</g>` : '');
+
+    if (garden) for (const z of onLevel(doc.zones, levelId)) {
+        if (z.hidden) {
+            put('zone', `zone:${z.id}`, ghost(p('off-area', path(z.polygon)), path(z.polygon)));
+            continue;
+        }
         const border = z.border ? `<path class="zone-border" style="stroke-width:${z.border.width}px" d="${path(z.polygon)}"/>` : '';
         // as long as it is made of what its kind is made of; a bed under bark or a path of clinker looks like that
         const look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
@@ -156,7 +165,9 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     const measured = dimensions.some(x => x.row);
     const outside = (q: Pt, svg: string): string => (indoors(q) ? svg : !garden ? '' : measured ? `<g class="pale">${svg}</g>` : svg);
 
-    for (const b of onLevel(doc.barriers, levelId)) if (!b.hidden) put('barrier', `barrier:${b.id}`, b.points.length ? outside(middleOf(b.points), barrierSvg(b)) : '');
+    for (const b of onLevel(doc.barriers, levelId)) if (b.points.length) {
+        put('barrier', `barrier:${b.id}`, b.hidden ? ghost(barrierSvg(b), path(b.points, b.closed ?? false)) : outside(middleOf(b.points), barrierSvg(b)));
+    }
 
     for (const s of onLevel(doc.stairs, levelId)) {
         if (s.hidden) continue;
@@ -174,8 +185,12 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     if (down) for (const s of onLevel(doc.stairs, down.id)) if (!s.hidden && s.cutsFloor !== false) put('stair', `stair-below:${s.id}`, stairSvg(stairLayoutOf(doc, s), null));
 
     if (o.furniture) {
-        const list = onLevel(doc.items, levelId).filter(i => !i.hidden).toSorted((a, b) => a.elevation + a.h - b.elevation - b.h);
-        for (const i of list) put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, outside(i, itemSvg(i)));
+        // what is really there lies over what is not
+        const list = onLevel(doc.items, levelId).toSorted((a, b) => Number(b.hidden ?? false) - Number(a.hidden ?? false) || a.elevation + a.h - b.elevation - b.h);
+        for (const i of list) {
+            const q = i.hidden ? itemRect(i) : [];
+            put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, itemSvg(i)));
+        }
     }
 
     for (const [id, w] of outlines) {
@@ -202,7 +217,7 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         }
     }
 
-    placeLabels(texts, doc, levelId, o.furniture, r?.lines ?? [], o.keep);
+    placeLabels(texts, doc, levelId, o.furniture, o.off ?? false, r?.lines ?? [], o.keep);
     return {nodes, texts, dimensions, layings: [...layings.values()]};
 }
 

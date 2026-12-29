@@ -23,6 +23,8 @@ export interface Palette {
     /** outside: between slabs and planks, and the signs for grass, water, beds */
     slab: string;
     symbol: string;
+    /** deactivated things */
+    off: string;
 }
 
 export const FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif";
@@ -34,12 +36,12 @@ const T = 'rgb(from var(--sh-text) r g b / 1)', S = 'var(--sh-surface)', C = 'va
 export const SCREEN: Palette = {
     paper: S, ink: mix(T, 88, S), soft: mix(T, 52, S), faint: mix(T, 20, S), wall: mix(T, 80, S), floor: S,
     item: mix(T, 2, S), cushion: mix(T, 6, S), glass: 'var(--sh-primary)', roof: mix('#b4573a', 80, T), text: T, muted: 'var(--sh-text-muted)',
-    planting: mix('#4f8a4a', 40, C), joint: mix(T, 18, 'transparent'), slab: mix(T, 17, 'transparent'), symbol: mix(T, 30, 'transparent'),
+    planting: mix('#4f8a4a', 40, C), joint: mix(T, 18, 'transparent'), slab: mix(T, 17, 'transparent'), symbol: mix(T, 30, 'transparent'), off: 'var(--sh-off)',
 };
 export const PAPER: Palette = {
     paper: '#ffffff', ink: '#1c1c1e', soft: '#77777a', faint: '#d2d2d4', wall: '#2c2c2e', floor: '#ffffff', item: '#fcfcfc', cushion: '#f3f3f2',
     glass: '#2f7fa8', roof: '#a04a30', text: '#1c1c1e', muted: '#6a6a6e',
-    planting: '#c3d9b8', joint: '#cfcbc6', slab: '#c4c2bc', symbol: '#a3a39c',
+    planting: '#c3d9b8', joint: '#cfcbc6', slab: '#c4c2bc', symbol: '#a3a39c', off: '#7c3aed',
 };
 
 /** The colours of the garden on a plan. A material seen from far above is grey-brown whatever it is; these are told apart. */
@@ -103,6 +105,13 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .roof-valley{stroke:${c.roof};${w(1.1)};${dash(6, 3)}}
 .p .height-line{stroke:${c.soft};${w(1)};${dash(8, 3, 1.5, 3)}}
 .p .underlay{stroke:${c.soft};${dash(3, 3)}}
+.p .off path,.p .off .item path{stroke:${c.off};stroke-opacity:.5}
+.p .off .item .body,.p .off .item .soft{fill:${c.off};fill-opacity:.05}
+.p .off .hedge{fill:${c.off};fill-opacity:.08}
+.p .off .hedge-core{stroke-opacity:.08}
+.p .off .off-edge{stroke-opacity:1;${w(1.7)};${dash(6, 4)}}
+.p .off .off-area{fill:${c.off};fill-opacity:.08}
+.p .off .off-cross{stroke-opacity:.75;${w(1)}}
 .p .pale{opacity:.42}
 .t text{font-family:${FONT};fill:${c.text};text-anchor:middle;paint-order:stroke;stroke:${c.paper};stroke-linejoin:round}
 .t .name{font-weight:600}

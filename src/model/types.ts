@@ -34,6 +34,10 @@ export interface EntityBase {
     /** shown in lists and exported, e.g. "Fenster Süd" */
     name?: string;
     locked?: boolean;
+    /**
+     * Not built: not in 3D, not in any export. Furniture, areas and barriers are then "deactivated": the plan still draws them, in
+     * a look of their own, and they can be taken there (commands/off.ts). Everything else that is hidden is not on the plan either.
+     */
     hidden?: boolean;
     /** free key/values, exported for dashboards (e.g. a device id) */
     props?: Record<string, string>;

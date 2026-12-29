@@ -7,6 +7,8 @@ import type {StoreEvent} from '../model/store.ts';
 import {onLanguage} from '../i18n/index.ts';
 import type {Finish} from '../model/types.ts';
 import type {LengthUnit} from './parse.ts';
+import type {Layout, Sizes} from './dock.ts';
+import type {Side} from './widths.ts';
 
 /** The grammar: clickable things tint, selected things are blue, one primary button; focus is always visible. */
 export const controls = css`
@@ -119,16 +121,25 @@ export const TOUCH = typeof matchMedia === 'function' ? matchMedia('(pointer: co
 /** Is the inspector on screen? Asked for, and either there is room or there is something to show. */
 /** Below this width there is no room for a side panel, two views and the inspector at once. */
 export const TIGHT = typeof matchMedia === 'function' ? matchMedia('(max-width: 1500px)') : null;
-let sidePanel = false;
-/** The shell says when the catalogue or the materials are open: on a tight window the inspector then gives its column to the views. */
+let sidePanel = false, insisted = false;
+const tellPrefs = (): void => { for (const fn of prefListeners) fn(); };
+/** The shell says when other panels take width beside the drawing: on a tight window the inspector then gives its column to the views. */
 export function setSidePanel(open: boolean): void {
     if (open === sidePanel) return;
     sidePanel = open;
+    insisted = false;
     // whoever draws the inspector's button hears it like a preference; not inside the update that found it out
-    queueMicrotask(() => { for (const fn of prefListeners) fn(); });
+    queueMicrotask(tellPrefs);
+}
+/** Asked for although it had made room: then it comes, and the others get narrower. False if that was not why it is away. */
+export function insistInspector(): boolean {
+    if (!getPrefs().inspector || !sidePanel || insisted || !TIGHT?.matches || PHONE?.matches) return false;
+    insisted = true;
+    tellPrefs();
+    return true;
 }
 export const inspectorShown = (editor: Editor): boolean =>
-    getPrefs().inspector && !(sidePanel && TIGHT?.matches) && (!NARROW?.matches || editor.store.selection.length > 0);
+    getPrefs().inspector && !(sidePanel && !insisted && TIGHT?.matches) && (!NARROW?.matches || editor.store.selection.length > 0);
 
 /** Calls `close` on a press outside `host`, and on Escape. Returns the remover. */
 export function dismissable(host: Element, close: () => void): () => void {
@@ -155,12 +166,17 @@ export interface Prefs {
     inspector: boolean;
     /** share of the plan in the split layout */
     split: number;
+    /** of the panels, as far as they were pulled */
+    widths: Partial<Record<Side, number>>;
+    /** where the panels stand, if they were moved, and how they share that place */
+    dock: Layout | null;
+    dockSizes: Sizes;
     recentFinishes: Finish[];
     recentItems: string[];
     welcomed: boolean;
 }
 const PREFS_KEY = 'sh.ui';
-const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, recentFinishes: [], recentItems: [], welcomed: false};
+const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, widths: {}, dock: null, dockSizes: {}, recentFinishes: [], recentItems: [], welcomed: false};
 let prefs: Prefs = {...DEFAULT_PREFS};
 try {
     prefs = {...DEFAULT_PREFS, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>)};

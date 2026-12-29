@@ -3,7 +3,7 @@ import type {Action, Editor} from '../app/editor.ts';
 import {t} from '../i18n/index.ts';
 import {COLLECTION, levelOf} from './doc.ts';
 import {
-    ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, turn, turnStair, type Clip,
+    ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, switchable, turn, turnStair, type Clip,
 } from './commands/index.ts';
 import type {Store} from './store.ts';
 import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Pt} from './types.ts';
@@ -86,17 +86,27 @@ export function registerModelActions(editor: Editor): void {
         const list = piecesOf(store.doc, refs());
         return list.length >= least && list.some(i => !i.locked);
     };
-    const toggle = (key: 'locked' | 'hidden', label: string) => {
-        const list = real().filter(r => key !== 'hidden' || r.kind !== 'underlay'), on = !list.every(r => entity(r)?.[key]);
-        store.update(label, d => {
+    const lock = () => {
+        const list = real(), on = !list.every(r => entity(r)?.locked);
+        store.update(t('edit.lock'), d => {
             for (const r of list) {
                 const e = (d[COLLECTION[r.kind]] as unknown as Record<Id, EntityBase>)[r.id];
                 if (!e) continue;
-                if (on) e[key] = true;
-                else delete e[key];
+                if (on) e.locked = true;
+                else delete e.locked;
             }
         });
-        if (key === 'hidden' && on) store.select([]);
+    };
+    const able = () => switchable(store.doc, refs());
+    const allOff = () => { const list = able(); return list.length > 0 && list.every(r => isOff(store.doc, r)); };
+    /** One that is still there: all go. They stay selected: the same key brings them back, and in 3D nothing could be pointed at. */
+    const onOff = () => {
+        const list = able(), off = !allOff(), rest = refs().length - list.length;
+        if (!list.length) return;
+        let n = 0;
+        store.update(t(off ? 'edit.hide' : 'edit.activate'), d => void (n = setOff(d, list, off)));
+        const said = [off ? t(`edit.off.${n === 1 ? 'one' : 'many'}`, {n}) : '', rest ? t('edit.off.rest') : ''].filter(Boolean).join(' ');
+        if (said) editor.notify(said);
     };
     const hidden = () => SELECTABLE.some(k => Object.values(store.doc[COLLECTION[k]]).some(e => (e as EntityBase).hidden));
     const storey = (where: 'above' | 'below') => {
@@ -138,7 +148,7 @@ export function registerModelActions(editor: Editor): void {
         edit('edit.selectAll', 'select-all', 'Ctrl+A', () => true, () => {
             store.select(SELECTABLE.flatMap(kind =>
                 Object.values(store.doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)
-                    .filter(e => !e.locked && !e.hidden && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
+                    .filter(e => !e.locked && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
                     .map(e => ({kind, id: e.id}))));
             // "everything" is this storey, not the house: said before somebody deletes it
             const said = SELECTABLE.flatMap(kind => {
@@ -154,12 +164,16 @@ export function registerModelActions(editor: Editor): void {
         ...ALIGN_EDGES.map(e => edit(`edit.align.${e}`, `align-${e}`, undefined, () => pieces(2), () => store.update(t(`edit.align.${e}`), d => align(d, refs(), e)), {group: 'object'})),
         ...(['x', 'y'] as const).map(a => edit(`edit.distribute.${a}`, `distribute-${a}`, undefined, () => pieces(3),
             () => store.update(t(`edit.distribute.${a}`), d => distribute(d, refs(), a)), {group: 'object'})),
-        edit('edit.lock', 'lock', 'Ctrl+L', () => real().length > 0, () => toggle('locked', t('edit.lock')),
+        edit('edit.lock', 'lock', 'Ctrl+L', () => real().length > 0, lock,
             {group: 'object', checked: () => some() && real().every(r => entity(r)?.locked)}),
-        edit('edit.hide', 'hide', 'Ctrl+H', () => real().length > 0, () => toggle('hidden', t('edit.hide')), {group: 'object'}),
+        {
+            id: 'edit.hide', words: 'edit.hide.words', shortcut: 'Ctrl+H', group: 'object', enabled: () => able().length > 0, checked: allOff, run: onOff,
+            // it says what it will do
+            get label() { return allOff() ? 'edit.activate' : 'edit.hide'; }, get icon() { return allOff() ? 'eye' : 'hide'; },
+        },
         edit('edit.showAll', 'show', 'Ctrl+Shift+H', hidden, () => store.update(t('edit.showAll'), d => {
             for (const k of SELECTABLE) for (const e of Object.values(d[COLLECTION[k]] as unknown as Record<Id, EntityBase>)) if (e.hidden) delete e.hidden;
-        }), {group: 'object'}),
+        }), {group: 'object', words: 'edit.hide.words'}),
         {id: 'level.up', label: 'level.up', icon: 'level-up', shortcut: 'PageUp', group: 'level', enabled: () => canStep(1), run: () => step(1)},
         {id: 'level.down', label: 'level.down', icon: 'level-down', shortcut: 'PageDown', group: 'level', enabled: () => canStep(-1), run: () => step(-1)},
         {id: 'level.add.above', label: 'level.add.above', icon: 'level-add', shortcut: 'Ctrl+PageUp', group: 'level', run: () => storey('above')},

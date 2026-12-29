@@ -231,7 +231,7 @@ export class PlanView extends LitElement {
         const s = this.editor.settings;
         const keep = this.editor.store.busy ? new Map(this.#scene.texts.map(x => [x.key, x.p])) : undefined;
         return {
-            furniture: s.showFurniture, roof: s.showRoof, roofsInHand: this.#roofs, below: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
+            furniture: s.showFurniture, roof: s.showRoof, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
             ...(keep ? {keep} : {}),
         };
     }
@@ -463,7 +463,7 @@ export class PlanView extends LitElement {
     }
     #content(): ReturnType<typeof contentSeen> {
         const {doc, levelId} = this.editor.store, s = this.editor.settings;
-        return contentSeen(doc, levelId, s.showDimensions, s.showRoof, s.showFurniture);
+        return contentSeen(doc, levelId, s.showDimensions, s.showRoof, s.showFurniture, true);
     }
     #camera(): void {
         const q = this.editor.cameraRequest, {doc, levelId, selection} = this.editor.store;

@@ -15,6 +15,7 @@ const OTHER = new Set(['plants', 'outdoor', 'vehicles', 'lighting', 'smarthome']
 /** The windows this piece stands or hangs in front of, so that a good part of each cannot be seen or opened. */
 export function hiddenWindows(doc: HomeDoc, i: Omit<Item, 'id'>): Id[] {
     const type = itemType(i.type);
+    if (i.hidden) return [];
     if (type && (type.mount === 'ceiling' || HARMLESS.has(type.id) || OTHER.has(type.category))) return [];
     const corners = itemCorners(i as Item), low = i.elevation, high = i.elevation + i.h;
     const out: Id[] = [];

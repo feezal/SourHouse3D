@@ -8,6 +8,7 @@ import {language, t} from '../i18n/index.ts';
 import {levelOf, newId} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
 import type {EntityKind, EntityRef, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
+import {isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
 import {BaseTool, atHeight, movedPx} from './base.ts';
 import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, type Measure} from './commands.ts';
@@ -258,7 +259,7 @@ export class SelectTool extends BaseTool {
             if (pts.length && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier', box, inside) : pts.every(inside))) refs.push({kind, id});
         };
         for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['dimension', doc.dimensions]] as const) {
-            for (const x of Object.values(rec)) if (x.levelId === level && !x.hidden && !x.locked) consider(kind, x.id);
+            for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
         }
         for (const o of Object.values(doc.openings)) if (doc.walls[o.wallId]?.levelId === level) consider('opening', o.id);
         // the area under everything is not what somebody meant who caught other things too
@@ -416,6 +417,12 @@ export class SelectTool extends BaseTool {
     }
 
     override overlay(): OverlayShape[] {
+        const shapes = this.#shapes(), doc = this.editor.store.doc, s = this.#selection;
+        // what is not in the 3D picture has no handles and no measures there
+        if (this.#box || !s.length || !s.every(r => isOff(doc, r))) return shapes;
+        return shapes.filter(x => x.view !== '3d').map(x => ({...x, view: '2d'}));
+    }
+    #shapes(): OverlayShape[] {
         const drag = this.#press?.drag;
         if (drag) return drag.guides?.() ?? [];
         if (this.#box) {

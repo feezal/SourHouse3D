@@ -26,7 +26,7 @@ test('select all, copy to the storey above, undo', () => {
     expect(Object.keys(e.store.doc.walls)).toHaveLength(n);
 });
 
-test('locked things stay, hidden ones come back', () => {
+test('locked things stay', () => {
     const e = start();
     e.run('edit.selectAll');
     const before = Object.keys(e.store.doc.walls).length;
@@ -34,10 +34,6 @@ test('locked things stay, hidden ones come back', () => {
     e.run('edit.delete');
     expect(Object.keys(e.store.doc.walls)).toHaveLength(before);
     e.run('edit.lock');
-    e.run('edit.hide');
-    expect(e.store.selection).toHaveLength(0);
-    e.run('edit.showAll');
-    expect(Object.values(e.store.doc.walls).some(w => w.hidden)).toBe(false);
 });
 
 test('storeys are added next to the current one and shown', () => {

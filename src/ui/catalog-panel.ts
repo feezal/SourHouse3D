@@ -109,7 +109,7 @@ export class CatalogPanel extends ShElement {
         .body { flex: 1; padding: 0 var(--sh-space-3) var(--sh-space-3); }
         h4 { margin: var(--sh-space-3) 0 var(--sh-space-2); font: 500 var(--sh-font-xs) / 1.4 var(--sh-font); color: var(--sh-text-muted); }
         h4:first-child { margin-top: var(--sh-space-1); }
-        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sh-space-2); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: var(--sh-space-2); }
         .tile { display: flex; flex-direction: column; gap: var(--sh-space-1); padding: var(--sh-space-2); border-radius: var(--sh-radius-md); border: 1px solid var(--sh-border);
             text-align: left; cursor: grab; min-width: 0; transition: border-color var(--sh-duration) var(--sh-ease), box-shadow var(--sh-duration) var(--sh-ease), transform var(--sh-duration) var(--sh-ease); }
         .tile:hover { border-color: var(--sh-border-strong); box-shadow: var(--sh-shadow-1); transform: translateY(-1px); }

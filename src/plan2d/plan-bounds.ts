@@ -22,7 +22,7 @@ export function contentBounds(doc: HomeDoc, levelId: Id): Bounds | null {
 }
 
 /** The same as points the view can be fitted to: the house alone, and with its chains, whose rows stand off in pixels. */
-export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof: boolean, furniture = true): {house: Seen[]; all: Seen[]; /** with the garden */ plot: Seen[]} | null {
+export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof: boolean, furniture = true, /** also what is deactivated */ off = false): {house: Seen[]; all: Seen[]; /** with the garden */ plot: Seen[]} | null {
     const b = contentBounds(doc, levelId);
     if (!b) return null;
     const corners = (q: Bounds) => [{x: q.minX, y: q.minY}, {x: q.maxX, y: q.minY}, {x: q.maxX, y: q.maxY}, {x: q.minX, y: q.maxY}].map(p => ({p}));
@@ -34,10 +34,10 @@ export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof
     const around = house.flatMap(({p}) => [{x: Math.sign(p.x - c.x), y: 0}, {x: 0, y: Math.sign(p.y - c.y)}].map(out => ({p, out, px: 28})));
     const all = [...around, ...rows.flatMap(x => [x.a, x.b].map(p => ({p, out: x.out, clear: x.clear ?? 0, px: rowOffset(Math.max(2, x.row)) + 16})))];
     const garden = boundsOf([
-        ...onLevel(doc.zones, levelId).filter(z => !z.hidden).flatMap(z => z.polygon),
+        ...onLevel(doc.zones, levelId).filter(z => off || !z.hidden).flatMap(z => z.polygon),
         // a hedge is wider than its line
-        ...onLevel(doc.barriers, levelId).filter(x => !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
-        ...(furniture ? onLevel(doc.items, levelId).filter(i => !i.hidden).flatMap(i => itemRect(i)) : []),
+        ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
+        ...(furniture ? onLevel(doc.items, levelId).filter(i => off || !i.hidden).flatMap(i => itemRect(i)) : []),
     ]);
     return {house, all, plot: garden ? [...all, ...corners(garden)] : all};
 }

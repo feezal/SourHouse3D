@@ -4,6 +4,7 @@
 // Walls, rooms, doors and windows become what they are there. It has no roofs, sloped ceilings, terraces or fences: those are
 // pieces of furniture with the finished mesh.
 import {strToU8, zipSync, type Zippable} from 'fflate';
+import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
@@ -12,6 +13,7 @@ import {stairHoleOf} from '../geom/stairs.ts';
 import {dist, rad} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
+import {isOff} from '../model/commands/index.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
 import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Level, Opening, Stair} from '../model/types.ts';
 import {contentId} from './content-id.ts';
@@ -150,10 +152,14 @@ class Contents {
 
 export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode = pngImage): Promise<Uint8Array<ArrayBuffer>> {
     const contents = new Contents(encode), parts = new Map<string, Part[]>();
-    for (const p of model.parts) {
+    const add = (p: Part): void => {
         const k = `${p.ref.kind}:${p.ref.id}`;
         (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);
-    }
+    };
+    model.parts.forEach(add);
+    // there too a piece can be there and not be shown; it needs its model all the same, and only the plan of ours has built none
+    const all = withOff(doc);
+    if (all !== doc) for (const p of new HouseBuilder().build(all).parts) if (isOff(doc, p.ref)) add(p);
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
     const furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
 
@@ -196,10 +202,10 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
             if (pit.length) furniture.push(...(await contents.piece('pieceOfFurniture', level, {id: `${o.id}~shaft`}, t('io.shaft'), 'light-shaft', world(pit), Math.atan2(wall.b.y - wall.a.y, wall.b.x - wall.a.x))));
         }
         for (const s of onLevel(doc.stairs, level.id)) if (!s.hidden) furniture.push(...(await stair(contents, doc, level, s, of('stair', s.id), doc.levels[index + 1])));
-        for (const i of onLevel(doc.items, level.id)) if (!i.hidden) furniture.push(...(await item(contents, doc, level, i, of('item', i.id))));
+        for (const i of onLevel(doc.items, level.id)) furniture.push(...(await item(contents, doc, level, i, of('item', i.id))));
         for (const [kind, rec] of [['zone', doc.zones], ['barrier', doc.barriers]] as const) {
             for (const e of onLevel<EntityBase & {levelId: Id; kind: string}>(rec, level.id)) {
-                if (!e.hidden) furniture.push(...(await contents.piece('pieceOfFurniture', level, e, nameOf(kind, e), `${kind}-${e.kind}`, world(of(kind, e.id)), 0)));
+                furniture.push(...(await contents.piece('pieceOfFurniture', level, e, nameOf(kind, e), `${kind}-${e.kind}`, world(of(kind, e.id)), 0, shownAs(e))));
             }
         }
         for (const d of onLevel(doc.dimensions, level.id)) {
@@ -218,6 +224,14 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
         ...furniture, ...walls, ...rooms, ...dimensions,
     ])}\n`;
     return zipSync({'Home.xml': [strToU8(xml), {level: 6}], ...contents.files});
+}
+
+const shownAs = (e: EntityBase): Attributes => (e.hidden ? {visible: false} : {});
+/** The house with everything that is deactivated in it; the same document when nothing is. */
+function withOff(doc: HomeDoc): HomeDoc {
+    const shown = <T extends EntityBase>(rec: Record<Id, T>): Record<Id, T> => Object.fromEntries(Object.entries(rec).map(([id, e]) => [id, e.hidden ? {...e, hidden: false} : e]));
+    if (![doc.items, doc.zones, doc.barriers].some(rec => Object.values(rec).some(e => e.hidden))) return doc;
+    return {...doc, items: shown(doc.items), zones: shown(doc.zones), barriers: shown(doc.barriers)};
 }
 
 const leafOf = (p: Part): number => Number(/leaf(\d+)/.exec(p.key)?.[1] ?? 0);
@@ -295,7 +309,7 @@ async function item(contents: Contents, doc: HomeDoc, level: Level, i: Item, lis
         });
     }) : [];
     return contents.piece(lights.length ? 'light' : 'pieceOfFurniture', level, i, itemName(i), i.type, pieces, angle, {
-        ...(lights.length ? {power: n(Math.min(1, 0.5 * (i.light?.power ?? 1)))} : {}), creator: asset?.creator, license: asset?.license,
+        ...(lights.length ? {power: n(Math.min(1, 0.5 * (i.light?.power ?? 1)))} : {}), creator: asset?.creator, license: asset?.license, ...shownAs(i),
     }, lights);
 }
 

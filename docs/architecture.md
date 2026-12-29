@@ -57,6 +57,10 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   them, `stripStair` writes it back; sizes, handles and the ends are changed there, so the rectangle stays where it is and `x`, `y`, `rotation` stay the first step's.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
+- **Furniture, areas and barriers can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;
+  the plan on the screen draws them in a look of their own (`SceneOptions.off`). Only the Sweet Home 3D file keeps them, as pieces that are not visible.
+- **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
+  tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
 - **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.
 - **Nothing gets lost** (`io/session.ts`, `io/db.ts`): each change is in IndexedDB within half a second, document and dated versions in one transaction,

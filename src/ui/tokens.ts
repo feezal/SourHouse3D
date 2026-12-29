@@ -23,6 +23,8 @@ export const tokens = css`
     /* measures: the same face as the rest (a second family looked foreign), set tabular where it is used */
     --sh-font-mono: var(--sh-font);
     --sh-rail: 68px; --sh-panel: 288px; --sh-status: 28px;
+    /* what is deactivated, on the plan and in the panel: no other thing there is violet */
+    --sh-off: #7c3aed;
     --sh-warn: #b45309; --sh-focus: 0 0 0 2px var(--sh-surface), 0 0 0 4px var(--sh-primary);
     --sh-glass: rgba(255, 255, 255, 0.86); --sh-scrim: rgba(24, 24, 27, 0.32);
     /* the daylight slider: night, dawn, noon */
@@ -37,6 +39,7 @@ export const tokens = css`
     --sh-hover: rgba(255, 255, 255, 0.08); --sh-active: rgba(255, 255, 255, 0.16);
     --sh-primary: #38bdf8; --sh-primary-fill: #0369a1; --sh-primary-fill-hover: #0284c7; --sh-primary-text: #38bdf8; --sh-tip: #f4f4f5; --sh-on-tip: #18181b; --sh-primary-soft: rgba(56, 189, 248, 0.18);
     --sh-guide: #f472b6; --sh-danger: #ef5350; --sh-success: #4ade80;
+    --sh-off: #a78bfa;
     --sh-warn: #fbbf24; --sh-glass: rgba(42, 42, 44, 0.86); --sh-scrim: rgba(0, 0, 0, 0.5);
     --sh-picture-blend: screen; --sh-picture-filter: invert(1) hue-rotate(180deg);
     --sh-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.5); --sh-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.45); --sh-shadow-3: 0 16px 40px rgba(0, 0, 0, 0.6);

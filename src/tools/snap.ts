@@ -123,9 +123,9 @@ export function buildScene(doc: HomeDoc, levelId: Id, o: SceneOptions): SnapScen
         }
     }
     for (const z of [...onLevel(doc.zones, levelId), ...onLevel(doc.rooms, levelId).filter(r => !r.auto)]) {
-        if (!skip.has(z.id)) addPolygon(s, z.id, z.polygon, true);
+        if (!skip.has(z.id) && !z.hidden) addPolygon(s, z.id, z.polygon, true);
     }
-    for (const b of onLevel(doc.barriers, levelId)) if (!skip.has(b.id)) addPolygon(s, b.id, b.points, b.closed ?? false);
+    for (const b of onLevel(doc.barriers, levelId)) if (!skip.has(b.id) && !b.hidden) addPolygon(s, b.id, b.points, b.closed ?? false);
     if (o.boxes) {
         for (const i of onLevel(doc.items, levelId)) if (!skip.has(i.id) && !i.hidden && !rooms?.exteriors.some(r => pointInPolygon(i, r))) s.boxes.push(boxOf(i));
     }
