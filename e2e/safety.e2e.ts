@@ -93,8 +93,9 @@ test('the disk is full: the new state is opened again after a reload, not the ol
     await saved(page);
     const left = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('sh.rescue')));
     expect(left).toEqual([]);
-    const names = await page.evaluate(async () => (await indexedDB.databases()).length);
-    expect(names).toBe(1);
+    // nothing put aside is left behind: the houses, and what is installed and fetched for the catalogue, have a database each
+    const names = await page.evaluate(async () => (await indexedDB.databases()).map(d => d.name).toSorted());
+    expect(names).toEqual(['sourhouse', 'sourhouse-models', 'sourhouse-sets']);
 });
 
 test('a picture the browser does not take: said at once, and stored when there is room again', async ({page}) => {

@@ -90,6 +90,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
   tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
+- **Machines at work** (`ItemType.work`, `ItemPart.work`; the 3D printer): the parts are modelled where their ways begin and carry these ways into the file for feezal; in our own view nothing moves by itself.
+  What the machine is making (`making`) is for our own view only. An appliance with a light in it (`ItemType.device`) is no lamp: it does not go on in the dark and stays furniture in the exports.
 - **On foot one always stands on something** (`view3d/ground.ts`): floors, the ground outside, doorways, imported stairs, asked for from the height one is at. A place further up or down than a
   step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
   the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of

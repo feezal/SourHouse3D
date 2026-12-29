@@ -160,7 +160,7 @@ function purifierTable(size: ItemSize): Model {
     // the pan below, the head under the top, and the dark filter behind the ribs
     body.lathe([0, 0, 0], [[0, low], [r - 0.03, low], [r - 0.008, low + 0.007], [r, low + 0.022], [r, ribs[0]], [r - 0.014, ribs[0]], [r - 0.014, ribs[0] - 0.002]], {seg: 56, squash: k, crease: 50})
         .lathe([0, 0, 0], [[r - 0.014, ribs[1]], [r, ribs[1]], [r, y - 0.018], [r - 0.012, y - 0.004], [r - 0.012, y]], {seg: 56, squash: k, crease: 50});
-    const dark = m.slot('grille', {finish: plastic('#4d4e50', 'matt')});
+    const dark = m.slot('filter', {finish: plastic('#4d4e50', 'matt')});
     dark.lathe([0, 0, 0], [[r - 0.013, ribs[0] - 0.001], [r - 0.013, ribs[1] + 0.001]], {seg: 48, squash: k});
     for (let i = 0; i < 72; i++) {
         const a = i / 72 * 2 * Math.PI;

@@ -321,7 +321,8 @@ async function stair(contents: Contents, doc: HomeDoc, level: Level, s: Stair, l
 }
 
 async function item(contents: Contents, doc: HomeDoc, level: Level, i: Item, list: readonly Part[]): Promise<string[]> {
-    const lamps = lampsOf(i);
+    // the light in an appliance makes no lamp of it
+    const lamps = itemType(i.type)?.device ? [] : lampsOf(i);
     if (!lamps.length || !itemType(i.type)?.lamp) return placed(contents, doc, level, i, itemName(i), i.type, list, lamps);
     // the candles of a tree are a lamp of their own, as in the file for feezal
     const own = list.filter(p => isLampPart(i, p.ref.part));

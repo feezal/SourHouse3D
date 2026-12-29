@@ -66,6 +66,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | projector | `projector: {screen, throw, distance, lens, picture: {position, size, angle}}` | `screen`: id of the screen the picture lands on, `null` for a bare wall; `lens` and `position` (the middle of the picture) absolute, `size: [width, height]`; `angle` as for pieces: the way the picture looks into the room |
 | screen | `screen: {position, size, projectors}` | its white area when it is lowered (the cloth itself is a `moving` node, `roll`), and the ids of the projectors that throw on it |
 | air purifier | `airflow: {position, direction, size}` | optional, **read by later versions of feezal only** (6.1.0 leaves it alone): where the piece blows its air. `position`: the middle of the outlet, absolute; `direction`: where the air goes, length 1; `size: [width, depth]` of the outlet in metres, its width along that of the piece (`angle`). The side table with an air purifier has it |
+| 3D printer | `work: {kind, grows: {position, size}}`, `lightSources` | optional, **read by later versions of feezal only** (6.1.0 draws the printer and leaves these alone). The piece is in `furniture` with `kind: 'furniture'`, not in `lights`: a switch bound to it is not that of a lamp. `lightSources` as on a lamp, for the strip of light inside. `kind`: `printer`. `grows`: where the print grows: the middle of the plate's upper face as drawn, absolute, and `size: [width, depth]` in metres, its width along that of the piece (`angle`). What moves while it prints is under [Parts that work](#parts-that-work) |
 
 A fence or railing is in `furniture` with the id of its `room` when most of it runs through or along that room, else in `outdoor`; a hedge around the house is outdoors. Areas are always in `outdoor`,
 furniture and stairs go by where they stand.
@@ -79,7 +80,7 @@ reader draws it; box and rails are in the opening's frame.
 Leaves of doors and windows are nodes `leaf` as ever, with two extras: `motion`, and `open` (0…1, as drawn). Moving parts of furniture are children of a node
 `moving` in their level, each with `kind: 'moving'`, `piece` (the id of the furniture; its still parts are in that piece's `ranges`), `part`, `motion` and `state` (0…1, as drawn). The node around them has
 `kind: 'furniture'` and **no** `pieces`; it is a sibling of the merged nodes, because pieces are cut out of every mesh below those. At present curtains (`gather`) and projection screens
-(`roll`, and `slide` for the bar below the cloth) are such furniture.
+(`roll`, and `slide` for the bar below the cloth) are such furniture, and the door of the 3D printer (`hinge`).
 
 **`motion`** goes from state 0, closed, to 1, fully open; directions are those of the house, not of the piece.
 
@@ -98,6 +99,18 @@ Leaves of doors and windows are nodes `leaf` as ever, with two extras: `motion`,
   `turn · state`; a slide has its translation at the pivot **plus `by · state`**. To move it, take that back first.
 - A `moving` node with `tilt` stands closed, at its pivot.
 - `roll` and `gather`: the translation is the pivot, and the weight of the morph target is `state`.
+
+### Parts that work
+
+Optional, **read by later versions of feezal only**. The head, the beam it runs on and the bed of a 3D printer go to and fro while it prints. Each is a `moving` node beside the others, with `piece` and
+`part` (`head`, `beam`, `bed`), but with **no `motion` and no `state`**: a contact bound to the piece drives everything that has a `motion`, and that is the door alone. feezal 6.1.0 passes over nodes
+without `motion`, so they stand still. Instead they have
+
+`work: {a, b, progress}` — each optional, `[x, y, z]` in metres and in directions of the house: the travel across, the travel in depth, and the travel from 0 to 100 %. A part stands at its place in the
+file `+ a · A + b · B + progress · P`, with A, B and P from 0 to 1 and the same for all parts of the piece; the file has them where all three are 0. The head has `a` and `b`, the beam `b`, the bed
+`progress`, downwards: 45 % of the way it could go, because a tower of full height looks wrong. The top of what grows in `grows` stays at the nozzle.
+
+A half-finished print that somebody has put on the bed in our own view is not in the file, and head, beam and bed are where their ways begin all the same.
 
 ## Pictures
 

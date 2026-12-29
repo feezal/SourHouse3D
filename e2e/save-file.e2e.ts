@@ -31,9 +31,19 @@ test('without a file picker, saving from the menu brings a file that opens again
     await expect.poll(() => page.evaluate(() => Object.keys(window.sourhouse.editor.store.doc.walls))).toEqual([]);
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Control+o');
+    // a field outside the page may be collected as garbage while somebody is choosing, and what was chosen is lost
+    expect(await (await chooser).element().evaluate(e => e.isConnected)).toBe(true);
     await (await chooser).setFiles({name: file.suggestedFilename(), mimeType: 'application/octet-stream', buffer: await readFile(path)});
     await expect.poll(() => page.evaluate(() => window.sourhouse.editor.store.doc.walls['w']?.b.x)).toBe(4.3217);
     expect(await page.evaluate(() => window.sourhouse.editor.store.doc.name)).toBe('Haus am See');
+    await expect(page.locator('body > input[type=file]')).toHaveCount(0);
+
+    // also from a dialog, behind which nothing can be reached
+    await page.evaluate(() => window.sourhouse.editor.run('file.models'));
+    const again = page.waitForEvent('filechooser');
+    await page.locator('sh-models #pick').click();
+    await (await again).setFiles({name: 'x.sourmodel', mimeType: 'application/octet-stream', buffer: Buffer.from('nothing')});
+    await expect(page.locator('sh-models')).toContainText('lässt sich nicht benutzen');
 });
 
 test('the two GLB exports have names of their own', async ({page}) => {

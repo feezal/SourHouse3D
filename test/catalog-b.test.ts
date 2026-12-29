@@ -68,7 +68,7 @@ it('ready-made sizes can be told apart by their labels', () => {
 });
 
 it('no maker\'s name in the catalogue, and what had one is still found', () => {
-    const brand = /ikea|\bpax\b|billy|kallax|expedit|best[åa]\b|malm\b|hemnes|\black\b|ivar\b|po[äa]ng|komplement|oxberg/i;
+    const brand = /ikea|\bpax\b|billy|kallax|expedit|best[åa]\b|malm\b|hemnes|\black\b|ivar\b|po[äa]ng|komplement|oxberg|sonos|homepod|\becho\b/i;
     for (const x of allItemTypes()) expect([x.id, x.name.de, x.name.en, ...(x.keywords ?? [])].filter(q => brand.test(q)), x.id).toEqual([]);
     for (const old of ['pax', 'pax-corner', 'billy', 'billy-corner', 'kallax', 'besta', 'malm-chest', 'hemnes-chest', 'lack-table', 'lack-shelf', 'ivar', 'poang']) {
         expect(itemType(old), old).toBeDefined();

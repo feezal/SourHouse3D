@@ -1,6 +1,7 @@
 // The lamps of the house. A few real lights with shadows — the ones near what is looked at — and a bright shade for all others.
 import {Group, PointLight, type Vector3} from 'three';
 import type {Editor} from '../app/editor.ts';
+import {itemType} from '../catalog/index.ts';
 import type {LightSource} from '../build/types.ts';
 import {roomAt, type Pane} from './daylight.ts';
 import type {EntityRef, Id} from '../model/types.ts';
@@ -36,7 +37,7 @@ export class Lamps {
     isOn(l: LightSource): boolean {
         if (l.on) return true;
         const item = this.#editor.store.doc.items[l.ref.id];
-        return !!item && item.light === undefined && this.#dark > 0.45;
+        return !!item && item.light === undefined && this.#dark > 0.45 && !itemType(item.type)?.device;
     }
     /** How a shade (or a screen) shines; null = off. */
     glow(ref: EntityRef): {color: string; power: number} | null {

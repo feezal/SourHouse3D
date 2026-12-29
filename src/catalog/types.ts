@@ -71,6 +71,12 @@ export interface Hung extends Omit<HungPicture, 'asset'> {
 /** Small flames beside a part, and how far their light on it reaches, in metres. */
 export interface Gleam { at: V3[]; reach: number }
 
+/**
+ * How a part of a machine goes while the machine works (local, metres): across, in depth, and from 0 to 100 %. It is modelled where all
+ * three begin. Nothing moves by itself here; the home automation the house goes to can show it.
+ */
+export interface Working { a?: V3; b?: V3; progress?: V3 }
+
 export interface ItemPart {
     slot: string;
     /** local: X = width (−w/2…w/2), Y = up from the item's bottom, Z = depth (−d/2 back … +d/2 FRONT) */
@@ -91,6 +97,10 @@ export interface ItemPart {
     pivot?: V3;
     /** how far it is moved: 0 = closed, 1 = open */
     state?: number;
+    /** it moves while the machine works; `part`: what it is ('head', 'bed') whatever its slots are. `motion` is then where a half-finished job has it */
+    work?: Working & {part: string};
+    /** what the machine is making at the moment: for our own pictures only, whoever shows the machine at work draws his own */
+    making?: boolean;
     /** shown while the slot has no finish of its own; `mesh` is the same mesh with one repeat of the picture per texture unit (v upwards) */
     picture?: {image: Picture | OwnPicture; mesh: MeshData};
 }
@@ -177,6 +187,10 @@ export interface ItemType {
     hangs?: boolean;
     /** it moves air: the middle of the outlet and where the air goes, length 1 (both local), and the outlet's width and depth */
     airflow?(size: ItemSize, params: Record<string, number | string | boolean>): {at: V3; direction: V3; size: [number, number]};
+    /** a machine with parts that `work`: what kind, and where something grows on it: the middle of that area (local) and its width and depth */
+    work?(size: ItemSize, params: Record<string, number | string | boolean>): {kind: string; grows?: {at: V3; size: [number, number]}};
+    /** its light is that of an appliance: it is no lamp of the room, does not go on by itself in the dark, and is furniture for the exports */
+    device?: true;
     /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */
     light?(size: ItemSize, params?: Params): ItemLight[];
     /** the lamp is only a part of it, made of these slots: the exports hand that on as a piece of its own with a name of its own (`Item.lightName`), so a home automation can switch the candles and not the tree */

@@ -63,8 +63,15 @@ export function pickFile(accept: string): Promise<File | null> {
         const input = document.createElement('input');
         input.type = 'file';
         input.accept = accept;
-        input.addEventListener('change', () => done(input.files?.[0] ?? null));
-        input.addEventListener('cancel', () => done(null));
+        // in the page as long as it is asked: nobody else holds it, and Chromium lets the dialog go with a field that the garbage collection takes
+        input.hidden = true;
+        const end = (file: File | null): void => {
+            input.remove();
+            done(file);
+        };
+        input.addEventListener('change', () => end(input.files?.[0] ?? null));
+        input.addEventListener('cancel', () => end(null));
+        document.body.append(input);
         input.click();
     });
 }

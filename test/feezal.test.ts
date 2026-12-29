@@ -68,6 +68,73 @@ test('an air purifier says where it blows, wherever it stands and however large 
     expect((await nodesOf(base)).flatMap(n => (n.extras?.['pieces'] as Extras[] | undefined) ?? []).some(p => 'airflow' in p && !String(p['catalogId']).endsWith('table-air-purifier'))).toBe(false);
 });
 
+describe('a 3D printer', () => {
+    type V = [number, number, number];
+    interface Work { a?: V; b?: V; progress?: V }
+    const type = itemType('printer-3d')!, floor = base.levels[0]!.elevation;
+    const read = async (more: object) => {
+        const doc = change(d => { d.items['pr'] = {id: 'pr', levelId: ground, type: type.id, x: 3, y: 2, elevation: 0.75, rotation: 0, ...type.size, ...more}; }), nodes = await nodesOf(doc);
+        const parts = nodes.filter(n => n.extras?.['kind'] === 'moving' && n.extras['piece'] === 'pr'), found = where(nodes, 'pr')!;
+        const work = Object.fromEntries(parts.flatMap(n => (n.extras!['work'] ? [[n.extras!['part'], n.extras!['work'] as Work]] : [])));
+        return {nodes, parts, work, found, grows: (found.piece['work'] as {kind: string; grows: {position: V; size: number[]}}).grows};
+    };
+
+    test('head, beam and bed say how they go, the door how it opens', async () => {
+        const {nodes, parts, work, found, grows} = await read({});
+        expect(parts.map(n => n.extras!['part']).toSorted()).toEqual(['bed', 'beam', 'head', 'glass'].toSorted());
+        for (const n of parts) expect('motion' in n.extras!, n.name).toBe(!n.extras!['work']);
+        expect(parts.find(n => n.extras!['motion'])!.extras).toMatchObject({motion: {type: 'hinge'}, state: 0});
+        expect(work).toEqual({
+            head: {a: [expect.closeTo(0.198, 2), 0, 0], b: [0, 0, expect.closeTo(0.206, 2)]}, beam: {b: work['head']!.b}, bed: {progress: [0, expect.closeTo(-0.1, 1), 0]},
+        });
+        expect(work['bed']!.progress![1]).toBeLessThan(-0.08);
+        // direct children of the group, beside the door
+        const group = nodes.find(n => n.name === 'moving' && (n as unknown as {children: number[]}).children.some(i => nodes[i] === parts[0])) as unknown as {children: number[]};
+        for (const n of parts) expect(group.children.map(i => nodes[i])).toContain(n);
+        expect(found.piece['work']).toMatchObject({kind: 'printer'});
+        expect(grows.position[1]).toBeCloseTo(floor + 0.75 + type.size.h - 0.1055, 3);
+        expect(grows.size.every(x => x > 0.2 && x < 0.26)).toBe(true);
+    });
+
+    test('it is furniture with a light in it, no lamp', async () => {
+        const {found, grows} = await read({light: {on: true}});
+        expect(found.node).toBe('furniture');
+        expect(found.piece['kind']).toBe('furniture');
+        expect('power' in found.piece).toBe(false);
+        const [l, ...more] = found.piece['lightSources'] as {position: V; color: number[]; diameter: number; type: string}[];
+        expect(more).toEqual([]);
+        expect(l!.type).toBe('point');
+        expect(l!.position[1]).toBeGreaterThan(grows.position[1]);
+    });
+
+    test('the ways turn with it, are mirrored with it and grow with it', async () => {
+        const plain = await read({}), quarter = await read({rotation: 90}), mirrored = await read({mirrored: true}), large = await read({w: 0.6, d: 0.58, h: 0.65}), both = await read({rotation: 90, mirrored: true});
+        const [ax, bz, py] = [plain.work['head']!.a![0], plain.work['head']!.b![2], plain.work['bed']!.progress![1]], near = (v: V) => v.map(x => expect.closeTo(x, 3));
+        // a quarter clockwise: what was its right is in front, what was its front is on the left
+        expect(quarter.work).toEqual({head: {a: near([0, 0, ax]), b: near([-bz, 0, 0])}, beam: {b: near([-bz, 0, 0])}, bed: {progress: near([0, py, 0])}});
+        expect(mirrored.work['head']).toEqual({a: near([-ax, 0, 0]), b: near([0, 0, bz])});
+        expect(both.work['head']).toEqual({a: near([0, 0, -ax]), b: near([-bz, 0, 0])});
+        const off = plain.grows.position.map((v, i) => v - [3, 0, 2][i]!) as V;
+        expect(quarter.grows.position).toEqual(near([3 - off[2], off[1], 2 + off[0]]));
+        expect(mirrored.grows.position).toEqual(near([3 - off[0], off[1], 2 + off[2]]));
+        expect(large.work['head']!.a![0]).toBeGreaterThan(ax * 1.3);
+        expect(large.work['head']!.b![2]).toBeGreaterThan(bz * 1.3);
+        expect(large.work['bed']!.progress![1]).toBeLessThan(py * 1.3);
+        for (const x of [plain, large]) {
+            expect(x.work['head']!.a![0] / x.grows.size[0]!).toBeCloseTo(0.84, 2);
+            expect(x.work['head']!.b![2] / x.grows.size[1]!).toBeCloseTo(0.84, 2);
+        }
+    });
+
+    test('the half-finished print of our own view stays at home', async () => {
+        const file = async (print: boolean) => {
+            const doc = change(d => { d.items['pr'] = {id: 'pr', levelId: ground, type: type.id, x: 3, y: 2, elevation: 0, rotation: 30, ...type.size, params: {print}}; });
+            return (await feezalGlb(doc, new HouseBuilder().build(doc))).glb;
+        };
+        expect(Buffer.from(await file(true)).equals(Buffer.from(await file(false)))).toBe(true);
+    });
+});
+
 test('an area of the garden lies where its surface is drawn', async () => {
     const square = (x: number): Zone['polygon'] => [{x, y: 20}, {x: x + 3, y: 20}, {x: x + 3, y: 23}, {x, y: 23}];
     const doc = change(d => {
@@ -121,7 +188,7 @@ test('what has no name gets a word, not a key', async () => {
 test('a moving part stands in the pose of its state when it turns or slides, and is closed otherwise', async () => {
     const doc = exportHouse({everyItem: true}), model = new HouseBuilder().build(doc), seen = new Set<string>();
     for (const n of await nodesOf(doc, {budget: Infinity})) {
-        if (n.extras?.['kind'] !== 'moving') continue;
+        if (n.extras?.['kind'] !== 'moving' || n.extras['work']) continue;
         const {motion: m, state, piece} = n.extras as {motion: {type: string; turn: number; by: number[]}; state: number; piece: string};
         const still = model.parts.filter(p => p.ref.id === piece && p.motion?.type === m.type).map(p => p.node!.position);
         const back = n.translation!.map((v, i) => v - (m.type === 'slide' ? m.by[i]! * state : 0));

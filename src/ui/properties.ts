@@ -175,7 +175,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             const get = (d: HomeDoc) => d.items[id]!, params = type ? resolveParams(type, it.params) : {};
             if (!sideParam(it.type) || it.mirrored) out.push({...field('mirrored', 'ui.insp.mirrored', 'measures'), type: 'toggle', value: it.mirrored === true, set: (d, on) => void (get(d).mirrored = on)});
             const lit = lightsOf(type, it, it.params);
-            if (lit.length) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on !== false, set: (d, on) => void (get(d).light = {...get(d).light, on})});
+            if (lit.length) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on ?? !type!.device, set: (d, on) => void (get(d).light = {...get(d).light, on})});
             // of other lamps the shade gives the colour; small lights on a tree are bought in one
             if (lit.length && type!.lamp) out.push({...field('light-color', 'ui.insp.lightColor'), type: 'color', value: it.light?.color ?? lit[0]!.color, swatches: SMALL_LIGHTS, set: (d, v) => void (get(d).light = {...get(d).light, on: get(d).light?.on ?? true, color: v})});
             // with pictures of one's own in all frames nothing of the motif is left to choose

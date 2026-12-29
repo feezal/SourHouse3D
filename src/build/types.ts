@@ -1,7 +1,7 @@
 // What the builders make of the document: parts with a mesh, a finish and a reference back to the entity.
 import type {EntityRef, Finish, Id, Opening, Pt} from '../model/types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
-import type {Gleam, OwnPicture, Picture} from '../catalog/types.ts';
+import type {Gleam, OwnPicture, Picture, Working} from '../catalog/types.ts';
 
 export type PartRole =
     | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
@@ -37,6 +37,10 @@ export interface Part {
     motion?: Motion;
     /** how far it has moved: 0 = as modelled (closed), 1 = all the way (open). build/motion.ts says where that puts it */
     state?: number;
+    /** it moves while its machine works, in the mesh's own coordinates; it stands where that begins at state 0 */
+    work?: Working & {part: string};
+    /** what a machine is making: not part of the machine */
+    making?: boolean;
     /** a picture instead of the finish's material (its colour stays the finish); the mesh's UVs count its repeats */
     picture?: Picture | OwnPicture;
     /** visible from both sides (leaves of plants, curtains) */

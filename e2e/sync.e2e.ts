@@ -316,19 +316,25 @@ test('changed on another device: the whole house, the storey, the camera, the se
         const {store, settings} = window.sourhouse.editor, {position: p, yaw, pitch} = (document.querySelector('sh-app')!.shadowRoot!.querySelector('sh-view3d') as unknown as {rig: {position: {x: number; y: number; z: number}; yaw: number; pitch: number}}).rig;
         return {levels: settings.levels, roof: settings.showRoof, level: store.levelId, selection: store.selection, camera: [p.x, p.y, p.z, yaw, pitch].map(v => v.toFixed(3))};
     });
+    // a flight of the camera takes frames, not time, and a busy machine has few of them
+    const arrived = () => expect.poll(async () => {
+        const was = (await seen()).camera;
+        await a.evaluate(async () => { for (let i = 0; i < 30; i++) await new Promise(go => requestAnimationFrame(go)); });
+        return JSON.stringify((await seen()).camera) === JSON.stringify(was);
+    }, {timeout: 20_000}).toBe(true);
     const whole = a.locator('sh-level-bar [aria-label="Ganzes Haus mit Dach"]');
     await a.evaluate(() => { const {store} = window.sourhouse.editor; store.setLevel(store.doc.levels.at(-1)!.id); });
     await whole.click();
     await expect(whole).toHaveAttribute('aria-pressed', 'true');
     // turned by hand
     const box = (await a.locator('sh-view3d').boundingBox())!, at = {x: box.x + box.width * 0.3, y: box.y + box.height * 0.15};
-    await a.waitForTimeout(900);
+    await arrived();
     const unturned = (await seen()).camera;
     await a.mouse.move(at.x, at.y);
     await a.mouse.down();
     await a.mouse.move(at.x + 120, at.y + 40, {steps: 6});
     await a.mouse.up();
-    await a.waitForTimeout(900);
+    await arrived();
     const before = await seen();
     expect(before.camera).not.toEqual(unturned);
     expect(before).toMatchObject({levels: 'all', roof: true});
@@ -344,7 +350,7 @@ test('changed on another device: the whole house, the storey, the camera, the se
     });
     const field = a.locator('sh-inspector sh-number input').first();
     await field.fill('1,2');
-    await a.waitForTimeout(600);
+    await arrived();
     const then = await seen();
     expect(then).toMatchObject({levels: 'current', selection: [{kind: 'wall'}]});
     await remote(0.42);

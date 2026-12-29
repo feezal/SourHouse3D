@@ -63,7 +63,7 @@ check('rooms', plan.index.rooms.length === count(doc.rooms) + named, plan.index.
 const pieces = plan.levels.flatMap(l => l.pieces), kinds = k => pieces.filter(p => p.kind === k);
 const doors = Object.values(doc.openings).filter(o => shown(o) && o.kind !== 'opening').length;
 check('doors and windows', kinds('door').length + kinds('window').length >= doors, `${kinds('door').length} + ${kinds('window').length}`);
-check('lamps', kinds('light').length === new Set(model.lights.filter(l => shown(doc.items[l.ref.id])).map(l => l.ref.id)).size);
+check('lamps', kinds('light').length === new Set(model.lights.filter(l => shown(doc.items[l.ref.id]) && !itemType(doc.items[l.ref.id].type)?.device).map(l => l.ref.id)).size);
 check('names are words', [...pieces, ...plan.index.rooms].every(p => !/^io\./.test(p.name)));
 // what is laid in pieces is laid in ours, and not in feezal's usual ones
 const floors = plan.levels.flatMap(l => l.rooms).map(r => ({r, f: roomFloor(r)})).filter(({r, f}) => r.floor?.size && ['wood', 'planks', 'tile', 'stone', 'paving'].includes(f.kind));
@@ -91,6 +91,15 @@ check('the roof is a roof', !roofs || roles.roof > 0);
 const layer = new StateLayer({info: view.info, root: scene});
 const cut = pieces.filter(p => p.ranges?.opaque || p.ranges?.glass).filter(p => layer.pieceMeshes(p.id).length === 0);
 check('every piece can be cut out', cut.length === 0, cut.map(p => p.name).join(', '));
+// what moves while a machine works has no `motion`: the layer has to pass over it, and to open the door beside it
+for (const p of pieces.filter(x => x.work)) {
+    const nodes = [], where = () => JSON.stringify(nodes.map(n => new Box3().setFromObject(n)));
+    scene.traverse(o => o.userData.work && o.userData.piece === p.id && nodes.push(o));
+    const movers = layer.movers.get(p.id) ?? [], before = where();
+    for (const n of movers) layer._drive(n, 1);
+    scene.updateMatrixWorld(true);
+    check(`${p.name}: ${nodes.length} parts that work stand still, ${movers.length} opens`, nodes.length > 0 && where() === before && movers.every(n => n.userData.motion && !nodes.includes(n)));
+}
 for (const p of kinds('door').concat(kinds('window'))) {
     const leaves = layer._leafNodes(p), turning = leaves.filter(l => l.userData.type === 'hinge');
     if (!turning.length) continue;

@@ -59,6 +59,8 @@ export function buildItems(ctx: BuildContext): void {
                 ...(p.gleam ? {gleam: p.gleam} : {}),
                 ...(p.doubleSided ? {doubleSided: true} : {}),
                 ...(p.picture ? {picture: p.picture.image} : {}),
+                ...(p.work ? {work: p.work} : {}),
+                ...(p.making ? {making: true} : {}),
                 ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
             })));
         const built = cache.get(`item-mesh:${item.id}`, [form], () =>
