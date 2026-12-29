@@ -4,7 +4,7 @@ import {allItemTypes} from '../catalog/index.ts';
 import {allMaterials} from '../materials/index.ts';
 import {language, t} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
-import {RAIL, optionsOf} from './rail.ts';
+import {commands} from './commands.ts';
 import {chooseFinish} from './painting.ts';
 import {placeItem} from './start.ts';
 import './icons.ts';
@@ -50,24 +50,9 @@ export class Palette extends ShElement {
         const {editor} = this;
         const lang = language();
         const out: Entry[] = [];
-        for (const entry of RAIL) {
-            const name = t(entry.label);
-            const kinds = entry.groups?.flatMap(g => g.kinds) ?? [];
-            if (!kinds.length && !entry.panel) {
-                out.push({group: 'ui.search.tools', label: name, hay: name, icon: entry.icon, hint: shortcutLabel(editor.actions.get(entry.action)?.shortcut, lang),
-                    run: () => editor.setTool(entry.tools[0]!)});
-            }
-            for (const kind of kinds) {
-                const label = t(kind.label);
-                out.push({group: 'ui.search.tools', label, hay: `${label} ${name} ${kind.id}`, icon: kind.icon, hint: name, run: () => editor.setTool(kind.tool, optionsOf(kind))});
-            }
-        }
-        for (const a of editor.actions.values()) {
-            // tools are listed with their kinds above
-            if (a.group === 'tool' || a.id === 'view.palette') continue;
-            const label = t(a.label);
-            out.push({group: 'ui.search.commands', label, hay: `${label} ${a.id} ${a.words ? t(a.words) : ''}`, icon: a.icon ?? 'chevron-right', hint: shortcutLabel(a.shortcut, lang),
-                disabled: !(a.enabled?.() ?? true), run: () => editor.run(a.id)});
+        for (const c of commands(editor)) {
+            if (c.way !== 'palette') continue;
+            out.push({group: c.group, label: c.label, hay: c.hay, icon: c.icon, hint: c.of ?? shortcutLabel(c.shortcut, lang), disabled: !c.enabled(), run: () => c.run()});
         }
         for (const x of allItemTypes()) {
             out.push({group: 'ui.search.items', label: x.name[lang], hay: `${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`, icon: 'item',

@@ -520,6 +520,23 @@ register({
     // status, help
     'ui.status.walk': {de: 'W A S D: gehen · Ziehen: umsehen · Klick: dorthin gehen, auch durch Türen und über die Treppe · Esc: zurück', en: 'W A S D: walk · Drag: look around · Click: go there, through doors and up the stairs too · Esc: leave'},
     'ui.status.ready': {de: 'Etwas anklicken, um es zu ändern · Zahl tippen, um ein Maß zu setzen', en: 'Click a thing to change it · type a number to set a measure'},
+    // what can be done to one thing
+    'edit.rename': {de: 'Umbenennen', en: 'Rename'},
+    'level.rename': {de: 'Geschoss umbenennen', en: 'Rename the storey'},
+    'edit.below': {de: 'Darunter auswählen', en: 'Select what is below'},
+    'edit.below.words': {de: 'dahinter überlappend verdeckt', en: 'behind overlapping covered'},
+    'view.selection': {de: 'Auswahl heranholen', en: 'Zoom to the selection'},
+    'opening.flipHinge': {de: 'Anschlag wechseln', en: 'Swap the hinge side'},
+    'opening.flipSide': {de: 'Zur anderen Seite öffnen', en: 'Open to the other side'},
+    'stair.mirror': {de: 'Treppe spiegeln', en: 'Mirror the stairs'},
+    'underlay.delete': {de: 'Planvorlage löschen', en: 'Delete the plan picture'},
+    // the menus on right click
+    'ui.menu.of': {de: 'Menü: {name}', en: 'Menu: {name}'},
+    'ui.menu.add': {de: 'Hinzufügen', en: 'Add'},
+    'ui.menu.furniture': {de: 'Möbel hinzufügen', en: 'Add furniture'},
+    'ui.menu.align': {de: 'Ausrichten', en: 'Align'},
+    'ui.menu.fit': {de: 'Haus einpassen', en: 'Fit the house'},
+    'ui.menu.place': {de: 'Aufstellen', en: 'Place'},
     'ui.close': {de: 'Schließen', en: 'Close'},
     'ui.help.group.tool': {de: 'Werkzeuge', en: 'Tools'},
     'ui.help.group.edit': {de: 'Bearbeiten', en: 'Edit'},

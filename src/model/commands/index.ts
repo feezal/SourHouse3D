@@ -12,7 +12,7 @@
 //   measure   measuresOf, wallLength, faceSpan, itemClearance
 //   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
-//   hints     hiddenWindows
+//   hints     hiddenWindows, ridersOf
 //   off       canBeOff, isOff, switchable, setOff
 //   imported  isRailingModel, railingFromModel
 export * from './railing-model.ts';

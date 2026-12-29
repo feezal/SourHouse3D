@@ -2,6 +2,9 @@
 // open, then cancels the tool; the tool gets the key; then the actions' shortcuts.
 import type {Action, Editor} from '../app/editor.ts';
 
+/** The key beside the right Ctrl, and what stands for it on keyboards without one. */
+export const isMenuKey = (e: KeyboardEvent): boolean => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
+
 const NAMED: Record<string, string> = {Space: ' ', Plus: '+', Minus: '-'};
 
 /** Does the event match 'Ctrl+Z', 'W', 'Shift+R', 'Delete|Backspace'? Ctrl also means ⌘. */
@@ -40,7 +43,7 @@ export function actionFor(editor: Editor, e: KeyboardEvent): Action | undefined 
 
 let pointerInView = false;
 /** The focused element, through the shadow roots. */
-function deepActive(): Element | null {
+export function deepActive(): Element | null {
     let a = document.activeElement;
     while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
     return a;
@@ -62,14 +65,19 @@ function tabIsForViews(): boolean {
  */
 const modalOpen = (): boolean => [...document.body.children].some(el => el.shadowRoot?.querySelector('dialog:modal'));
 
-/** `closeOverlay` closes the topmost menu or dialog of the shell and says whether there was one. */
-export function installKeyboard(editor: Editor, closeOverlay: () => boolean): () => void {
+/** `closeOverlay` closes the topmost menu or dialog of the shell and says whether there was one; `menu` opens the one of what has the focus or is selected. */
+export function installKeyboard(editor: Editor, closeOverlay: () => boolean, menu: () => void = () => {}): () => void {
     const down = (e: KeyboardEvent) => {
         // the pointer HUD of a view (and anything else that took the key in the capture phase) has had it
         if (e.defaultPrevented || e.isComposing || modalOpen()) return;
         // a field nobody is typing in (any more) has nothing to undo: that is the document's
         const field = e.composedPath()[0], history = (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
         if (isTyping(e) && !(history && field instanceof HTMLElement && field.hasAttribute('data-idle'))) return;
+        if (isMenuKey(e)) {
+            e.preventDefault();
+            if (!e.repeat) menu();
+            return;
+        }
         if (e.key === 'Escape') {
             if (!closeOverlay()) editor.cancel();
             e.preventDefault();

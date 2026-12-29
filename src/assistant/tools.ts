@@ -175,14 +175,14 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     }), r = carryOut(bench, operations);
     const from = [...others.values()].find(s => !(s instanceof Problem)) as Source | undefined, asked = [...others.values()].find(s => s instanceof OtherProblem) as OtherProblem | undefined;
     const about: {about?: About} = from ? {about: {what: 'copied', name: from.other.name}} : asked ? {about: asked.about} : {};
-    if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed > 0, ...(from ? {} : about)};
+    if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed + r.cut > 0, ...(from ? {} : about)};
     // the house tool of an empty lawn has nothing to wait for any more
     if (empty && editor.tool?.id === 'house') editor.setTool('select');
     store.adopt(summary.trim().slice(0, 80) || 'Assistant', bench.doc);
     const [only] = bench.touched;
     if (bench.touched.size === 1 && only !== store.levelId && levelOf(store.doc, only!)) store.setLevel(only!);
     if (empty) editor.lookAt({to: 'fit'});
-    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed > 0, made: store.doc, ...about};
+    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, ...about};
 }
 
 const inWall = (doc: HomeDoc, levelId: Id, p: Pt): boolean => plainWalls(doc, levelId).some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.05);

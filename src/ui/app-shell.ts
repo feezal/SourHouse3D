@@ -6,8 +6,10 @@ import {Awake, onKeyboard} from './phone.ts';
 import {keeper} from '../assistant/keep.ts';
 import {Sharing} from '../assistant/share.ts';
 import {t} from '../i18n/index.ts';
-import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, inspectorShown, setPrefs, setSidePanel} from './base.ts';
-import {installKeyboard} from './keyboard.ts';
+import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, insistInspector, inspectorShown, setPrefs, setSidePanel} from './base.ts';
+import {closeMenu, openMenu, type MenuPlace} from './context-menu.ts';
+import {deepActive, installKeyboard} from './keyboard.ts';
+import {menuOf} from './menus.ts';
 import {installPictures} from './hang-pictures.ts';
 import {installTooltips} from './tooltip.ts';
 import {competes, type PanelId} from './dock.ts';
@@ -35,6 +37,10 @@ import {Chat} from '../assistant/chat.ts';
 import {readSettings} from '../assistant/settings.ts';
 import {session, sync} from '../io/index.ts';
 import {library} from '../io/library.ts';
+import type {PlanView} from '../plan2d/plan-view.ts';
+import type {HouseView} from '../view3d/house-view.ts';
+import type {MenuAsk} from '../tools/types.ts';
+import {entityOf} from '../model/store.ts';
 import '../plan2d/plan-view.ts';
 import '../view3d/house-view.ts';
 
@@ -115,12 +121,13 @@ export class AppShell extends ShElement {
                 toggleAssistant: () => { if (!this.assistant || !this.#dock.front('chat')) this.#toggleAssistant(); }, get assistant() { return shown(); },
                 panel: () => this.panel, setPanel: p => { if (!this.panel || this.panel !== p || !this.#dock.front('side')) this.#setPanel(this.panel === p ? null : p); },
                 front: id => this.#dock.front(id), resetPanels: () => this.#dock.reset(), get arranged() { return dock.changed; },
+                openPanel: p => { if (this.panel === p) this.#dock.front('side'); else this.#setPanel(p); }, rename: what => void this.#rename(what),
             });
             this.#share();
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
-            const offPictures = installPictures(this.editor), offKeys = installKeyboard(this.editor, () => this.#closeOverlay());
+            const offPictures = installPictures(this.editor), offKeys = installKeyboard(this.editor, () => this.#closeOverlay(), () => this.#menuKey());
             this.#offKeys = () => {
                 offPictures();
                 offKeys();
@@ -148,6 +155,7 @@ export class AppShell extends ShElement {
         window.removeEventListener('resize', this.#onNarrow);
         this.#dock.dispose();
         this.#offKeys?.();
+        closeMenu();
         this.#awake?.dispose();
         for (const off of this.#offPhone.splice(0)) off();
         this.#chat?.dispose();
@@ -222,6 +230,39 @@ export class AppShell extends ShElement {
         }
         return false;
     }
+    /** The same menu for both views: it is about what is selected, and what was pointed at is selected by then. */
+    #menu(ask: MenuAsk | null, place: MenuPlace): void {
+        const {tool, store, settings} = this.editor;
+        if (!tool?.menu || store.busy || settings.camera === 'walk') return;
+        tool.menu(ask);
+        if (ask) this.editor.lastPress = ask.pointer;
+        openMenu(this.editor, () => store.selection.every(r => entityOf(store.doc, r)) ? menuOf(this.editor, ask?.pointer) : null, place);
+    }
+    #menuKey(): void {
+        const at = deepActive(), views = [...this.renderRoot.querySelectorAll<PlanView | HouseView>('sh-plan, sh-view3d')].filter(v => v.offsetWidth > 0);
+        // a row of a list has a menu of its own
+        if (at && !views.some(v => v === at) && !at.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, composed: true, cancelable: true}))) return;
+        const last = this.editor.lastPointer?.view === '3d' ? 'sh-view3d' : 'sh-plan', view = views.find(v => v.localName === last) ?? views[0];
+        if (!view) return;
+        const r = view.getBoundingClientRect();
+        this.#menu(null, {...(view.placeOf(this.editor.store.selection) ?? {x: r.left + r.width / 2, y: r.top + r.height / 2}), keyboard: true});
+    }
+    /** To the name of what is selected, or of the storey, wherever it is typed; what hides that place makes room. */
+    async #rename(what: 'selection' | 'level'): Promise<void> {
+        if (what === 'level') return this.renderRoot.querySelector('sh-level-bar')?.rename();
+        if (!getPrefs().inspector) setPrefs({inspector: true});
+        // it may have made room, or lie behind another tab
+        insistInspector();
+        this.#dock.front('inspector');
+        if (!inspectorShown(this.editor)) this.panel = null;
+        if (!inspectorShown(this.editor) && this.assistant) this.#toggleAssistant();
+        this.requestUpdate();
+        await this.updateComplete;
+        // the frame hears of the closed panel a moment later
+        await new Promise(go => setTimeout(go));
+        await this.updateComplete;
+        this.renderRoot.querySelector('sh-inspector')?.rename();
+    }
     /** the category the catalogue was asked to open at */
     #category = '';
     #setPanel(p: Panel): void {
@@ -295,7 +336,7 @@ export class AppShell extends ShElement {
                 ${panel ? dock.knob('side') : nothing}
                 ${panel === 'catalog' ? html`<sh-catalog-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor} .start=${this.#category}></sh-catalog-panel>` : nothing}
                 ${panel === 'materials' ? html`<sh-materials-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor}></sh-materials-panel>` : nothing}
-                <div class="stage" data-layout=${layout} style="${phone ? '' : dock.stage()} --split: ${prefs.split}; --mid: ${layout === 'split' ? prefs.split / 2 : 0.5}; --room: ${layout === 'split' ? prefs.split : 1}">
+                <div class="stage" data-layout=${layout} @sh-menu=${(e: CustomEvent<MenuAsk>) => this.#menu(e.detail, {x: e.detail.pointer.clientX, y: e.detail.pointer.clientY})} style="${phone ? '' : dock.stage()} --split: ${prefs.split}; --mid: ${layout === 'split' ? prefs.split / 2 : 0.5}; --room: ${layout === 'split' ? prefs.split : 1}">
                     <sh-plan .editor=${editor}></sh-plan>
                     ${layout === 'split' ? html`<div class="divider" role="separator" aria-orientation="vertical" @pointerdown=${this.#divide} @pointermove=${this.#divide}
                         @pointerup=${this.#divide} @pointercancel=${this.#divide}></div>` : nothing}

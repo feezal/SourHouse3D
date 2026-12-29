@@ -13,7 +13,7 @@ import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, removeUnderlay, roofKindOf, setLevelHeight, setOff, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, setLevelHeight, setOff, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
@@ -21,7 +21,7 @@ import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS} from '../geom/outside.ts';
 import {isCovered} from '../geom/overlap.ts';
 import {needsShaft} from '../geom/shafts.ts';
-import {betterSteps, betterStepsFor, flipStair, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
+import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
@@ -33,6 +33,10 @@ import type {FinishEvent} from './material-picker.ts';
 import {Painting, counted, putOn, surfaceLabel, wornBy} from './painting.ts';
 import type {Put} from './painting.ts';
 import {ICONS} from './icons.ts';
+import {rowMenu} from './context-menu.ts';
+import {menuOf, turnable} from './menus.ts';
+import {beneath} from './object-actions.ts';
+import {titleOf} from './titles.ts';
 import './material-picker.ts';
 import './number-field.ts';
 import './own-picture.ts';
@@ -390,8 +394,8 @@ export class Inspector extends ShElement {
                 ${spec.sashRange[1] > spec.sashRange[0] ? this.#num(t('ui.insp.sashes'), sashesOf(o), '', (d, v) => void (get(d).sashes = Math.round(v)),
                     {min: spec.sashRange[0], max: spec.sashRange[1], step: 1, id: 'sashes', count: true}) : nothing}
                 ${spec.flips ? html`<div class="pair">
-                    <button class="btn outline" data-field="flipHinge" @click=${() => this.#apply(t('ui.insp.flipHinge'), d => void (get(d).flipHinge = !get(d).flipHinge))}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.flipHinge')}</button>
-                    <button class="btn outline" data-field="flipSide" @click=${() => this.#apply(t("ui.insp.flipSide"), d => void (get(d).flipSide = !get(d).flipSide))}><sh-icon name="flip" size="16" style="transform: rotate(90deg)"></sh-icon>${t("ui.insp.flipSide")}</button></div>` : nothing}
+                    <button class="btn outline" data-field="flipHinge" @click=${() => this.editor.run('opening.flipHinge')}><sh-icon name="mirror-x" size="16"></sh-icon>${t('ui.insp.flipHinge')}</button>
+                    <button class="btn outline" data-field="flipSide" @click=${() => this.editor.run('opening.flipSide')}><sh-icon name="mirror-y" size="16"></sh-icon>${t("ui.insp.flipSide")}</button></div>` : nothing}
                 ${spec.sashes > 0 ? this.#num(t('ui.insp.open'), Math.round((o.open ?? 0) * 100), '%', (d, v) => void (get(d).open = v / 100), {min: 0, max: 100, step: 5, id: 'open'}) : nothing}
                 ${spec.shutter ? html`
                     ${this.#select(t('ui.insp.shutter'), shutter, (['none', 'roller', 'venetian', 'awning'] as const).map(x => [x, t(`ui.insp.shutter.${x}`)] as const), (d, v) => {
@@ -542,8 +546,7 @@ export class Inspector extends ShElement {
                         reshape(d, v, undefined);
                     })}
                 ${strip ? html`${this.#stairEnd('bottom', strip, get)}${this.#stairEnd('top', strip, get)}` : nothing}
-                ${stairPreset(s.preset)?.mirrors !== false ? html`<button class="btn outline" data-field="mirror" @click=${() => this.#apply(t('ui.insp.stair.mirror'),
-                    d => void Object.assign(get(d), flipStair(s)))}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.stair.mirror')}</button>` : nothing}
+                ${stairPreset(s.preset)?.mirrors !== false ? html`<button class="btn outline" data-field="mirror" @click=${() => this.editor.run('stair.mirror')}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.stair.mirror')}</button>` : nothing}
             </section>
             <section data-section="facts" class="facts ${facts.rating}">
                 ${this.#num(t('ui.insp.steps'), facts.steps, '', (d, v) => {
@@ -813,38 +816,22 @@ export class Inspector extends ShElement {
             </section>`;
     }
 
-    #title(ref: EntityRef, e: {name?: string}): {icon: string; kind: string; name: string} {
-        const doc = this.editor.store.doc;
-        switch (ref.kind) {
-            case 'opening': {
-                const o = doc.openings[ref.id]!;
-                return {icon: o.kind === 'window' ? 'window' : 'opening', kind: t(`ui.insp.kind.${o.kind}`), name: e.name ?? t(o.type === 'window' ? 'ui.insp.kind.window' : `ui.kind.${o.type}`)};
-            }
-            case 'item': {
-                const type = itemType(doc.items[ref.id]!.type);
-                return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? t(`ui.cat.${type.category}`) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(type.name) : t('ui.insp.kind.item'))};
-            }
-            case 'zone': return {icon: 'outside', kind: t('ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)};
-            case 'barrier': return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
-            case 'wall': {
-                const w = doc.walls[ref.id]!, walls = plainWalls(doc, w.levelId);
-                const outer = outerSide(walls, walls.find(x => x.id === w.id) ?? w);
-                const sort = outer ? 'wall-outer' : w.thickness < 0.13 ? 'wall-inner' : w.thickness > 0.2 ? 'wall-24' : 'wall-175';
-                const cm = (w.thickness * 100).toLocaleString(language(), {maximumFractionDigits: 1});
-                return {icon: 'wall', kind: t('ui.insp.kind.wall'), name: e.name ?? `${t(`ui.kind.${sort}`)} ${cm}`};
-            }
-            default: {
-                const icon = {wall: 'wall', room: 'room', roof: 'roof', dormer: 'dormer', roofWindow: 'roofwindow', stair: 'stair', dimension: 'measure', underlay: 'plan'}[ref.kind];
-                return {icon, kind: t(`ui.insp.kind.${ref.kind}`), name: e.name ?? t(`ui.insp.kind.${ref.kind}`)};
-            }
-        }
+    /** the name ready to be typed over */
+    rename(): void {
+        if (this.editor.store.selection.length !== 1) return;
+        this.renaming = true;
+        void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLInputElement>('header input.name')?.select());
     }
+    /** A row that stands for a thing has that thing's menu. `take` is what a click on it does. */
+    #rowMenu = (e: MouseEvent, take: () => void): void => {
+        const {store} = this.editor;
+        rowMenu(this.editor, () => store.selection.every(r => entityOf(store.doc, r)) ? menuOf(this.editor) : null, e, undefined, take);
+    };
 
     #act(id: 'delete' | 'duplicate'): void {
         const {store} = this.editor;
         const one = store.selection.length === 1 ? store.selection[0]! : null;
-        // it is locked against slips of the hand; this button is none
-        if (id === 'delete' && one?.kind === 'underlay') return store.update(t('ui.insp.delete'), d => removeUnderlay(d, one.id));
+        if (id === 'delete' && one?.kind === 'underlay') return this.editor.run('underlay.delete');
         if (this.editor.actions.has(`edit.${id}`)) return this.editor.run(`edit.${id}`);
         const refs = store.selection;
         if (id === 'delete') store.update(t('ui.insp.delete'), d => void remove(d, refs));
@@ -870,6 +857,13 @@ export class Inspector extends ShElement {
             <button class="btn outline" data-act="activate" @click=${() => this.#apply(t('edit.activate'), d => void setOff(d, off, false))}><sh-icon name="eye" size="16"></sh-icon>${t('edit.activate')}</button></div></section>`;
     }
 
+    /** Things lie on each other; the one that is covered is hard to point at. */
+    #below(): TemplateResult | typeof nothing {
+        const next = beneath(this.editor);
+        return next ? html`<section data-section="below"><button class="btn add" data-act="below" @click=${() => this.editor.run('edit.below')}>
+            <sh-icon name="below" size="16"></sh-icon>${t('edit.below')}<span class="muted">${titleOf(this.editor.store.doc, next).name}</span></button></section>` : nothing;
+    }
+
     /** Several things: what they are, what they share, and what can be done to all of them. */
     #many(sel: readonly EntityRef[]): TemplateResult {
         const {store} = this.editor, doc = store.doc;
@@ -886,8 +880,6 @@ export class Inspector extends ShElement {
         const field = <T extends {id: string}>(label: string, id: string, list: readonly T[], get: (x: T) => number, set: (d: HomeDoc, id: string, v: number) => void, unit: 'm' | '°' = 'm') =>
             this.#num(label, shared(list, get), unit, (d, v) => list.forEach(x => set(d, x.id, v)), {id, placeholder: '—', ...(unit === '°' ? {step: 15} : {min: 0})});
         const level = levelOf(doc, store.levelId);
-        // mirroring and turning are for things that stand freely; a wall or a door among them and they would not all follow
-        const turnable = sel.every(r => r.kind === 'item' || r.kind === 'stair' || r.kind === 'zone' || r.kind === 'barrier');
         const sharing = (items.length > 1 && items.length === sel.length) || (walls.length > 1 && walls.length === sel.length);
         // what can be done to all of them at once; actions about something else (a plan picture) are not for here
         const acts = [...this.editor.actions.values()].filter(a => a.group === 'object' && a.id.startsWith('edit.') && a.id !== 'edit.showAll' && a.id !== 'edit.hide' && !/^edit\.(align|distribute)\./.test(a.id));
@@ -900,7 +892,7 @@ export class Inspector extends ShElement {
                 <div class="kind"><small>${t('ui.insp.many', {n: sel.length})}</small><div class="title" style="cursor: default" title=${what}>${what}</div></div>${this.#actions()}</header>
             <div class="scroll">
                 ${this.#offNote(sel)}
-                ${acts.length ? html`<section data-section="actions"><div class="acts">${acts.filter(a => turnable || !/^edit\.(mirror|rotate)/.test(a.id)).map(button)}</div></section>` : nothing}
+                ${acts.length ? html`<section data-section="actions"><div class="acts">${acts.filter(a => turnable(sel) || !/^edit\.(mirror|rotate)/.test(a.id)).map(button)}</div></section>` : nothing}
                 ${items.length > 1 ? html`<section data-section="align"><h4>${t('ui.insp.align')}</h4><div class="acts lines">
                     ${lines.map(ids => html`<span>${ids.map(id => this.editor.actions.get(id)).filter(a => a !== undefined).map(button)}</span>`)}</div></section>` : nothing}
                 ${this.#manyFinishes(sel)}
@@ -927,11 +919,12 @@ export class Inspector extends ShElement {
     #offList(): TemplateResult | typeof nothing {
         const {store} = this.editor, {doc} = store;
         const list = (['item', 'zone', 'barrier'] as const).flatMap(kind => Object.values<Item | Zone | Barrier>(doc[COLLECTION[kind]]).filter(e => e.hidden)
-            .map(e => ({ref: {kind, id: e.id}, name: this.#title({kind, id: e.id}, e).name, on: e.levelId === store.levelId ? null : levelOf(doc, e.levelId)})))
+            .map(e => ({ref: {kind, id: e.id}, name: titleOf(doc, {kind, id: e.id}).name, on: e.levelId === store.levelId ? null : levelOf(doc, e.levelId),
+                take: () => { store.setLevel(e.levelId); store.select([{kind, id: e.id}]); }})))
             .sort((a, b) => Number(a.on !== null) - Number(b.on !== null) || a.name.localeCompare(b.name, language(), {numeric: true}));
         if (!list.length) return nothing;
         return html`<section data-section="off-list"><h4>${t('ui.insp.off')} (${list.length})</h4>
-            ${list.map(({ref, name, on}) => html`<div class="plan"><button class="room" data-off=${ref.id} @click=${() => { store.setLevel(entityOf(doc, ref)!.levelId); store.select([ref]); }}
+            ${list.map(({ref, name, on, take}) => html`<div class="plan"><button class="room" data-off=${ref.id} @click=${take} @contextmenu=${(e: MouseEvent) => this.#rowMenu(e, take)}
                     @pointerenter=${() => store.setHover(ref)} @pointerleave=${() => store.setHover(null)}><span>${name}</span>${on ? html`<span class="muted">${on.name}</span>` : nothing}</button>
                 <button class="btn" data-on=${ref.id} data-tip=${t('edit.activate')} aria-label="${t('edit.activate')}: ${name}" @click=${() => { store.setHover(null); this.#apply(t('edit.activate'), d => void setOff(d, [ref], false)); }}>
                     <sh-icon name="eye-off" size="16"></sh-icon></button></div>`)}
@@ -958,7 +951,7 @@ export class Inspector extends ShElement {
                 </section>
                 <section data-section="rooms"><h4>${t('ui.insp.rooms')}</h4>
                     ${rooms.length === 0 ? html`<div class="empty">${t('ui.insp.norooms')}</div>` : html`<div class="rooms">
-                        ${rooms.map(({r, f}) => html`<button class="room" data-room=${r.id} @click=${() => store.select([{kind: 'room', id: r.id}])}
+                        ${rooms.map(({r, f}) => html`<button class="room" data-room=${r.id} @click=${() => store.select([{kind: 'room', id: r.id}])} @contextmenu=${(e: MouseEvent) => this.#rowMenu(e, () => store.select([{kind: 'room', id: r.id}]))}
                             @pointerenter=${() => store.setHover({kind: 'room', id: r.id})} @pointerleave=${() => store.setHover(null)}>
                             <span>${r.name}</span><span class="num muted">${fmtArea(f?.area ?? area(r.polygon))}</span></button>`)}
                         <div class="total"><span>${t('ui.insp.area')}</span><span class="num">${fmtArea(total)}</span></div>
@@ -967,17 +960,18 @@ export class Inspector extends ShElement {
                 ${roofs.length ? html`<section data-section="roofs"><h4>${t('ui.insp.roofs')}</h4><div class="rooms">
                     ${roofs.map(({r, on}) => {
                         const kind = roofKindOf(r);
-                        return html`<button class="room" data-roof-row=${r.id} @click=${() => {
-                                // to see and change it one has to be where it is, with the roof shown
-                                if (!this.editor.settings.showRoof) this.editor.set({showRoof: true});
-                                store.setLevel(r.levelId);
-                                store.select([{kind: 'roof', id: r.id}]);
-                            }}
+                        const take = () => {
+                            // to see and change it one has to be where it is, with the roof shown
+                            if (!this.editor.settings.showRoof) this.editor.set({showRoof: true});
+                            store.setLevel(r.levelId);
+                            store.select([{kind: 'roof', id: r.id}]);
+                        };
+                        return html`<button class="room" data-roof-row=${r.id} @click=${take} @contextmenu=${(e: MouseEvent) => this.#rowMenu(e, take)}
                             @pointerenter=${() => store.setHover({kind: 'roof', id: r.id})} @pointerleave=${() => store.setHover(null)}>
                             <span>${r.name || (kind ? t(`ui.kind.roof-${kind}`) : t('ui.insp.roof.own'))}</span>${on ? html`<span class="muted">${on.name}</span>` : nothing}</button>`;
                     })}</div></section>` : nothing}
                 ${plans.length || this.editor.actions.has('file.underlay') ? html`<section data-section="underlays"><h4>${t('ui.insp.underlays')}</h4>
-                    ${plans.map(u => html`<div class="plan"><button class="room" data-underlay=${u.id} @click=${() => store.select([{kind: 'underlay', id: u.id}])}>
+                    ${plans.map(u => html`<div class="plan"><button class="room" data-underlay=${u.id} @click=${() => store.select([{kind: 'underlay', id: u.id}])} @contextmenu=${(e: MouseEvent) => this.#rowMenu(e, () => store.select([{kind: 'underlay', id: u.id}]))}>
                             <span class=${u.hidden ? 'muted' : ''}>${u.name ?? t('ui.insp.kind.underlay')}</span></button>
                         <button class="btn" aria-pressed=${!u.hidden} title=${t('ui.insp.visible')} aria-label=${t('ui.insp.visible')}
                             @click=${() => this.#apply(t('ui.insp.visible'), d => { const x = d.underlays[u.id]!; if (x.hidden) delete x.hidden; else x.hidden = true; })}>
@@ -997,7 +991,7 @@ export class Inspector extends ShElement {
         const ref = sel[0]!;
         const e = entityOf(store.doc, ref);
         if (!e) return html``;
-        const title = this.#title(ref, e as {name?: string});
+        const title = titleOf(store.doc, ref);
         const named = (e as {name?: string}).name ?? '';
         const autoRoom = ref.kind === 'room' && (e as Room).auto;
         const body = ref.kind === 'wall' ? this.#wall(e as Wall, ref) : ref.kind === 'opening' ? this.#opening(e as Opening, ref) : ref.kind === 'room' ? this.#room(e as Room, ref)
@@ -1020,14 +1014,12 @@ export class Inspector extends ShElement {
                         ? html`<input class="name" type="text" data-field="name" placeholder=${title.name} aria-label=${t('ui.insp.name')} .value=${named}
                             @change=${rename} @blur=${() => (this.renaming = false)}
                             @keydown=${(ev: KeyboardEvent) => (ev.key === 'Enter' || ev.key === 'Escape') && (ev.target as HTMLInputElement).blur()}>`
-                        : html`<button class="title" data-field="name" title="${title.name} – ${t('ui.insp.rename')}" @click=${() => {
-                            this.renaming = true;
-                            void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLInputElement>('header input.name')?.select());
-                        }}>${title.name}</button>`}</div>
+                        : html`<button class="title" data-field="name" title="${title.name} – ${t('ui.insp.rename')}" @click=${() => this.rename()}>${title.name}</button>`}</div>
                 ${this.#actions(!autoRoom && ref.kind !== 'roof' && ref.kind !== 'underlay')}</header>
             <div class="scroll">
                 ${this.#offNote(sel)}
                 ${body}
+                ${this.#below()}
             </div>`;
     }
 }

@@ -7,6 +7,11 @@ import {reconcileRooms} from '../src/geom/rooms.ts';
 import {holdKnees} from '../src/model/commands/index.ts';
 import {stairStrip} from '../src/geom/stairs.ts';
 import {area} from '../src/geom/vec.ts';
+import {registerItemType} from '../src/catalog/index.ts';
+import {seenSurfaces} from '../src/catalog/surfaces.ts';
+import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
+import {importModel} from '../src/io/sh3d-import/read-asset.ts';
+import {namelessTable} from './sh3d-import-home.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
 
@@ -112,5 +117,114 @@ describe('the operations of the assistant', () => {
     });
     it('has a schema with a text for every operation', () => {
         for (const op of Object.keys(OPERATIONS)) expect(operationSchema(op).required).toContain('op');
+    });
+});
+
+describe('what is said after an operation', () => {
+    const placed = (b: Bench, name: string) => b.doc.items[b.refs.get(b.doc, 'item', name)]!;
+
+    it('does what can be done of an operation, and says what was left out', () => {
+        const {b, go} = bench();
+        go(HOUSE, {op: 'item', type: 'sofa-3', at: [3, 3], facing: 'bottom', as: 's'});
+        const red = {material: 'fabric', color: '#aa2222'};
+        const r = go({op: 'set_item', item: 's', at: [5, 5], finishes: {fabric: red, shade: red}, light: true, params: {nonsense: 1}});
+        expect(r).toMatchObject({done: 1, failed: 0, cut: 1});
+        expect(placed(b, 's')).toMatchObject({x: 5, y: 5, finishes: {fabric: red}});
+        expect(r.lines[0]).toMatch(/LEFT OUT .*finishes\.shade: sofa-3 has no slot "shade"; it has fabric.*light: sofa-3 is no lamp/);
+        expect(r.lines[0]).toMatch(/params\.nonsense/);
+        // a new thing too; a place that cannot be had is no half place
+        expect(go({op: 'item', type: 'armchair', at: [2, 6], w: 'wide', name: 'X', as: 'c'})).toMatchObject({done: 1, cut: 1});
+        expect(placed(b, 'c').name).toBe('X');
+        const far = go({op: 'set_item', item: 'c', at: [40, 40], back_to: 'left', name: 'Y'});
+        expect(far.lines[0]).toContain('LEFT OUT at, back_to:');
+        expect(placed(b, 'c')).toMatchObject({x: 2, y: 6, name: 'Y'});
+        expect(go({op: 'set_room', at: [3, 3], name: 'Wohnen', floor: {material: 'gold'}})).toMatchObject({done: 1, cut: 1});
+        expect(Object.values(b.doc.rooms).some(x => x.name === 'Wohnen')).toBe(true);
+        // of what depends on each other the order does not matter, and nothing of it is still nothing
+        expect(go({op: 'set_item', item: 's', finishes: {shade: red}})).toMatchObject({done: 0, failed: 1});
+        expect(go({op: 'set_wall', wall: 'w1', finish: {material: 'gold'}, seen_from: [3, 3]})).toMatchObject({done: 0, failed: 1});
+    });
+    it('raises no alarm at curtains, in plants and in the free corner of a corner sofa', () => {
+        const {go, b} = bench();
+        go(HOUSE, {op: 'item', type: 'curtain', at: [3, 0.45], facing: 'bottom', as: 'v'}, {op: 'item', type: 'pot-ficus', at: [8, 6], as: 'f'}, {op: 'item', type: 'sofa-corner', at: [5, 4], facing: 'bottom', as: 'e'});
+        expect(go({op: 'item', type: 'pot-flowers', at: [3, 0.56], elevation: 0.9}).lines[0]).not.toContain('stands in');
+        expect(go({op: 'item', type: 'pot-succulent', at: [8, 6], elevation: 1}).lines[0]).not.toContain('stands in');
+        const e = placed(b, 'e'), side = (x: number, y: number) => go({op: 'item', type: 'pouf', at: [e.x + x * (e.w / 2 - 0.3), e.y + y * (e.d / 2 - 0.3)], w: 0.5, d: 0.5}).lines[0]!.includes(' stands in ');
+        expect([side(-1, 1), side(1, 1)].filter(Boolean)).toHaveLength(1);
+        expect(side(0, -1)).toBe(true);
+    });
+    it('says when a size is not what the thing is made for', () => {
+        const {b, go} = bench();
+        go(HOUSE);
+        const r = go({op: 'item', type: 'sofa-corner', at: [5, 4], facing: 'bottom', w: 9, as: 'e'});
+        expect(placed(b, 'e').w).toBe(9);
+        expect(r.lines[0]).toMatch(/NOTE: w 9 is outside what sofa-corner is made for \(2–4\)/);
+        expect(go({op: 'set_item', item: 'e', w: 3}).lines[0]).not.toContain('made for');
+    });
+    it('says when a thing hangs in the air beside what it should stand on', () => {
+        const {go} = bench();
+        go(HOUSE, {op: 'item', type: 'table-dining', at: [3, 3], facing: 'bottom', as: 't'});
+        expect(go({op: 'item', type: 'pot-succulent', on: 't', at: [3.2, 3]}).lines[0]).not.toContain('air');
+        expect(go({op: 'item', type: 'pot-succulent', on: 't', at: [6, 6]}).lines[0]).toMatch(/not over i1.*hangs in the air/);
+    });
+    it('takes along what stands on a thing, turned with it', () => {
+        const {b, go} = bench();
+        go(HOUSE, {op: 'item', type: 'table-dining', at: [3, 3], facing: 'bottom', as: 't'}, {op: 'item', type: 'pot-succulent', on: 't', at: [3.5, 3], as: 'p'}, {op: 'item', type: 'pouf', at: [3, 5], as: 'n'});
+        const r = go({op: 'set_item', item: 't', at: [6, 4], facing: 'left', h: 0.9}), p = placed(b, 'p'), top = placed(b, 't');
+        expect(r.lines[0]).toMatch(/came along: i2/);
+        expect([p.x, p.y]).toEqual([6, 4.5]);
+        expect(p.elevation).toBeCloseTo(top.h * 1, 2);
+        expect(placed(b, 'n')).toMatchObject({x: 3, y: 5});
+        expect(go({op: 'set_item', item: 't', name: 'Tisch'}).lines[0]).not.toContain('along');
+    });
+    it('gives a room the same area everywhere, with a pillar and a drawn room in it', () => {
+        const {b, go} = bench();
+        go(HOUSE, {op: 'walls', points: [[6, 4], [7, 4], [7, 5], [6, 5]], closed: true, thickness: 0.2});
+        const outer = Object.values(b.doc.rooms).find(r => r.holes?.length)!;
+        b.change(d => { d.rooms['drawn'] = {id: 'drawn', levelId: b.levelId, name: 'Essen', polygon: [{x: 1, y: 1}, {x: 4, y: 1}, {x: 4, y: 3}, {x: 1, y: 3}], auto: false, floor: {material: 'parquet'}, ceiling: {material: 'paint'}}; });
+        const name = b.refs.name('room', outer.id), told = new RegExp(`${name} "[^"]*" ([\\d.]+) m²`).exec(tell(b.doc, b.refs, b.levelId))![1]!;
+        expect(Number(told)).toBeCloseTo(9.27 * 7.27 - 1.44 - 6, 1);
+        expect(go({op: 'set_room', room: name, name: 'Wohnen'}).lines[0]).toContain(` ${told} m²`);
+        expect(go({op: 'walls', points: [[20, 0], [22, 0], [22, 2], [20, 2]], closed: true}).lines[0]).toContain(` ${told} m²`);
+    });
+    it('says that a room under another storey has a ceiling all the same', () => {
+        const {go} = bench();
+        go(HOUSE);
+        expect(go({op: 'set_room', at: [3, 3], open_ceiling: true}).lines[0]).toMatch(/NOTE: a storey lies over it/);
+        expect(go({op: 'set_room', at: [3, 3], level: 'L2', open_ceiling: true}).lines[0]).not.toContain('NOTE');
+    });
+});
+
+describe('the surfaces of an imported model', async () => {
+    const made = await importModel('t.zip', namelessTable()), type = itemTypeOf(made.asset, made.model!, made.meta ?? {});
+    registerItemType(type);
+    const PAINT = {material: 'paint', color: '#224466'};
+
+    it('are told apart by where they are', () => {
+        const [top, post, foot] = seenSurfaces(type);
+        expect(top).toMatchObject({slot: 'Material__93', high: 1});
+        expect(top!.low).toBeGreaterThan(0.85);
+        expect(foot).toMatchObject({slot: 'Material__7', low: 0});
+        expect(foot!.high).toBeLessThan(0.15);
+        expect(post!.slot).toBe('Material__12');
+        expect(seenSurfaces(type)).toHaveLength(3);
+    });
+    it('stand in the description once the model stands in the house, under a short name that is understood', () => {
+        const {b, go} = bench();
+        b.change(d => { d.assets[made.asset.id] = made.asset; });
+        const short = /asset:\w{7}(?= "t")/.exec(tell(b.doc, b.refs, b.levelId))![0];
+        expect(tell(b.doc, b.refs, b.levelId)).not.toContain('Material__93');
+        go(HOUSE);
+        const r = go({op: 'item', type: short, at: [3, 3], facing: 'bottom', as: 't'});
+        expect(r.lines[0]).toMatch(/its surfaces: Material__93 #996633 \d+% top, Material__12 #808080 \d+% 10–90% up, Material__7 #1a1a1a \d+% foot/);
+        expect(Object.values(b.doc.items)[0]!.type).toBe(type.id);
+        expect(tell(b.doc, b.refs, b.levelId)).toMatch(/Material__93 #996633 \d+% top/);
+        expect(go({op: 'set_item', item: 't', finishes: {top: PAINT}}).lines[0]).toMatch(/NOT DONE.*Material__93 #996633 \d+% top.*"all"/);
+    });
+    it('are painted all at once', () => {
+        const {b, go} = bench();
+        go(HOUSE, {op: 'item', type: type.id, at: [3, 3], facing: 'bottom', as: 't'});
+        go({op: 'set_item', item: 't', finishes: {all: PAINT, Material__7: {material: 'metal'}}});
+        expect(Object.values(b.doc.items)[0]!.finishes).toMatchObject({Material__93: PAINT, Material__12: PAINT, Material__7: {material: 'metal'}});
     });
 });

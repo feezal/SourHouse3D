@@ -43,6 +43,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   it out. Its parts belong to the window (`ref.part: 'shaft'`), its hole to `groundHoles`.
 - **Bars are spread, their gap is stored** (`geom/bars.ts`): `barGap` of a barrier or a stair is the widest clear gap between two bars, because that is what the building rules ask for. How many
   there are follows for each field between two posts; `barrierGaps` and `stairGaps` say what came of it. Without `barGap` the older spacing stays, so no house changes its look.
+- **What is overhead is found too** (`geom/rooms.ts` `floorsOver`, `isOpenAbove`): `Room.openCeiling` means open to the roof. Under another storey, that one's slab is
+  the ceiling, at its own height and in the room's finish, whatever the switch says; exports, the inspector and the assistant ask `isOpenAbove`, not the switch.
 - **Rooms are found** from the walls after each change (a store reconciler) and matched to the rooms that were there, so names and
   finishes survive. Hand-drawn rooms (`auto: false`) are for terraces and balconies.
 - **A roof is a footprint with settings per edge** (slope, gable, half hip; pitch). The presets (Satteldach, Walmdach…) only fill these in.
@@ -94,6 +96,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   database and the server and write nothing down, not even in the list of houses; `have`, `open` and `sync` are not for this. Its short names carry the house in front (`H1:w3`) and
   are refused by every operation but `copy_from`, which goes through the clipboard's commands (`model/commands/between.ts`). Of names, ids and texts in houses nothing reaches the
   model but through `said` and `id` in `describe.ts`: somebody else may have written them. In 3D there is one house at a time, so of another one there is only the plan.
+- **The answer to an operation is what the assistant steers by.** With a wrong field in `item` or `set_…` the rest is done and the answer says LEFT OUT and why; a NOTE is for
+  what one would see at once and must not be a false alarm. Imported models are described by what can be seen of each surface (`catalog/surfaces.ts`), under a short name.
 - **The browser's database is where one works, the server has the copy all devices share** (`io/sync.ts`, rules in its head comment; `server/projects.mjs`).
   A save names the revision it was made from. New states are taken over only while the session is `quiet`, with `store.follow`: storey, view, camera and selection stay
   as they are, undo is cleared, the state before stays as a version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
@@ -120,5 +124,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   not a second one. The height follows the visual viewport, because Safari lays its keyboard over the page.
   Everything on it is 40 px or more (`ui/base.ts`, checked by `e2e/phone.e2e.ts`), and where a finger points the hints say so in a finger's words (`ui/touch-hints.ts`):
   tools go on writing them for mouse and keys.
+- **A menu on right click has nothing of its own** (`ui/menus.ts`): its entries are names of commands from `ui/commands.ts`, which is what the palette lists and the rail
+  shows; `test/menus.test.ts` fails when one is not there. A new function is an `Action` first, then a line in `MENUS`. The views only say that a menu was asked for and where
+  (`sh-menu`, when the right button was let go without a drag); the shell opens it, and only over a tool that has `menu()`: whoever draws gets none. Lists use `rowMenu`.
 - **It looks at its own work** (`HouseView.photograph`): the camera is lent out for one synchronous task, by day and with the whole house shown, and is back
   before the browser paints. Photos of the person are drawn anew before they are sent (size, no metadata); the originals stay here for `zoom_photo`.

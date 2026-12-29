@@ -5,11 +5,14 @@ import {Chat, type Answer} from '../src/assistant/chat.ts';
 import type {Draft, Kept, Keeper} from '../src/assistant/keep.ts';
 import {operationText, systemText} from '../src/assistant/knowledge.ts';
 import {ProviderError, type Call, type Content, type Dump, type Hearing, type Provider, type Result, type Turn} from '../src/assistant/provider.ts';
-import {allItemTypes} from '../src/catalog/index.ts';
+import {allItemTypes, registerItemType} from '../src/catalog/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {findServer} from '../src/io/server.ts';
 import {emptyHome} from '../src/model/doc.ts';
+import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
+import {importModel} from '../src/io/sh3d-import/read-asset.ts';
 import {Store} from '../src/model/store.ts';
+import {namelessTable} from './sh3d-import-home.ts';
 
 const usage = {in: 10, out: 5, read: 100, write: 0};
 const turn = (stop: Turn['stop'], ...calls: Call[]): Turn => ({stop, calls, usage});
@@ -87,6 +90,19 @@ describe('the conversation', () => {
         expect(s.store.doc).toEqual(was);
         expect(a.undone).toBe(true);
         expect(s.chat.canUndo(a)).toBe(false);
+    });
+    it('finds the surfaces of an imported model in what it is told, and repaints the whole piece in one step', async () => {
+        const made = await importModel('t.zip', namelessTable());
+        registerItemType(itemTypeOf(made.asset, made.model!, made.meta ?? {}));
+        const s = setup(() => turn('tools', build('a', 'Streichen', {op: 'set_item', item: 'i1', finishes: {all: {material: 'paint', color: '#224466'}}})), () => turn('done'));
+        s.store.update('x', d => {
+            d.assets[made.asset.id] = made.asset;
+            d.items['table'] = {id: 'table', levelId: d.levels[0]!.id, type: `asset:${made.asset.id}`, x: 1, y: 1, elevation: 0, rotation: 0, w: 1, d: 1, h: 1};
+        });
+        await s.chat.send('Mach den Tisch blau');
+        expect(s.words(0)).toMatch(/Material__93 #996633 \d+% top, Material__12 #808080 .*Material__7 #1a1a1a \d+% foot/);
+        expect(s.last().pieces).toMatchObject([{state: 'done'}]);
+        expect(Object.values(s.store.doc.items['table']!.finishes!).map(f => f.color)).toEqual(Array(4).fill('#224466'));
     });
     it('does not take back what the person did afterwards', async () => {
         const s = setup(() => turn('tools', build('a', 'x', HOUSE)), () => turn('done'));

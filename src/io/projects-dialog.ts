@@ -4,6 +4,7 @@ import {ref} from 'lit/directives/ref.js';
 import {fmtWhen as when, t} from '../i18n/index.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {PHONE, ShElement, controls} from '../ui/base.ts';
+import {closeMenu, rowMenu} from '../ui/context-menu.ts';
 import '../ui/icons.ts';
 import {storeyArea} from '../geom/rooms.ts';
 import {listProjects, listVersions, loadProject, loadVersion, type ProjectInfo, type VersionInfo} from './db.ts';
@@ -15,6 +16,8 @@ import type {House, Question, Remote, Sync} from './sync.ts';
 import {readHome} from './validate.ts';
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+/** What can be done to a house. Its buttons, its rows on a phone and its menu on right click all show this one list. */
+interface Deed { id: string; icon: string; label: string; danger?: boolean; run(): void }
 /** an earlier state: one of the server has a number */
 interface State { time: number; rev?: number; by?: string }
 
@@ -279,14 +282,42 @@ export class ProjectsDialog extends ShElement {
             }}></div>`;
     }
 
+    #deeds(p: House): Deed[] {
+        return [
+            {id: 'rename', icon: 'edit', label: t('io.projects.rename'), run: () => { this.renaming = p.id; this.more = null; }},
+            {id: 'copy', icon: 'copy', label: t('file.duplicate'), run: () => { this.more = null; void this.#do(() => this.#with(p, () => this.session.copy(p.id))); }},
+            {id: 'versions', icon: 'history', label: t('io.versions'), run: () => void this.#states(p)},
+            // asked once more in the place of the buttons, which on a phone lie behind one
+            {id: 'delete', icon: 'trash', label: t('io.projects.delete.this'), danger: true, run: () => { this.more = p.id; this.deleting = p.id; }},
+        ];
+    }
+    /** the house whose menu is open */
+    #asking: Id | null = null;
+    #menu = (e: MouseEvent, p: House, called: string): void => {
+        if (this.renaming === p.id || this.deleting === p.id) return;
+        const line = ({id, icon, label, danger, run}: Deed) => ({id: `house.${id}`, icon, label, run, ...(danger ? {danger} : {})}), deeds = this.#deeds(p);
+        this.#asking = p.id;
+        rowMenu(this.editor, () => ({title: called, groups: [
+            {entries: [{id: 'house.open', icon: 'folder', label: t('io.projects.open'), run: () => this.#go(p)}]},
+            {entries: deeds.filter(d => !d.danger).map(line)}, {entries: deeds.filter(d => d.danger).map(line)},
+        ]}), e, this.renderRoot.querySelector('dialog')!);
+    };
+    #go(p: House): void {
+        void this.#do(() => this.sync.open(p.id), true);
+    }
+    /** another device may delete a house while its menu is open */
+    protected override updated(): void {
+        if (!this.#asking || this.sync.houses(this.list ?? []).some(p => p.id === this.#asking)) return;
+        this.#asking = null;
+        closeMenu();
+    }
+
     /** On a phone: one house per row, and what can be done to it behind one button, each with its word. */
     #row(p: House, tag: string | undefined) {
         const called = tag ? t('io.tagged', {name: p.name, tag}) : p.name, more = this.more === p.id, there = this.sync.remotes.some(r => r.id === p.id);
-        const act = (name: string, label: string, run: () => void, danger = false) =>
-            html`<button class="act ${danger ? 'danger' : ''}" @click=${run}><sh-icon name=${name}></sh-icon>${label}</button>`;
-        return html`<article class="house row ${p.id === this.session.projectId ? 'current' : ''}" data-id=${p.id}>
+        return html`<article class="house row ${p.id === this.session.projectId ? 'current' : ''}" data-id=${p.id} @contextmenu=${(e: MouseEvent) => this.#menu(e, p, called)}>
             ${this.renaming === p.id ? html`<div class="open">${this.#plan(p)}<div>${this.#renamer(p)}</div></div>`
-                : html`<button class="open" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${this.#plan(p)}<span>${this.#name(p, tag)}<span class="about">${this.#about(p)}</span></span></button>
+                : html`<button class="open" @click=${() => this.#go(p)}>${this.#plan(p)}<span>${this.#name(p, tag)}<span class="about">${this.#about(p)}</span></span></button>
                     <button class="btn more" aria-expanded=${more} aria-label=${t('io.projects.more', {name: called})} @click=${() => { this.more = more ? null : p.id; this.deleting = null; }}><sh-icon name="more"></sh-icon></button>`}
             ${!more ? nothing : this.deleting === p.id ? html`<div class="sure" role="alertdialog" aria-label=${t('io.projects.delete')}>
                     <p>${t(there && knownServer()?.login ? 'io.projects.delete.sure.all' : there ? 'io.projects.delete.sure.back' : 'io.projects.delete.sure', {name: called})}</p>
@@ -296,22 +327,20 @@ export class ProjectsDialog extends ShElement {
                         this.deleting = null;
                         this.more = null;
                     })}>${t('io.projects.delete')}</button></div>`
-                : html`<div class="acts">
-                    ${act('edit', t('io.projects.rename'), () => { this.renaming = p.id; this.more = null; })}
-                    ${act('copy', t('file.duplicate'), () => { this.more = null; void this.#do(() => this.#with(p, () => this.session.copy(p.id))); })}
-                    ${act('history', t('io.versions'), () => void this.#states(p))}
-                    ${act('trash', t('io.projects.delete.this'), () => (this.deleting = p.id), true)}</div>`}
+                : html`<div class="acts">${this.#deeds(p).map(d => html`<button class="act ${d.danger ? 'danger' : ''}" @click=${d.run}><sh-icon name=${d.icon}></sh-icon>${d.label}</button>`)}</div>`}
         </article>`;
     }
 
     #house(p: House, tag: string | undefined) {
         if (PHONE?.matches) return this.#row(p, tag);
         const current = p.id === this.session.projectId, plan = this.#plan(p), called = tag ? t('io.tagged', {name: p.name, tag}) : p.name;
-        const icon = (name: string, label: string, run: () => void) =>
-            html`<button class="btn sm" data-tip=${label} data-tip-side="end" aria-label="${label}: ${called}" @click=${run}><sh-icon name=${name} size="16"></sh-icon></button>`;
-        return html`<article class="house ${current ? 'current' : ''}" data-id=${p.id}>
+        const button = ({icon, label, danger, run}: Deed) => {
+            const word = danger ? t('io.projects.delete') : label;
+            return html`<button class="btn sm" data-tip=${word} data-tip-side="end" aria-label="${word}: ${called}" @click=${run}><sh-icon name=${icon} size="16"></sh-icon></button>`;
+        };
+        return html`<article class="house ${current ? 'current' : ''}" data-id=${p.id} @contextmenu=${(e: MouseEvent) => this.#menu(e, p, called)}>
             ${this.renaming === p.id ? html`${plan}${this.#renamer(p)}`
-                : html`<button class="open" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${plan}${this.#name(p, tag)}</button>`}
+                : html`<button class="open" @click=${() => this.#go(p)}>${plan}${this.#name(p, tag)}</button>`}
             <p class="about">${this.#about(p)}</p>
             <div class="foot">${this.deleting === p.id
                 ? html`<span class="grow">${t(this.sync.on && knownServer()?.login ? 'io.projects.delete.all' : 'io.projects.delete.ask')}</span>
@@ -320,10 +349,7 @@ export class ProjectsDialog extends ShElement {
                         this.deleting = null;
                     })}>${t('io.projects.delete')}</button>
                     <button class="btn sm" @click=${() => (this.deleting = null)}>${t('io.projects.keep')}</button>`
-                : html`${icon('edit', t('io.projects.rename'), () => (this.renaming = p.id))}
-                    ${icon('copy', t('file.duplicate'), () => void this.#do(() => this.#with(p, () => this.session.copy(p.id))))}
-                    ${icon('history', t('io.versions'), () => void this.#states(p))}
-                    ${icon('trash', t('io.projects.delete'), () => (this.deleting = p.id))}`}
+                : this.#deeds(p).map(button)}
             </div>
         </article>`;
     }

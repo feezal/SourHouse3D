@@ -7,7 +7,7 @@ import {onLanguage, t} from '../i18n/index.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import type {HouseModel, Part} from '../build/types.ts';
 import type {StoreEvent} from '../model/store.ts';
-import type {OverlayShape, PlanPointer} from '../tools/types.ts';
+import type {MenuAsk, OverlayShape, PlanPointer} from '../tools/types.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
 import {Cinema} from './cinema.ts';
 import {cornersOf, CameraRig, type Pose} from './camera.ts';
@@ -260,7 +260,10 @@ export class HouseView extends LitElement {
         on('dblclick', e => this.editor.pointer('doubleClick', this.#pointer(e)));
         on('dragover', e => this.#dragged(e, false));
         on('drop', e => this.#dragged(e, true));
-        on('contextmenu', e => e.preventDefault());
+        // the browser's own menu stays where something is typed; ours comes when the button is let go and it was no turn
+        on('contextmenu', e => {
+            if (!(e.composedPath()[0] instanceof HTMLInputElement)) e.preventDefault();
+        });
         win('keydown', e => {
             if (e.code === 'Space') this.#space = true;
         });
@@ -617,8 +620,9 @@ export class HouseView extends LitElement {
         const far = Math.max(60, this.rig.focus * 4);
         if (!q || q.distanceTo(ray.origin) > far) q = ray.at(far, new Vector3()).setY(base);
         const lift = hit ? this.#house!.lift(hit.part.levelId) : 0;
+        const first = (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
         return {
-            p: {x: q.x, y: q.z}, hit: (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null, ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
+            p: {x: q.x, y: q.z}, hit: first, under: () => first ? [first, ...this.#house!.pickAll(ray).filter(r => r.id !== first.id)] : [], ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
             ray: {origin: ray.origin.toArray(), dir: ray.direction.toArray()},
             handle: targetAt(this.#targets, x, y)?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
             clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button),
@@ -654,6 +658,8 @@ export class HouseView extends LitElement {
     }
 
     #down(e: PointerEvent): void {
+        // in the field at the pointer the button is the browser's
+        if (e.button === 2 && e.composedPath()[0] instanceof HTMLInputElement) return;
         this.focus({preventScroll: true});
         this.#touch = e.pointerType === 'touch';
         this.setPointerCapture(e.pointerId);
@@ -671,7 +677,7 @@ export class HouseView extends LitElement {
             this.#leaveHome();
             this.rig.startPan(this.#under(e));
             this.#mode = 'pan';
-        } else if (e.button === 2) this.#startTurn(e);
+        } else if (e.button === 2) this.#mode = 'maybe';
         else if (e.button === 0) {
             if (this.#belongsToTool(pointer)) {
                 this.#mode = 'tool';
@@ -707,8 +713,11 @@ export class HouseView extends LitElement {
         if (s && this.#mode === 'maybe') {
             if (Math.hypot(e.clientX - s.x, e.clientY - s.y) < (this.#touch ? 8 : 4)) return;
             this.#startTurn({clientX: s.x, clientY: s.y});
-            s.x = e.clientX;
-            s.y = e.clientY;
+            // the right button is there for turning: it loses nothing of the way
+            if (s.button !== 2) {
+                s.x = e.clientX;
+                s.y = e.clientY;
+            }
             this.#showCursor();
         }
         if (s && this.#mode === 'look') {
@@ -779,12 +788,27 @@ export class HouseView extends LitElement {
             if (to) this.#walker!.click(to.p, to.normal, to.floor, to.part);
         } else if (mode === 'turn') this.rig.endTurn();
         else if (mode === 'pan') this.rig.endPan();
+        else if (mode === 'maybe' && s.button === 2) {
+            if (e.type === 'pointerup') this.#askMenu(e);
+        }
         else if (mode === 'maybe') {
             this.editor.pointer('down', s.pointer);
             this.editor.pointer('up', {...this.#pointer(e), button: s.button});
         } else if (mode === 'tool') this.editor.pointer('up', {...this.#pointer(e), button: s.button});
         this.#showCursor();
         this.invalidate();
+    }
+
+    #askMenu(e: PointerEvent): void {
+        const pointer = this.#pointer(e);
+        this.dispatchEvent(new CustomEvent<MenuAsk>('sh-menu', {detail: {pointer, own: pointer.handle !== null}, bubbles: true, composed: true}));
+    }
+    /** Where these things are on the screen, client pixels; null when they are not in the picture. */
+    placeOf(refs: readonly EntityRef[]): {x: number; y: number} | null {
+        const box = this.#house?.bounds(refs);
+        if (!box || box.isEmpty() || !this.#width) return null;
+        const p = box.getCenter(new Vector3()).project(this.rig.camera), r = this.getBoundingClientRect();
+        return Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || p.z > 1 ? null : {x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height};
     }
 
     /** Where a click leads: to the floor under the pointer, or up to what stands there. */

@@ -1,12 +1,14 @@
 // The house in words and numbers, for a model that cannot see it.
 import {allItemTypes, itemType} from '../catalog/index.ts';
+import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
+import type {ItemType} from '../catalog/types.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
-import type {Finish, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
+import type {Finish, HomeDoc, Id, Pt, Roof, Room} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -26,6 +28,32 @@ export function finishText(f: Finish | undefined): string {
 }
 /** Names come from the person or from files: one line, no quotes that could end the text around them. */
 export const said = (s: string): string => `"${s.replace(/[\s"<>]+/g, ' ').trim().slice(0, 80)}"`;
+
+/** The name of a type as the model gets it: that of an imported model is long and stands in every line. `modelNamed` finds it again. */
+export const typeName = (type: string): string => id(type.replace(/^asset:asset-(\w{7})\w+$/, 'asset:$1'));
+export function modelNamed(name: string): ItemType | undefined {
+    const m = /^asset:(\w{7})$/.exec(name), found = m ? allItemTypes().filter(t => t.id.startsWith(`asset:asset-${m[1]!}`)) : [];
+    return found.length === 1 ? found[0] : undefined;
+}
+
+/** Smaller ones than this are counted, not named. */
+const SEEN = 0.04;
+function whereOn(f: SurfaceFact): string {
+    const v = Math.round(f.low * 100), w = Math.round(f.high * 100);
+    const tall = f.low >= 0.6 ? 'top' : f.high <= 0.4 ? 'foot' : f.low >= 0.25 && f.high <= 0.75 ? 'middle' : f.high - f.low > 0.9 ? '' : `${v}–${w}% up`;
+    return [tall, f.back >= 0.7 ? 'front' : f.front <= 0.3 ? 'back' : ''].filter(Boolean).join(' ');
+}
+/** The surfaces of an imported model: colour, share of what one sees, place. '' when there is nothing to choose from. */
+export function surfacesText(type: ItemType, all = false): string {
+    const list = type.id.startsWith('asset:') ? seenSurfaces(type) : [];
+    if (list.length < (all ? 1 : 2)) return '';
+    const named = all ? list : list.filter(f => f.share >= SEEN), rest = list.slice(named.length);
+    const out = named.map(f => [id(f.slot), f.picture ? 'picture' : type.slots.find(s => s.id === f.slot)?.finish.color ?? '', `${Math.max(1, Math.round(f.share * 100))}%`, whereOn(f)].filter(Boolean).join(' '));
+    if (rest.length) out.push(`${rest.length} small`);
+    return out.join(', ');
+}
+/** What the floor of a room measures, less what others take of it: the same number wherever it is said. */
+export const areaText = (doc: HomeDoc, r: Room): string => `${n(Math.round((roomFacts(doc, r.id)?.area ?? area(r.polygon)) * 10) / 10)} m²`;
 
 /** The point on the plan over a place on a slope: so far along its eave, so far in from it. */
 function onSlope(r: Roof, edge: number, along: number, inwards: number): Pt {
@@ -59,8 +87,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     const rooms = onLevel(doc.rooms, levelId);
     if (rooms.length) out.push('Rooms (clear inner outline):');
     for (const r of rooms) {
-        const f = roomFacts(doc, r.id);
-        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${n(Math.round((f?.area ?? area(r.polygon)) * 10) / 10)} m² ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${isOpenAbove(doc, r) ? ', open to the roof' : ''}${r.auto ? '' : '; drawn by hand'}`);
+        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${areaText(doc, r)} ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${isOpenAbove(doc, r) ? ', open to the roof' : ''}${r.auto ? '' : '; drawn by hand'}`);
     }
     const stairs = onLevel(doc.stairs, levelId);
     if (stairs.length) out.push('Stairs:');
@@ -74,7 +101,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${id(k)}: ${finishText(f)}`).join('; ');
         const par = params(i.params).join(' ');
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${id(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         out.push(roofText(r, refs));
@@ -111,7 +138,10 @@ export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): str
         else out.push(head, ...levelText(doc, l.id, refs));
     }
     const own = current === undefined ? [] : allItemTypes().filter(t => t.id.startsWith('asset:'));
-    if (own.length) out.push('## Imported models in this project (usable as item types)', ...own.slice(0, 80).map(t => `${t.id} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}`));
+    const used = new Set(Object.values(doc.items).map(i => i.type));
+    // those that stand in the house first: they are the ones somebody talks about
+    if (own.length) out.push('## Imported models in this project (usable as item types; of those in use the surfaces for `finishes`: name, own colour, share of what one sees, where. "all" = the whole piece)',
+        ...own.toSorted((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))).slice(0, 80).map(t => [`${typeName(t.id)} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}`, used.has(t.id) ? surfacesText(t) : ''].filter(Boolean).join(': ')));
     return out.join('\n');
 }
 
@@ -125,7 +155,7 @@ export function outline(doc: HomeDoc, refs: Refs): string {
         out.push(storeyHead(doc, l, refs), [
             ...(b ? [`wall axes within ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}`, `walls ${thick.map(t => `${walls.filter(w => n(w.thickness) === t).length} of ${t}`).join(', ')}`] : ['no walls']),
             ...count(openings, 'door or window', 'doors and windows'),
-            ...(rooms.length ? [`rooms ${rooms.slice(0, 40).map(r => `${said(r.name)} ${n(Math.round((roomFacts(doc, r.id)?.area ?? area(r.polygon)) * 10) / 10)} m²`).join(', ')}`] : []),
+            ...(rooms.length ? [`rooms ${rooms.slice(0, 40).map(r => `${said(r.name)} ${areaText(doc, r)}`).join(', ')}`] : []),
             ...count(onLevel(doc.stairs, l.id), 'stair', 'stairs'), ...count(onLevel(doc.items, l.id), 'thing', 'things'), ...count(onLevel(doc.zones, l.id), 'ground area', 'ground areas'), ...count(onLevel(doc.barriers, l.id), 'fence or railing', 'fences and railings'),
         ].join('; '));
         for (const r of onLevel(doc.roofs, l.id)) out.push(roofText(r, refs));
@@ -137,7 +167,7 @@ export function outline(doc: HomeDoc, refs: Refs): string {
 export function selectionText(doc: HomeDoc, refs: Refs, sel: readonly {kind: Parameters<Refs['name']>[0]; id: Id}[]): string {
     return sel.slice(0, 20).map(r => {
         const i = r.kind === 'item' ? doc.items[r.id] : undefined, w = r.kind === 'wall' ? doc.walls[r.id] : undefined, room = r.kind === 'room' ? doc.rooms[r.id] : undefined;
-        const more = i ? ` (${itemType(i.type)?.id ?? i.type} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
+        const more = i ? ` (${typeName(i.type)} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
         return refs.name(r.kind, r.id) + more;
     }).join(', ');
 }

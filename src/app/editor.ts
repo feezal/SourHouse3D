@@ -60,7 +60,10 @@ export interface Action {
     group: 'file' | 'edit' | 'view' | 'tool' | 'level' | 'object' | 'help';
     enabled?(): boolean;
     checked?(): boolean;
-    run(): void | Promise<void>;
+    /** `at`: the place that was meant, when it is run from a menu opened there */
+    run(at?: PlanPointer): void | Promise<void>;
+    /** a switch for a panel: opens it, and never puts it away */
+    show?(): void;
 }
 
 export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye';
@@ -88,6 +91,8 @@ export class Editor {
     viewHint: string | null = null;
     /** the last pointer position over a view, for the HUD and for pasting */
     lastPointer: PlanPointer | null = null;
+    /** where something was last taken with a press: from there one goes on to what lies below it */
+    lastPress: PlanPointer | null = null;
 
     /** The 3D view draws coarser while something moves, because the machine is slow; for the view menu. */
     eased = false;
@@ -236,7 +241,10 @@ export class Editor {
     /** For the views. The tool is told, then everybody redraws the overlay. */
     pointer(type: 'down' | 'move' | 'up' | 'doubleClick', e: PlanPointer): void {
         this.lastPointer = e;
-        if (type === 'down') this.#asked = null;
+        if (type === 'down') {
+            this.#asked = null;
+            this.lastPress = e;
+        }
         this.#tool?.[type]?.(e);
         this.emit('overlay');
     }
@@ -266,9 +274,9 @@ export class Editor {
         for (const a of list) this.actions.set(a.id, a);
         this.emit('actions');
     }
-    run(id: string): void {
+    run(id: string, at?: PlanPointer): void {
         const a = this.actions.get(id);
-        if (a && (a.enabled?.() ?? true)) void a.run();
+        if (a && (a.enabled?.() ?? true)) void a.run(at);
     }
 
     notify(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']): void {

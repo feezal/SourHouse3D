@@ -6,6 +6,8 @@ import {setLevelHeight} from '../model/commands/index.ts';
 import type {Level} from '../model/types.ts';
 import {addLevelHere, removeLevelHere, sees3d, seesWhole} from './actions.ts';
 import {ShElement, controls, dismissable, shortcutLabel} from './base.ts';
+import {rowMenu} from './context-menu.ts';
+import {menuOf} from './menus.ts';
 import './icons.ts';
 import './number-field.ts';
 
@@ -74,6 +76,25 @@ export class LevelBar extends ShElement {
         super();
         this.open = false;
     }
+    /** The card of the current storey with its name ready to be typed over. */
+    rename(): void {
+        const at = this.renderRoot.querySelector<HTMLElement>('.level[aria-checked="true"]');
+        if (!this.open && at) this.#show(at);
+        void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLInputElement>('#level-name')?.select());
+    }
+    #show(at: HTMLElement): void {
+        this.#top = at.offsetTop;
+        this.open = true;
+        this.toggleAttribute('open', true);
+        this.#off = dismissable(this, this.#close);
+    }
+    #menu(level: Level, e: MouseEvent): void {
+        const {store} = this.editor;
+        rowMenu(this.editor, () => {
+            if (!store.doc.levels.some(l => l.id === level.id)) return null;
+            return menuOf(this.editor, undefined, 'storey');
+        }, e, undefined, () => store.levelId === level.id || goToStorey(store, level.id));
+    }
     #close = () => {
         this.#off?.();
         this.#off = null;
@@ -89,10 +110,7 @@ export class LevelBar extends ShElement {
         // the house was closed: the click opened it. The next one asks for the storey's measures
         const opened = this.editor.lookInto();
         if (this.open || (opened && sees3d(this.editor))) return this.#close();
-        this.#top = (e.currentTarget as HTMLElement).offsetTop;
-        this.open = true;
-        this.toggleAttribute('open', true);
-        this.#off = dismissable(this, this.#close);
+        this.#show(e.currentTarget as HTMLElement);
     }
     #rename(level: Level, e: Event): void {
         const name = (e.target as HTMLInputElement).value.trim();
@@ -116,7 +134,7 @@ export class LevelBar extends ShElement {
             ${levels.map((l, i) => html`
                 ${i > 0 && l.elevation < -0.01 && levels[i - 1]!.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}
                 <button class="level" role="radio" data-level=${l.id} aria-checked=${l.id === store.levelId} data-tip="${l.name} · ${fmt(l.elevation)}" data-tip-side="left" aria-expanded=${this.open && l.id === store.levelId}
-                    @click=${(e: Event) => this.#press(l, e)}>${levelCode(l.name)}</button>
+                    @click=${(e: Event) => this.#press(l, e)} @contextmenu=${(e: MouseEvent) => this.#menu(l, e)}>${levelCode(l.name)}</button>
                 ${i === levels.length - 1 && l.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}`)}
             </div>
             <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side="left" aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>

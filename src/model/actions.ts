@@ -1,6 +1,7 @@
 // Actions on the document that need no pointer: undo, delete, duplicate, levels…
 import type {Action, Editor} from '../app/editor.ts';
 import {t} from '../i18n/index.ts';
+import type {PlanPointer} from '../tools/types.ts';
 import {COLLECTION, levelOf} from './doc.ts';
 import {
     ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, switchable, turn, turnStair, type Clip,
@@ -57,13 +58,19 @@ export function registerModelActions(editor: Editor): void {
         });
         if (n === 0) editor.notify(t('edit.locked'));
     };
-    const paste = () => {
+    const paste = (at?: PlanPointer) => {
         if (!clip) return;
         const c = clip, levelId = store.levelId, hanging = editor.tool?.id === 'paste' ? (editor.tool as {place?(more: boolean): void}) : null;
         // once more while one hangs on the pointer: that one stays here
         if (hanging) return hanging.place?.(true);
+        const loose = editor.tools.has('paste') && c.entries.some(e => !['opening', 'dormer', 'roofWindow'].includes(e.kind));
+        // a place was pointed at: there it is set down
+        if (at && loose) {
+            editor.setTool('paste', {clip: c, at});
+            return (editor.tool as {place?(more: boolean): void} | null)?.place?.(false);
+        }
         // to another storey it goes to the very same place first; here it hangs on the pointer. A door alone finds its place beside the other one.
-        if ((levelId === c.levelId || been.has(levelId)) && editor.tools.has('paste') && c.entries.some(e => !['opening', 'dormer', 'roofWindow'].includes(e.kind))) {
+        if ((levelId === c.levelId || been.has(levelId)) && loose) {
             return editor.setTool('paste', {clip: c, ...(editor.lastPointer ? {at: editor.lastPointer} : {})});
         }
         pasted++;
@@ -123,7 +130,7 @@ export function registerModelActions(editor: Editor): void {
     };
     const canStep = (by: 1 | -1) => store.doc.levels[store.doc.levels.findIndex(l => l.id === store.levelId) + by] !== undefined;
 
-    const edit = (id: string, icon: string, shortcut: string | undefined, enabled: () => boolean, run: () => void, more: Partial<Action> = {}): Action =>
+    const edit = (id: string, icon: string, shortcut: string | undefined, enabled: () => boolean, run: Action['run'], more: Partial<Action> = {}): Action =>
         ({id, label: id, icon, ...(shortcut ? {shortcut} : {}), group: 'edit', enabled, run, ...more});
     editor.registerAction(
         edit('edit.undo', 'undo', 'Ctrl+Z', () => store.canUndo || store.busy, () => store.undo()),

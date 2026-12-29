@@ -1,7 +1,8 @@
-// What furniture stands in the way of. Nothing is refused: some do put a wardrobe before a window, but they should know.
+// What stands on a piece of furniture, and what that stands in the way of. Nothing is refused: some do put a wardrobe before a window, but they should know.
 import {itemType} from '../../catalog/index.ts';
 import {openingPlace} from '../../geom/openings.ts';
-import {dot, sub} from '../../geom/vec.ts';
+import {dot, rotate, sub} from '../../geom/vec.ts';
+import {onLevel} from '../doc.ts';
 import {itemCorners} from './reshape.ts';
 import type {HomeDoc, Id, Item} from '../types.ts';
 
@@ -33,4 +34,15 @@ export function hiddenWindows(doc: HomeDoc, i: Omit<Item, 'id'>): Id[] {
         out.push(o.id);
     }
     return out;
+}
+
+/** The small things that stand on this one: they go along when it is moved. An imported model says nothing of a surface, there it is its top. */
+export function ridersOf(doc: HomeDoc, i: Item): Item[] {
+    const surface = itemType(i.type)?.surface ?? (i.type.startsWith('asset:') ? 1 : undefined);
+    if (surface === undefined) return [];
+    const top = i.elevation + i.h * surface;
+    return onLevel(doc.items, i.levelId).filter(x => {
+        const q = rotate(sub(x, i), -i.rotation);
+        return x.id !== i.id && Math.abs(x.elevation - top) < 0.02 && Math.abs(q.x) <= i.w / 2 && Math.abs(q.y) <= i.d / 2;
+    });
 }

@@ -21,7 +21,7 @@ import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, si
 import {angleOf} from './snap.ts';
 import {flipStair, stairStrip} from '../geom/stairs.ts';
 import {TUNE} from './tuning.ts';
-import type {Hud, OverlayShape, PlanPointer, Tool} from './types.ts';
+import type {Hud, MenuAsk, OverlayShape, PlanPointer, Tool} from './types.ts';
 import {showMeasure} from './units.ts';
 
 interface Press {
@@ -132,6 +132,15 @@ export class SelectTool extends BaseTool {
         } else if (p.marquee) this.#take(p, e);
         else if (p.handle?.startsWith('m:') && this.#one && !this.#adds(p, e)) this.#edit = {ref: this.#one, id: p.handle.slice(2), at: {x: e.clientX, y: e.clientY}};
         else if (!p.handle || this.#adds(p, e)) this.#click(p.ref && seenFrom(this.editor.store.doc, p.ref, e), e.shift || e.ctrl);
+    }
+
+    /** What is selected stays so, also as one of several; anything else is taken first. */
+    menu(ask: MenuAsk | null): void {
+        this.#endNudge();
+        this.#after = this.#edit = null;
+        const s = this.editor.store, ref = ask?.pointer.hit ?? null;
+        if (ask && !ask.own && !(ref && s.isSelected(ref.kind, ref.id))) this.#click(ref && seenFrom(s.doc, ref, ask.pointer), false);
+        this.editor.emit('overlay');
     }
 
     /** With Shift one collects things: a number of the first that lies over its neighbour is not what was meant. */

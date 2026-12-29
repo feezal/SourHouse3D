@@ -9,6 +9,8 @@ import {DRAG_TYPE} from '../plan2d/plan-view.ts';
 import {renderThumbnail} from '../view3d/thumbs.ts';
 import {ShElement, controls, getPrefs} from './base.ts';
 import {placeItem} from './start.ts';
+import {rowMenu} from './context-menu.ts';
+import {menuOfPiece} from './menus.ts';
 import './icons.ts';
 
 const ORDER: CatalogCategory[] = ['living', 'sleeping', 'dining', 'kitchen', 'bath', 'storage', 'office', 'media', 'lighting', 'kids', 'laundry', 'decor',
@@ -156,7 +158,7 @@ export class CatalogPanel extends ShElement {
         const lang = language();
         const cm = (v: number) => Math.round(v * 100);
         return html`<button class="tile" draggable="true" data-item=${x.id} aria-pressed=${active === x.id} title=${x.name[lang]}
-            @click=${() => placeItem(this.editor, x.id)}
+            @click=${() => placeItem(this.editor, x.id)} @contextmenu=${(e: MouseEvent) => rowMenu(this.editor, () => menuOfPiece(this.editor, x), e)}
             @dragstart=${(e: DragEvent) => {
                 e.dataTransfer?.setData(DRAG_TYPE, x.id);
                 e.dataTransfer?.setData('text/plain', x.name[lang]);

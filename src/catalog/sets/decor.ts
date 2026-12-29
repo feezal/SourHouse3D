@@ -110,7 +110,8 @@ function picture({w, d, h}: ItemSize, p: Params, hung?: Hung): ItemPart[] {
     if (p.style === 'frame') {
         frameOf(m, w, h, d, t);
         const [iw, ih] = [field.w + 2 * mat, field.h + 2 * mat];
-        z = d / 2 - 0.009;
+        // a little behind the frame's front, but in a very flat one still before the backing
+        z = Math.max(d / 2 - 0.009, -d / 2 + 0.0098);
         m.slot('frame').box([0, y - mat, -d / 2 + 0.003], [iw, ih, 0.004], {r: 0});
         m.slot(mat ? 'mat' : 'paper').box([0, y - mat, z - 0.003], [iw, ih, 0.003], {r: 0});
     } else if (p.style === 'poster') {

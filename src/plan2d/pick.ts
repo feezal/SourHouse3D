@@ -33,7 +33,17 @@ const edgeDistance = (p: Pt, poly: readonly Pt[], closed = true): {d: number; ed
 /** 0 inside, else the distance to the outline */
 const away = (p: Pt, poly: readonly Pt[]): number => (pointInPolygon(p, poly) ? 0 : edgeDistance(p, poly).d);
 
-export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRef | null {
+export const pick = (doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRef | null => find(doc, levelId, p, o, false)[0] ?? null;
+
+/** Everything there, in the order in which it is taken; what is selected gets no preference. */
+export function pickAll(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRef[] {
+    const seen = new Set<Id>();
+    return find(doc, levelId, p, {...o, selection: []}, true).filter(r => !seen.has(r.id) && seen.add(r.id));
+}
+
+/** `all`: goes on after the first hit. */
+function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): EntityRef[] {
+    const out: EntityRef[] = [];
     const direct: {ref: EntityRef; size: number}[] = [], near: {ref: EntityRef; d: number}[] = [];
     const test = (ref: EntityRef, poly: readonly Pt[], size: number, tolerance = o.tolerance): void => {
         const d = away(p, poly);
@@ -92,19 +102,27 @@ export function pick(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRe
 
     if (direct.length) {
         const kept = direct.find(h => o.selection.some(s => s.kind === h.ref.kind && s.id === h.ref.id));
-        return (kept ?? direct.reduce((a, b) => (b.size < a.size ? b : a))).ref;
+        if (!all) return [(kept ?? direct.reduce((a, b) => (b.size < a.size ? b : a))).ref];
+        out.push(...direct.toSorted((a, b) => a.size - b.size).map(h => h.ref));
     }
-    if (near.length) return near.reduce((a, b) => (b.d < a.d ? b : a)).ref;
+    if (near.length) {
+        if (!all) return [near.reduce((a, b) => (b.d < a.d ? b : a)).ref];
+        out.push(...near.toSorted((a, b) => a.d - b.d).map(h => h.ref));
+    }
 
     if (o.roof) for (const r of onLevel(doc.roofs, levelId)) {
         const e = edgeDistance(p, r.footprint);
-        if (!r.hidden && (e.d <= o.tolerance || (e.d <= r.overhang && !pointInPolygon(p, r.footprint)))) return {kind: 'roof', id: r.id, part: `edge:${e.edge}`};
+        if (!r.hidden && (e.d <= o.tolerance || (e.d <= r.overhang && !pointInPolygon(p, r.footprint)))) {
+            out.push({kind: 'roof', id: r.id, part: `edge:${e.edge}`});
+            if (!all) return out;
+        }
     }
     const rooms = onLevel(doc.rooms, levelId).filter(r => !r.hidden && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
-    if (rooms.length) return {kind: 'room', id: rooms.reduce((a, b) => (area(b.polygon) < area(a.polygon) ? b : a)).id, part: 'floor'};
+    out.push(...rooms.toSorted((a, b) => area(a.polygon) - area(b.polygon)).map(r => ({kind: 'room' as const, id: r.id, part: 'floor'})));
+    if (!all && out.length) return out;
     // later in the document = on top
-    const zone = onLevel(doc.zones, levelId).findLast(z => pointInPolygon(p, z.polygon));
-    if (zone) return {kind: 'zone', id: zone.id};
-    const underlay = onLevel(doc.underlays, levelId).findLast(u => !u.locked && !u.hidden && pointInPolygon(p, pictureCorners(u)));
-    return underlay ? {kind: 'underlay', id: underlay.id} : null;
+    out.push(...onLevel(doc.zones, levelId).filter(z => pointInPolygon(p, z.polygon)).toReversed().map(z => ({kind: 'zone' as const, id: z.id})));
+    if (!all && out.length) return out;
+    out.push(...onLevel(doc.underlays, levelId).filter(u => !u.locked && !u.hidden && pointInPolygon(p, pictureCorners(u))).toReversed().map(u => ({kind: 'underlay' as const, id: u.id})));
+    return out;
 }

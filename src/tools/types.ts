@@ -17,12 +17,21 @@ export interface PlanPointer {
     view: '2d' | '3d';
     /** how many screen pixels a metre is here — tolerances are in pixels */
     pxPerM: number;
+    /** everything at this place, the topmost first; looked up when it is asked for */
+    under?(): EntityRef[];
     clientX: number;
     clientY: number;
     shift: boolean;
     alt: boolean;
     ctrl: boolean;
     button: number;
+}
+
+/** What a view asks the shell for with the event 'sh-menu': the menu of what is there. */
+export interface MenuAsk {
+    pointer: PlanPointer;
+    /** the pointer is on a handle or a number of what is selected: that is meant */
+    own: boolean;
 }
 
 export type OverlayStyle = 'preview' | 'accent' | 'guide' | 'muted' | 'danger' | 'measure';
@@ -90,6 +99,8 @@ export interface Tool {
     move?(e: PlanPointer): void;
     up?(e: PlanPointer): void;
     doubleClick?(e: PlanPointer): void;
+    /** A menu is about to open, by the right button or a key: take what was pointed at. A tool that has none of this draws, and nothing gets in its way. */
+    menu?(ask: MenuAsk | null): void;
     /** true = handled */
     key?(e: KeyboardEvent): boolean;
     /** Esc: end what is going on; false = there was nothing, the editor goes back to the select tool */

@@ -586,6 +586,14 @@ export class HouseScene {
 
     // --- asking --------------------------------------------------------------------------------------------------
     pick(ray: Ray, far = 1000, only?: (part: Part) => boolean): Hit | null {
+        return this.#hits(ray, far, only).next().value ?? null;
+    }
+    /** Everything along the ray, the nearest first. */
+    pickAll(ray: Ray): EntityRef[] {
+        const seen = new Set<Id>();
+        return [...this.#hits(ray, 1000)].map(h => h.ref).filter(r => !seen.has(r.id) && seen.add(r.id));
+    }
+    *#hits(ray: Ray, far: number, only?: (part: Part) => boolean): Generator<Hit, undefined> {
         this.#raycaster.ray.copy(ray);
         this.#raycaster.near = 0.01;
         this.#raycaster.far = far;
@@ -597,13 +605,16 @@ export class HouseScene {
         for (const h of this.#raycaster.intersectObjects(list, false)) {
             const e = h.object.userData.entry as Entry | undefined;
             const normal = h.normal?.clone().transformDirection(h.object.matrixWorld) ?? new Vector3(0, 1, 0);
-            if (e) return {ref: e.part.ref, point: h.point, normal, part: e.part};
+            if (e) {
+                yield {ref: e.part.ref, point: h.point, normal, part: e.part};
+                continue;
+            }
             const wallId = h.object.userData.wallId as Id | undefined;
             const w = wallId ? this.#walls.get(wallId) : undefined;
             const part = w?.parts[0]?.part;
-            if (w && part) return {ref: {kind: 'wall', id: w.wall.id, part: 'top'}, point: h.point, normal, part};
+            if (w && part) yield {ref: {kind: 'wall', id: w.wall.id, part: 'top'}, point: h.point, normal, part};
         }
-        return null;
+        return undefined;
     }
     #room: {model: HouseModel | null; lists: Map<Id, Obstacle[]>} = {model: null, lists: new Map()};
     /** What stands in the way on a storey: walls, panes, railings, furniture. Doors that open do not. */

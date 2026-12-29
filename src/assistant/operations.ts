@@ -12,18 +12,20 @@ import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/ope
 import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
 import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../geom/roof.ts';
-import {levelRooms} from '../geom/rooms.ts';
+import {region, trianglesArea} from '../geom/region.ts';
+import {isOpenAbove, levelRooms} from '../geom/rooms.ts';
 import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets, stairStrip, stripLeast, stripStair, type StairEnd} from '../geom/stairs.ts';
-import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, roundPt, signedArea, sub} from '../geom/vec.ts';
+import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, rotate, roundPt, signedArea, sub} from '../geom/vec.ts';
+import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, partsOn, PARTS, plainWalls, remove, removeLevel,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, partsOn, PARTS, plainWalls, remove, removeLevel, ridersOf,
     setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, takeOver, wallsCollide, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {Recipe} from '../model/store.ts';
 import type {Barrier, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
-import {at, facing, finishText, n, said} from './describe.ts';
+import {areaText, at, facing, finishText, modelNamed, n, said, surfacesText, typeName} from './describe.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
@@ -41,6 +43,8 @@ export class Bench {
     readonly levelId: Id;
     readonly #derive: Derive;
     notes: string[] = [];
+    /** what of the operation could not be done, and why */
+    left = '';
     /** the storeys that were worked on, for the view to go there */
     readonly touched = new Set<Id>();
     /** the other house of this name; throws a Problem when there is none */
@@ -169,9 +173,9 @@ function paintRoom(b: Bench, room: Room, f: Finish, side?: Side): void {
 // ---- things -------------------------------------------------------------------------------------------------------------
 
 function itemTypeIn(id: string): ItemType {
-    const t = itemType(id);
+    const t = itemType(id) ?? modelNamed(id);
     if (!t) {
-        const words = id.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2), near = allItemTypes().filter(x => words.some(w => x.id.includes(w))).slice(0, 12).map(x => x.id);
+        const words = id.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2), near = allItemTypes().filter(x => words.some(w => x.id.includes(w))).slice(0, 12).map(x => typeName(x.id));
         throw new Problem(`there is no "${id}" in the catalogue; ${near.length ? `similar: ${near.join(', ')}` : 'take an id from the list'}`);
     }
     return t;
@@ -224,8 +228,7 @@ function troubles(b: Bench, item: Item): void {
     for (const o of onLevel(doc.items, item.levelId)) {
         if (o.id === item.id || o.hidden || item.hidden || flat(o) || flat(item) || Math.min(o.elevation + o.h, item.elevation + item.h) - Math.max(o.elevation, item.elevation) < 0.02) continue;
         if ((seat(o) && table(item)) || (seat(item) && table(o))) continue;
-        const both = intersectConvex(me, itemCorners(o));
-        if (both && area(both) > 0.12 * Math.min(item.w * item.d, o.w * o.d)) b.note(`it stands in ${b.refs.name('item', o.id)} ${o.type}`);
+        if (!belongs(o, item) && shared(o, item) > 0.12) b.note(`it stands in ${b.refs.name('item', o.id)} ${typeName(o.type)}`);
     }
     if (type?.mount === 'floor' && !flat(item)) for (const w of plainWalls(doc, item.levelId)) {
         const u = norm(sub(w.b, w.a)), l = mul(leftOf(u), w.thickness / 2 - 0.02);
@@ -250,13 +253,40 @@ const ITEM: Record<string, Schema> = {
     elevation: num('height of its bottom above the floor, when it is not the usual one', -5, 20),
     w: num('width, left to right', 0.005, 30), d: num('depth, back to front', 0.005, 30), h: num('height', 0.005, 20),
     mirrored: bool(), params: PARAMS, light: bool('lamps: switched on'), name: str(),
-    finishes: {type: 'object', description: 'finish per slot of the type', additionalProperties: FINISH},
+    finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece', additionalProperties: FINISH},
 };
 function finishesIn(type: ItemType, v: unknown): Record<string, Finish> {
-    return Object.fromEntries(Object.entries((v ?? {}) as Args).map(([slot, f]) => {
-        if (!type.slots.some(s => s.id === slot)) throw new Problem(`${type.id} has no slot "${slot}"; it has ${type.slots.map(s => s.id).join(', ')}`);
-        return [slot, finishIn(f)];
-    }));
+    const out: Record<string, Finish> = {}, given = Object.entries((v ?? {}) as Args), own = (slot: string) => type.slots.some(s => s.id === slot);
+    // the whole piece first, so that a surface named beside it keeps what is said for it; panes stay panes
+    const solid = type.slots.filter(s => s.finish.material !== 'glass'), every = own('all') ? undefined : given.find(([slot]) => slot === 'all');
+    if (every) for (const s of solid.length ? solid : type.slots) out[s.id] = finishIn(every[1]);
+    for (const [slot, f] of given) {
+        if (slot === 'all' && every) continue;
+        if (!own(slot)) throw new Problem(`${typeName(type.id)} has no slot "${slot}"; it has ${surfacesText(type, true) || type.slots.map(s => s.id).join(', ')}, or "all"`);
+        out[slot] = finishIn(f);
+    }
+    return out;
+}
+/** The outline of a thing on the plan, as its symbol shows it: a corner sofa leaves its corner free. */
+function footprint(i: Item): Pt[][] {
+    const type = itemType(i.type), at = (p: Pt): Pt => add(i, rotate({x: i.mirrored ? -p.x : p.x, y: p.y}, i.rotation));
+    const bodies = type?.symbol?.({w: i.w, d: i.d, h: i.h}, resolveParams(type, i.params)).filter(p => p.style === 'body').flatMap(p => pathPolygons(p.d)).filter(r => r.length > 2) ?? [];
+    return bodies.length ? bodies.map(r => r.map(at)) : [itemCorners(i)];
+}
+/** The area two things share on the plan, as a share of the smaller one. */
+function shared(a: Item, b: Item): number {
+    const box = intersectConvex(itemCorners(a), itemCorners(b));
+    if (!box || area(box) < 1e-6) return 0;
+    const A = footprint(a), B = footprint(b), groups = [...A, ...B].map(r => [r]);
+    const size = (from: number, to: number) => trianglesArea(region(groups, i => i.slice(from, to).includes(true)));
+    const both = trianglesArea(region(groups, i => i.slice(0, A.length).includes(true) && i.slice(A.length).includes(true)));
+    return both / Math.max(1e-6, Math.min(size(0, A.length), size(A.length, groups.length)));
+}
+/** In a plant, on a tree and behind a curtain is where things are meant to be. */
+function belongs(a: Item, b: Item): boolean {
+    const curtain = (i: Item) => i.type === 'curtain' || (i.type.startsWith('asset:') && /curtain|drape|vorhang|gardine/i.test(itemType(i.type)?.name.en ?? ''));
+    const plant = (i: Item) => itemType(i.type)?.category === 'plants', volume = (i: Item) => i.w * i.d * i.h;
+    return curtain(a) || curtain(b) || (plant(a) && volume(b) < volume(a)) || (plant(b) && volume(a) < volume(b));
 }
 /** Measures, looks and place of a thing, new or changed. */
 function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
@@ -266,7 +296,10 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
         out.params = next;
         if (type.resized) Object.assign(out, type.resized({w: out.w, d: out.d, h: out.h}, was, next));
     }
-    for (const k of ['w', 'd', 'h'] as const) if (has(a, k)) out[k] = r4(a[k] as number);
+    for (const k of ['w', 'd', 'h'] as const) if (has(a, k)) {
+        const v = out[k] = r4(a[k] as number), min = type.min?.[k] ?? 0, max = type.max?.[k] ?? Infinity;
+        if (v < min - 1e-6 || v > max + 1e-6) b.note(`${k} ${n(v)} is outside what ${typeName(type.id)} is made for (${max === Infinity ? `at least ${n(min)}` : min ? `${n(min)}–${n(max)}` : `at most ${n(max)}`}); it may look wrong`);
+    }
     const fin = finishesIn(type, a['finishes']);
     if (Object.keys(fin).length) out.finishes = {...item.finishes, ...fin};
     if (has(a, 'mirrored')) out.mirrored = a['mirrored'] as boolean;
@@ -282,6 +315,10 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     const spot = side ? against(b, out.levelId, p, side, out.w, out.d, (a['gap'] as number | undefined) ?? 0) : {p, rotation: has(a, 'facing') ? rotationIn(a['facing']) : base && fresh ? base.rotation : item.rotation};
     Object.assign(out, {x: spot.p.x, y: spot.p.y, rotation: spot.rotation});
     const moved = fresh || has(a, 'at') || has(a, 'back_to') || has(a, 'on');
+    if (base && !has(a, 'elevation') && !footprint(base).some(r => pointInPolygon(out, r))) {
+        const c = boundsOf(itemCorners(base))!;
+        b.note(`its middle ${at(out)} is not over ${b.refs.name('item', base.id)}, which takes ${at({x: c.minX, y: c.minY})}–${at({x: c.maxX, y: c.maxY})}: it hangs in the air beside it`);
+    }
     if (has(a, 'elevation')) out.elevation = r4(a['elevation'] as number);
     else if (base) out.elevation = r4(base.elevation + base.h * (itemType(base.type)?.surface ?? 1));
     else if (type.mount === 'ceiling' && (moved || has(a, 'h'))) out.elevation = r4(Math.max(0, (ceilingAt(b.doc, out.levelId, out) ?? levelOf(b.doc, out.levelId)!.height) - out.h));
@@ -293,8 +330,15 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     }
     return out;
 }
-function putItem(b: Bench, item: Item): void {
-    b.change(d => { d.items[item.id] = item; });
+/** What stands on a thing keeps its place on it when that is moved, turned or gets another height. */
+function follow(was: Item, now: Item, riders: readonly Item[]): Item[] {
+    const top = (i: Item) => i.elevation + i.h * (itemType(i.type)?.surface ?? 1), turn = now.rotation - was.rotation, up = top(now) - top(was);
+    if (was.levelId === now.levelId && dist(was, now) < 1e-6 && Math.abs(turn) < 1e-6 && Math.abs(up) < 1e-6) return [];
+    return riders.map(r => ({...r, ...roundPt(add(now, rotate(sub(r, was), turn))), levelId: now.levelId, rotation: r4((((r.rotation + turn) % 360) + 360) % 360), elevation: r4(r.elevation + up)}));
+}
+function putItem(b: Bench, item: Item, along: readonly Item[] = []): void {
+    b.change(d => { for (const i of [item, ...along]) d.items[i.id] = i; });
+    if (along.length) b.note(`what stands on it came along: ${along.map(i => b.refs.name('item', i.id)).join(', ')}`);
     troubles(b, item);
 }
 
@@ -694,15 +738,16 @@ export const OPERATIONS: Record<string, Operation> = {
             const type = itemTypeIn(a['type'] as string), id = newId('item');
             if (!has(a, 'at') && !has(a, 'on')) throw new Problem('say where: `at`, or `on` another thing');
             const it = shapeItem(b, {id, levelId: levelIn(b, a), type: type.id, x: 0, y: 0, elevation: 0, rotation: 0, ...type.size}, a, true);
+            const first = !Object.values(b.doc.items).some(i => i.type === type.id), surfaces = first ? surfacesText(type) : '';
             putItem(b, it);
-            return `${called(b, a, 'item', id)} ${type.id} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}`;
+            return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${surfaces ? `; its surfaces: ${surfaces}` : ''}`;
         },
     },
     set_item: {
         about: 'Moves or changes a thing.', fields: {item: str(), ...ITEM}, need: ['item'],
         run(b, a) {
-            const it = shapeItem(b, b.doc.items[b.refs.get(b.doc, 'item', a['item'] as string)]!, a, false);
-            putItem(b, it);
+            const was = b.doc.items[b.refs.get(b.doc, 'item', a['item'] as string)]!, riders = ridersOf(b.doc, was), it = shapeItem(b, was, a, false);
+            putItem(b, it, riders.length ? follow(was, it, riders) : []);
             return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}`;
         },
     },
@@ -878,7 +923,7 @@ const entityKind = (doc: HomeDoc, id: Id): EntityKind | undefined => (Object.key
 
 function roomsText(b: Bench, levelId: Id): string {
     const rooms = onLevel(b.doc.rooms, levelId);
-    return rooms.length ? `; rooms now ${rooms.map(r => `${b.refs.name('room', r.id)} ${said(r.name)} around ${at(roundPt(centroid(r.polygon)))} ${n(Math.round(area(r.polygon) * 10) / 10)} m²`).join(', ')}` : '; no closed room yet';
+    return rooms.length ? `; rooms now ${rooms.map(r => `${b.refs.name('room', r.id)} ${said(r.name)} around ${at(roundPt(centroid(r.polygon)))} ${areaText(b.doc, r)}`).join(', ')}` : '; no closed room yet';
 }
 function paintOutside(d: HomeDoc, levels: readonly Id[], f: Finish, only?: ReadonlySet<Id>): void {
     for (const levelId of levels) {
@@ -907,8 +952,9 @@ function dressRoom(b: Bench, room: Room, a: Args): string {
         if (has(a, 'depth')) setRoomSize(d, room.id, 'd', a['depth'] as number);
     });
     const now = b.doc.rooms[room.id];
+    if (now && a['open_ceiling'] === true && !isOpenAbove(b.doc, now)) b.note('a storey lies over it: its floor is the ceiling here. A room can only be open where the roof is above it');
     if (!now) return 'the room is gone';
-    return `${b.refs.name('room', now.id)} ${said(now.name)} ${n(Math.round(area(now.polygon) * 10) / 10)} m² ${now.polygon.map(at).join(' ')}`;
+    return `${b.refs.name('room', now.id)} ${said(now.name)} ${areaText(b.doc, now)} ${now.polygon.map(at).join(' ')}`;
 }
 
 // ---- carrying them out --------------------------------------------------------------------------------------------------
@@ -918,20 +964,87 @@ export const operationSchema = (op: string): Schema => {
     return obj({op: oneOf([op], o.about), ...o.fields}, ['op', ...o.need]);
 };
 
-export interface Carried { done: number; failed: number; lines: string[] }
+/** What belongs together: a thing whose new place cannot be had stays where it is and is not put half way. */
+const TOGETHER = [['at', 'back_to', 'facing', 'gap', 'on', 'elevation'], ['finish', 'seen_from']];
+/** The fields of an operation as the pieces that can be done without each other. */
+function piecesOf(a: Args, need: readonly string[]): {name: string; add: Args}[] {
+    const free = Object.keys(a).filter(k => k !== 'op' && !need.includes(k)), out: ReturnType<typeof piecesOf> = [];
+    for (const keys of TOGETHER.map(g => free.filter(k => g.includes(k)))) if (keys.length) out.push({name: keys.join(', '), add: Object.fromEntries(keys.map(k => [k, a[k]]))});
+    for (const k of free) {
+        const v = a[k];
+        if (TOGETHER.some(g => g.includes(k))) continue;
+        if ((k === 'finishes' || k === 'params') && v && typeof v === 'object') for (const [x, f] of Object.entries(v)) out.push({name: `${k}.${x}`, add: {[k]: {[x]: f}}});
+        else out.push({name: k, add: {[k]: v}});
+    }
+    return out;
+}
+const joined = (a: Args, add: Args): Args => ({...a, ...Object.fromEntries(Object.entries(add).map(([k, v]) => [k, k === 'finishes' || k === 'params' ? {...(a[k] as Args | undefined), ...(v as Args)} : v]))});
+
+function runChecked(b: Bench, op: string, a: Args): string {
+    const f = fault(a, operationSchema(op));
+    if (f) throw new Problem(f);
+    return OPERATIONS[op]!.run(b, a);
+}
+/** One wrong field is no reason to lose the others: does what can be done and says what was left out. */
+function runParts(b: Bench, op: string, raw: Args, before: HomeDoc, first: Problem): string {
+    const {fields, need: must} = OPERATIONS[op]!, need = [...must, 'level', ...(op === 'item' ? ['at', 'on', 'back_to', 'facing', 'gap', 'as'] : op === 'set_room' ? ['room', 'at'] : [])].filter(k => Object.hasOwn(fields, k));
+    const attempt = (a: Args): string => {
+        b.doc = before;
+        b.notes = [];
+        return runChecked(b, op, a);
+    };
+    let done: Args = {op, ...Object.fromEntries(Object.entries(raw).filter(([k]) => need.includes(k)))}, kept = 0;
+    // without them nothing can be done at all; that is then what there is to say
+    if (op === 'item') attempt(done);
+    let open = piecesOf(raw, need);
+    if (!open.length) throw first;
+    let why = new Map<string, string>();
+    // a piece may need another one that comes after it (the colour of a shutter)
+    for (let more = true; more;) {
+        more = false;
+        why = new Map();
+        for (const x of open) {
+            try {
+                attempt(joined(done, x.add));
+                done = joined(done, x.add);
+                kept++;
+                more = true;
+                open = open.filter(o => o !== x);
+            } catch (e) {
+                if (!(e instanceof Problem)) throw e;
+                why.set(x.name, e.message);
+            }
+        }
+        if (!why.size) break;
+    }
+    const left = [...why].map(([name, text]) => `${name}: ${text}`).join('; ');
+    if (!kept && op !== 'item') throw new Problem(left);
+    const text = attempt(done);
+    b.left = left;
+    return text;
+}
+
+/** `cut`: how many of those done were done only in part */
+export interface Carried { done: number; failed: number; cut: number; lines: string[] }
 /** One after the other. What cannot be done leaves no trace and does not stop the others. */
 export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
-    const out: Carried = {done: 0, failed: 0, lines: []};
+    const out: Carried = {done: 0, failed: 0, cut: 0, lines: []};
     operations.forEach((raw, i) => {
         const before = b.doc, op = (raw as {op?: unknown} | null)?.op;
         b.notes = [];
+        b.left = '';
         try {
             if (typeof op !== 'string' || !Object.hasOwn(OPERATIONS, op)) throw new Problem(`there is no operation "${String(op)}"; there are ${Object.keys(OPERATIONS).join(', ')}`);
-            const f = fault(raw, operationSchema(op));
-            if (f) throw new Problem(f);
-            const text = OPERATIONS[op]!.run(b, raw as Args);
+            let text: string;
+            try {
+                text = runChecked(b, op, raw as Args);
+            } catch (e) {
+                if (!(e instanceof Problem) || (op !== 'item' && !op.startsWith('set_'))) throw e;
+                text = runParts(b, op, raw as Args, before, e);
+            }
             out.done++;
-            out.lines.push(`${i + 1} ${op}: ${text}${b.notes.length ? ` — NOTE: ${b.notes.join('; ')}` : ''}`);
+            if (b.left) out.cut++;
+            out.lines.push(`${i + 1} ${op}: ${text}${b.left ? ` — LEFT OUT ${b.left}` : ''}${b.notes.length ? ` — NOTE: ${b.notes.join('; ')}` : ''}`);
         } catch (e) {
             b.doc = before;
             out.failed++;

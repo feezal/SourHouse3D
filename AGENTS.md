@@ -22,6 +22,7 @@ optional one in `server/` (plain JavaScript for Node 20) keeps the assistant's k
 7. **Derived things stay derived.** Rooms, sloped ceilings, valleys, stair holes, wall joints follow from what the user drew;
    there is no "attach", "rebuild" or "convert" command.
 8. **Defaults are German residential building** (36.5 cm outer walls, 11.5 cm partitions, 2.50 m clear height, 38° pitch…).
+9. **Context menus only double:** every function in one is also reachable without a right click, in a panel, a toolbar, the main menu or the command palette.
 
 The interaction details and numbers: [docs/research/ux-research.md](docs/research/ux-research.md),
 [docs/research/game-ux.md](docs/research/game-ux.md). The structure: [docs/architecture.md](docs/architecture.md).

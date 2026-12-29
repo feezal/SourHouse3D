@@ -11,7 +11,7 @@ import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import type {EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
-import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, translate, type Scope} from './commands.ts';
+import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, translate, type Scope} from './commands.ts';
 import {dormerLimit} from '../geom/roof.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
@@ -216,7 +216,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
     const way = travel(start), moving = new Set(refs.map(r => r.id));
     const main = grabbed.kind === 'item' ? ctx.doc.items[grabbed.id] : undefined;
     // small things on a table that is moved go along
-    const riders = main && refs.length === 1 && !copy && !alone ? ridersOf(ctx.doc, main) : [];
+    const riders = main && refs.length === 1 && !copy && !alone ? ridersOf(ctx.doc, main).map((x): EntityRef => ({kind: 'item', id: x.id})) : [];
     for (const r of riders) moving.add(r.id);
     const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false, boxes: true, skip: copy ? new Set() : moving, ...(refs.every(r => gardenThing(ctx.doc, r)) ? {outside: true} : {})});
     const single = refs.length === 1 ? main : undefined;
@@ -329,15 +329,6 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
         ],
         note: () => notes(...words.map(say), single && !roof && coversNote(ctx.doc, {...single, ...add(single, delta), rotation: rotation ?? single.rotation, elevation: elevation ?? single.elevation})),
     };
-}
-
-function ridersOf(doc: HomeDoc, i: Item): EntityRef[] {
-    if (itemType(i.type)?.surface === undefined) return [];
-    const top = i.elevation + i.h * itemType(i.type)!.surface!;
-    return onLevel(doc.items, i.levelId).filter(x => {
-        const q = rotate(sub(x, i), -i.rotation);
-        return x.id !== i.id && Math.abs(x.elevation - top) < 0.02 && Math.abs(q.x) <= i.w / 2 && Math.abs(q.y) <= i.d / 2;
-    }).map(x => ({kind: 'item', id: x.id}));
 }
 
 /** The plan points of an entity: what is snapped and what the marquee asks for. */

@@ -143,6 +143,7 @@ register({
     'io.refused.damaged': {de: 'Der Server konnte „{name}“ nicht lesen und hat den alten Stand behalten. Auf diesem Gerät ist alles gespeichert.', en: 'The server could not read “{name}” and has kept the old state. Everything is saved on this device.'},
     'io.refused.full': {de: 'Der Server hat keinen Platz mehr. Auf diesem Gerät ist alles gespeichert.', en: 'The server has no room left. Everything is saved on this device.'},
     'io.projects.current': {de: 'Hier geöffnet', en: 'Open here'},
+    'io.projects.open': {de: 'Öffnen', en: 'Open'},
     'io.projects.rename': {de: 'Umbenennen', en: 'Rename'},
     'io.projects.delete': {de: 'Löschen', en: 'Delete'},
     'io.projects.delete.ask': {de: 'Endgültig löschen?', en: 'Delete for good?'},

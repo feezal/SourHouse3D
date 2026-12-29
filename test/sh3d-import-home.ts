@@ -42,6 +42,15 @@ export const HOME = `<?xml version='1.0'?><home version='7200' name='/tmp/test.s
 export const sh3d = (xml = HOME) => zipSync({
     'Home.xml': strToU8(xml), '1/table.obj': strToU8(TABLE), '1/table.mtl': strToU8(MTL), '2/door.obj': strToU8(DOOR), '2/table.mtl': strToU8(MTL), '3/window.obj': strToU8(WINDOW), '3/table.mtl': strToU8(MTL),
 });
+/** A table whose materials have no names that say anything: a top, a post, a foot, and a screw inside the top that nobody sees. */
+export const namelessTable = () => {
+    const at = (text: string, x: number, y: number, z: number) => text.replace(/^v (\S+) (\S+) (\S+)$/gm, (_, a: string, b: string, c: string) => `v ${Number(a) + x} ${Number(b) + y} ${Number(c) + z}`);
+    const colour = (name: string, kd: string) => `newmtl ${name}\nKd ${kd}\n`;
+    return zipSync({
+        't.obj': strToU8(`mtllib t.mtl\n${at(box(2, 0.1, 1, 'Material__93', 'a', 0), 0, 0.9, 0)}${at(box(0.2, 0.8, 0.2, 'Material__12', 'b', 8), 0.9, 0.1, 0.4)}${at(box(1, 0.1, 0.8, 'Material__7', 'c', 16), 0.5, 0, 0.1)}${at(box(0.02, 0.02, 0.02, 'Material__1', 'd', 24), 1, 0.92, 0.5)}`),
+        't.mtl': strToU8(colour('Material__93', '0.6 0.4 0.2') + colour('Material__12', '0.5 0.5 0.5') + colour('Material__7', '0.1 0.1 0.1') + colour('Material__1', '1 0 0')),
+    });
+};
 /** One lamp, and one piece whose model is missing. */
 export const library = () => zipSync({
     'PluginFurnitureCatalog.properties': strToU8('id=x\nname#1=Lamp\ncategory#1=Lights\nmodel#1=/m/table.obj\nwidth#1=40\ndepth#1=20\nheight#1=50\nlightSourceX#1=10\nlightSourceY#1=10\nlightSourceZ#1=25\nlightSourceColor#1=#FFEEDD\nmodel#2=/none.obj\nwidth#2=1\ndepth#2=1\nheight#2=1\n'),

@@ -5,7 +5,7 @@ import {fmtLength, onLanguage, t} from '../i18n/index.ts';
 import {otherEnd, type End} from '../model/commands/index.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
-import type {Hud, PlanPointer} from '../tools/types.ts';
+import type {Hud, MenuAsk, PlanPointer} from '../tools/types.ts';
 import {onPictures, picture} from '../io/pictures.ts';
 import './loupe.ts';
 import './walk-eye.ts';
@@ -14,7 +14,7 @@ import type {PlacedChip} from '../tools/chips.ts';
 import {covered, overlaySvg, targetAt, type Target} from './overlay.ts';
 import {FONT, SCREEN, planCss, washScreen} from './palette.ts';
 import {layingDefs} from './patterns.ts';
-import {pick} from './pick.ts';
+import {pick, pickAll} from './pick.ts';
 import {contentSeen} from './plan-bounds.ts';
 import {OVER, UNDER, planScene, shapeOf, type Layer, type PlanNode, type Scene} from './scene.ts';
 import {n, n2} from './svg.ts';
@@ -749,13 +749,14 @@ export class PlanView extends LitElement {
         const number = target || this.#pressed ? null : this.#numberAt(s, kind === 'touch' ? 10 : 0);
         if ((number?.id ?? null) !== this.#number) { this.#number = number?.id ?? null; this.#mark('overlay'); }
         this.#cursorOf(target ?? number);
+        const o = {
+            tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture,
+            roof: this.editor.settings.showRoof, roofsInHand: this.#roofs, selection: store.selection,
+        };
         return {
             p, handle: hot ?? this.#number, view: '2d', pxPerM: this.#view.scale, clientX: e.clientX, clientY: e.clientY,
             shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: e.button,
-            hit: pick(store.doc, store.levelId, p, {
-                tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture,
-                roof: this.editor.settings.showRoof, roofsInHand: this.#roofs, selection: store.selection,
-            }),
+            hit: pick(store.doc, store.levelId, p, o), under: () => pickAll(store.doc, store.levelId, p, o),
         };
     }
     #send(type: 'down' | 'move' | 'up' | 'doubleClick', e: MouseEvent): void {
@@ -857,9 +858,10 @@ export class PlanView extends LitElement {
             this.#flush();
         }
         if (this.#pan?.id === e.pointerId) {
-            this.#panned = this.#pan.moved;
+            const click = !this.#pan.moved && e.button === 2;
             this.#pan = null;
             this.#cursor();
+            if (click) this.#askMenu(e);
             return;
         }
         if (this.#pressed || this.#taken) this.#send('up', e);
@@ -896,13 +898,19 @@ export class PlanView extends LitElement {
         this.#send('down', e);
         this.#send('up', e);
     };
-    #panned = false;
-    /** After a drag with the right button there is no menu; without one, the shell may show its own. */
-    #onMenu = (e: MouseEvent): void => {
-        e.preventDefault();
-        if (this.#panned) e.stopPropagation();
-        this.#panned = false;
-    };
+    /** The browser's own menu never comes here. Ours waits for the button to be let go: only then it was no drag, and the systems disagree on when they ask. */
+    #onMenu = (e: MouseEvent): void => e.preventDefault();
+    #askMenu(e: PointerEvent): void {
+        const pointer = this.#pointer(e, 'up');
+        this.dispatchEvent(new CustomEvent<MenuAsk>('sh-menu', {detail: {pointer, own: this.#hot !== null}, bubbles: true, composed: true}));
+    }
+    /** Where these things are on the screen, client pixels; null when they are not in the picture. */
+    placeOf(refs: readonly EntityRef[]): Pt | null {
+        const box = boundsOf(refs.flatMap(r => pointsOf(this.editor.store.doc, this.editor.store.levelId, r)));
+        if (!box || !this.#shown) return null;
+        const p = toScreen(this.#view, {x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2}), r = this.getBoundingClientRect();
+        return p.x < 0 || p.y < 0 || p.x > r.width || p.y > r.height ? null : {x: r.left + p.x, y: r.top + p.y};
+    }
 
     #onWheel = (e: WheelEvent): void => {
         e.preventDefault();
