@@ -1,0 +1,56 @@
+// What the file menu can do.
+import type {Action, Editor} from '../app/editor.ts';
+import {t} from '../i18n/index.ts';
+import {download, fileName, whyNot, type Files} from './files.ts';
+import {pngOf} from './plan-picture.ts';
+import type {Session} from './session.ts';
+import {planSvg} from '../plan2d/export.ts';
+
+export function fileActions(editor: Editor, session: Session, files: Files): Action[] {
+    const {store} = editor;
+    const drawn = (): boolean => {
+        const d = store.doc;
+        return [d.walls, d.items, d.roofs, d.stairs, d.zones, d.barriers, d.rooms].some(r => Object.keys(r).length > 0);
+    };
+    const act = (id: string, icon: string, run: Action['run'], more: Partial<Action> = {}): Action => ({id, label: id, icon, group: 'file', run, ...more});
+    /** An export: made after the "running" note is on the screen, saved as a download. */
+    const save = (id: string, icon: string, extension: string, type: string, make: () => Promise<BlobPart>, slow = false): Action =>
+        act(id, icon, async () => {
+            const name = fileName(store.doc, extension);
+            try {
+                if (slow) {
+                    editor.notify(t('io.exporting'));
+                    await new Promise(go => setTimeout(go, 60));
+                }
+                download(name, new Blob([await make()], {type}));
+                editor.notify(t('io.exported', {name}), 'success');
+            } catch (e) {
+                console.error(e);
+                editor.notify(t('io.export.failed', {why: whyNot(e)}), 'error');
+            }
+        }, {enabled: drawn});
+    const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden});
+
+    return [
+        act('file.new', 'plus', async () => void (await session.create())),
+        act('file.projects', 'house', async () => {
+            await import('./projects-dialog.ts');
+            if (document.querySelector('sh-projects')) return;
+            document.body.append(Object.assign(document.createElement('sh-projects'), {editor, session}));
+        }, {shortcut: 'Ctrl+Shift+O'}),
+        act('file.demo', 'house', async () => void (await session.demo())),
+        act('file.open', 'folder', () => files.pick(), {shortcut: 'Ctrl+O'}),
+        act('file.duplicate', 'copy', async () => void (await session.duplicate()), {enabled: drawn}),
+        act('file.save', 'download', () => files.save(), {shortcut: 'Ctrl+S'}),
+        act('file.saveAs', 'download', () => files.save(true), {shortcut: 'Ctrl+Shift+S'}),
+        // the exporters are only loaded when somebody exports
+        save('file.export.feezal', 'house', '-feezal.glb', 'model/gltf-binary', async () => (await (await import('./feezal.ts')).feezalGlb(store.doc, editor.model)).glb, true),
+        save('file.export.glb', 'cube', '.glb', 'model/gltf-binary', async () =>
+            (await (await import('./model-glb.ts')).modelGlb(store.doc, editor.model, (await import('./browser-image.ts')).jpegImage)).glb, true),
+        save('file.export.sh3d', 'file', '.sh3d', 'application/zip', async () =>
+            (await import('./sh3d-export.ts')).sh3dFile(store.doc, editor.model, (await import('./browser-image.ts')).jpegImage), true),
+        save('file.export.svg', 'plan', '.svg', 'image/svg+xml', async () => plan()),
+        // 1 : 100 at 300 dpi
+        save('file.export.png', 'plan', '.png', 'image/png', () => pngOf(plan(), undefined, 300 / 25.4)),
+    ];
+}

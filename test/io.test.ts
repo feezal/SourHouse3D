@@ -1,0 +1,82 @@
+import {expect, test} from 'vitest';
+import {strToU8, zipSync} from 'fflate';
+import {contentId} from '../src/io/assets.ts';
+import {packProject, unpackProject} from '../src/io/project-file.ts';
+import {readHome} from '../src/io/validate.ts';
+import {surplusVersions} from '../src/io/versions.ts';
+import {addHouseBlock} from '../src/model/commands/index.ts';
+import {emptyHome} from '../src/model/doc.ts';
+import type {HomeDoc} from '../src/model/types.ts';
+
+const house = (): HomeDoc => {
+    const d = emptyHome('Haus');
+    addHouseBlock(d, {x: 0, y: 0, w: 10, h: 8}, {full: 1, knee: 0.75});
+    return d;
+};
+
+test('a house goes through a file unchanged', () => {
+    const d = house(), bytes = new Uint8Array([1, 2, 3]), id = contentId(bytes);
+    d.assets[id] = {id, name: 'Sofa', kind: 'model', format: 'glb'};
+    const p = unpackProject(packProject(d, new Map([[id, bytes]])));
+    expect(p.doc).toEqual(JSON.parse(JSON.stringify(d)));
+    expect(p.problems).toEqual([]);
+    expect(p.assets.get(id)).toEqual(bytes);
+});
+
+test('broken parts are left out, the rest stays; unknown fields are kept', () => {
+    const d = JSON.parse(JSON.stringify(house())), n = Object.keys(d.walls).length, [first, second] = Object.keys(d.walls);
+    d.walls[first!].thickness = 'thick';
+    d.walls[second!].height = null;
+    d.walls[second!].later = {a: 1};
+    d.openings.o = {id: 'o', wallId: first, kind: 'door', type: 'door', pos: 1, width: 1, height: 2, sill: 0};
+    d.items.x = {id: 'x', levelId: 'nowhere', type: 'sofa', x: 0, y: 0, elevation: 0, rotation: 0, w: 1, d: 1, h: 1};
+    delete d.zones;
+    const r = readHome(d);
+    expect(Object.keys(r.doc.walls).length).toBe(n - 1);
+    expect(r.doc.walls[second!]).toMatchObject({later: {a: 1}});
+    expect(r.doc.walls[second!]!.height).toBeUndefined();
+    expect(r.doc.openings).toEqual({});
+    expect(r.doc.items).toEqual({});
+    expect(r.doc.zones).toEqual({});
+    expect(r.problems.length).toBe(4);
+});
+
+test('a kind only a newer version knows is shown as a plain one; ids that every object has are refused', () => {
+    const d = JSON.parse(JSON.stringify(house())) as Record<string, Record<string, Record<string, unknown>>>;
+    const [wall] = Object.values(d['walls']!), levelId = wall!['levelId'], square = [{x: 0, y: 0}, {x: 2, y: 0}, {x: 2, y: 2}];
+    d['openings'] = {o: {wallId: wall!['id'], kind: 'window', type: 'window-triangle', pos: 1, width: 1, height: 1, sill: 1}};
+    d['zones'] = {z: {levelId, kind: 'tennis', polygon: square, finish: {material: 'grass'}, height: 0}, constructor: {levelId, kind: 'lawn', polygon: square, finish: {material: 'grass'}, height: 0}};
+    const r = readHome(d);
+    expect(r.doc.openings['o']!.type).toBe('window');
+    expect(Object.entries(r.doc.zones).map(([id, z]) => [id, z.kind])).toEqual([['z', 'paving']]);
+    expect(r.problems.toSorted()).toEqual(['openings.o.type', 'zones.constructor', 'zones.z.kind']);
+});
+
+test('what is not a house is refused', () => {
+    const fault = (fn: () => unknown): unknown => {
+        try {
+            fn();
+        } catch (e) {
+            return (e as {fault?: string}).fault;
+        }
+        return 'none';
+    };
+    expect(fault(() => readHome({...house(), format: 'sourhouse/2'}))).toBe('newer');
+    expect(fault(() => readHome([]))).toBe('home');
+    expect(fault(() => readHome({format: 'sourhouse/1', levels: []}))).toBe('home');
+    expect(fault(() => unpackProject(new Uint8Array(40)))).toBe('zip');
+    expect(fault(() => unpackProject(zipSync({'a.txt': strToU8('a')})))).toBe('home');
+    expect(fault(() => unpackProject(zipSync({'home.json': strToU8('{')})))).toBe('home');
+});
+
+test('versions thin out with age', () => {
+    const now = Date.UTC(2026, 5, 1, 12), min = 60_000, times: number[] = [];
+    for (let t = now - 60 * 24 * 60 * min; t < now; t += 10 * min) times.push(t);
+    const gone = new Set(surplusVersions(times, now)), kept = times.filter(t => !gone.has(t));
+    expect(kept.length).toBeGreaterThan(50);
+    expect(kept.length).toBeLessThan(90);
+    expect(kept.slice(-3)).toEqual(times.slice(-3));
+    expect(kept[0]).toBe(times[0]);
+    // once thinned they stay
+    expect(surplusVersions(kept, now)).toEqual([]);
+});

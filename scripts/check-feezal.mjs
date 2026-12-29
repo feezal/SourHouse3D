@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Reads our exports with feezal's own code, from a checkout of feezal that is NOT a dependency of this project:
+//   node scripts/check-feezal.mjs [house.sourhouse|house.sh3d] [--demo] [--all] [--out folder] [--feezal ~/repos/feezal]
+// It prints what feezal understands and fails when something is missing.
+import {readFileSync, writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {parseArgs} from 'node:util';
+import {HouseBuilder} from '../src/build/house.ts';
+import {feezalGlb} from '../src/io/feezal.ts';
+import {sh3dFile} from '../src/io/sh3d-export.ts';
+import {importHome} from '../src/io/sh3d-import/import.ts';
+import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
+import {registerItemType} from '../src/catalog/index.ts';
+import {unpackProject} from '../src/io/project-file.ts';
+import {demoHome} from '../src/model/demo.ts';
+import {exportHouse} from '../test/io-house.ts';
+
+const {values, positionals} = parseArgs({allowPositionals: true, options: {out: {type: 'string'}, feezal: {type: 'string', default: `${homedir()}/repos/feezal`}, all: {type: 'boolean'}, demo: {type: 'boolean'}}});
+const www = `${values.feezal}/www`, element = `${www}/packages/@feezal/feezal-element-basic-house-3d`;
+const {readPlan} = await import(`${element}/runtime/plan.js`);
+const {HouseView} = await import(`${element}/runtime/house-view.js`);
+const {StateLayer} = await import(`${element}/runtime/state-layer.js`);
+const {GLTFLoader} = await import(`${www}/node_modules/three/examples/jsm/loaders/GLTFLoader.js`);
+const {Box3} = await import(`${www}/node_modules/three/build/three.module.js`);
+globalThis.self ??= globalThis;
+globalThis.ProgressEvent ??= class {};
+
+let failed = 0;
+const check = (what, ok, more = '') => {
+    if (!ok) failed++;
+    console.log(ok ? '  ok  ' : ' FAIL ', what, more);
+};
+
+
+/** Another program's house: what an import makes of it goes out again. */
+async function imported(bytes) {
+    const {doc, assets} = await importHome(bytes);
+    for (const a of assets) if (a.model) registerItemType(itemTypeOf(a.asset, a.model, a.meta));
+    return doc;
+}
+const file0 = positionals[0], given = file0 && new Uint8Array(readFileSync(file0));
+const doc = given ? (file0.endsWith('.sh3d') ? await imported(given) : unpackProject(given).doc) 
+    : values.demo ? demoHome() : exportHouse({everyItem: values.all});
+// a hidden storey is not in the GLB
+const hidden = new Set(doc.levels.filter(l => l.hidden).map(l => l.id)), shown = e => !e.hidden && !hidden.has(e.levelId ?? doc.walls[e.wallId]?.levelId);
+const count = rec => Object.values(rec).filter(shown).length;
+const model = new HouseBuilder().build(doc);
+
+console.log('\nGLB');
+let t = performance.now();
+const {glb, stats} = await feezalGlb(doc, model);
+console.log('      ', stats, `${Math.round(performance.now() - t)} ms`);
+if (values.out) writeFileSync(`${values.out}/feezal.glb`, glb);
+const plan = readPlan(glb);
+check('readPlan sees a house', plan !== null);
+check('storeys', plan.storeys.length === doc.levels.length - hidden.size, plan.storeys.map(s => s.name).join(', '));
+const named = Object.values(doc.zones).filter(z => z.name && shown(z)).length;
+check('rooms', plan.index.rooms.length === count(doc.rooms) + named, plan.index.rooms.map(r => `${r.name || r.id} ${r.area}`).join(', '));
+const pieces = plan.levels.flatMap(l => l.pieces), kinds = k => pieces.filter(p => p.kind === k);
+const doors = Object.values(doc.openings).filter(o => shown(o) && o.kind !== 'opening').length;
+check('doors and windows', kinds('door').length + kinds('window').length >= doors, `${kinds('door').length} + ${kinds('window').length}`);
+check('lamps', kinds('light').length === new Set(model.lights.filter(l => shown(doc.items[l.ref.id])).map(l => l.ref.id)).size);
+check('unique ids', new Set(pieces.map(p => p.id)).size === pieces.length);
+
+const {scene} = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');
+const view = Object.create(HouseView.prototype);
+view.scene = {};
+view.root = scene;
+view.info = view._classify(scene);
+view._splitRoofs();
+const roles = {};
+for (const m of view.info.meshes) roles[m.role] = (roles[m.role] ?? 0) + 1;
+check('runtime mode', view.info.mode === 'house', JSON.stringify(roles));
+const roofs = model.parts.some(p => p.role === 'roof' && !hidden.has(p.levelId));
+check('the roof is a roof', !roofs || roles.roof > 0);
+const layer = new StateLayer({info: view.info, root: scene});
+const cut = pieces.filter(p => p.ranges?.opaque || p.ranges?.glass).filter(p => layer.pieceMeshes(p.id).length === 0);
+check('every piece can be cut out', cut.length === 0, cut.map(p => p.name).join(', '));
+for (const p of kinds('door').concat(kinds('window'))) {
+    const leaves = layer._leafNodes(p), turning = leaves.filter(l => l.userData.type === 'hinge');
+    if (!turning.length) continue;
+    // open, a leaf stands on the front side of the wall
+    const front = [-Math.sin(p.angle), Math.cos(p.angle)];
+    const out = turning.every(l => {
+        const q = l.quaternion.clone();
+        l.rotateY(l.userData.turn);
+        l.updateMatrixWorld(true);
+        const b = new Box3().setFromObject(l), d = ((b.min.x + b.max.x) / 2 - p.position[0]) * front[0] + ((b.min.z + b.max.z) / 2 - p.position[2]) * front[1];
+        l.quaternion.copy(q);
+        l.updateMatrixWorld(true);
+        return d > p.size[2] / 4;
+    });
+    check(`leaves of ${p.name} open to the front`, out);
+}
+console.log('\n.sh3d, through feezal\'s importer');
+t = performance.now();
+const file = await sh3dFile(doc, model);
+console.log('      ', `${Math.round(file.length / 1024)} KB, ${Math.round(performance.now() - t)} ms`);
+if (values.out) writeFileSync(`${values.out}/house.sh3d`, file);
+const {importSh3d} = await import(`${element}/import/import.js`);
+const {glb: glb2, report} = await importSh3d(file, {sourceName: 'house.sh3d'});
+if (values.out) writeFileSync(`${values.out}/via-sh3d.glb`, glb2);
+console.log('      ', JSON.stringify(report.counts), '\n       problems:', report.problems.length ? report.problems.join(' | ') : 'none');
+const plan2 = readPlan(glb2), pieces2 = plan2.levels.flatMap(l => l.pieces);
+check('rooms', plan2.index.rooms.length === Object.values(doc.rooms).filter(r => !r.hidden).length);
+check('no generated ids', Object.values(report.idsGenerated).every(v => v === 0), JSON.stringify(report.idsGenerated));
+check('all models read', report.counts.skipped === 0);
+check('doors and windows are told apart', kinds('door').filter(p => doc.openings[p.id]).every(p => pieces2.find(q => q.id === p.id)?.kind === 'door')
+    && kinds('window').filter(p => doc.openings[p.id]).every(p => pieces2.find(q => q.id === p.id)?.kind === 'window'));
+check('the roof is a roof', !roofs || pieces2.some(p => p.roof));
+// both ways have to put things at the same place
+const off = pieces.filter(p => p.catalogId !== 'SourHouse3D#roof').flatMap(p => {
+    const q = pieces2.find(x => x.id === p.id);
+    if (!q) return doc.dormers[p.id] || doc.roofWindows[p.id] ? [] : [`${p.name} missing`];
+    const d = Math.hypot(q.position[0] - p.position[0], q.position[2] - p.position[2]);
+    // a piece can be smaller there: a part that is invisible does not count
+    return d > Math.max(0.15, 0.3 * Math.max(...p.size), Math.hypot(p.size[0] - q.size[0], p.size[2] - q.size[2]) / 2 + 0.05) ? [`${p.name} ${d.toFixed(2)} m`] : [];
+});
+check('pieces stand where the GLB has them', off.length === 0, off.join(', '));
+if (failed) {
+    console.log(`\n${failed} failed`);
+    process.exit(1);
+}

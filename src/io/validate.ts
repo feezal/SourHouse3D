@@ -1,0 +1,212 @@
+// Documents from outside (files, the database, older versions) → a HomeDoc every other part of the program can rely on.
+// Broken parts are left out and counted, never the whole house. Fields we do not know are kept: a newer version may have written them.
+import {freeze} from 'immer';
+import {openingSpecs} from '../geom/openings.ts';
+import {ZONE_DEFAULTS} from '../geom/outside.ts';
+import {emptyHome} from '../model/doc.ts';
+import type {Step} from '../model/store.ts';
+import type {HomeDoc} from '../model/types.ts';
+
+export type ReadFault = 'home' | 'newer';
+export class HomeError extends Error {
+    readonly fault: ReadFault;
+    constructor(fault: ReadFault, message: string) {
+        super(message);
+        this.fault = fault;
+    }
+}
+
+type Obj = Record<string, unknown>;
+type Check = (v: unknown) => boolean;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** nothing in a house is further away than this many metres; also keeps out NaN and Infinity */
+const num: Check = v => typeof v === 'number' && Math.abs(v) < 1e5;
+const pos: Check = v => num(v) && (v as number) > 0;
+const nonNeg: Check = v => num(v) && (v as number) >= 0;
+const str: Check = v => typeof v === 'string';
+const bool: Check = v => typeof v === 'boolean';
+const point: Check = v => isObj(v) && num(v['x']) && num(v['y']);
+const list = (item: Check, min = 0): Check => v => Array.isArray(v) && v.length >= min && v.every(item);
+const one = (...values: string[]): Check => v => values.includes(v as string);
+const shape = (need: Record<string, Check>, may: Record<string, Check> = {}): Check => v =>
+    isObj(v) && Object.entries(need).every(([k, c]) => c(v[k])) && Object.entries(may).every(([k, c]) => v[k] === undefined || c(v[k]));
+const record = (item: Check): Check => v => isObj(v) && Object.values(v).every(item);
+const scalar: Check = v => num(v) || str(v) || bool(v);
+
+const color: Check = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+const finish = shape({material: str}, {color, rotation: num, params: record(scalar)});
+const shutter = shape({kind: one('roller', 'venetian', 'awning')}, {color, closed: num});
+
+/** Required fields: without them the entity goes. Optional ones: a broken value is dropped, the entity stays. */
+const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
+    walls: {
+        need: {levelId: str, a: point, b: point, thickness: pos},
+        may: {sagitta: num, height: pos, heightB: nonNeg, toRoof: bool, finishLeft: finish, finishRight: finish, finishTop: finish},
+    },
+    openings: {
+        need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},
+        may: {
+            sashes: nonNeg, flipHinge: bool, flipSide: bool, open: num, frameColor: color, leafColor: color, handleColor: color, shutter,
+            panes: v => list(pos)(v) && (v as unknown[]).length === 2, boards: bool, shaft: bool,
+        },
+    },
+    rooms: {
+        need: {levelId: str, name: str, polygon: list(point, 3), auto: bool, floor: finish, ceiling: finish},
+        may: {holes: list(list(point, 3)), openCeiling: bool, livingArea: bool},
+    },
+    roofs: {
+        need: {
+            levelId: str, footprint: list(point, 3), edges: list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num}), 3),
+            eave: num, thickness: pos, overhang: num, overhangGable: num, covering: finish,
+        },
+        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: color, gutters: bool},
+    },
+    dormers: {
+        need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
+        may: {window: shape({width: pos, height: pos, sashes: pos}, {shutter}), covering: finish, cheeks: finish},
+    },
+    roofWindows: {
+        need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},
+        may: {open: num, frameColor: color, shutter},
+    },
+    stairs: {
+        need: {
+            levelId: str, x: num, y: num, rotation: num, preset: str, width: pos, style: one('closed', 'open', 'solid'),
+            railing: one('none', 'left', 'right', 'both'), treads: finish,
+            segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
+                || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
+        },
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: color, cutsFloor: bool},
+    },
+    items: {
+        need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},
+        may: {mirrored: bool, params: record(scalar), finishes: record(finish), light: shape({on: bool}, {color, power: nonNeg})},
+    },
+    zones: {
+        need: {levelId: str, kind: str, polygon: list(point, 3), finish, height: num},
+        may: {border: shape({width: nonNeg, height: num, finish})},
+    },
+    barriers: {
+        need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass'), points: list(point, 2), height: pos, elevation: num},
+        may: {closed: bool, finish, style: str},
+    },
+    dimensions: {need: {levelId: str, a: point, b: point, offset: num}},
+    underlays: {
+        need: {levelId: str, assetId: str, x: num, y: num, width: pos, height: pos, rotation: num, opacity: num},
+        may: {in3d: bool},
+    },
+    assets: {
+        need: {name: str, kind: one('model', 'image'), format: str},
+        may: {size: v => list(nonNeg)(v) && (v as unknown[]).length === 3, creator: str, license: str},
+    },
+};
+/** A kind only a newer version knows: shown as the plainest of ours rather than lost. */
+const PLAIN: Record<string, {key: string; known: object; plain: (e: Obj) => string}> = {
+    openings: {key: 'type', known: openingSpecs, plain: e => (e['kind'] === 'opening' ? 'passage' : `${e['kind']}`)},
+    zones: {key: 'kind', known: ZONE_DEFAULTS, plain: () => 'paving'},
+};
+/** Every record here is a plain object: under such an id something else is found before the part itself. */
+const odd = (id: string): boolean => id in {};
+const BASE: Record<string, Check> = {name: str, locked: bool, hidden: bool, props: record(str)};
+
+/** Steps from an older format to the next one: `migrations[n]` makes version n+1 out of version n. */
+const VERSION = 1;
+const migrations: Record<number, (doc: Obj) => Obj> = {};
+
+export interface ReadHome {
+    doc: HomeDoc;
+    /** what was left out, for the log and a hint */
+    problems: string[];
+}
+
+export function readHome(input: unknown): ReadHome {
+    if (!isObj(input) || typeof input['format'] !== 'string') throw new HomeError('home', 'not a SourHouse3D document');
+    const version = Number(/^sourhouse\/(\d+)$/.exec(input['format'])?.[1] ?? 0);
+    if (version < 1) throw new HomeError('home', `unknown format ${input['format'].slice(0, 40)}`);
+    if (version > VERSION) throw new HomeError('newer', `format ${version}, this program knows ${VERSION}`);
+    let raw = input;
+    for (let v = version; v < VERSION; v++) raw = migrations[v]!(raw);
+
+    const problems: string[] = [];
+    const fresh = emptyHome('');
+    const given = (k: string, ok: Check): unknown => (ok(raw[k]) ? raw[k] : undefined);
+
+    const levels = (Array.isArray(raw['levels']) ? raw['levels'] : []).flatMap((l: unknown, i): HomeDoc['levels'] => {
+        if (!shape({id: v => str(v) && !odd(v as string), elevation: num, height: pos, slab: nonNeg})(l)) {
+            problems.push(`levels[${i}]`);
+            return [];
+        }
+        const o = l as Obj;
+        return [{...o, name: str(o['name']) ? o['name'] : `${i}`} as unknown as HomeDoc['levels'][number]];
+    });
+    const unique = levels.filter((l, i) => levels.findIndex(k => k.id === l.id) === i).toSorted((a, b) => a.elevation - b.elevation);
+    if (unique.length === 0) throw new HomeError('home', 'no storeys');
+
+    const siteRaw = isObj(raw['site']) ? raw['site'] : {}, site: Obj = {...siteRaw};
+    for (const [k, ok] of Object.entries({north: num, latitude: num, longitude: num, ground: finish, groundElevation: num})) {
+        if (!ok(site[k])) site[k] = (fresh.site as unknown as Obj)[k];
+    }
+
+    const doc: Obj = {
+        ...raw, format: `sourhouse/${VERSION}`, id: given('id', str) ?? fresh.id, name: given('name', str) ?? '', site, levels: unique,
+    };
+    for (const [key, {need, may}] of Object.entries(ENTITIES)) {
+        const out: Obj = {}, rec = isObj(raw[key]) ? raw[key] : {};
+        for (const [id, e] of Object.entries(rec)) {
+            if (odd(id) || !shape(need)(e)) {
+                problems.push(`${key}.${id}`);
+                continue;
+            }
+            const copy: Obj = {...(e as Obj), id}, is = PLAIN[key];
+            if (is && !Object.hasOwn(is.known, copy[is.key] as string)) {
+                problems.push(`${key}.${id}.${is.key}`);
+                copy[is.key] = is.plain(copy);
+            }
+            for (const [k, ok] of Object.entries({...BASE, ...may})) {
+                if (copy[k] !== undefined && !ok(copy[k])) {
+                    problems.push(`${key}.${id}.${k}`);
+                    delete copy[k];
+                }
+            }
+            out[id] = copy;
+        }
+        doc[key] = out;
+    }
+
+    // references: what hangs on something that is not there cannot be shown or edited
+    const d = doc as unknown as HomeDoc, storeys = new Set(unique.map(l => l.id));
+    const drop = <T>(key: string, rec: Record<string, T>, ok: (e: T) => boolean) => {
+        for (const [id, e] of Object.entries(rec)) {
+            if (ok(e)) continue;
+            delete rec[id];
+            problems.push(`${key}.${id}`);
+        }
+    };
+    for (const k of ['walls', 'rooms', 'roofs', 'stairs', 'items', 'zones', 'barriers', 'dimensions', 'underlays'] as const) {
+        drop<{levelId: string}>(k, d[k], e => storeys.has(e.levelId));
+    }
+    drop('roofs', d.roofs, r => r.edges.length === r.footprint.length);
+    drop('openings', d.openings, o => Object.hasOwn(d.walls, o.wallId));
+    const onRoof = (e: {roofId: string; edge: number}) => Object.hasOwn(d.roofs, e.roofId) && Number.isInteger(e.edge) && e.edge < d.roofs[e.roofId]!.edges.length;
+    drop('dormers', d.dormers, onRoof);
+    drop('roofWindows', d.roofWindows, onRoof);
+    drop('underlays', d.underlays, u => Object.hasOwn(d.assets, u.assetId));
+    return {doc: d, problems};
+}
+
+/** The undo steps kept with a document, back to the first one that is not sound. They are a convenience: nothing is repaired here. */
+export function readSteps(input: unknown, doc: HomeDoc): Step[] {
+    const steps: Step[] = [];
+    for (const s of Array.isArray(input) ? input.toReversed() : []) {
+        if (!isObj(s) || !str(s['label']) || !isObj(s['doc']) || s['doc']['format'] !== doc.format || s['doc']['id'] !== doc.id) break;
+        try {
+            if (readHome(s['doc']).problems.length) break;
+        } catch {
+            break;
+        }
+        // as it is, not the checked copy: steps share what they have in common, and the views build only what differs
+        steps.unshift({label: s['label'] as string, doc: freeze(s['doc'] as unknown as HomeDoc, true)});
+    }
+    return steps;
+}

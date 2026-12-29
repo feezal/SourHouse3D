@@ -1,0 +1,362 @@
+// The house for feezal's 3D element: a GLB in its runtime format `feezal-house/1` (docs/research/sh3d-and-feezal.md, part 4).
+// What feezal does not know yet is written as additional extras, which it skips; docs/feezal-importer-prompt.md explains them.
+import {t} from '../i18n/index.ts';
+import {itemType} from '../catalog/index.ts';
+import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
+import type {HouseModel, Motion, Part} from '../build/types.ts';
+import {openingPlace} from '../geom/openings.ts';
+import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
+import {add, area, dot, mul, rad, sub} from '../geom/vec.ts';
+import {finishLook, finishParams} from '../materials/index.ts';
+import type {EntityKind, Finish, HomeDoc, Id, Item, Pt, Shutter} from '../model/types.ts';
+import {colorOf, floorKind, floorTexture, innerPoint, itemName, nameOf, openingName, roomAt} from './entities.ts';
+import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
+import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
+import {scatter, simplifier} from './simplify.ts';
+
+/** feezal's own importer keeps to these: wall tablets have to draw it */
+const FURNITURE_BUDGET = 100_000;
+
+const MATERIALS: GlbMaterial[] = [
+    {name: 'wall', color: '#f4f2ee'}, {name: 'floor', color: '#c8a57c'}, {name: 'slab', color: '#d8d5cf'}, {name: 'ceiling', color: '#fbfaf7'},
+    {name: 'colors', doubleSided: true}, {name: 'glass', color: '#c6dce4', opacity: 0.35, doubleSided: true},
+];
+const M = {wall: 0, floor: 1, slab: 2, ceiling: 3, colors: 4, glass: 5};
+
+const mm = (v: number): number => Math.round(v * 1000) / 1000 + 0;
+const mm3 = (p: V3): V3 => [mm(p[0]), mm(p[1]), mm(p[2])];
+const ring = (r: readonly Pt[]): [number, number][] => r.map(p => [mm(p.x), mm(p.y)]);
+
+/** One primitive that grows, with a colour per vertex. */
+class Merged {
+    readonly builder = new MeshBuilder();
+    #colors: number[] = [];
+    add(mesh: MeshData, color: string): void {
+        this.builder.append(mesh);
+        const c = rgb(color).map(v => Math.round(v * 255));
+        for (let i = mesh.positions.length / 3; i > 0; i--) this.#colors.push(c[0]!, c[1]!, c[2]!);
+    }
+    primitive(material: number): GlbPrimitive {
+        return {mesh: this.builder.build(), colors: Uint8Array.from(this.#colors), material};
+    }
+}
+const isGlass = (p: Part): boolean => p.role === 'glass' || finishLook(p.finish).opacity < 0.99;
+
+/** opaque + glass, with the vertex ranges of every piece */
+class Group {
+    readonly opaque = new Merged();
+    readonly glass = new Merged();
+    readonly pieces: object[] = [];
+    piece(extras: object, meshes: readonly {mesh: MeshData; part: Part}[]): void {
+        const ranges: Record<string, [number, number]> = {};
+        for (const [name, to] of [['opaque', this.opaque], ['glass', this.glass]] as const) {
+            const from = to.builder.vertexCount;
+            for (const m of meshes) if (isGlass(m.part) === (name === 'glass')) to.add(m.mesh, colorOf(m.part.finish));
+            if (to.builder.vertexCount > from) ranges[name] = [from, to.builder.vertexCount - from];
+        }
+        this.pieces.push({...extras, ranges});
+    }
+    node(kind: string): GlbNode[] {
+        if (this.pieces.length === 0) return [];
+        return [{name: kind, extras: {kind, pieces: this.pieces}, primitives: [this.opaque.primitive(M.colors), this.glass.primitive(M.glass)]}];
+    }
+}
+
+const floorOf = (f: Finish): object => {
+    const kind = floorKind(f), p = finishParams(f), n = (k: string): number | undefined => (typeof p[k] === 'number' ? (p[k] as number) : undefined);
+    const laid = p['pattern'] ?? p['bond'];
+    const size = [n('length') ?? n('size') ?? n('width'), n('width') ?? n('size')];
+    return {
+        floorColor: colorOf(f), ...(floorTexture[kind] ? {floorTexture: floorTexture[kind]} : {}),
+        floor: {
+            kind, color: colorOf(f), angle: rad(f.rotation ?? 0), material: f.material,
+            ...(size[0] && size[1] ? {size: size.map(v => mm(v!))} : {}), ...(typeof laid === 'string' ? {pattern: laid} : {}),
+        },
+    };
+};
+
+/** A projector knows its picture and the screen it lands on, a screen its white area and who throws on it: enough to light the picture. */
+function projection(doc: HomeDoc, it: Item, floor: number): object {
+    const b = beamOf(doc, it);
+    if (b) {
+        const p = mul(add(b.left, b.right), 0.5), u = sub(b.right, b.left), s = b.screen;
+        // the way the picture looks: back to the lens
+        const n = {x: -u.y, y: u.x}, out = dot(sub(b.lens, p), n) < 0 ? mul(n, -1) : n;
+        return {projector: {
+            screen: s?.id ?? null, throw: mm(throwOf(it)), distance: mm(b.distance), lens: mm3([b.lens.x, floor + b.up, b.lens.y]),
+            picture: {position: mm3([p.x, floor + (b.low + b.high) / 2, p.y]), size: [mm(b.width), mm(b.height)], angle: mm(Math.atan2(-out.x, out.y))},
+        }};
+    }
+    if (!itemType(it.type)?.picture) return {};
+    const w = whiteOf(it);
+    return {screen: {position: mm3([w.c.x, floor + w.y, w.c.y]), size: [mm(w.w), mm(w.h)], projectors: beamsOn(doc, it).map(x => x.projector.id)}};
+}
+
+/** A motion in world directions: what a leaf's node needs that is not turned itself. */
+function motionOf(part: Part): object {
+    const m = part.motion!, {turn} = placed(part, 0), dir = (v: V3): V3 => mm3(turn(v));
+    const flip = part.node?.mirrored ? -1 : 1;
+    if (m.type === 'hinge') return {type: 'hinge', axis: [0, 1, 0], turn: mm(m.turn)};
+    if (m.type === 'slide') return {type: 'slide', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
+    if (m.type === 'tilt') return {type: 'tilt', axis: dir([flip, 0, 0]), turn: mm(m.turn)};
+    if (m.type === 'roll') return {type: 'roll', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
+    return {type: 'gather', axis: dir([1, 0, 0]), to: mm(m.to)};
+}
+const sameMotion = (a: Part, b: Part): boolean => JSON.stringify([a.node?.position, a.motion]) === JSON.stringify([b.node?.position, b.motion]);
+/** Parts that move together. */
+function moving(parts: readonly Part[]): Part[][] {
+    const out: Part[][] = [];
+    for (const p of parts) {
+        const g = out.find(q => sameMotion(q[0]!, p));
+        if (g) g.push(p);
+        else out.push([p]);
+    }
+    return out;
+}
+/** A node at the hinge; `bend`: what a node cannot do (rolling up, gathering) goes into a morph target. */
+function movingNode(name: string, extras: object, parts: Part[], bend = false): GlbNode {
+    const at = parts[0]!.node?.position ?? [0, 0, 0];
+    const prims = ([[false, M.colors], [true, M.glass]] as const).flatMap(([glass, material]): GlbPrimitive[] => {
+        const mine = parts.filter(p => isGlass(p) === glass);
+        if (mine.length === 0) return [];
+        const m = new Merged(), open = new MeshBuilder();
+        for (const p of mine) {
+            m.add(worldMesh(p, 0, at), colorOf(p.finish));
+            if (bend) append(open, p, 1, at);
+        }
+        return [{...m.primitive(material), ...(bend ? {moved: open.build().positions} : {})}];
+    });
+    return {name, extras, translation: at, primitives: prims, ...(bend ? {weight: parts[0]!.state ?? 0} : {})};
+}
+const bends = (m: Motion): boolean => m.type === 'roll' || m.type === 'gather';
+
+export interface FeezalOptions {
+    /** triangles of furniture and garden; more are thinned out */
+    budget?: number;
+}
+export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOptions = {}): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
+    const parts = new Map<string, Part[]>(), byLevel = new Map<Id, Part[]>();
+    for (const p of await thinned(doc, model.parts, o.budget ?? FURNITURE_BUDGET)) {
+        const k = `${p.ref.kind}:${p.ref.id}`;
+        (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);
+        (byLevel.get(p.levelId) ?? byLevel.set(p.levelId, []).get(p.levelId)!).push(p);
+    }
+    const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
+    const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
+
+    const children = doc.levels.filter(l => !l.hidden).map((level, elevationIndex): GlbNode => {
+        const own = byLevel.get(level.id) ?? [];
+        const merged = (kind: string, material: number, list: Part[], extras: object = {}): GlbNode[] => {
+            if (list.length === 0) return [];
+            const m = new Merged();
+            for (const p of list) m.add(worldMesh(p), colorOf(p.finish));
+            return [{name: kind, extras: {kind, ...extras}, primitives: [m.primitive(material)]}];
+        };
+        const furniture = new Group(), outdoor = new Group(), lights = new Group(), openings = new Group();
+        const nodes: GlbNode[] = [], mobile: GlbNode[] = [];
+        const piece = (kind: string, id: Id, name: string, type: string, more: object): object =>
+            ({kind, id, name, catalogId: `SourHouse3D#${type}`, level: level.id, room: null, ...more});
+        const props = (e: {props?: Record<string, string>}): object => (e.props ? {properties: e.props} : {});
+        const world = (list: readonly Part[]) => list.map(part => ({part, mesh: worldMesh(part)}));
+
+        // ---- doors and windows
+        const opening = (kind: 'door' | 'window', id: Id, name: string, type: string, list: Part[], box: {position: V3; size: V3; angle: number}, more: object, shutter?: Shutter) => {
+            const still = list.filter(p => p.role !== 'shutter' && !p.motion), leaves = moving(list.filter(p => p.role !== 'shutter' && p.motion));
+            const place = {position: mm3(box.position), size: mm3(box.size), angle: mm(box.angle)};
+            // feezal lowers a pane of its own; the extra tells it where the curtain hangs
+            const curtain = shutter && {
+                kind: shutter.kind, ...(shutter.color ? {color: shutter.color} : {}), closed: shutter.closed ?? 0, outside: true, ...hanging(list),
+            };
+            const names: string[] = [], nodesOf = leaves.map((g, i): GlbNode => {
+                const m = g[0]!.motion!, index = Number(/leaf(\d+)/.exec(g[0]!.key)?.[1] ?? i + 1), hinge = m.type === 'hinge';
+                names.push(`leaf:${hinge ? 'hinge' : 'rail'}_${index}`);
+                return movingNode(names.at(-1)!, {
+                    kind: 'leaf', type: hinge ? 'hinge' : 'rail', index, piece: id,
+                    // a leaf always opens to the front: that is how the opening's own frame is chosen
+                    ...(hinge ? {turn: mm(m.turn), side: 1} : {}), motion: motionOf(g[0]!), open: g[0]!.state ?? 0,
+                }, g);
+            });
+            const extras = piece(kind, id, name, type, {...place, ...more, ...(names.length ? {leaves: names} : {}), ...(curtain ? {shutter: curtain} : {})});
+            openings.piece(extras, world(still));
+            if (nodesOf.length) nodes.push({name: `${kind}:${name}`, extras, children: nodesOf});
+        };
+        for (const given of Object.values(doc.openings)) {
+            const op = model.fitted.get(given.id) ?? given, wall = doc.walls[op.wallId];
+            if (!wall || model.fitted.get(op.id) === null || wall.levelId !== level.id || op.hidden || op.kind === 'opening') continue;
+            const pl = openingPlace(op, wall), s = -pl.inner;
+            // the front is the side it opens to
+            opening(op.kind, op.id, openingName(op), op.type, of('opening', op.id).filter(p => !isShaft(p)), {
+                position: [pl.p.x, level.elevation + op.sill, pl.p.y], size: [pl.width, op.height, wall.thickness], angle: Math.atan2(s * pl.dir.y, s * pl.dir.x),
+            }, {openingType: op.type, ...props(op)}, op.shutter);
+            // the pit in front of a cellar window belongs to the garden, not to the window that opens
+            const pit = world(of('opening', op.id).filter(isShaft)), box = turnedBox(pit.map(m => m.mesh), 0);
+            if (box) outdoor.piece(piece('furniture', `${op.id}~shaft`, t('io.shaft'), 'light-shaft', {position: mm3(box.centre), size: mm3(box.size), angle: 0}), pit);
+        }
+        const loose = (kind: 'dormer' | 'roofWindow', e: {id: Id; name?: string; props?: Record<string, string>; hidden?: boolean}, list: Part[], more: object, shutter?: Shutter) => {
+            const frame = list.filter(p => p.role === 'frame' || p.role === 'glass');
+            if (e.hidden || frame.length === 0) return;
+            const fp = doc.roofs[(e as {roofId?: Id}).roofId ?? ''], edge = (e as {edge?: number}).edge ?? 0;
+            const a = fp?.footprint[edge], b = fp?.footprint[(edge + 1) % (fp?.footprint.length ?? 1)];
+            // along the eave; the front looks inwards, as with every window
+            let angle = a && b ? Math.atan2(b.y - a.y, b.x - a.x) : 0;
+            const box = turnedBox(frame.map(p => worldMesh(p, 0)), angle)!;
+            if (a && b) {
+                const mid = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+                if ((box.centre[0] - mid.x) * -Math.sin(angle) + (box.centre[2] - mid.y) * Math.cos(angle) < 0) angle += Math.PI;
+            }
+            opening('window', e.id, nameOf(kind, e), kind, list, {position: box.centre, size: box.size, angle}, {...more, ...props(e)}, shutter);
+        };
+        for (const d of Object.values(doc.dormers)) {
+            if (doc.roofs[d.roofId]?.levelId === level.id) loose('dormer', d, of('dormer', d.id).filter(p => ['frame', 'glass', 'leaf', 'shutter', 'board'].includes(p.role)), {}, d.window?.shutter);
+        }
+        for (const w of Object.values(doc.roofWindows)) {
+            const roof = doc.roofs[w.roofId];
+            if (roof?.levelId === level.id) loose('roofWindow', w, of('roofWindow', w.id).filter(p => p.role !== 'roof-lining'), {tilt: mm(rad(roof.edges[w.edge]?.pitch ?? 0))}, w.shutter);
+        }
+
+        // ---- roofs: one piece each, whatever belongs to it
+        const roofs = Object.values(doc.roofs).filter(r => r.levelId === level.id && !r.hidden);
+        for (const r of roofs) {
+            const with_ = [...of('roof', r.id), ...Object.values(doc.dormers).filter(d => d.roofId === r.id).flatMap(d => of('dormer', d.id).filter(p => p.role.startsWith('roof') || p.role === 'wall')),
+                ...Object.values(doc.roofWindows).filter(w => w.roofId === r.id).flatMap(w => of('roofWindow', w.id).filter(p => p.role === 'roof-lining'))];
+            const meshes = world(with_), box = turnedBox(meshes.map(m => m.mesh), 0);
+            if (!box) continue;
+            // Looking into a storey, feezal cuts all its roofs a little above the lowest of these heights: a knee wall's roof keeps
+            // its rim, but one that lies over the rooms (a flat roof, a porch) would stay as a lid on them.
+            const foot = level.elevation + (r.eave > 1.6 ? 0 : r.eave);
+            furniture.piece(piece('furniture', r.id, nameOf('roof', r), 'roof', {
+                roof: true, position: mm3([box.centre[0], foot, box.centre[2]]), size: mm3(box.size), angle: 0,
+                eave: mm(level.elevation + r.eave), color: colorOf(r.covering), ...props(r),
+            }), meshes);
+        }
+
+        // ---- stairs, furniture, lamps, the garden
+        for (const st of Object.values(doc.stairs)) {
+            if (st.levelId !== level.id || st.hidden) continue;
+            const meshes = world(of('stair', st.id)), angle = rad(st.rotation), box = turnedBox(meshes.map(m => m.mesh), angle);
+            const room = roomAt(doc, level.id, {x: st.x, y: st.y});
+            if (box) (room ? furniture : outdoor).piece(piece('furniture', st.id, nameOf('stair', st), 'stairs', {staircase: true, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(angle), ...props(st)}), meshes);
+        }
+        for (const it of Object.values(doc.items)) {
+            if (it.levelId !== level.id || it.hidden) continue;
+            const type = itemType(it.type), list = of('item', it.id);
+            if (!type || list.length === 0) continue;
+            const room = roomAt(doc, level.id, {x: it.x, y: it.y}), lamps = model.lights.filter(l => l.ref.id === it.id);
+            const to = lamps.length ? lights : room?.auto ? furniture : outdoor;
+            const extras = piece(lamps.length ? 'light' : 'furniture', it.id, itemName(it), it.type, {
+                room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...props(it),
+                ...(lamps.length ? {
+                    power: mm(Math.min(1, 0.5 * Math.max(...lamps.map(l => l.power)))),
+                    lightSources: lamps.map(l => ({position: mm3(l.position), color: rgb(l.color).map(mm), diameter: mm(Math.min(0.15, it.w / 2)), type: l.kind})),
+                } : {}),
+            });
+            to.piece(extras, world(list.filter(p => !p.motion)));
+            for (const [i, g] of moving(list.filter(p => p.motion)).entries()) {
+                const bend = bends(g[0]!.motion!);
+                const n = movingNode(`moving:${itemName(it)}:${i + 1}`, {kind: 'moving', piece: it.id, part: g[0]!.ref.part, motion: motionOf(g[0]!), state: g[0]!.state ?? 0, ...(bend ? {morph: true} : {})}, g, bend);
+                mobile.push(bend ? n : posed(n, g));
+            }
+        }
+        for (const [kind, rec] of [['zone', doc.zones], ['barrier', doc.barriers]] as const) {
+            for (const e of Object.values(rec)) {
+                if (e.levelId !== level.id || e.hidden) continue;
+                const meshes = world(of(kind, e.id)), box = turnedBox(meshes.map(m => m.mesh), 0);
+                // the railing of a gallery belongs to its room
+                const room = box && kind === 'barrier' ? roomAt(doc, level.id, {x: box.centre[0], y: box.centre[2]}) : null;
+                if (box) (room?.auto ? furniture : outdoor).piece(piece('furniture', e.id, nameOf(kind, e), `${kind}-${e.kind}`, {[kind]: e.kind, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(e)}), meshes);
+            }
+        }
+
+        // ---- rooms; an area outside that has a name counts as one, so that lamps and sensors can be bound to it
+        const room = (id: Id, name: string, r: {polygon: Pt[]; holes?: Pt[][] | undefined}, elevation: number, floor: Finish, more: object): GlbNode => {
+            const c = innerPoint(r);
+            return {name: `room:${name}`, extras: {
+                kind: 'room', id, name, level: level.id, polygon: ring(r.polygon), ...(r.holes?.length ? {holes: r.holes.map(ring)} : {}),
+                area: mm(area(r.polygon) - (r.holes ?? []).reduce((s, h) => s + area(h), 0)), centre: mm3([c.x, elevation, c.y]), floorElevation: mm(elevation),
+                floorVisible: true, ...floorOf(floor), ...more,
+            }};
+        };
+        for (const r of Object.values(doc.rooms)) {
+            if (r.levelId !== level.id || r.hidden) continue;
+            nodes.push(room(r.id, r.name, r, level.elevation, r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !r.openCeiling, outdoor: !r.auto, ...props(r)}));
+        }
+        for (const z of Object.values(doc.zones)) {
+            if (z.levelId !== level.id || z.hidden || !z.name) continue;
+            nodes.push(room(z.id, z.name, z, level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
+        }
+
+        const walls = own.filter(p => p.ref.kind === 'wall');
+        return {
+            name: `level:${level.name}`,
+            extras: {
+                kind: 'level', id: level.id, name: level.name, elevation: level.elevation, height: level.height, floorThickness: level.slab,
+                elevationIndex, visible: true, viewable: true,
+            },
+            children: [
+                ...merged('walls', M.wall, walls, {ids: [...new Set(walls.map(p => p.ref.id))]}),
+                ...merged('floors', M.floor, own.filter(p => p.role === 'floor')),
+                ...merged('slabs', M.slab, own.filter(p => p.role === 'slab')),
+                ...merged('ceilings', M.ceiling, own.filter(p => p.role === 'ceiling')),
+                ...furniture.node('furniture'), ...outdoor.node('outdoor'), ...openings.node('openings'), ...lights.node('lights'),
+                // beside the merged nodes, not in them: feezal cuts pieces out of every mesh below those
+                ...(mobile.length ? [{name: 'moving', extras: {kind: 'furniture'}, children: mobile}] : []), ...nodes,
+            ],
+        };
+    });
+    const {site} = doc;
+    const root: GlbNode = {
+        name: 'house',
+        extras: {
+            kind: 'house', format: 'feezal-house/1', units: 'm', up: 'Y', name: doc.name,
+            source: {app: 'SourHouse3D', format: doc.format, id: doc.id},
+            compass: {northDirection: rad(site.north), latitude: rad(site.latitude), longitude: rad(site.longitude)},
+            storedCameras: [], ground: {elevation: site.groundElevation, color: colorOf(site.ground), kind: floorKind(site.ground)},
+        },
+        children,
+    };
+    return writeGlb(root, MATERIALS, {quantize: true});
+}
+
+/** The node of a leaf that turns or slides, put where it stands now. */
+function posed(n: GlbNode, g: Part[]): GlbNode {
+    const p = g[0]!, state = p.state ?? 0, m = p.motion!;
+    if (state === 0) return n;
+    if (m.type === 'hinge') return {...n, rotationY: m.turn * state};
+    if (m.type === 'slide') {
+        const a = placed(p, 0).point([0, 0, 0]), b = placed(p, state).point([0, 0, 0]), t = n.translation!;
+        return {...n, translation: [t[0] + b[0] - a[0], t[1] + b[1] - a[1], t[2] + b[2] - a[2]]};
+    }
+    return n;
+}
+
+/** The shutter's curtain as it hangs when it is closed. */
+function hanging(list: readonly Part[]): object {
+    const curtain = list.filter(p => p.role === 'shutter' && p.motion);
+    if (curtain.length === 0) return {};
+    const angle = -(curtain[0]!.node?.rotationY ?? 0), box = turnedBox(curtain.map(p => worldMesh(p, 0)), angle);
+    return box ? {position: mm3(box.centre), size: mm3(box.size), motion: motionOf(curtain[0]!)} : {};
+}
+
+/** The parts with furniture and garden thinned as little as the budget allows, and doors and windows by what nobody sees. */
+async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Promise<readonly Part[]> {
+    const many = parts.filter(p => ['item', 'zone', 'barrier'].includes(p.ref.kind)), count = (m: MeshData): number => m.indices.length / 3;
+    if (many.reduce((s, p) => s + count(p.mesh), 0) <= budget) return parts;
+    // only what grows: the tiles of an imported roof are small and loose too, and must not go
+    const leafy = (p: Part): boolean => p.ref.kind !== 'item' || itemType(doc.items[p.ref.id]?.type ?? '')?.category === 'plants';
+    const simplify = await simplifier(), now = new Map<MeshData, MeshData>();
+    for (const [error, share] of [[0.002, 0.7], [0.004, 0.55], [0.007, 0.45], [0.01, 0.35], [0.02, 0.25], [0.04, 0.15]] as const) {
+        now.clear();
+        let total = 0;
+        for (const p of many) {
+            const {mesh} = p;
+            // from the original each time: errors do not add up
+            const m = now.get(mesh) ?? (leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, error);
+            now.set(mesh, m);
+            total += count(m);
+        }
+        if (total <= budget) break;
+    }
+    for (const {ref, mesh} of parts) if (['opening', 'stair', 'dormer', 'roofWindow'].includes(ref.kind)) now.set(mesh, simplify(mesh, 0.002));
+    return parts.map(p => ({...p, mesh: now.get(p.mesh) ?? p.mesh}));
+}

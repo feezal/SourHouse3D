@@ -1,0 +1,67 @@
+// What the exports need to know about the things of the house besides their meshes: names, kinds, rooms.
+import {itemType, resolveParams} from '../catalog/index.ts';
+import {tx} from '../i18n/index.ts';
+import {finishLook, finishParams, materialDef} from '../materials/index.ts';
+import {openingSpecs} from '../geom/openings.ts';
+import {pointInPolygon} from '../geom/vec.ts';
+import type {EntityKind, Finish, HomeDoc, Id, Item, Opening, Pt, Room} from '../model/types.ts';
+import {t} from '../i18n/index.ts';
+
+export const openingName = (o: Opening): string => o.name || tx(openingSpecs[o.type].name);
+export const itemName = (i: Item): string => i.name || tx(itemType(i.type)?.name ?? {de: i.type, en: i.type});
+export const nameOf = (kind: EntityKind, e: {name?: string}): string => e.name || t(`io.kind.${kind}`);
+
+/** The room a place is in, terraces included. */
+export function roomAt(doc: HomeDoc, levelId: Id, p: Pt): Room | null {
+    const all = Object.values(doc.rooms).filter(r => r.levelId === levelId && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
+    return all.find(r => r.auto) ?? all[0] ?? null;
+}
+/** A point inside the room, far from its walls: the middle where that is inside, else the best of a grid. */
+export function innerPoint(r: {polygon: readonly Pt[]; holes?: readonly (readonly Pt[])[] | undefined}): Pt {
+    const rings = [r.polygon, ...(r.holes ?? [])], xs = r.polygon.map(p => p.x), ys = r.polygon.map(p => p.y);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0, N = 16;
+    let best: Pt = r.polygon[0]!, far = -Infinity;
+    const clear = (p: Pt): number => Math.min(...rings.flatMap(ring => ring.map((a, i) => {
+        const b = ring[(i + 1) % ring.length]!, vx = b.x - a.x, vy = b.y - a.y;
+        const k = Math.min(1, Math.max(0, ((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy || 1)));
+        return Math.hypot(p.x - a.x - vx * k, p.y - a.y - vy * k);
+    })));
+    for (let i = 0; i < N * N; i++) {
+        const p = {x: x0 + (w * ((i % N) + 0.5)) / N, y: y0 + (h * (Math.floor(i / N) + 0.5)) / N};
+        if (!pointInPolygon(p, r.polygon) || (r.holes ?? []).some(q => pointInPolygon(p, q))) continue;
+        // a little drawn to the middle, so that a rectangle's point is its centre
+        const d = clear(p) - 0.02 * Math.hypot(p.x - x0 - w / 2, p.y - y0 - h / 2);
+        if (d > far) [best, far] = [p, d];
+    }
+    return best;
+}
+
+export type FloorKind = 'wood' | 'planks' | 'tile' | 'stone' | 'concrete' | 'paving' | 'grass' | 'carpet' | 'gravel' | 'soil' | 'water' | 'plain';
+/** What a floor is made of, in words other programs understand. */
+export function floorKind(f: Finish): FloorKind {
+    const def = materialDef(f.material), id = def.id;
+    if (/grass|lawn|meadow/.test(id)) return 'grass';
+    if (/gravel|pebbles|chippings|sand$/.test(id)) return 'gravel';
+    if (/soil|bark|flower/.test(id)) return 'soil';
+    if (id === 'water') return 'water';
+    if (/paving|asphalt|brick|clinker|cobble/.test(id)) return 'paving';
+    if (/concrete|screed/.test(id) && !id.startsWith('tiles')) return 'concrete';
+    if (def.category === 'tiles') return 'tile';
+    if (def.category === 'stone') return 'stone';
+    if (def.category === 'carpet' || def.category === 'fabric') return 'carpet';
+    if (def.category === 'wood') return ['cork', 'linoleum'].includes(id) ? 'plain' : Number(finishParams(f)['width'] ?? 0) >= 0.16 ? 'planks' : 'wood';
+    return 'plain';
+}
+/** The name of a texture, in a word Sweet Home 3D users and feezal's importer know. */
+export const floorTexture: Record<FloorKind, string | undefined> = {
+    wood: 'Parquet', planks: 'Parquet planks', tile: 'Tiles', stone: 'Stone tiles', concrete: 'Concrete', paving: 'Paving', gravel: 'Gravel', grass: 'Grass',
+    soil: undefined, water: undefined, carpet: undefined, plain: undefined,
+};
+export const colorOf = (f: Finish): string => finishLook(f).color;
+
+/** Where a lamp's light comes from inside the piece, for formats that want it relative. */
+export const lampsOf = (i: Item) => itemType(i.type)?.light?.({w: i.w, d: i.d, h: i.h}) ?? [];
+export const itemParams = (i: Item) => {
+    const type = itemType(i.type);
+    return type ? resolveParams(type, i.params) : {};
+};
