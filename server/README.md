@@ -4,6 +4,9 @@ SourHouse3D works without a server: it is a folder of static files, and the assi
 host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them, and, behind a
 login with your OpenID Connect provider, the houses too: what you change on one device is there on the next. It runs with Node 20 or later. The page finds it by itself.
 
+The command `sourhouse3d` (npm, container, systemd: [README](../README.md#installation)) starts it together with the page. `node server.mjs` starts it alone, for a web
+server that delivers the page itself.
+
 - The key goes in and never comes out again: a browser only learns whether there is one, and its last four characters.
 - The page's requests to the model go through it. It adds the key and passes them on to `https://api.anthropic.com/v1/messages`, nowhere else.
 - It writes no requests, no answers, no photos and no key into its log.
@@ -11,11 +14,17 @@ login with your OpenID Connect provider, the houses too: what you change on one 
 
 | Variable | |
 |---|---|
-| `SH_DATA` | the folder it keeps things in, e.g. `/var/lib/sourhouse`; needed. Everything in it is readable for the service only |
+| `SH_DATA` | the folder it keeps things in, e.g. `/var/lib/sourhouse3d`; needed (the command has a default: `~/.local/share/sourhouse3d`). Everything in it is readable for the service only |
 | `SH_URL` | the address the page is opened under, e.g. `https://house.example.org/`; requests under another name are refused. Needed for a login |
 | `SH_PORT`, `SH_LISTEN` | default `5274` on `127.0.0.1` |
 | `SH_OIDC_ISSUER`, `SH_OIDC_CLIENT_ID`, `SH_OIDC_CLIENT_SECRET_FILE` | the login, see below; all three or none |
 | `SH_OPEN` | `yes`: without a login, listen on another address than localhost, and keep houses for whoever can open the page |
+| `SH_WWW` | the folder of the built page, if it is to deliver that too; the command sets it |
+
+The command takes the most common ones as options (`sourhouse3d --help`). When it delivers the page and `SH_URL` is not set, it answers only under an IP address, `localhost`,
+a name without a dot, or one ending in `.local`, `.lan`, `.internal` or `.home.arpa`: a public name could be somebody else's, pointed here. With such a name, set `SH_URL`.
+
+`GET /api/health` answers `{"status":"ok"}` to everybody, for whatever watches over the service.
 
 ## Login
 
@@ -42,7 +51,9 @@ brought back for 30 days. A house the program itself could not read is refused, 
 `SH_DATA` holds everything. For a copy while the server runs:
 
 ```sh
-SH_DATA=/var/lib/sourhouse node backup.mjs /a/new/folder
+SH_DATA=/var/lib/sourhouse3d node backup.mjs /a/new/folder
+# the same with the command
+sourhouse3d --data-dir /var/lib/sourhouse3d --backup /a/new/folder
 ```
 
 The copy can be used as `SH_DATA`. The key and the sessions are not in it. The server refuses to write when less than 300 MB are free.
@@ -56,7 +67,8 @@ photos after about two days; a deleted house takes its conversation along. Proje
 
 ## Behind a web server
 
-It belongs behind the web server that delivers the page (with HTTPS), under `api/` beside `index.html`.
+For others than this machine it belongs behind a web server with HTTPS. That delivers the page itself and passes on `api/` beside `index.html`, as below, or it passes on
+everything (`location /`) to the command `sourhouse3d`.
 Keep it out of the access log, the way back from the provider has a one-time code in its address:
 
 ```nginx

@@ -11,9 +11,11 @@ import {ANYBODY, may} from './access.mjs';
 import {data, fail, json, Refusal} from './body.mjs';
 import {whole} from './files.mjs';
 import {makeLogin} from './login.mjs';
+import {homely, makePages} from './pages.mjs';
+import {VERSION} from './version.mjs';
 
 const {
-    SH_PORT = '5274', SH_LISTEN = '127.0.0.1', SH_DATA = '', SH_URL = '', SH_OPEN = '', SH_UPSTREAM = 'https://api.anthropic.com', SH_HELD = '',
+    SH_PORT = '5274', SH_LISTEN = '127.0.0.1', SH_DATA = '', SH_URL = '', SH_OPEN = '', SH_UPSTREAM = 'https://api.anthropic.com', SH_HELD = '', SH_WWW = '',
     SH_OIDC_ISSUER = '', SH_OIDC_CLIENT_ID = '', SH_OIDC_CLIENT_SECRET_FILE = '',
 } = process.env;
 const stop = why => {
@@ -65,10 +67,16 @@ if (LOGIN || SH_OPEN === 'yes') {
     void sweep();
     setInterval(sweep, 6 * 3600_000).unref();
 }
+let pages = null;
+try {
+    if (SH_WWW) pages = makePages(SH_WWW, PAGE?.pathname);
+} catch (e) {
+    stop(`the page is not in ${SH_WWW}: ${e.message}; "npm run build" makes it`);
+}
 /** whoever has not signed in learns only that they have to */
 const state = (res, user) => json(res, 200, {
     service: 'sourhouse', login: LOGIN, user: LOGIN ? user : null, projects: Boolean(projects && user),
-    ...(user ? {key: key !== '', ends: key.slice(-4), by: changed.by, at: changed.at} : {key: false, ends: '', by: '', at: 0}),
+    ...(user ? {version: VERSION, key: key !== '', ends: key.slice(-4), by: changed.by, at: changed.at} : {key: false, ends: '', by: '', at: 0}),
 });
 
 /**
@@ -77,7 +85,7 @@ const state = (res, user) => json(res, 200, {
  */
 function own(req) {
     const {host = '', origin, 'sec-fetch-site': site} = req.headers;
-    if (req.headers['x-sourhouse'] !== '1' || (site && site !== 'same-origin') || (HOST && host !== HOST)) return false;
+    if (req.headers['x-sourhouse'] !== '1' || (site && site !== 'same-origin') || (HOST ? host !== HOST : pages && !homely(host))) return false;
     if (origin === undefined) return true;
     try {
         return new URL(origin).host === host;
@@ -137,6 +145,9 @@ const server = http.createServer((req, res) => {
         console.error('could not be done:', e.code ?? e.name);
         fail(res, 500, 'api_error', 'the server could not do that');
     };
+    if (pages && path === undefined) return void pages(req, res, url.pathname).catch(broken);
+    // for whatever watches over the service; it says nothing about it
+    if (what === 'GET /health') return json(res, 200, {status: 'ok'});
     // these two are opened like a page, from here and from the provider's page: state, nonce and the cookie watch over them
     if (login && what === 'GET /login' && (!HOST || req.headers.host === HOST)) return void login.start(req, res).catch(broken);
     if (login && what === 'GET /callback' && (!HOST || req.headers.host === HOST)) return void login.back(req, res, url).catch(broken);

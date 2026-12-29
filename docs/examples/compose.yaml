@@ -1,0 +1,28 @@
+# SourHouse3D as a container: http://localhost:5274/
+services:
+  sourhouse3d:
+    # not published yet; until then:  docker build -t sourhouse3d .
+    image: sourhouse3d
+    restart: unless-stopped
+    # Only for this machine. Behind a web server with HTTPS leave it so, or give both one network and drop "ports".
+    ports: ["127.0.0.1:5274:5274"]
+    volumes: ["data:/var/lib/sourhouse3d"]
+    environment:
+      # No login: everybody who can open the page may use the assistant and sees and changes all houses.
+      SH_OPEN: "yes"
+      # With a login instead (server/README.md): take SH_OPEN out and set these. The user "node" (1000) in the container has to be able to read the secret.
+      # SH_URL: https://house.example.org/
+      # SH_OIDC_ISSUER: https://auth.example.org/application/o/house/
+      # SH_OIDC_CLIENT_ID: house
+      # SH_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc
+    # secrets: [oidc]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+
+# secrets:
+#   oidc:
+#     file: ./oidc-client-secret

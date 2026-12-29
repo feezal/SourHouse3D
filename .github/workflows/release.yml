@@ -1,0 +1,146 @@
+# A tag v<version> makes a release: docs/releasing.md. Nothing here runs anywhere but in the public repository, and nothing goes out as long
+# as package.json says "private".
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  check:
+    name: May this go out?
+    if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      npm: ${{ steps.plan.outputs.npm }}
+      image: ${{ steps.plan.outputs.image }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          TAG: ${{ github.ref_name }}
+        # not with a pipe: that would hide its exit code
+        run: |
+          node scripts/release.mjs check "$TAG" > plan.txt
+          cat plan.txt
+          cat plan.txt >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: check
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
+  npm:
+    name: npm
+    needs: [check, test]
+    if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # trusted publishing: no token is kept anywhere
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # its npm knows trusted publishing (11.5.1 and later). No cache: nothing another run left behind gets into the package
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm ci
+      # when a release is run again after something else failed
+      - name: Publish
+        env:
+          DIST_TAG: ${{ needs.check.outputs.npm }}
+        run: |
+          VERSION=$(node -p 'require("./package.json").version')
+          if npm view "sourhouse3d@$VERSION" version >/dev/null 2>&1; then
+            echo "sourhouse3d@$VERSION is already on npm"
+          else
+            npm publish --provenance --access public --tag "$DIST_TAG"
+          fi
+
+  image:
+    name: Container image
+    needs: [check, test]
+    if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # ghcr.io
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: tags
+        env:
+          TAGS: ${{ needs.check.outputs.image }}
+        run: |
+          {
+            echo 'list<<END'
+            for t in $TAGS; do echo "ghcr.io/feezal/sourhouse3d:$t"; done
+            echo 'END'
+          } >> "$GITHUB_OUTPUT"
+      # no emulation: the image's last stage runs no command
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/feezal/SourHouse3D
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.description=Model your own house in 3D in the browser
+
+  github:
+    name: GitHub release
+    needs: [check, npm, image]
+    if: github.server_url == 'https://github.com' && github.repository == 'feezal/SourHouse3D'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # the page as plain files, for any web server
+      - run: npm ci
+      - run: npm run build
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          node scripts/release.mjs notes > notes.md
+          tar czf "sourhouse3d-page-$TAG.tar.gz" -C dist .
+          gh release create "$TAG" "sourhouse3d-page-$TAG.tar.gz" --title "$TAG" --notes-file notes.md --verify-tag --prerelease="$PRERELEASE"

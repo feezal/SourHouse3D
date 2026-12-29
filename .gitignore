@@ -9,3 +9,5 @@ playwright-report/
 !public/**
 .claude/settings.local.json
 server/house.mjs
+server/version.json
+*.tgz

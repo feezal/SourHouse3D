@@ -22,7 +22,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
-| `server/` (beside `src/`) | the optional server: login, the assistant's key, the houses and the conversations for all devices | `server.mjs`, `projects.mjs`, `chats.mjs`, `access.mjs` (who may do what: only there), `README.md` |
+| `server/` (beside `src/`) | the optional server: login, the assistant's key, the houses and the conversations for all devices | `server.mjs`, `projects.mjs`, `chats.mjs`, `access.mjs` (who may do what: only there), `README.md`; and what makes it a program of its own: `cli.mjs` (the command), `pages.mjs` (delivers the page), `service.mjs` (systemd) |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code

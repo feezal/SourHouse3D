@@ -1,0 +1,19 @@
+# Changelog
+
+What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
+
+## 1.0.0-dev.0 (not released yet)
+
+The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
+
+- **Houses:** walls, storeys, cellar, rooms with their living area, doors and windows, stairs, and real roofs (gable, hip, half-hip, pyramid, shed, mansard, flat)
+  with dormers, roof windows and solar panels. Sloped ceilings follow by themselves.
+- **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
+- **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
+- **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
+  a picture or a PDF can be traced.
+- **Assistant:** builds from words, photos and plans, with an Anthropic API key of your own.
+- **Optional server:** keeps the key, the houses and the conversations for all devices, with a login over OpenID Connect. It now delivers the page too, so no
+  web server is needed to try it.
+- **Installation** as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.
+- The version stands at the end of the menu at the top right, with the licences of everything that is built in.

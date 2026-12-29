@@ -1,5 +1,5 @@
-// Makes server/house.mjs: the checks of the program, for a Node that knows no TypeScript.
-import {renameSync} from 'node:fs';
+// Makes server/house.mjs, the checks of the program for a Node that knows no TypeScript, and server/version.json for a server that is installed alone.
+import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {rolldown} from 'rolldown';
 
@@ -11,5 +11,7 @@ export async function bundle(file = at('../server/house.mjs')) {
     await b.write({file: part, format: 'esm', minify: false});
     await b.close();
     renameSync(part, file);
+    const {version} = JSON.parse(readFileSync(at('../package.json'), 'utf8'));
+    writeFileSync(at('../server/version.json'), `${JSON.stringify({version})}\n`);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) await bundle();

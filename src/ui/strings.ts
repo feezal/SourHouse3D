@@ -123,6 +123,8 @@ register({
     'ui.living.rule': {de: 'Nach Wohnflächenverordnung: unter 1 m Höhe zählt nichts, bis 2 m die Hälfte', en: 'By the German WoFlV: nothing below 1 m of height, half up to 2 m'},
     'ui.units': {de: 'Einheit', en: 'Unit'},
     'ui.shortcuts': {de: 'Tastenkürzel', en: 'Shortcuts'},
+    'ui.licences': {de: 'Lizenzen', en: 'Licences'},
+    'ui.source': {de: 'Quelltext', en: 'Source code'},
     'ui.inspector.toggle': {de: 'Eigenschaften', en: 'Properties'},
     'ui.file.new': {de: 'Neues Haus', en: 'New house'},
     'ui.file.open': {de: 'Datei öffnen …', en: 'Open a file …'},
