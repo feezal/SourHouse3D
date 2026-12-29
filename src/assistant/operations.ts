@@ -5,8 +5,10 @@
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
-import {allItemTypes, itemType, resolveParams} from '../catalog/index.ts';
-import type {ItemType, ParamSpec} from '../catalog/types.ts';
+import {allItemTypes, freshOf, itemType, resolveParams, reshaped} from '../catalog/index.ts';
+import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
+import type {GridKind} from '../catalog/grid.ts';
+import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
 import {ceilingAt, onRoof} from '../geom/on-roof.ts';
 import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/openings.ts';
@@ -95,11 +97,16 @@ function levelIn(b: Bench, a: Args): Id {
     return id;
 }
 
-function paramsIn(specs: readonly ParamSpec[], given: Args, what: string): Record<string, number | string | boolean> {
+function paramsIn(specs: readonly (ParamSpec | GridParam)[], given: Args, what: string, contents: GridKind['contents'] = []): Record<string, number | string | boolean> {
     const out: Record<string, number | string | boolean> = {};
     for (const [k, v] of Object.entries(given)) {
         const s = specs.find(x => x.id === k);
         if (!s) throw new Problem(`${what} has no parameter "${k}"; it has ${specs.map(x => x.id).join(', ') || 'none'}`);
+        if (s.type === 'grid') {
+            if (!readGrid(v, contents)) throw new Problem(`${k}: that is no structure. Column widths in mm, then " / " and each row from the top, its height and one cell per column, e.g. "${s.default}"; a cell is - or one of ${contents.map(c => c.id).join(', ')}`);
+            out[k] = v as string;
+            continue;
+        }
         const f = fault(v, s.type === 'number' ? num('', s.min, s.max) : s.type === 'boolean' ? bool() : oneOf(s.options.map(o => o.value)), k);
         if (f) throw new Problem(f);
         out[k] = v as number | string | boolean;
@@ -297,11 +304,22 @@ function belongs(a: Item, b: Item): boolean {
 function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     const type = itemTypeIn(item.type), out: Item = {...item};
     if (has(a, 'params')) {
-        const was = resolveParams(type, item.params), next = {...was, ...paramsIn(type.params ?? [], a['params'] as Args, type.id)};
-        out.params = next;
-        if (type.resized) Object.assign(out, type.resized({w: out.w, d: out.d, h: out.h}, was, next));
+        const was = resolveParams(type, item.params), next = {...was, ...paramsIn(type.params ?? [], a['params'] as Args, type.id, type.grid?.contents)}, now = reshaped(type, {w: out.w, d: out.d, h: out.h}, was, next);
+        const strange = type.grid && strangeSizes(type, now.params);
+        if (strange) throw new Problem(`the structure has sizes this look does not come in: ${strange}`);
+        out.params = now.params;
+        Object.assign(out, now.size);
     }
     for (const k of ['w', 'd', 'h'] as const) if (has(a, k)) {
+        if (type.grid) {
+            const wanted = r4(a[k] as number), now = withSize(type, {w: out.w, d: out.d, h: out.h}, resolveParams(type, out.params), k, wanted);
+            if ('near' in now) b.note(`${k} ${n(wanted)} cannot be made of its parts and stays ${n(out[k])}; the nearest are ${now.near.map(n).join(' and ')}`);
+            else {
+                out.params = now.params;
+                Object.assign(out, now.size);
+            }
+            continue;
+        }
         const v = out[k] = r4(a[k] as number), min = type.min?.[k] ?? 0, max = type.max?.[k] ?? Infinity;
         if (v < min - 1e-6 || v > max + 1e-6) b.note(`${k} ${n(v)} is outside what ${typeName(type.id)} is made for (${max === Infinity ? `at least ${n(min)}` : min ? `${n(min)}–${n(max)}` : `at most ${n(max)}`}); it may look wrong`);
     }
@@ -750,7 +768,7 @@ export const OPERATIONS: Record<string, Operation> = {
         run(b, a) {
             const type = itemTypeIn(a['type'] as string), id = newId('item');
             if (!has(a, 'at') && !has(a, 'on')) throw new Problem('say where: `at`, or `on` another thing');
-            const it = shapeItem(b, {id, levelId: levelIn(b, a), type: type.id, x: 0, y: 0, elevation: 0, rotation: 0, ...type.size}, a, true);
+            const it = shapeItem(b, {id, levelId: levelIn(b, a), type: type.id, x: 0, y: 0, elevation: 0, rotation: 0, ...structuredClone(freshOf(type).size), ...(type.fresh ? {params: {...type.fresh.params}} : {})}, a, true);
             const first = !Object.values(b.doc.items).some(i => i.type === type.id), surfaces = first ? surfacesText(type) : '';
             putItem(b, it);
             return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${surfaces ? `; its surfaces: ${surfaces}` : ''}`;

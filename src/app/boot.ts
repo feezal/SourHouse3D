@@ -5,6 +5,7 @@ import {reconcileRooms} from '../geom/rooms.ts';
 import {registerTools} from '../tools/index.ts';
 import {registerModelActions} from '../model/actions.ts';
 import {registerFileActions, restore} from '../io/index.ts';
+import {startSets} from '../io/addon-sets.ts';
 import {registerImport} from '../io/sh3d-import/index.ts';
 import type {Editor} from './editor.ts';
 
@@ -17,6 +18,7 @@ export async function boot(editor: Editor): Promise<void> {
     registerTools(editor);
     registerFileActions(editor);
     registerImport(editor);
+    await startSets(editor);
     await restore(editor);
     editor.setTool('select');
 }

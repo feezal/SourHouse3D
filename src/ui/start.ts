@@ -1,6 +1,6 @@
 // Starting the two tools that take their subject from a panel: a piece of furniture, a finish.
 import type {Editor} from '../app/editor.ts';
-import {itemType} from '../catalog/index.ts';
+import {freshOf, itemType} from '../catalog/index.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import {tx, t} from '../i18n/index.ts';
 import type {Finish} from '../model/types.ts';
@@ -10,6 +10,8 @@ type Params = Record<string, number | string | boolean>;
 
 export function placeItem(editor: Editor, type: string, preset?: {size?: ItemSize; params?: Params}): void {
     rememberItem(type);
+    const known = itemType(type);
+    if (known?.fresh && !preset) preset = freshOf(known);
     if (!editor.tools.has('item')) return editor.notify(t('ui.tool.soon', {name: tx(itemType(type)?.name ?? {de: type, en: type})}));
     editor.setTool('item', {type, ...preset});
 }

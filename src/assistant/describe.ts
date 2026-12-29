@@ -1,5 +1,7 @@
 // The house in words and numbers, for a model that cannot see it.
 import {allItemTypes, itemType} from '../catalog/index.ts';
+import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
+import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType} from '../catalog/types.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
@@ -100,7 +102,9 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
     for (const i of items) {
         const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${id(k)}: ${finishText(f)}`).join('; ');
-        const par = params(i.params).join(' ');
+        // a structure is written anew from what was read of it, so nothing else comes with it
+        const kind = itemType(i.type)?.grid, made = kind && readGrid(i.params?.[kind.param], kind.contents);
+        const par = [...params(kind ? Object.fromEntries(Object.entries(i.params ?? {}).filter(([k]) => k !== kind.param)) : i.params), ...(made ? [`${kind.param}="${writeGrid(made)}"`] : [])].join(' ');
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
         out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
     }
@@ -143,6 +147,12 @@ export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): str
     // those that stand in the house first: they are the ones somebody talks about
     if (own.length) out.push('## Imported models in this project (usable as item types; of those in use the surfaces for `finishes`: name, own colour, share of what one sees, where. "all" = the whole piece)',
         ...own.toSorted((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))).slice(0, 80).map(t => [`${typeName(t.id)} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}`, used.has(t.id) ? surfacesText(t) : ''].filter(Boolean).join(': ')));
+    if (current !== undefined) for (const t of allItemTypes()) {
+        const p = t.params?.find(q => q.id === LOOK);
+        if (p?.type !== 'select' || p.options.length < 2) continue;
+        out.push(`## Looks of ${t.id} on this server (parameter ${LOOK}; a new one starts with ${JSON.stringify(t.fresh?.params[LOOK] ?? p.default)})`,
+            ...p.options.map(o => `${JSON.stringify(o.value)} ${said(o.label.en)}${t.grid ? ` ${sizesText(t.grid.rules({[LOOK]: o.value}))}` : ''}`.trimEnd()));
+    }
     return out.join('\n');
 }
 

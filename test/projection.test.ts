@@ -82,8 +82,8 @@ describe('the picture', () => {
         expect(b.w).toBeCloseTo(a.w, 4);
         expect(b.w / b.h).toBeCloseTo(2.35, 2);
         for (const s of type.sizes!) {
-            const p = type.picture!(s.size, resolveParams(type, s.params)), inch = Number(/^\d+/.exec(s.label)![0]);
-            expect(Math.hypot(p.w, p.h) / 0.0254, s.label).toBeCloseTo(inch, 0);
+            const p = type.picture!(s.size, resolveParams(type, s.params)), inch = Number(/^\d+/.exec(String(s.label))![0]);
+            expect(Math.hypot(p.w, p.h) / 0.0254, String(s.label)).toBeCloseTo(inch, 0);
         }
     });
 });

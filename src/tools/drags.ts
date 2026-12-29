@@ -2,6 +2,7 @@
 // typing); each knows the document as it was at the beginning and answers every pointer position with a change to THAT.
 import type {Editor} from '../app/editor.ts';
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {gridOf, gridSteps, type Shaped} from '../catalog/grid.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {add, boundsOf, cross, dist, dot, leftOf, lerp, mul, nearestOnSegment, norm, r4, rotate, roundPt, same, sub} from '../geom/vec.ts';
@@ -11,7 +12,7 @@ import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import type {EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
-import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, translate, type Scope} from './commands.ts';
+import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, type Scope} from './commands.ts';
 import {dormerLimit} from '../geom/roof.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
@@ -542,6 +543,9 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
         const params = {...now, [key]: spec.min + k};
         return {n: spec.min + k, size: type.resized!(i, now, params)};
     }) : null;
+    // columns more or fewer at that side; Alt widens those there are, where the system lets them be of any width
+    const laid = type?.grid ? gridSteps(type, {w: i.w, d: i.d, h: i.h}, now, axis, (side > 0) !== (i.mirrored === true)) : null;
+    let shaped: Shaped | null = null;
     const up = roof ? null : raisedAt(ctx, start, i), from = up === null ? null : alongRay(start, fixed, up, dir);
     let reach = i[axis];
     /** from the side that stays to the pointer; in the air from where it was grabbed, so that nothing jumps */
@@ -556,6 +560,14 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
         move(e) {
             if (typed) return;
             const to = pulled(e);
+            shaped = null;
+            if (laid?.length && !(e.alt && type!.grid!.rules(now).free)) {
+                const best = laid.reduce((a, b) => (Math.abs(b.size[axis] - to) < Math.abs(a.size[axis] - to) ? b : a));
+                shaped = best;
+                value = best.size[axis];
+                word = null;
+                return;
+            }
             if (steps && !e.alt) {
                 const far = (s: {size: ItemSize}): number => Math.abs(s.size[axis] - to);
                 step = steps.reduce((a, b) => far(b) < far(a) ? b : a);
@@ -571,6 +583,12 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
         recipe(d) {
             const x = d.items[id];
             if (!x) return;
+            if (type?.grid) {
+                if (shaped) Object.assign(x, shaped.size, {params: shaped.params});
+                else sizeItemTo(x, axis, r4(value));
+                // it may not be made in that size: then it stays as it is, where it is
+                return void Object.assign(x, roundPt(add(fixed, mul(dir, x[axis] / 2))));
+            }
             const c = roundPt(add(fixed, mul(dir, value / 2)));
             Object.assign(x, step ? step.size : {[axis]: r4(value)}, {x: c.x, y: c.y});
             if (step) x.params = {...x.params, [key!]: step.n};
@@ -579,10 +597,13 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
         set(_id, v) {
             typed = true;
             step = null;
+            shaped = null;
             value = Math.max(0.01, v);
+            // as near as it can be made; the field then shows what it became
+            if (type?.grid) value = sizeItemTo({...i}, axis, value)?.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)) ?? value;
             word = null;
         },
-        note: () => step ? `${step.n} ×` : say(word),
+        note: () => shaped && axis === 'w' ? `${gridOf(type!, shaped.params).cols.length} ×` : step ? `${step.n} ×` : say(word),
     };
 }
 

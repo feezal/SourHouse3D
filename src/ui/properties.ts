@@ -2,7 +2,8 @@
 // both. With several things a row stands for all that have it: it shows a value only when they agree, and what is chosen goes to each of them.
 // Sizes and options are asked for kind by kind, because the height of a wall and that of a cupboard are not one decision; what means the same
 // everywhere (`anywhere`) is one row for all of them.
-import {itemType, resolveParams} from '../catalog/index.ts';
+import {itemType, lacksLook, reshaped, resolveParams} from '../catalog/index.ts';
+import {LOOK} from '../catalog/types.ts';
 import type {ParamSpec, Text} from '../catalog/types.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -166,11 +167,17 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             if (type?.light) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on !== false, set: (d, on) => void (get(d).light = {...get(d).light, on})});
             // with pictures of one's own in all frames nothing of the motif is left to choose
             const motif = type?.frames && type.frames(it, params).every((_, i) => it.pictures?.[i]) ? type.onlyMotif ?? [] : [];
-            for (const p of type?.params ?? []) if (!motif.includes(p.id)) out.push(paramProperty(p, params[p.id] ?? p.default, (d, v) => {
-                const x = get(d), from = resolveParams(type!, x.params);
-                if (type!.resized) resizeItem(x, type!.resized({w: x.w, d: x.d, h: x.h}, from, {...from, [p.id]: v}));
-                x.params = {...x.params, [p.id]: v};
-            }));
+            for (const p of type?.params ?? []) {
+                // columns and rows are edited in their picture; one look alone is no choice
+                if (motif.includes(p.id) || p.type === 'grid' || (p.id === LOOK && p.type === 'select' && p.options.length < 2 && !params[LOOK])) continue;
+                const missing = p.id === LOOK && lacksLook(type!, params) ? [[String(params[LOOK]), t('ui.insp.look.missing')] as const] : [];
+                const row = paramProperty(p, params[p.id] ?? p.default, (d, v) => {
+                    const x = get(d), from = resolveParams(type!, x.params), now = reshaped(type!, {w: x.w, d: x.d, h: x.h}, from, {...from, [p.id]: v});
+                    resizeItem(x, now.size);
+                    x.params = type!.grid ? now.params : {...x.params, [p.id]: v};
+                });
+                out.push(row.type === 'choice' ? {...row, options: [...row.options, ...missing]} : row);
+            }
             for (const s of type?.slots ?? []) if (!motif.includes(s.id)) finish(s.id, '', 'furniture', tx(s.label));
             break;
         }

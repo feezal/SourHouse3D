@@ -181,7 +181,7 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
         d.items[id] = {
             id, levelId: l, type: t.id, ...x.pt(12), elevation: t.elevation ?? 0, rotation: x.one(angles), ...t.size, ...(x.yes(0.2) ? {mirrored: true} : {}),
             ...(x.yes(0.3) ? {w: Math.max(0.01, x.num(0.1, 4)), d: Math.max(0.01, x.num(0.1, 4)), h: Math.max(0.01, x.num(0.1, 4))} : {}),
-            ...(x.yes(0.3) ? {params: Object.fromEntries((t.params ?? []).map(p => [p.id, p.type === 'number' ? x.one([p.min, p.max]) : p.type === 'boolean' ? x.yes() : x.one(p.options).value]))} : {}),
+            ...(x.yes(0.3) ? {params: Object.fromEntries((t.params ?? []).map(p => [p.id, p.type === 'number' ? x.one([p.min, p.max]) : p.type === 'boolean' ? x.yes() : p.type === 'grid' ? p.default : x.one(p.options).value]))} : {}),
         };
     }),
     recipe('solar', (d, x) => {

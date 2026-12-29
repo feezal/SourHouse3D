@@ -1,5 +1,5 @@
 // The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
-import {itemType} from '../../catalog/index.ts';
+import {itemType, slotsOf} from '../../catalog/index.ts';
 import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
 import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
@@ -45,7 +45,7 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
         case 'zone': return doc.zones[r.id]?.finish ?? null;
         case 'barrier': return doc.barriers[r.id]?.finish ?? null;
         case 'item': {
-            const i = doc.items[r.id], slots = i && itemType(i.type)?.slots, slot = slots?.find(s => s.id === part) ?? slots?.[0];
+            const i = doc.items[r.id], type = i && itemType(i.type), slots = type && slotsOf(type, i.params), slot = slots?.find(s => s.id === part) ?? slots?.[0];
             return (slot && i?.finishes?.[slot.id]) ?? slot?.finish ?? null;
         }
         case 'stair': {

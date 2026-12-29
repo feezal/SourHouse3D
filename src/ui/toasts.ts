@@ -44,7 +44,7 @@ export class Toasts extends ShElement {
     override render() {
         return repeat(this.list, x => x.key, x => html`<div class="toast ${x.kind}" role="status">
             ${x.kind === 'info' ? '' : html`<sh-icon name=${x.kind === 'error' ? 'info' : 'check'}></sh-icon>`}<span>${x.text}</span>
-            ${x.action ? html`<button class="btn" @click=${() => { x.action!.run(); this.list = this.list.filter(y => y !== x); }}>${x.action.label}</button>` : ''}
+            ${[x.action, x.other].map(a => (a ? html`<button class="btn" @click=${() => { a.run(); this.list = this.list.filter(y => y !== x); }}>${a.label}</button>` : ''))}
         </div>`);
     }
 }

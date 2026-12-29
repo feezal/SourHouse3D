@@ -57,6 +57,7 @@ register({
     'hud.lacks.width': {de: 'Breite fehlt', en: 'a width is needed'},
     'hud.lacks.depth': {de: 'Tiefe fehlt', en: 'a depth is needed'},
     'hud.limited': {de: 'auf {value} begrenzt', en: 'limited to {value}'},
+    'hud.near': {de: '{value} geht mit diesen Teilen nicht. Möglich:', en: '{value} cannot be made of these parts. Possible:'},
     'hud.clear': {de: 'lichtes Maß', en: 'clear width'},
 
     'tool.select': {de: 'Auswählen', en: 'Select'},

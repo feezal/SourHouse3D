@@ -1,6 +1,7 @@
 // What can be done to anything that is selected: move, copy, remove, mirror, turn.
 import {add, boundsOf, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, sub} from '../../geom/vec.ts';
-import {itemType} from '../../catalog/index.ts';
+import {itemType, reshaped, resolveParams} from '../../catalog/index.ts';
+import {withSize, writeGrid, type Grid} from '../../catalog/grid.ts';
 import {stairLayoutOf} from '../../geom/stairs.ts';
 import type {ParamSpec} from '../../catalog/types.ts';
 import {clone, COLLECTION, newId} from '../doc.ts';
@@ -114,9 +115,37 @@ export function resizeItem(x: Item, size: {w: number; d: number; h: number}): vo
     Object.assign(x, size);
 }
 
+/**
+ * One measure of a piece, as it was typed. A piece made of columns and rows changes these with it. Where its parts do not make that size nothing
+ * is changed, and the nearest ones there are come back; null: done.
+ */
+export function sizeItemTo(x: Item, axis: 'w' | 'd' | 'h', value: number): number[] | null {
+    const type = itemType(x.type);
+    if (!type?.grid) {
+        x[axis] = value;
+        return null;
+    }
+    const now = withSize(type, {w: x.w, d: x.d, h: x.h}, resolveParams(type, x.params), axis, value);
+    if ('near' in now) return now.near;
+    Object.assign(x, now.size);
+    x.params = now.params;
+    return null;
+}
+
+/** Other columns, rows or cells for a piece, and another depth (mm outside). It grows to the right and to the front: its left end and its back stay. */
+export function regridItem(x: Item, grid: Grid, depth?: number): void {
+    const type = itemType(x.type);
+    if (!type?.grid) return;
+    const from = resolveParams(type, x.params), now = reshaped(type, {w: x.w, d: x.d, h: x.h}, from, {...from, [type.grid.param]: writeGrid(grid)});
+    const size = {...now.size, ...(depth === undefined ? {} : {d: r4(depth / 1000)})}, by = rotate({x: (size.w - x.w) / 2 * (x.mirrored ? -1 : 1), y: (size.d - x.d) / 2}, x.rotation);
+    resizeItem(x, size);
+    Object.assign(x, roundPt({x: x.x + by.x, y: x.y + by.y}));
+    x.params = now.params;
+}
+
 /** Which of a type's parameters says left or right. */
 export const sideParam = (type: string): ParamSpec | undefined =>
-    itemType(type)?.params?.find(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));
+    itemType(type)?.params?.filter(p => p.type !== 'grid').find(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));
 /** The other way round: a type that has a left and a right one becomes the other one, everything else is mirrored. */
 function flipSide(e: Item): void {
     const p = sideParam(e.type), side = p && (e.params?.[p.id] ?? p.default);

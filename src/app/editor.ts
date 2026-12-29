@@ -68,7 +68,8 @@ export interface Action {
 
 export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye';
 
-export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: {label: string; run(): void} }
+export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: Offer; /** a second way out */ other?: Offer }
+export interface Offer { label: string; run(): void }
 
 export class Editor {
     readonly store: Store;
@@ -279,8 +280,8 @@ export class Editor {
         if (a && (a.enabled?.() ?? true)) void a.run(at);
     }
 
-    notify(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']): void {
-        this.toast = {text, kind, ...(action ? {action} : {})};
+    notify(text: string, kind: Toast['kind'] = 'info', action?: Offer, other?: Offer): void {
+        this.toast = {text, kind, ...(action ? {action} : {}), ...(other ? {other} : {})};
         this.emit('toast');
     }
     lookAt(request: NonNullable<Editor['cameraRequest']>): void {

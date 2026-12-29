@@ -3,18 +3,22 @@
 //   &ids=sofa-3,sofa-2                   only these types
 //   &sizes=1                             also the ready-made sizes
 //   &params={"open":1}                   parameters for all of them
+//   &addon=/x.json                      with an add-on set (docs/addon-sets.md)
 //   &view=back|front|top|side            another view than 3/4 from the front; &yaw=30&pitch=20
 //   &cols=5&cell=280                     the grid
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {poseOf} from '../src/build/motion.ts';
 import type {Part} from '../src/build/types.ts';
-import {allItemTypes, itemType, resolveParams} from '../src/catalog/index.ts';
+import {adoptLooks, allItemTypes, itemType, resolveParams, slotsOf} from '../src/catalog/index.ts';
+import {looksOf} from '../src/io/addon-sets.ts';
 import type {ItemSize, ItemType} from '../src/catalog/types.ts';
 import {finishLook, materialDef} from '../src/materials/index.ts';
+import {tx} from '../src/i18n/index.ts';
 import type {Finish} from '../src/model/types.ts';
 
 const q = new URLSearchParams(location.search);
+if (q.get('addon')) adoptLooks(looksOf([await (await fetch(q.get('addon')!)).json()]));
 const sets = import.meta.glob<Record<string, ItemType[]>>('../src/catalog/sets/*.ts', {eager: true});
 const wanted = (q.get('set') ?? '').split(',').filter(Boolean);
 const ids = (q.get('ids') ?? '').split(',').filter(Boolean);
@@ -26,7 +30,7 @@ const given = JSON.parse(q.get('params') ?? '{}') as Record<string, number | str
 interface Entry { type: ItemType; size: ItemSize; params: Record<string, number | string | boolean>; label: string }
 const entries: Entry[] = types.flatMap(type => [
     {type, size: type.size, params: resolveParams(type, given), label: type.name.de},
-    ...(q.get('sizes') ? (type.sizes ?? []).map(s => ({type, size: s.size, params: resolveParams(type, {...s.params, ...given}), label: `${type.name.de} · ${s.label}`})) : []),
+    ...(q.get('sizes') ? (type.sizes ?? []).map(s => ({type, size: s.size, params: resolveParams(type, {...s.params, ...given}), label: `${type.name.de} · ${tx(s.label)}`})) : []),
 ]);
 
 const cell = Number(q.get('cell') ?? 280), cols = Number(q.get('cols') ?? 5);
@@ -129,7 +133,7 @@ for (const e of entries) {
             g.setIndex(new THREE.BufferAttribute(p.mesh.indices, 1));
             const pose = poseOf({mesh: p.mesh, motion: p.motion, state: p.state, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} as Part);
             g.setAttribute('position', new THREE.BufferAttribute(pose.mesh.positions, 3));
-            const mesh = new THREE.Mesh(g, material(e.type.slots.find(s => s.id === p.slot)?.finish ?? p.finish ?? {material: 'paint', color: '#ff00ff'}, p));
+            const mesh = new THREE.Mesh(g, material(slotsOf(e.type, e.params).find(s => s.id === p.slot)?.finish ?? p.finish ?? {material: 'paint', color: '#ff00ff'}, p));
             mesh.position.set(...pose.position);
             mesh.rotation.set(pose.rotationX, pose.rotationY, 0, 'YXZ');
             mesh.castShadow = !p.glass;

@@ -2,7 +2,7 @@
 import {
     Box3, DataTexture, DirectionalLight, Group, LinearFilter, Mesh, MeshBasicMaterial, NeutralToneMapping, PerspectiveCamera, PlaneGeometry, Scene, Vector3, WebGLRenderer,
 } from 'three';
-import {catalogVersion, itemType, resolveParams} from '../catalog/index.ts';
+import {catalogVersion, freshOf, itemType, resolveParams, slotsOf} from '../catalog/index.ts';
 import type {Finish} from '../model/types.ts';
 import {MaterialLibrary} from './materials.ts';
 import {geometryOf} from './crowd.ts';
@@ -78,7 +78,7 @@ function open(): Studio {
 
 /** A square picture (object URL of a PNG with a clear background), `pixels` wide; null for an unknown type. */
 export function renderThumbnail(typeId: string, pixels = 160, options: ThumbnailOptions = {}): Promise<string | null> {
-    const key = JSON.stringify([typeId, pixels, options, typeId.startsWith('asset:') ? catalogVersion() : 0]);
+    const key = JSON.stringify([typeId, pixels, options, typeId.startsWith('asset:') || itemType(typeId)?.fresh ? catalogVersion() : 0]);
     let p = done.get(key);
     if (!p) {
         p = queue.then(() => draw(typeId, pixels, options)).catch(e => {
@@ -97,10 +97,10 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     // let the page breathe between two pictures
     await new Promise(go => setTimeout(go, 0));
     const {renderer, scene, camera, lamps, ground, materials, idle} = (studio ??= open());
-    const size = o.size ?? type.size, group = new Group();
+    const fresh = freshOf(type), size = o.size ?? fresh.size, params = resolveParams(type, o.params ?? fresh.params), slots = slotsOf(type, params), group = new Group();
     materials.begin();
-    for (const part of type.build(size, resolveParams(type, o.params))) {
-        const finish = o.finishes?.[part.slot] ?? type.slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};
+    for (const part of type.build(size, params)) {
+        const finish = o.finishes?.[part.slot] ?? slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};
         const m = new Mesh(geometryOf(part.mesh), materials.get(finish, {
             ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}),
         }));

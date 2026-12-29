@@ -1,5 +1,9 @@
 // The catalogue: the built-in sets and the models of the open project.
-import type {ItemType} from './types.ts';
+import type {ItemSize, ItemType, Params, SlotSpec} from './types.ts';
+import {LOOK} from './types.ts';
+import {regrid, type Shaped} from './grid.ts';
+import type {Look} from './looks.ts';
+import {metalTypes} from './sets/metal.ts';
 import {seating} from './sets/seating.ts';
 import {tables} from './sets/tables.ts';
 import {beds} from './sets/beds.ts';
@@ -15,10 +19,12 @@ import {decor} from './sets/decor.ts';
 import {smarthome} from './sets/smarthome.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, tables, beds, storage, modular, media, kitchen, bath, lighting, plants, outdoor, decor, smarthome].flat()) {
+for (const x of [seating, tables, beds, storage, modular, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, decor, smarthome].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }
+/** what everybody has, whatever add-on sets there are on this server */
+const BUILT_IN: readonly ItemType[] = [...types.values()];
 let version = 0;
 
 /** Types that had another id once: documents, undo steps and copies from then still say it. */
@@ -30,6 +36,7 @@ const FORMER: Record<string, string> = {
 
 export const itemType = (id: string): ItemType | undefined => types.get(id) ?? (Object.hasOwn(FORMER, id) ? types.get(FORMER[id]!) : undefined);
 export const allItemTypes = (): ItemType[] => [...types.values()];
+export const builtInTypes = (): readonly ItemType[] => BUILT_IN;
 export const catalogVersion = (): number => version;
 /** An imported model ('asset:<id>'). */
 export function registerItemType(x: ItemType): void {
@@ -39,6 +46,30 @@ export function registerItemType(x: ItemType): void {
 export function unregisterItemType(id: string): void {
     if (types.delete(id)) version++;
 }
+/** The looks of add-on sets, in place of those that were there before. The types that have looks are made anew, so whatever was built from them is too. */
+export function adoptLooks(looks: readonly Look[]): void {
+    for (const x of metalTypes(looks)) registerItemType(x);
+}
+/** What a new piece of a type starts with. */
+export const freshOf = (x: ItemType): {size: ItemSize; params?: Params} => x.fresh ?? {size: x.size};
+/** The ready-made sizes that go with the look of a piece; without one, those for a new piece. */
+export function sizesFor(x: ItemType, params: Params = x.fresh?.params ?? {}): NonNullable<ItemType['sizes']> {
+    const of = (p?: Params) => p?.[LOOK] ?? '';
+    return (x.sizes ?? []).filter(s => s.params?.[LOOK] === undefined || of(s.params) === of(params));
+}
+/** It names a look that is not there: it stays so in the house, and ours is shown. */
+export function lacksLook(x: ItemType, params: Params = {}): boolean {
+    const p = x.params?.find(q => q.id === LOOK), v = params[LOOK];
+    return p?.type === 'select' && typeof v === 'string' && !p.options.some(o => o.value === v);
+}
+/** The surfaces of a type as they are with these parameters. */
+export function slotsOf(x: ItemType, params: Params = {}): SlotSpec[] {
+    const own = x.wears?.(params);
+    return own ? x.slots.map(s => (own[s.id] ? {...s, finish: own[s.id]!} : s)) : x.slots;
+}
+/** Size and parameters of a piece after its parameters changed from `from` to `to`. */
+export const reshaped = (x: ItemType, size: ItemSize, from: Params, to: Params): Shaped =>
+    (x.grid ? regrid(x, size, from, to) : {size: x.resized?.(size, from, to) ?? size, params: to});
 /** The item's parameters with the defaults filled in. */
 export function resolveParams(x: ItemType, params: Record<string, number | string | boolean> = {}): Record<string, number | string | boolean> {
     const out: Record<string, number | string | boolean> = {};

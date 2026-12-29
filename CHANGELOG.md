@@ -11,6 +11,10 @@ The first version with a number. A development version: the file format may stil
   outside on a wall that goes down to the ground or to a lower roof.
 - **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
+- **Modular metal furniture and a desk with a metal frame:** a sideboard, a shelf, a TV bench or a mobile pedestal is one piece. Click a compartment in the front
+  view and give it a door, a flap, drawers, glass or a colour of its own; add columns and rows, or leave compartments out for a stepped shelf.
+- **Add-on sets:** whoever runs the server can add further looks for furniture as files of data; the app fetches them after the login
+  ([how](docs/addon-sets.md)).
 - **Wood and metal for doors, windows and garage doors**, and for handles, railings and the boards along the roof's edge: light and dark wood and the usual
   colours come first, by name; every other material and any colour of your own are there too.
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.

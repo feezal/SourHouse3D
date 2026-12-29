@@ -93,6 +93,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A frame, a leaf, a handle, a railing wears a `Coat`**: a colour alone (`'#rrggbb'`, in the material such a thing is usually made of) or a finish. One field, read and written through
   `model/coats.ts`, so files from before stay as they are, letter for letter. What such things are usually made of here (`materials/offers.ts`) is offered first by the picker, by name. Wooden frames
   are built of four boards, so the grain runs along each. Shutters have a colour only.
+- **A piece made of compartments** (`catalog/grid.ts`) keeps its structure in one parameter, as one line of text: widths of the columns, then per row its height and a word per
+  cell (`400 800 / 200 drawer drawer#93a08c / 400 - flap`). So undo, copying, files, the server and the assistant need nothing of their own for it. The inspector shows it
+  as a front view (`ui/grid-editor.ts`). The outside size always follows from it: typing one stretches the lines, or offers the nearest there are.
+- **How such a piece looks is data** (`catalog/looks.ts`): section of the frame, sizes, colours, ready-made pieces. Further looks come from [add-on sets](addon-sets.md);
+  a house stores only their id and is whole without them.
 - **Imported models** (`io/sh3d-import/`): a home, a library or a model is read in a worker. Each model is an asset (`obj-zip`: OBJ, MTL,
   pictures and `sourhouse.json` with what the file says about it; or `glb`) named by its content, and a catalogue type `asset:<id>` as long
   as its project is open (`project-models.ts`). Tilts and pictures of single pieces are part of the asset, so an item stays position, size

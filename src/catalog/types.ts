@@ -1,6 +1,7 @@
 // The furniture catalogue: every type builds itself from its size and parameters. Pure: no three.js, no DOM.
 import type {Finish, HungPicture, Pt} from '../model/types.ts';
 import type {Motion} from '../build/types.ts';
+import type {GridKind} from './grid.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
 
 export interface Text { de: string; en: string }
@@ -13,6 +14,11 @@ export type ParamSpec =
     | {id: string; label: Text; type: 'number'; default: number; min: number; max: number; step: number; unit?: 'm' | '°' | ''}
     | {id: string; label: Text; type: 'boolean'; default: boolean}
     | {id: string; label: Text; type: 'select'; default: string; options: {value: string; label: Text}[]};
+/** columns, rows and what is in their cells, as one text (grid.ts); edited in the picture of the front */
+export interface GridParam { id: string; label: Text; type: 'grid'; default: string }
+export type Params = Record<string, number | string | boolean>;
+/** The parameter that names the look of a system. A house may name one that this device does not have: it stays as it is, and our own is shown. */
+export const LOOK = 'look';
 
 export interface SlotSpec {
     /** also the `part` of its mesh, e.g. 'fabric', 'legs', 'top' */
@@ -96,9 +102,15 @@ export interface ItemType {
     keywords?: string[];
     size: ItemSize;
     /** only these sizes make sense (standard modules); the inspector offers them as presets */
-    sizes?: {label: string; size: ItemSize; params?: Record<string, number | string | boolean>}[];
+    sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>}[];
     min?: Partial<ItemSize>;
     max?: Partial<ItemSize>;
+    /** what a new one starts with, when that is not `size` and the usual parameters */
+    fresh?: {size: ItemSize; params: Params};
+    /** made of columns and rows: its size follows from them (grid.ts) */
+    grid?: GridKind;
+    /** the finishes of slots that are others with these parameters */
+    wears?(params: Params): Record<string, Finish>;
     /** which axes the user may stretch; default all */
     resize?: {w?: boolean; d?: boolean; h?: boolean};
     /** where it goes when it is dropped */
@@ -115,7 +127,7 @@ export interface ItemType {
     hole?: Pt[][];
     /** things may stand on it at this share of its height (1 = its top) */
     surface?: number;
-    params?: ParamSpec[];
+    params?: (ParamSpec | GridParam)[];
     /** the size that goes with other parameters, e.g. a field with one more row of modules; without it the size stays */
     resized?(size: ItemSize, from: Record<string, number | string | boolean>, to: Record<string, number | string | boolean>): ItemSize;
     /** pulling at its side changes this parameter (a number) and not the size of its pieces */

@@ -159,7 +159,7 @@ export class ToolHud extends LitElement {
         const v = this.#parse(f);
         this._bad = v === null;
         if (v === null) return false;
-        hud.set(f.id, v);
+        if (hud.set(f.id, v) === 'offered') return true;
         // what does not fit is taken as far as it goes; say so
         const now = this.editor.hud?.fields.find(x => x.id === f.id);
         if (now && f.unit === 'm' && Math.abs(Math.abs(now.value) - Math.abs(v)) > 6e-4) {

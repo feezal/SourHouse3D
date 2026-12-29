@@ -2,6 +2,7 @@
 // an entry is the name of a command that has a visible way of its own (commands.ts); test/menus.test.ts holds that.
 import type {Editor} from '../app/editor.ts';
 import {t, tx} from '../i18n/index.ts';
+import {sizesFor} from '../catalog/index.ts';
 import type {ItemType} from '../catalog/types.ts';
 import type {EntityKind, EntityRef, HomeDoc} from '../model/types.ts';
 import type {PlanPointer} from '../tools/types.ts';
@@ -102,12 +103,12 @@ export function menuOf(editor: Editor, at?: PlanPointer, key?: 'storey'): Menu {
 const SIZES = 8;
 /** A piece in the catalogue: what a click on its tile does, and on the sizes below it. */
 export function menuOfPiece(editor: Editor, x: ItemType): Menu {
-    const sizes = x.sizes && x.sizes.length <= SIZES ? x.sizes : [];
+    const all = sizesFor(x), sizes = all.length <= SIZES ? all : [];
     return {
         title: tx(x.name),
         groups: [
             {entries: [{id: 'place', label: t('ui.menu.place'), icon: 'item', run: () => placeItem(editor, x.id)}]},
-            ...(sizes.length ? [{head: t('ui.insp.sizes'), entries: sizes.map(s => ({id: `size.${s.label}`, label: s.label, run: () => placeItem(editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}))}] : []),
+            ...(sizes.length ? [{head: t('ui.insp.sizes'), entries: sizes.map(s => ({id: `size.${tx(s.label)}`, label: tx(s.label), run: () => placeItem(editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}))}] : []),
         ],
     };
 }

@@ -30,7 +30,7 @@ export function t(key: string, vars?: Record<string, string | number>): string {
     return s;
 }
 /** A catalogue text in the current language. */
-export const tx = (x: Text): string => x[lang];
+export const tx = (x: Text | string): string => (typeof x === 'string' ? x : x[lang]);
 /** 3.456 → "3,46 m" / "3.46 m" */
 export function fmtLength(m: number, digits = 2): string {
     return `${m.toLocaleString(lang, {minimumFractionDigits: digits, maximumFractionDigits: digits})} m`;

@@ -12,6 +12,7 @@ import {data, fail, json, Refusal} from './body.mjs';
 import {whole} from './files.mjs';
 import {makeLogin} from './login.mjs';
 import {homely, makePages} from './pages.mjs';
+import {readSets} from './sets.mjs';
 import {VERSION} from './version.mjs';
 
 const {
@@ -165,6 +166,8 @@ const server = http.createServer((req, res) => {
     if (what === 'PUT /key') return void (allowed('change-key') && store(req, res, user).catch(broken));
     if (what === 'DELETE /key') return void (allowed('change-key') && keep('', user).then(() => state(res, user), broken));
     if (what === 'POST /v1/messages' && (search === '' || search === '?beta=true')) return void (allowed('ask') && ask(req, res, search));
+    // nobody who may not see the houses learns that there are any
+    if (projects && what === 'GET /sets') return void (allowed('sets') && readSets(join(SH_DATA, 'sets')).then(sets => json(res, 200, {sets}), broken));
     if (projects && /^\/(projects|assets|events)(\/|$)/.test(path) && search === '') {
         return void (allowed('list') && projects.handle(user, req.method, path, req, res).then(known => { if (!known) fail(res, 404, 'not_found_error', 'there is nothing here'); }, broken));
     }

@@ -50,6 +50,7 @@ for (const id of await list('projects')) {
 }
 // a model somebody has cleared from their browser may be missing on the server too: the house says so itself
 for (const a of assets) await copyFile(join(from, 'assets', a), join(to, 'assets', a)).catch(e => console.error(`${a}: ${e.code}`));
+await cp(join(from, 'sets'), join(to, 'sets'), {recursive: true}).catch(() => undefined);
 await copyFile(join(from, 'people.json'), join(to, 'people.json')).catch(() => undefined);
 console.log(`${houses} houses, ${assets.size} models and pictures in ${to}`);
 process.exitCode = failed ? 1 : 0;

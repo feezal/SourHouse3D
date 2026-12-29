@@ -1,7 +1,7 @@
 // furniture, lamps, plants from the catalogue
 import {levelOf} from '../model/doc.ts';
 import {rad, rotate} from '../geom/vec.ts';
-import {itemType, resolveParams} from '../catalog/index.ts';
+import {itemType, resolveParams, slotsOf} from '../catalog/index.ts';
 import {hungIn} from '../catalog/hang.ts';
 import {isOwn} from '../catalog/types.ts';
 import {finishLook} from '../materials/index.ts';
@@ -64,12 +64,13 @@ export function buildItems(ctx: BuildContext): void {
             form.map(p => ({...p, key: `item:${item.id}:${p.key}`, ref: {...p.ref, id: item.id}, levelId: item.levelId})));
         // what lies on the roof goes with it when one looks into the rooms
         const roofed = Boolean(type.onRoof && restsOnRoof(doc, item));
+        const slots = slotsOf(type, params);
         ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () =>
             built.map(m => ({
                 ...m,
                 ...(roofed ? {role: 'roof' as const} : {}),
                 levelId: item.levelId,
-                ...dressed(m, item.finishes?.[m.ref.part!] ?? type.slots.find(s => s.id === m.ref.part)?.finish ?? m.finish),
+                ...dressed(m, item.finishes?.[m.ref.part!] ?? slots.find(s => s.id === m.ref.part)?.finish ?? m.finish),
                 node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
                 ...(m.motion ? {motion: mirrored(m.motion, mirror)} : {}),
             }))));

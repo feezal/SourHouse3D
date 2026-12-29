@@ -2,7 +2,7 @@
 // its options and its finishes. With nothing selected it shows the storey and its rooms.
 import {css, html, nothing} from 'lit';
 import type {TemplateResult} from 'lit';
-import {itemType, resolveParams} from '../catalog/index.ts';
+import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
 import type {ItemType} from '../catalog/types.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
@@ -13,6 +13,8 @@ import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
+import {offerNear} from '../tools/near.ts';
+import './grid-editor.ts';
 import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
@@ -258,6 +260,7 @@ export class Inspector extends ShElement {
                 hover: {...ref, part: `measure:${m.id}`},
                 // a measure that does not fit is taken as far as it goes: say so, briefly
                 after: typed => {
+                    if (offerNear(this.editor, ref, m.id, typed)) return;
                     const now = measuresOf(this.editor.store.doc, ref).find(x => x.id === m.id)?.value;
                     if (now !== undefined && Math.abs(now - typed) > 5e-4) {
                         this.editor.notify(t('ui.insp.clamped', {value: `${formatValue(now, m.unit, getPrefs().unit, language())} ${unitLabel(m.unit, getPrefs().unit)}`.trim()}));
@@ -623,8 +626,8 @@ export class Inspector extends ShElement {
         });
         if (sizes.length <= 8) {
             return html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">
-                ${sizes.map(s => html`<button class="num" title="${cm(s.size.w)} × ${cm(s.size.d)} × ${cm(s.size.h)}"
-                    aria-pressed=${near(s.size.w, it.w) && near(s.size.d, it.d) && near(s.size.h, it.h)} @click=${() => take(s)}>${s.label}</button>`)}
+                ${sizes.map(s => html`<button class="num" data-size-of=${tx(s.label)} title="${cm(s.size.w)} × ${cm(s.size.d)} × ${cm(s.size.h)}"
+                    aria-pressed=${near(s.size.w, it.w) && near(s.size.d, it.d) && near(s.size.h, it.h)} @click=${() => take(s)}>${tx(s.label)}</button>`)}
             </div></section>`;
         }
         const dims = [['w', 'ui.insp.width'], ['d', 'ui.insp.depth'], ['h', 'ui.insp.height']] as const;
@@ -655,11 +658,12 @@ export class Inspector extends ShElement {
         const outdoors = type?.category === 'plants' || type?.category === 'outdoor';
         const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, facts = type?.facts?.(it, params) ?? [];
         // a projector's throw ratio stands with its picture
-        const options = (type?.params ?? []).filter(p => !(type!.lens && p.id === 'throw'));
+        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && !(type!.lens && p.id === 'throw'));
         const covers = hiddenWindows(this.editor.store.doc, it).length;
         const row = this.#rows(ref);
         return html`
             ${this.#projection(it, row)}
+            ${type && lacksLook(type, params) ? html`<section data-section="hints"><div class="hint" data-hint="look"><i class="dot"></i>${t('ui.insp.look.hint')}</div></section>` : nothing}
             ${trouble ? html`<section data-section="hints"><div class="hint" data-hint=${`roof-${trouble}`}><i class="dot"></i>${t(`ui.insp.roof.${trouble}`)}</div></section>` : nothing}
             ${covers ? html`<section data-section="hints"><div class="hint" data-hint="covers"><i class="dot"></i>${t(covers > 1 ? 'ui.insp.covers.many' : 'ui.insp.covers', {n: covers})}</div></section>` : nothing}
             ${isRailingModel(it) ? html`<section data-section="railing"><div class="hint muted" data-hint="railing-model">${t('ui.insp.railingModel')}</div>
@@ -669,7 +673,8 @@ export class Inspector extends ShElement {
                     if (to) this.editor.store.select([to]);
                 }}><sh-icon name="railing" size="16"></sh-icon>${t('ui.insp.railingModel.do')}</button></section>` : nothing}
             ${type?.frames ? html`<sh-own-picture .editor=${this.editor} .item=${it.id}></sh-own-picture>` : nothing}
-            ${type?.sizes?.length ? this.#sizes(it, type.sizes) : nothing}
+            ${type && sizesFor(type, params).length ? this.#sizes(it, sizesFor(type, params)) : nothing}
+            ${type?.grid ? html`<section data-section="grid"><h4>${t('ui.grid')}</h4><sh-grid-editor .editor=${this.editor} .item=${it.id}></sh-grid-editor></section>` : nothing}
             ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
                 ${has ? nothing : this.#num(t('ui.insp.rotation'), it.rotation, '°', (d, v) => void (get(d).rotation = ((v % 360) + 360) % 360), {step: 15, id: 'rotation'})}

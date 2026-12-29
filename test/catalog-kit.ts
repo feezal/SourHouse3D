@@ -54,12 +54,12 @@ export function checkSet(name: string, set: ItemType[], o: {maxTriangles?: numbe
     describe(name, () => {
         for (const type of set) {
             const variants: [string, ItemSize, Record<string, number | string | boolean>][] = [['default', type.size, {}]];
-            for (const s of type.sizes ?? []) variants.push([s.label, s.size, s.params ?? {}]);
+            for (const s of type.sizes ?? []) variants.push([typeof s.label === 'string' ? s.label : s.label.en, s.size, s.params ?? {}]);
             const [lo, hi] = [type.min, type.max].map(m => ({...type.size, ...m}));
             if (type.min) variants.push(['smallest', lo!, {}]);
             if (type.max) variants.push(['largest', hi!, {}]);
             for (const p of type.params ?? []) {
-                const values = p.type === 'boolean' ? [!p.default] : p.type === 'select' ? p.options.map(x => x.value) : [p.min, p.max];
+                const values = p.type === 'boolean' ? [!p.default] : p.type === 'grid' ? [p.default] : p.type === 'select' ? p.options.map(x => x.value) : [p.min, p.max];
                 for (const v of values) variants.push([`${p.id}=${v}`, type.size, {[p.id]: v}]);
             }
             it(type.id, () => {

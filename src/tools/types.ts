@@ -74,8 +74,8 @@ export interface Hud {
     edit?: string;
     /** where it stands, client pixels; default: beside the pointer */
     at?: {x: number; y: number};
-    /** a field was typed and Enter/Tab pressed */
-    set(id: string, value: number): void;
+    /** a field was typed and Enter/Tab pressed. 'offered': it cannot be had, and what can be was said */
+    set(id: string, value: number): 'offered' | void;
     /** Enter with everything set */
     done?(): void;
     /** Esc in an open field */

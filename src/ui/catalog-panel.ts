@@ -2,7 +2,7 @@
 import {LitElement, css, html, nothing} from 'lit';
 import type {PropertyValues} from 'lit';
 import {unsafeSVG} from 'lit/directives/unsafe-svg.js';
-import {allItemTypes, resolveParams} from '../catalog/index.ts';
+import {allItemTypes, catalogVersion, freshOf, resolveParams, sizesFor} from '../catalog/index.ts';
 import type {CatalogCategory, ItemSize, ItemType} from '../catalog/types.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
@@ -19,13 +19,13 @@ const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\
 
 const symbols = new Map<string, string>();
 /** The plan symbol of a type as SVG, fitted into a box; drawn once. */
-export function symbolSvg(type: ItemType, size: ItemSize = type.size): string {
-    const key = `${type.id}|${size.w}|${size.d}|${size.h}`;
+export function symbolSvg(type: ItemType, size: ItemSize = freshOf(type).size): string {
+    const key = `${type.id}|${type.fresh ? catalogVersion() : ''}|${size.w}|${size.d}|${size.h}`;
     const known = symbols.get(key);
     if (known) return known;
     let body = '';
     try {
-        const paths = type.symbol?.(size, resolveParams(type)) ?? [];
+        const paths = type.symbol?.(size, resolveParams(type, freshOf(type).params)) ?? [];
         body = paths.map(x => `<path class="${x.style}" d="${x.d}"/>`).join('');
     } catch (e) {
         console.error(`symbol of ${type.id}`, e);
@@ -71,14 +71,14 @@ export class Thumb extends LitElement {
         if (!changed.has('type')) return;
         this.#seen?.disconnect();
         this.#seen = null;
-        const id = this.type?.id;
-        this.url = pictures.get(id) ?? null;
-        if (this.url || pictures.get(id) === null) return;
+        const id = this.type?.id, key = this.type?.fresh ? `${id}|${catalogVersion()}` : id;
+        this.url = pictures.get(key) ?? null;
+        if (this.url || pictures.get(key) === null) return;
         this.#seen = new IntersectionObserver(entries => {
             if (!entries.some(e => e.isIntersecting)) return;
             this.#seen?.disconnect();
             void renderThumbnail(id, 192).then(url => {
-                pictures.set(id, url);
+                pictures.set(key, url);
                 if (this.type.id === id) this.url = url;
             });
         }, {rootMargin: '200px'});
@@ -156,7 +156,7 @@ export class CatalogPanel extends ShElement {
     }
     #tile(x: ItemType, active: string | undefined) {
         const lang = language();
-        const cm = (v: number) => Math.round(v * 100);
+        const cm = (v: number) => Math.round(v * 100), {size} = freshOf(x), sizes = sizesFor(x);
         return html`<button class="tile" draggable="true" data-item=${x.id} aria-pressed=${active === x.id} title=${x.name[lang]}
             @click=${() => placeItem(this.editor, x.id)} @contextmenu=${(e: MouseEvent) => rowMenu(this.editor, () => menuOfPiece(this.editor, x), e)}
             @dragstart=${(e: DragEvent) => {
@@ -167,10 +167,10 @@ export class CatalogPanel extends ShElement {
             }}>
             <sh-thumb .type=${x}></sh-thumb>
             <div class="name">${x.name[lang]}</div>
-            <div class="size num">${cm(x.size.w)} × ${cm(x.size.d)} × ${cm(x.size.h)}</div>
+            <div class="size num">${cm(size.w)} × ${cm(size.d)} × ${cm(size.h)}</div>
         </button>
-        ${active === x.id && x.sizes?.length ? html`<div class="sizes">${x.sizes.map(s => html`<button class="num"
-            @click=${() => placeItem(this.editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}>${s.label}</button>`)}</div>` : nothing}`;
+        ${active === x.id && sizes.length ? html`<div class="sizes">${sizes.map(s => html`<button class="num"
+            @click=${() => placeItem(this.editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}>${tx(s.label)}</button>`)}</div>` : nothing}`;
     }
 
     override render() {

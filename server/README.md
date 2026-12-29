@@ -59,6 +59,11 @@ sourhouse3d --data-dir /var/lib/sourhouse3d --backup /a/new/folder
 The copy can be used as `SH_DATA`. The key and the sessions are not in it. The server refuses to write when less than 300 MB are free.
 From a checkout it needs `npm run build` once in the main folder, which writes `server/house.mjs`: the part of the program that reads and checks houses.
 
+## Add-on sets
+
+A folder `sets` in `SH_DATA` may hold JSON files that add looks to the catalogue's furniture for everybody who can sign in here: [the format](../docs/addon-sets.md).
+The server only reads them; there is no request that changes one. A browser keeps the last ones it got and shows them without a connection. A backup contains them.
+
 ## Conversations
 
 The conversation with the assistant lies with its house, with its photos, and any device can go on with it. Everybody who sees the house sees it. Only one

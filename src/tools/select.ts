@@ -18,6 +18,7 @@ import {
 } from './drags.ts';
 import {bendPoint, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
+import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
 import {flipStair, stairStrip} from '../geom/stairs.ts';
 import {TUNE} from './tuning.ts';
@@ -401,7 +402,10 @@ export class SelectTool extends BaseTool {
             if (!ms.length) return null;
             return {
                 fields: ms.map(m => ({id: m.id, label: t(m.label), value: m.value, unit: m.unit})), edit: ms[0]!.id, at,
-                set: (k, v) => this.editor.store.update(t('drag.measure'), d => void ms.find(m => m.id === k)?.set(d, v)),
+                set: (k, v) => {
+                    if (offerNear(this.editor, ref, k, v)) return 'offered';
+                    this.editor.store.update(t('drag.measure'), d => void ms.find(m => m.id === k)?.set(d, v));
+                },
                 done: () => { this.#edit = null; },
                 cancel: () => { this.#edit = null; },
             };

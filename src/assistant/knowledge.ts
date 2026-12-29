@@ -1,6 +1,7 @@
 // What the model knows before the first word: how the plan works, what can be done, what there is to build with. The same text for
 // every conversation (it is cached), so nothing about the house or the person stands in here.
-import {allItemTypes} from '../catalog/index.ts';
+import {builtInTypes} from '../catalog/index.ts';
+import {gridText} from '../catalog/grid.ts';
 import type {ParamSpec} from '../catalog/types.ts';
 import {allMaterials} from '../materials/index.ts';
 import {OPERATIONS} from './operations.ts';
@@ -44,11 +45,11 @@ const dull = new Set(['seed']);
 
 export function catalogueText(): string {
     const groups = new Map<string, string[]>();
-    for (const t of allItemTypes()) {
-        if (t.id.startsWith('asset:')) continue;
+    // not what an add-on set brings: this text is the same for everybody
+    for (const t of builtInTypes()) {
         const line = [
             t.id, t.name.en, [t.size.w, t.size.d, t.size.h].map(v => Math.round(v * 1000) / 1000).join('×') + (t.mount === 'floor' ? '' : ` ${t.mount}`),
-            t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id)).map(paramText).join(' '),
+            t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id) && !(p.type === 'select' && p.options.length < 2)).map(p => (p.type === 'grid' ? gridText(t.grid!, p) : paramText(p))).join(' '),
         ];
         while (!line.at(-1)) line.pop();
         groups.set(t.category, [...(groups.get(t.category) ?? []), line.join('|')]);

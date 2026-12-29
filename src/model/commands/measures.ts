@@ -4,6 +4,7 @@ import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} fr
 import {planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
 import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/stairs.ts';
 import {itemType} from '../../catalog/index.ts';
+import type {Axis} from '../../catalog/grid.ts';
 import {beamOf} from '../../catalog/projection.ts';
 import {DEFAULTS, floorToFloor, levelOf} from '../doc.ts';
 import type {EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
@@ -12,6 +13,7 @@ import {
     plainWall, plainWalls, type End,
 } from './lines.ts';
 import {itemCorners, moveEdges, moveWallLine, setEnds, setFootprint, type MoveResult, type Scope} from './reshape.ts';
+import {sizeItemTo} from './edit.ts';
 import '../strings.ts';
 
 export interface Measure {
@@ -37,6 +39,8 @@ export interface Measure {
     away?: Pt;
     /** of a wall's distance: what stands there */
     to?: 'outer' | 'partition';
+    /** made of parts that do not give every size: the nearest ones it can have instead of `value`, null when it can have that */
+    near?(value: number): number[] | null;
     /** typed: becomes exactly this (or as near as possible — then what comes back differs) */
     set(draft: HomeDoc, value: number): void;
 }
@@ -413,8 +417,8 @@ export function setPitch(draft: HomeDoc, roofId: Id, pitch: number, edge?: numbe
 // ---------------------------------------------------------------- the list
 
 const size = (value: number, least = 0.01): number => r4(Math.max(least, value));
-const upright = (id: string, label: string, p: Pt, from: number, to: number, set: Measure['set'], value = to - from): Measure =>
-    ({id, label, a: p, b: p, offset: 0.25, elevation: from, elevationB: to, value, unit: 'm', kind: 'upright', set});
+const upright = (id: string, label: string, p: Pt, from: number, to: number, set: Measure['set'], value = to - from, more: Partial<Measure> = {}): Measure =>
+    ({id, label, a: p, b: p, offset: 0.25, elevation: from, elevationB: to, value, unit: 'm', kind: 'upright', set, ...more});
 const level = (id: string, label: string, a: Pt, b: Pt, offset: number, set: Measure['set'], more: Partial<Measure> = {}): Measure =>
     ({id, label, a, b, offset, value: dist(a, b), unit: 'm', kind: 'level', set, ...more});
 const angle = (id: string, p: Pt, value: number, elevation: number, set: Measure['set'], label = 'measure.pitch'): Measure =>
@@ -559,10 +563,11 @@ function itemMeasures(doc: HomeDoc, id: Id, own: boolean): Measure[] {
     const [tl, tr, br, bl] = itemCorners(i) as [Pt, Pt, Pt, Pt];
     const onRoof = itemType(i.type)?.onRoof ? roofItemMeasures(doc, i) : null;
     if (onRoof) return onRoof;
+    const near = (axis: Axis) => (itemType(i.type)?.grid ? {near: (v: number) => sizeItemTo({...i}, axis, size(v))} : {});
     // at the thing itself: what hangs is not measured on the floor below
     const out: Measure[] = [
-        level('width', 'measure.width', bl, br, -0.2, (d, v) => void (d.items[id]!.w = size(v)), {value: i.w, elevation: i.elevation}),
-        level('depth', 'measure.depth', br, tr, -0.2, (d, v) => void (d.items[id]!.d = size(v)), {value: i.d, elevation: i.elevation}),
+        level('width', 'measure.width', bl, br, -0.2, (d, v) => void sizeItemTo(d.items[id]!, 'w', size(v)), {value: i.w, elevation: i.elevation, ...near('w')}),
+        level('depth', 'measure.depth', br, tr, -0.2, (d, v) => void sizeItemTo(d.items[id]!, 'd', size(v)), {value: i.d, elevation: i.elevation, ...near('d')}),
     ];
     // what counts in front of a projector is the way from its lens to the screen
     const beam = own ? null : beamOf(doc, i);
@@ -580,7 +585,7 @@ function itemMeasures(doc: HomeDoc, id: Id, own: boolean): Measure[] {
         }, {value: c.value, distance: true, elevation: i.elevation, away: rotate(SIDE_DIR[side], i.rotation)}));
     }
     out.push(
-        upright('height', 'measure.height', tl, i.elevation, i.elevation + i.h, (d, v) => void (d.items[id]!.h = size(v)), i.h),
+        upright('height', 'measure.height', tl, i.elevation, i.elevation + i.h, (d, v) => void sizeItemTo(d.items[id]!, 'h', size(v)), i.h, near('h')),
         upright('elevation', 'measure.elevation', bl, 0, i.elevation, (d, v) => void (d.items[id]!.elevation = r4(v))),
         angle('rotation', {x: i.x, y: i.y}, i.rotation, i.elevation, (d, v) => void (d.items[id]!.rotation = r4(((v % 360) + 360) % 360)), 'measure.rotation'),
     );
