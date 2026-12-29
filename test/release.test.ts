@@ -34,6 +34,17 @@ test('the server installed alone and the one in the package use the same library
     const alone = JSON.parse(read('server/package-lock.json')) as Lock;
     for (const [name, p] of Object.entries(alone.packages)) if (name) expect(lock.packages[name]?.version, name).toBe(p.version);
 });
+test('every address names the same repository, or npm and the workflows refuse the release', () => {
+    const {repository} = JSON.parse(read('package.json')) as {repository: {url: string}}, own = /github\.com\/([^/]+\/[^/.]+)/.exec(repository.url)![1]!, image = `ghcr.io/${own.toLowerCase()}`;
+    const files = ['package.json', 'desktop/package.json', 'README.md', 'server/README.md', 'server/service.mjs', 'docs/releasing.md', 'docs/self-hosting.md', 'docs/examples/compose.yaml', '.github/workflows/release.yml', '.github/workflows/desktop.yml'];
+    for (const f of files) {
+        const text = read(f);
+        for (const [, n] of text.matchAll(/(?:github\.com\/|github:|github\.repository == ')([\w-]+\/sourhouse3d)\b/gi)) expect(n, f).toBe(own);
+        for (const [i] of text.matchAll(/ghcr\.io\/[\w-]+\/[\w-]+/g)) expect(i, f).toBe(image);
+    }
+    expect(read('desktop/electron-builder.yml')).toContain(`appId: io.github.${own.split('/')[0]!.toLowerCase()}.sourhouse3d\n`);
+    expect(read('desktop/main/index.mjs')).toContain(`setAppUserModelId('io.github.${own.split('/')[0]!.toLowerCase()}.sourhouse3d')`);
+});
 test('npm is stopped before a trial version goes out as "latest"', () => {
     const r = spawnSync(process.execPath, [join(ROOT, 'scripts/release.mjs'), 'publish'], {encoding: 'utf8', env: {...process.env, npm_config_tag: plan(pkg.version).npm === 'latest' ? 'dev' : 'latest'}});
     expect(r.status).toBe(1);

@@ -43,6 +43,11 @@ The files' names stand in `scripts/release.mjs` (`desktopFiles`), and a test com
 
 In this order; every step is the maintainer's.
 
+0. **What an organisation needs that a personal account does not.** The repository belongs to the organisation `feezal`, so look there once, under *Settings*:
+   - *Actions → General*: this repository may use Actions, and not only those of the organisation itself: the workflows use `actions/*` and `docker/*`.
+     *Workflow permissions* may stay on "read": each job asks for what it needs.
+   - *Packages → Package Creation*: members may create **public** container packages. Otherwise the image cannot be made public in step 8.
+   - After moving the repository: `git remote set-url` in every checkout, and no new repository under the old address, or its redirect is gone.
 1. The repository is at `github.com/feezal/SourHouse3D`, and *Test* is green there. (The name with this spelling is needed: npm compares it with `repository.url`.) It can still be a
    private one; for a private one GitHub counts the minutes, and those of macOS many times over.
 2. *Actions → Desktop application → Run workflow*. Take the installers from the run and try them on a real Windows and a real Mac: the first start as the README describes it, an example house, saving, a double click on the file, the assistant's key.
@@ -58,8 +63,9 @@ In this order; every step is the maintainer's.
    ```
 
    Until 1.0.0 is out, `npm install sourhouse3d` then gets the placeholder, and `sourhouse3d@dev` the program.
-6. On npmjs.com, settings of the package, *Trusted publisher*: GitHub Actions, `feezal`, `SourHouse3D`, workflow `release.yml`, no environment, `npm publish` allowed.
+6. On npmjs.com, settings of the package, *Trusted publisher*: GitHub Actions, `feezal`, `SourHouse3D`, workflow `release.yml`, no environment, `npm publish` allowed. The spelling counts, and npm does not check it before the
+   first publish. An entry cannot be changed: one that names another owner is deleted and made anew.
    npm forgets an entry that no release has used within two days, so do this right before the next step.
 7. The tag, as above.
-8. The image: after the first run open the package `sourhouse3d` in the GitHub profile, *Package settings*, and make it public; until then only the maintainer can pull it.
+8. The image: after the first run open the package `sourhouse3d` under *Packages* of the organisation, *Package settings → Change visibility*, and make it public (this cannot be taken back); until then only members can pull it.
 9. Check: every file of the README's table is on the release page; `npm view sourhouse3d dist-tags` (`latest` must not be a `-dev`), `docker pull ghcr.io/feezal/sourhouse3d:dev`, `npm install -g sourhouse3d@dev`.
