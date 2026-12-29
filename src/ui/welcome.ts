@@ -1,0 +1,35 @@
+// The first moment: no dialog, one sentence over the empty lawn and three quiet ways in.
+import {css, html, nothing} from 'lit';
+import {t} from '../i18n/index.ts';
+import {ShElement, controls} from './base.ts';
+
+export class Welcome extends ShElement {
+    static override styles = [controls, css`
+        :host { position: absolute; left: calc(var(--mid, 0.5) * 100%); top: 7vh; transform: translateX(-50%); z-index: 4; display: flex; flex-direction: column; align-items: center;
+            pointer-events: none; text-align: center; padding: var(--sh-space-5) var(--sh-space-4) var(--sh-space-3); width: max-content; max-width: min(calc(100% - 32px), max(260px, calc(var(--room, 1) * 100% - 48px)));
+            background: var(--sh-surface); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-lg); box-shadow: var(--sh-shadow-2); }
+        h1 { margin: 0; font: 600 26px / 1.15 var(--sh-font); letter-spacing: -0.02em; color: var(--sh-text); }
+        p { margin: var(--sh-space-2) 0 var(--sh-space-4); max-width: 400px; color: var(--sh-text-muted); font-size: var(--sh-font-lg); line-height: 1.45; }
+        .ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 var(--sh-space-1); margin-top: var(--sh-space-2); }
+        .btn.primary { pointer-events: auto; }
+        /* only the buttons catch the pointer: the first drag may well begin on the card that asks for it */
+        .ways .btn { pointer-events: auto; padding: 0 var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); height: var(--sh-control-sm); }
+        .ways .btn:hover { color: var(--sh-text); }
+    `];
+    protected override watch = ['lang', 'actions'] as const;
+
+    override render() {
+        const has = (id: string) => this.editor.actions.has(id);
+        return html`
+            <h1>${t('ui.welcome.title')}</h1>
+            <p>${t('ui.welcome.sub')}</p>
+            <button class="btn primary" id="demo" @click=${() => this.editor.run('file.demo')}>${t('ui.welcome.demo')}</button>
+            <div class="ways">
+                ${has('file.underlay') ? html`<button class="btn" id="underlay" @click=${() => this.editor.run('file.underlay')}>${t('ui.welcome.underlay')}</button>` : nothing}
+                ${has('file.open') ? html`<button class="btn" id="open" @click=${() => this.editor.run('file.open')}>${t('ui.welcome.open')}</button>` : nothing}
+                ${has('file.import.sh3d') ? html`<button class="btn" id="sh3d" @click=${() => this.editor.run('file.import.sh3d')}>${t('ui.welcome.sh3d')}</button>` : nothing}
+            </div>`;
+    }
+}
+customElements.define('sh-welcome', Welcome);
+declare global { interface HTMLElementTagNameMap { 'sh-welcome': Welcome } }

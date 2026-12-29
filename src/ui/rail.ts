@@ -1,0 +1,137 @@
+// What the tool rail offers: few tools, each with its kinds. The options are what `editor.setTool(id, options)` gets.
+import {t} from '../i18n/index.ts';
+
+export interface Kind {
+    id: string;
+    icon: string;
+    /** i18n key */
+    label: string;
+    tool: string;
+    /** an option `name` is an i18n key: the thing is called so in the user's language when it is made */
+    options?: Record<string, unknown>;
+    /** opens the catalogue at this category instead of starting a tool */
+    category?: string;
+    /** a measure shown under the name */
+    metres?: number;
+}
+export interface KindGroup {
+    /** i18n key */
+    label: string;
+    kinds: Kind[];
+}
+export interface RailTool {
+    id: string;
+    icon: string;
+    label: string;
+    /** where the rail has no room for the label */
+    short?: string;
+    /** the tools this entry stands for; the first is the default */
+    tools: string[];
+    groups?: KindGroup[];
+    /** opens a side panel instead of a flyout */
+    panel?: 'catalog' | 'materials';
+    /** the action that carries its shortcut */
+    action: string;
+}
+
+const k = (id: string, tool: string, options?: Record<string, unknown>, more: Partial<Kind> = {}): Kind =>
+    ({id, icon: id, label: `ui.kind.${id}`, tool, ...(options ? {options} : {}), ...more});
+
+export const RAIL: RailTool[] = [
+    {id: 'select', icon: 'select', label: 'ui.tool.select', tools: ['select'], action: 'tool.select'},
+    {id: 'house', icon: 'house', label: 'ui.tool.house', tools: ['house'], action: 'tool.house'},
+    {
+        id: 'wall', icon: 'wall', label: 'ui.tool.wall', tools: ['wall', 'split'], action: 'tool.wall',
+        groups: [{
+            label: 'ui.group.thickness',
+            kinds: [
+                k('wall-outer', 'wall', {thickness: 0.365}, {metres: 0.365}),
+                k('wall-24', 'wall', {thickness: 0.24}, {metres: 0.24, icon: 'wall-mid'}),
+                k('wall-175', 'wall', {thickness: 0.175}, {metres: 0.175, icon: 'wall-mid'}),
+                k('wall-inner', 'wall', {thickness: 0.115}, {metres: 0.115}),
+                k('split', 'split'),
+            ],
+        }],
+    },
+    {
+        id: 'room', icon: 'room', label: 'ui.tool.room', tools: ['room'], action: 'tool.room',
+        groups: [{label: 'ui.group.shape', kinds: [k('room-rect', 'room', {shape: 'rect'}), k('room-poly', 'room', {shape: 'polygon'})]}],
+    },
+    {
+        id: 'opening', icon: 'opening', label: 'ui.tool.opening', short: 'ui.tool.opening.short', tools: ['opening'], action: 'tool.opening',
+        groups: [
+            {
+                label: 'ui.group.doors',
+                kinds: [
+                    k('door', 'opening', {type: 'door'}), k('door-front', 'opening', {type: 'door-front'}),
+                    k('door-double', 'opening', {type: 'door-double'}), k('door-sliding', 'opening', {type: 'door-sliding'}),
+                    k('door-glass', 'opening', {type: 'door-glass'}), k('passage', 'opening', {type: 'passage'}),
+                    k('door-garage', 'opening', {type: 'door-garage'}),
+                ],
+            },
+            {
+                label: 'ui.group.windows',
+                kinds: [
+                    k('window-1', 'opening', {type: 'window', sashes: 1}), k('window-2', 'opening', {type: 'window', sashes: 2}),
+                    k('window-3', 'opening', {type: 'window', sashes: 3}), k('window-fixed', 'opening', {type: 'window-fixed'}),
+                    k('window-round', 'opening', {type: 'window-round'}), k('terrace', 'opening', {type: 'terrace'}),
+                    k('terrace-sliding', 'opening', {type: 'terrace-sliding'}),
+                ],
+            },
+        ],
+    },
+    {
+        id: 'roof', icon: 'roof', label: 'ui.tool.roof', tools: ['roof', 'dormer', 'roofwindow'], action: 'tool.roof',
+        groups: [
+            {
+                label: 'ui.group.roofs',
+                kinds: ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'].map(x => k(`roof-${x}`, 'roof', {preset: x})),
+            },
+            {label: 'ui.group.onroof', kinds: [k('dormer', 'dormer', {kind: 'gable'}), k('roofwindow', 'roofwindow')]},
+        ],
+    },
+    {
+        id: 'stair', icon: 'stair', label: 'ui.tool.stair', tools: ['stair'], action: 'tool.stair',
+        groups: [{
+            label: 'ui.group.stairs',
+            kinds: [
+                k('stair-straight', 'stair', {preset: 'straight'}),
+                k('stair-quarter-winder', 'stair', {preset: 'quarter-winder'}, {icon: 'stair-quarter'}),
+                k('stair-quarter-landing', 'stair', {preset: 'quarter-landing'}, {icon: 'stair-landing'}),
+                k('stair-half-winder', 'stair', {preset: 'half-winder'}, {icon: 'stair-half'}),
+                k('stair-half-landing', 'stair', {preset: 'half-landing'}, {icon: 'stair-u'}),
+                k('stair-spiral', 'stair', {preset: 'spiral'}),
+            ],
+        }],
+    },
+    {id: 'item', icon: 'item', label: 'ui.tool.item', tools: ['item'], panel: 'catalog', action: 'tool.item'},
+    {id: 'paint', icon: 'paint', label: 'ui.tool.paint', tools: ['paint'], panel: 'materials', action: 'tool.paint'},
+    {
+        id: 'outside', icon: 'outside', label: 'ui.tool.outside', tools: ['zone', 'barrier'], action: 'tool.zone',
+        groups: [
+            {
+                label: 'ui.group.areas',
+                // a terrace is the first thing one lays out; it starts as slabs and is a paved area like any other afterwards
+                kinds: [k('terrace-area', 'zone', {kind: 'paving', name: 'ui.kind.terrace-area'}, {icon: 'deck'}),
+                    ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x}))],
+            },
+            {label: 'ui.group.borders', kinds: ['fence', 'hedge', 'railing', 'glass'].map(x => k(x, 'barrier', {kind: x}))},
+            {label: 'ui.group.plants', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'plants'})]},
+        ],
+    },
+    {id: 'measure', icon: 'measure', label: 'ui.tool.measure', tools: ['measure'], action: 'tool.measure'},
+];
+
+/** What the tool gets for a kind: its options, a name among them in the user's language. */
+export function optionsOf(kind: Kind): Record<string, unknown> | undefined {
+    const name = kind.options?.['name'];
+    return typeof name === 'string' ? {...kind.options, name: t(name)} : kind.options;
+}
+
+/** The kind of a rail entry that matches the running tool and its options, if any. A named kind wins over the plain one of the same sort. */
+export function kindOf(entry: RailTool, toolId: string, options: unknown): Kind | undefined {
+    const all = entry.groups?.flatMap(g => g.kinds) ?? [];
+    const o = (options ?? {}) as Record<string, unknown>;
+    const fits = (x: Kind) => x.tool === toolId && Object.entries(optionsOf(x) ?? {}).every(([key, v]) => o[key] === v);
+    return all.find(x => fits(x) && ('name' in (x.options ?? {})) === (o['name'] !== undefined)) ?? all.find(fits) ?? all.find(x => x.tool === toolId);
+}

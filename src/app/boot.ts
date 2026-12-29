@@ -1,0 +1,21 @@
+// Puts the parts together before the shell is shown: reconcilers, tools, actions, the stored project.
+import {followRoofs} from '../catalog/on-roofs.ts';
+import {holdKnees} from '../model/commands/index.ts';
+import {reconcileRooms} from '../geom/rooms.ts';
+import {registerTools} from '../tools/index.ts';
+import {registerModelActions} from '../model/actions.ts';
+import {registerFileActions, restore} from '../io/index.ts';
+import {registerImport} from '../io/sh3d-import/index.ts';
+import type {Editor} from './editor.ts';
+
+export async function boot(editor: Editor): Promise<void> {
+    editor.store.addReconciler(reconcileRooms);
+    editor.store.addReconciler(holdKnees);
+    editor.store.addReconciler(followRoofs);
+    registerModelActions(editor);
+    registerTools(editor);
+    registerFileActions(editor);
+    registerImport(editor);
+    await restore(editor);
+    editor.setTool('select');
+}
