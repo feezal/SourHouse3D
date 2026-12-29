@@ -53,18 +53,14 @@ describe('floors', () => {
 });
 
 test('an air purifier says where it blows, wherever it stands and however large it is', async () => {
-    const type = itemType('table-air-purifier')!, put = (more: object) => change(d => { d.items['air'] = {id: 'air', levelId: ground, type: type.id, x: 3, y: 2, elevation: 0, rotation: 0, ...type.size, ...more}; });
-    const flow = async (more: object) => where(await nodesOf(put(more)), 'air')!.piece['airflow'] as {position: number[]; direction: number[]; size: number[]};
-    const floor = base.levels[0]!.elevation, back = 0.54 * 0.27, plain = await flow({});
-    expect(plain).toEqual({position: [3, expect.closeTo(floor + 0.55, 3), expect.closeTo(2 - back, 2)], direction: [0, 1, 0], size: [expect.closeTo(0.259, 3), expect.closeTo(0.07, 3)]});
-    // a quarter clockwise: its back looks to the right
-    const turned = await flow({rotation: 90, elevation: 0.1});
-    expect(turned.position).toEqual([expect.closeTo(3 + back, 2), expect.closeTo(floor + 0.65, 3), expect.closeTo(2, 3)]);
-    expect(turned.direction).toEqual([0, 1, 0]);
-    const large = await flow({w: 0.7, d: 0.6, h: 0.7, mirrored: true});
-    expect(large.size).toEqual([expect.closeTo(0.336, 3), expect.closeTo(0.078, 3)]);
-    expect(large.position[1]).toBeCloseTo(floor + 0.7, 3);
-    // nobody else has it
+    const type = itemType('table-air-purifier')!, floor = base.levels[0]!.elevation;
+    const flow = async (more: object) => where(await nodesOf(change(d => { d.items['air'] = {id: 'air', levelId: ground, type: type.id, x: 3, y: 2, elevation: 0.1, rotation: 0, ...type.size, ...more}; })), 'air')!.piece['airflow'];
+    const plain = {position: [3, expect.closeTo(floor + 0.1 + 0.5225, 3), 2], ring: [expect.closeTo(0.448, 3), expect.closeTo(0.448, 3)], height: 0.015};
+    expect(await flow({})).toEqual(plain);
+    expect(await flow({rotation: 90, mirrored: true})).toEqual(plain);
+    // an oval one: along the piece's own axes, so turning it changes nothing
+    const oval = {position: [3, expect.closeTo(floor + 0.1 + 0.6725, 3), 2], ring: [expect.closeTo(0.581, 3), expect.closeTo(0.498, 3)], height: 0.015};
+    expect(await flow({w: 0.7, d: 0.6, h: 0.7, rotation: 90})).toEqual(oval);
     expect((await nodesOf(base)).flatMap(n => (n.extras?.['pieces'] as Extras[] | undefined) ?? []).some(p => 'airflow' in p && !String(p['catalogId']).endsWith('table-air-purifier'))).toBe(false);
 });
 

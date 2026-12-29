@@ -91,6 +91,11 @@ check('the roof is a roof', !roofs || roles.roof > 0);
 const layer = new StateLayer({info: view.info, root: scene});
 const cut = pieces.filter(p => p.ranges?.opaque || p.ranges?.glass).filter(p => layer.pieceMeshes(p.id).length === 0);
 check('every piece can be cut out', cut.length === 0, cut.map(p => p.name).join(', '));
+// the air comes out between the piece's top and its foot, and inside its outline
+for (const p of pieces.filter(x => x.airflow)) {
+    const {position: q, ring, height} = p.airflow, up = q[1] - p.position[1];
+    check(`${p.name}: the air comes out all round`, up - height / 2 > 0 && up + height / 2 < p.size[1] && ring[0] < p.size[0] && ring[1] < p.size[2]);
+}
 // what moves while a machine works has no `motion`: the layer has to pass over it, and to open the door beside it
 for (const p of pieces.filter(x => x.work)) {
     const nodes = [], where = () => JSON.stringify(nodes.map(n => new Box3().setFromObject(n)));

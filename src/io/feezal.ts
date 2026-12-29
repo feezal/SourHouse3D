@@ -109,20 +109,20 @@ function projection(doc: HomeDoc, it: Item, floor: number): object {
     return {screen: {position: mm3([w.c.x, floor + w.y, w.c.y]), size: [mm(w.w), mm(w.h)], projectors: beamsOn(doc, it).map(x => x.projector.id)}};
 }
 
+/** Where a piece blows its air: for a reader that wants to show a breeze there. */
+function airflow(it: Item, floor: number): object {
+    const type = itemType(it.type), a = type?.airflow?.(it, resolveParams(type, it.params));
+    if (!a) return {};
+    const p = rotate({x: a.at[0] * (it.mirrored ? -1 : 1), y: a.at[2]}, it.rotation);
+    return {airflow: {position: mm3([it.x + p.x, floor + it.elevation + a.at[1], it.y + p.y]), ring: a.ring.map(mm), height: mm(a.height)}};
+}
+
 /** A machine with parts that work: what kind, and where something grows on it. */
 function working(it: Item, floor: number): object {
     const type = itemType(it.type), w = type?.work?.(it, resolveParams(type, it.params));
     if (!w) return {};
     const g = w.grows, p = g && rotate({x: g.at[0] * (it.mirrored ? -1 : 1), y: g.at[2]}, it.rotation);
     return {work: {kind: w.kind, ...(g && p ? {grows: {position: mm3([it.x + p.x, floor + it.elevation + g.at[1], it.y + p.y]), size: g.size.map(mm)}} : {})}};
-}
-
-/** Where a piece blows its air: for a reader that wants to show a breeze there. */
-function airflow(it: Item, floor: number): object {
-    const type = itemType(it.type), a = type?.airflow?.(it, resolveParams(type, it.params));
-    if (!a) return {};
-    const flip = it.mirrored ? -1 : 1, p = rotate({x: a.at[0] * flip, y: a.at[2]}, it.rotation), n = rotate({x: a.direction[0] * flip, y: a.direction[2]}, it.rotation);
-    return {airflow: {position: mm3([it.x + p.x, floor + it.elevation + a.at[1], it.y + p.y]), direction: mm3([n.x, a.direction[1], n.y]), size: a.size.map(mm)}};
 }
 
 /**

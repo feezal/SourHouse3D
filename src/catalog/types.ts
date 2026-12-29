@@ -185,8 +185,8 @@ export interface ItemType {
     picture?(size: ItemSize, params: Record<string, number | string | boolean>): {w: number; h: number; y: number; z: number};
     /** it hangs from its top: another ready-made size keeps that where it is */
     hangs?: boolean;
-    /** it moves air: the middle of the outlet and where the air goes, length 1 (both local), and the outlet's width and depth */
-    airflow?(size: ItemSize, params: Record<string, number | string | boolean>): {at: V3; direction: V3; size: [number, number]};
+    /** it blows air out all round through a gap: the middle of that ring at half its height (local), its outside width and depth, and the gap's height */
+    airflow?(size: ItemSize, params: Record<string, number | string | boolean>): {at: V3; ring: [number, number]; height: number};
     /** a machine with parts that `work`: what kind, and where something grows on it: the middle of that area (local) and its width and depth */
     work?(size: ItemSize, params: Record<string, number | string | boolean>): {kind: string; grows?: {at: V3; size: [number, number]}};
     /** its light is that of an appliance: it is no lamp of the room, does not go on by itself in the dark, and is furniture for the exports */
