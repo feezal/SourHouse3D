@@ -61,6 +61,7 @@ register({
     },
     'io.saved.file': {de: '„{name}“ gespeichert', en: '“{name}” saved'},
     'io.exported': {de: '„{name}“ exportiert', en: '“{name}” exported'},
+    'io.exported.pictures': {de: '„{name}“ exportiert, eigene Bilder inbegriffen', en: '“{name}” exported, own pictures included'},
     'io.export.failed': {de: 'Der Export hat nicht geklappt: {why}', en: 'The export did not work: {why}'},
     'io.exporting': {de: 'Export läuft …', en: 'Exporting …'},
     'io.opened': {de: '„{name}“ geöffnet', en: '“{name}” opened'},

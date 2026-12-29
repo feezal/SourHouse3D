@@ -15,6 +15,7 @@ import {itemType, registerItemType} from '../src/catalog/index.ts';
 import {unpackProject} from '../src/io/project-file.ts';
 import {demoHome} from '../src/model/demo.ts';
 import {exportHouse} from '../test/io-house.ts';
+import {hangTen, paintedSource} from '../test/picture-wall.ts';
 
 const {values, positionals} = parseArgs({allowPositionals: true, options: {out: {type: 'string'}, feezal: {type: 'string', default: `${homedir()}/repos/feezal`}, all: {type: 'boolean'}, demo: {type: 'boolean'}}});
 const www = `${values.feezal}/www`, element = `${www}/packages/@feezal/feezal-element-basic-house-3d`;
@@ -28,6 +29,11 @@ const {GLTFLoader} = await import(`${www}/node_modules/three/examples/jsm/loader
 const {Box3} = await import(`${www}/node_modules/three/build/three.module.js`);
 globalThis.self ??= globalThis;
 globalThis.ProgressEvent ??= class {};
+// the loader wants an image and not what is on it
+globalThis.createImageBitmap ??= async blob => {
+    const d = new DataView(await blob.arrayBuffer());
+    return {width: d.getUint32(16), height: d.getUint32(20), close() {}};
+};
 
 let failed = 0;
 const check = (what, ok, more = '') => {
@@ -43,8 +49,11 @@ async function imported(bytes) {
     return doc;
 }
 const file0 = positionals[0], given = file0 && new Uint8Array(readFileSync(file0));
-const doc = given ? (file0.endsWith('.sh3d') ? await imported(given) : unpackProject(given).doc) 
+const made = !given, drawn = given ? (file0.endsWith('.sh3d') ? await imported(given) : unpackProject(given).doc) 
     : values.demo ? demoHome() : exportHouse({everyItem: values.all});
+const doc = made ? structuredClone(drawn) : drawn;
+// ten pictures of the person's own; those of a given file are not looked at
+if (made) hangTen(doc);
 // a hidden storey is not in the GLB
 const hidden = new Set(doc.levels.filter(l => l.hidden).map(l => l.id)), shown = e => !e.hidden && !hidden.has(e.levelId ?? doc.walls[e.wallId]?.levelId);
 const count = rec => Object.values(rec).filter(shown).length;
@@ -52,7 +61,7 @@ const model = new HouseBuilder().build(doc);
 
 console.log('\nGLB');
 let t = performance.now();
-const {glb, stats} = await feezalGlb(doc, model);
+const {glb, stats} = await feezalGlb(doc, model, made ? {own: paintedSource} : {});
 console.log('      ', stats, `${Math.round(performance.now() - t)} ms`);
 if (values.out) writeFileSync(`${values.out}/feezal.glb`, glb);
 const plan = readPlan(glb);
@@ -77,18 +86,30 @@ const panels = Object.values(doc.items).filter(i => shown(i) && itemType(i.type)
 check('what lies on a roof goes with it', panels.every(i => partOfRoof(pieces.find(p => p.id === i.id), Infinity)), String(panels.length));
 check('unique ids', new Set(pieces.map(p => p.id)).size === pieces.length);
 
-const {scene} = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');
+const {scene, parser} = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');
 const view = Object.create(HouseView.prototype);
 view.scene = {};
 view.root = scene;
-view.info = view._classify(scene);
+view.info = view._classify(scene, parser.associations);
 view._splitRoofs();
 const roles = {};
 for (const m of view.info.meshes) roles[m.role] = (roles[m.role] ?? 0) + 1;
 check('runtime mode', view.info.mode === 'house', JSON.stringify(roles));
 const roofs = model.parts.some(p => p.role === 'roof' && !hidden.has(p.levelId));
 check('the roof is a roof', !roofs || roles.roof > 0);
+// feezal knows pictures from element 0.7.0 on; before that they have to be the coloured points they were, and nobody else's
+const papers = view.info.meshes.filter(m => m.mesh.material.map), knows = Array.isArray(view.info.pictures?.list);
+if (made) {
+    const {opaque} = pieces.find(p => p.id === 'own-wall').ranges, sheets = pieces.filter(p => p.ranges.textured);
+    check(`${papers.length} pictures, ${knows ? 'drawn as pictures' : 'an older feezal: drawn as coloured points'}`, papers.length === 8 && papers.every(m => m.role === 'furniture' && m.mesh.geometry.attributes.color));
+    if (knows) check('each once, none a plate', view.info.pictures.list.length === 8 && papers.every(m => m.picture && !m.picture.plain));
+    check('they are in their pieces', sheets.length === 4 && sheets.every(p => p.ranges.textured.every(([, first, n]) => first >= p.ranges.opaque[0] && first + n <= p.ranges.opaque[0] + p.ranges.opaque[1])), `own-wall ${opaque}`);
+}
 const layer = new StateLayer({info: view.info, root: scene});
+if (made) {
+    const wall = layer.pieceMeshes('own-wall').filter(m => m.userData.originalMaterial.map), others = papers.filter(m => m.mesh.geometry.index.count > 0);
+    check('a frame that is cut out takes its pictures along, and only these', wall.length === 6 && others.length === 2, `${wall.length}, ${others.length} left`);
+}
 const cut = pieces.filter(p => p.ranges?.opaque || p.ranges?.glass).filter(p => layer.pieceMeshes(p.id).length === 0);
 check('every piece can be cut out', cut.length === 0, cut.map(p => p.name).join(', '));
 // the air comes out between the piece's top and its foot, and inside its outline

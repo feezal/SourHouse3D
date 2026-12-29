@@ -129,7 +129,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
-  GLB and Sweet Home 3D get the picture itself, feezal's format has no textures yet and gets coloured points (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
+  GLB and Sweet Home 3D get the picture itself; feezal gets the part that is seen, small, and coloured points for its older versions (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
 - **A frame, a leaf, a handle, a railing wears a `Coat`**: a colour alone (`'#rrggbb'`, in the material such a thing is usually made of) or a finish. One field, read and written through
   `model/coats.ts`, so files from before stay as they are, letter for letter. What such things are usually made of here (`materials/offers.ts`) is offered first by the picker, by name. Wooden frames
   are built of four boards, so the grain runs along each. Shutters have a colour only.

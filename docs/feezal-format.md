@@ -23,7 +23,7 @@ A reader takes the format's name as it is and must not ask for an extra: a file 
 - Furniture and garden are thinned out until they keep to about 100,000 triangles. Railings and fences are not: their bars can be counted.
 - The transform that brings a quantized mesh back to metres is on the merged node of a group of pieces (`furniture` `outdoor` `openings` `lights`), and its child `…#mesh` has none; everywhere else it is on the
   `…#mesh`. feezal up to 6.1.0 hangs a piece it cuts out (a lamp that is on) beside that child without copying the child's transform; with the transform there the lamp vanished as soon as it was lit.
-- **There are no pictures (textures) in the file.** A material is its average colour. See the end of this page.
+- A material is its average colour, without a texture. Only the person's own pictures are images, see [Pictures](#pictures).
 
 ## House, rooms, surfaces
 
@@ -114,16 +114,20 @@ A half-finished print that somebody has put on the bed in our own view is not in
 
 ## Pictures
 
-**Today:** a picture of the person's own, in a frame on the wall, is a grid of coloured points (`COLOR_0`, at most 40 on the longer side, fewer when many hang in the house, at most about 40,000 triangles together).
-It is part of its frame's piece like any other mesh, and a reader has nothing to do for it. It can be recognised from across the room, not more.
+The person's own pictures, in frames on the wall. **Read as images from feezal 6.2.0 on** (element 0.7.0). Older ones show coloured points, coarse close up. feezal's `format.js` decides on the form.
 
-**Not in our files yet:** real pictures as textures. No released feezal reads them; its next version is to (element 0.7.0), and the form below is the one agreed for it.
-**The exporter must not write it before that feezal is released**, because older versions take `ranges` for ranges of the one opaque and the one glass primitive. Until then this is a proposal and may change; feezal's `format.js` decides.
+- Images are on the merged meshes of pieces only: further primitives after those for `opaque` and `glass`, one per image, each with a material of its own (`picture`, opaque) that has a `baseColorTexture`.
+  `TEXCOORD_0` from 0 to 1, (0, 0) is the upper left corner; clamped at the edges.
+- `ranges.textured: [[primitive, first, count], …]` on the piece says which vertices are its own.
+- **At most 8 images in a house, up to 512 px on the longer side**, JPEG at quality 0.85 in a `bufferView`: that is what feezal draws. The 8 pictures with the largest area on the walls are chosen. A picture that hangs twice is one image.
+- An image is only the part of the picture that the frames show, all its frames together, so a strongly zoomed one stays sharp and what is cropped away is not in the file. The coordinates say how it is cropped, moved, zoomed and mirrored.
+- From the ninth on a picture is a grid of coloured points in `opaque`. feezal would draw a further image as a plate in its average colour.
 
-- On a merged mesh of pieces, on a leaf or on a moving part: further primitives after those of today, one per image, each with a material of its own that has a `baseColorTexture` and nothing else that counts
-  (opaque, and not called `glass`). `TEXCOORD_0` from 0 to 1, (0, 0) is the upper left corner; no repeats; `COLOR_0` is not read.
-- The image is a JPEG or PNG in a `bufferView`, sRGB, up to 512 px on the longer side. At most 8 different ones in a house, in the order of the node tree; further ones become plates in their average colour. A
-  picture that hangs twice is one image.
-- A piece says which vertices are its own: `ranges.textured: [[primitive, first, count], …]`, beside `opaque` and `glass`. Leaves and moving parts need no range.
-- Walls, floors, slabs and ceilings have no pictures.
-- Where a picture is written like this its grid of coloured points is left out: both would lie in one plane.
+**For both, old and new.** Every picture is a grid of at most 40 fields on the longer side (fewer when many hang in the house; about 40,000 triangles together), and its points have their colour in `COLOR_0`.
+Where there is an image, the primitive of the image **shares** `POSITION`, `NORMAL` and `COLOR_0` with `opaque` and has only an index of its own; `TEXCOORD_0` is a sparse accessor over the same vertices. So the range in
+`textured` lies within the piece's range in `opaque`, and no triangle is there twice. feezal up to 6.1.0 takes every primitive that is not glass for the opaque one and looks its vertices up in `ranges.opaque`: it finds the right piece
+and draws the coloured points. With vertices counted from 0 it would give all pictures to the first piece of the mesh, often a roof, and without `COLOR_0` they would be black.
+
+**Size.** With detailed pictures an image adds about 50 kB and the points of one frame about 33 kB: ten pictures, one of them in two frames, made a file 0.75 MB larger (0.37 MB of it the points that older files have, too).
+
+Without the switch "3D export with own pictures" the frames are empty and neither images nor colours are in the file. Walls, floors, slabs, ceilings, leaves and moving parts have no pictures.

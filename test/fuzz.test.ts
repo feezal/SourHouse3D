@@ -1,5 +1,6 @@
 // Random sequences of commands (fuzz-kit.ts). Same seeds every time; more of them: FUZZ=500 FUZZ_FROM=1000 npx vitest run test/fuzz.test.ts
 import {afterAll, beforeAll, expect, test} from 'vitest';
+import {allItemTypes, loadShapes} from '../src/catalog/index.ts';
 import type {HomeDoc} from '../src/model/types.ts';
 import {checkExports} from './fuzz-exports.ts';
 import {kindOf, play, seededIds, sequence, shrink} from './fuzz-kit.ts';
@@ -7,7 +8,11 @@ import {kindOf, play, seededIds, sequence, shrink} from './fuzz-kit.ts';
 const many = Number(process.env['FUZZ'] ?? 10), from = Number(process.env['FUZZ_FROM'] ?? 1), length = Number(process.env['FUZZ_LENGTH'] ?? 40);
 let restore: () => void;
 beforeAll(() => void (restore = seededIds()));
-afterAll(() => restore());
+afterAll(async () => {
+    restore();
+    // building a car or a bicycle fetches its shape, and vitest objects to an import that is still under way at the end
+    await loadShapes(allItemTypes().map(x => x.id));
+});
 // seconds per house: the exports write half a million triangles and read them again
 const exported = process.env['FUZZ'] ? Math.ceil(many / 8) : 1;
 

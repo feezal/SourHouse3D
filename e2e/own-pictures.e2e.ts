@@ -21,6 +21,11 @@ async function room(page: Page): Promise<string[]> {
     await build(page);
     return errors;
 }
+/** the image files in a GLB */
+function imagesOf(glb: Buffer): Buffer[] {
+    const n = glb.readUInt32LE(12), json = JSON.parse(glb.subarray(20, 20 + n).toString()) as {images?: {bufferView: number}[]; bufferViews: {byteOffset: number; byteLength: number}[]};
+    return (json.images ?? []).map(i => json.bufferViews[i.bufferView]!).map(v => glb.subarray(28 + n + v.byteOffset, 28 + n + v.byteOffset + v.byteLength));
+}
 const build = (page: Page): Promise<void> => page.evaluate(() => {
     const {editor} = window.sourhouse;
     editor.store.update('room', d => {
@@ -274,16 +279,29 @@ test('project file, exports with and without, and bytes that come late', async (
     expect(Buffer.from(unzipSync(file)[`assets/${id}`]!).equals(bytes)).toBe(true);
     expect(glb.includes(bytes)).toBe(true);
     expect(Object.values(unzipSync(sh3d)).some(b => Buffer.from(b).equals(bytes))).toBe(true);
+    // feezal gets a small one, drawn anew
+    await expect(page.locator('sh-toasts')).toContainText('eigene Bilder inbegriffen');
+    expect(feezal.includes(bytes)).toBe(false);
+    const jpeg = imagesOf(feezal);
+    expect(jpeg).toHaveLength(1);
+    const [w, h] = await page.evaluate(async b => { const i = await createImageBitmap(new Blob([Uint8Array.from(b)])); return [i.width, i.height]; }, [...jpeg[0]!]);
+    expect(Math.max(w!, h!)).toBe(512);
     if (SHOTS) for (const [n, b] of [['house.glb', glb], ['house.sh3d', sh3d], ['feezal.glb', feezal]] as const) await (await import('node:fs/promises')).writeFile(`${SHOTS}/${n}`, b);
     await page.locator('sh-top-bar #share').click();
     const pictures = page.locator('sh-top-bar #export-pictures');
     await expect(pictures).toHaveAttribute('aria-checked', 'true');
+    const note = page.locator('sh-top-bar #export-pictures-note');
+    await expect(note).toHaveText('Die Bilder stecken in der Datei: Wer sie bekommt, sieht sie.');
     await shot(page, 'menu');
     await pictures.click();
+    await expect(note).toHaveText('Die Bilder bleiben hier, ihre Rahmen sind in der Datei leer.');
+    await shot(page, 'menu-without');
     await page.keyboard.press('Escape');
     expect((await get('file.export.glb')).includes(bytes)).toBe(false);
     expect(Object.values(unzipSync(await get('file.export.sh3d'))).some(b => Buffer.from(b).equals(bytes))).toBe(false);
-    expect((await get('file.export.feezal')).length).toBeLessThan(feezal.length);
+    const without = await get('file.export.feezal');
+    expect(imagesOf(without)).toEqual([]);
+    expect(without.length).toBeLessThan(feezal.length);
 
     // sweeping: named by an undo step or an earlier state it stays, otherwise it goes after a day
     const swept = await page.evaluate(async id => {

@@ -1,4 +1,4 @@
-import {strFromU8, unzipSync} from 'fflate';
+import {strFromU8, unzipSync, unzlibSync} from 'fflate';
 import {describe, expect, test} from 'vitest';
 import {describe as describeHouse} from '../src/assistant/describe.ts';
 import {Refs} from '../src/assistant/refs.ts';
@@ -18,6 +18,7 @@ import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
 import type {Asset, HomeDoc, Item} from '../src/model/types.ts';
 import {pictureSide} from '../src/view3d/own-pictures.ts';
+import {colorAt, hangTen, paintedSource} from './picture-wall.ts';
 
 const photo: Asset = {id: 'asset-photo', name: 'see.jpg', kind: 'image', format: 'jpg', pixels: [400, 300]}, tall: Asset = {id: 'asset-tall', name: 'turm.png', kind: 'image', format: 'png', pixels: [300, 900]};
 const BLUE = '#2040c0';
@@ -185,6 +186,7 @@ describe('in the exports', () => {
     /** left half red, right half green */
     const own: OwnSource = {
         image: async () => { read++; return {bytes: JPEG, mime: 'image/jpeg'}; },
+        cut: async () => null,
         pixels: async () => ({width: 2, height: 1, data: Uint8ClampedArray.from([255, 0, 0, 255, 0, 255, 0, 255])}),
     };
     const two = house('picture-set');
@@ -209,12 +211,111 @@ describe('in the exports', () => {
         expect(strFromU8(files[name.replace(/[^/]+$/, 'model.mtl')]!)).toContain(`map_Kd ${name.split('/').pop()}`);
         expect(Object.keys(unzipSync(await sh3dFile(doc, model))).some(n => n.endsWith('.jpg'))).toBe(false);
     });
-    test('feezal: coloured points, right way round, within the budget', async () => {
-        const plain = await feezalGlb(doc, model), full = await feezalGlb(doc, model, {own});
-        expect(full.stats.triangles).toBeGreaterThan(plain.stats.triangles + 1000);
-        expect(full.stats.triangles).toBeLessThan(plain.stats.triangles + 10_000);
+    test('feezal: neither image nor colours without the switch', async () => {
+        const {json: g} = parsed((await feezalGlb(doc, model)).glb);
+        expect(g.images).toBeUndefined();
+        expect(g.meshes.flatMap(m => m.primitives).some(p => p.attributes['TEXCOORD_0'] !== undefined)).toBe(false);
     });
 });
+
+interface Accessor { bufferView?: number; componentType: number; count: number; type: string; sparse?: {count: number; indices: {bufferView: number}; values: {bufferView: number}} }
+interface Primitive { attributes: Record<string, number>; material: number; indices: number }
+interface Gltf {
+    accessors: Accessor[]; bufferViews: {byteOffset: number; byteLength: number; byteStride?: number}[]; images?: {bufferView: number; mimeType: string}[];
+    materials: {name: string; alphaMode?: string; pbrMetallicRoughness: {baseColorTexture?: {index: number}}}[]; meshes: {name: string; primitives: Primitive[]}[]; textures: {source: number}[];
+    nodes: {name: string; mesh?: number; extras?: {pieces?: {id: string; ranges: {opaque: [number, number]; textured?: [number, number, number][]}}[]}}[];
+}
+function parsed(glb: Uint8Array): {json: Gltf; bytes(view: number): Uint8Array<ArrayBuffer>} {
+    const n = new DataView(glb.buffer).getUint32(12, true), json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + n))) as Gltf;
+    return {json, bytes: view => { const v = json.bufferViews[view]!; return glb.slice(28 + n + v.byteOffset, 28 + n + v.byteOffset + v.byteLength) as Uint8Array<ArrayBuffer>; }};
+}
+
+describe('for feezal, as images', async () => {
+    const {doc} = house();
+    const hung = structuredClone(doc) as HomeDoc;
+    hangTen(hung);
+    const model = new HouseBuilder().build(hung), {glb} = await feezalGlb(hung, model, {own: paintedSource}), {json: g, bytes} = parsed(glb);
+    const furniture = [...g.nodes].flatMap(n => (n.extras?.pieces ?? []).map(p => ({p, mesh: g.meshes.find(m => m.name === n.name)!})));
+    const indices = (p: Primitive): number[] => { const a = g.accessors[p.indices]!, b = bytes(a.bufferView!).buffer; return [...(a.componentType === 5125 ? new Uint32Array(b, 0, a.count) : new Uint16Array(b, 0, a.count))]; };
+    const uvsOf = (p: Primitive): Map<number, [number, number]> => {
+        const a = g.accessors[p.attributes['TEXCOORD_0']!]!, at = new Uint32Array(bytes(a.sparse!.indices.bufferView).buffer), v = new Uint16Array(bytes(a.sparse!.values.bufferView).buffer);
+        return new Map([...at].slice(0, a.sparse!.count).map((k, i) => [k, [v[i * 2]! / 65535, v[i * 2 + 1]! / 65535]]));
+    };
+    const size = (view: number): [number, number] => { const d = new DataView(bytes(view).buffer); return [d.getUint32(16), d.getUint32(20)]; };
+
+    test('eight images of at most 512 pixels, the largest pictures; the others stay coloured points', () => {
+        expect(g.images).toHaveLength(8);
+        for (const i of g.images!) expect(Math.max(...size(i.bufferView))).toBeLessThanOrEqual(512);
+        const textured = (id: string) => furniture.find(x => x.p.id === id)!.p.ranges.textured?.length ?? 0;
+        expect(['own-wall', 'own-mirrored', 'own-again', 'own-turned', 'own-small', 'own-smallest'].map(textured)).toEqual([6, 1, 1, 1, 0, 0]);
+    });
+    test('primitives of their own after all others, plain and opaque, and none called glass', () => {
+        for (const m of g.meshes) {
+            const with_ = m.primitives.map(p => g.materials[p.material]!.pbrMetallicRoughness.baseColorTexture !== undefined);
+            expect(with_).toEqual(with_.toSorted((a, b) => Number(a) - Number(b)));
+        }
+        const mine = g.materials.filter(m => m.pbrMetallicRoughness.baseColorTexture);
+        expect(mine).toHaveLength(8);
+        expect(mine.every(m => m.name !== 'glass' && !m.alphaMode)).toBe(true);
+    });
+    test('a picture that hangs twice is one image and one primitive', () => {
+        const at = (id: string) => furniture.find(x => x.p.id === id)!.p.ranges.textured![0]![0];
+        expect(at('own-mirrored')).toBe(at('own-again'));
+    });
+    test('shows exactly what our own view shows: middle, whole, moved, zoomed, mirrored', () => {
+        for (const {p, mesh} of furniture) {
+            const sheets = model.parts.filter(x => x.ref.id === p.id && isOwn(x.picture)), list = p.ranges.textured ?? [];
+            if (!list.length) continue;
+            expect(list).toHaveLength(sheets.length);
+            for (const [k, [primitive, first, count]] of list.entries()) {
+                const prim = mesh.primitives[primitive]!, uv = uvsOf(prim), {uvs} = sheets[k]!.mesh, own = sheets[k]!.picture as {id: string; width: number; height: number};
+                // the first and the last point of the grid are the lower left and the upper right corner; what part of the picture the image is, its colours tell
+                const image = g.images![g.textures[g.materials[prim.material]!.pbrMetallicRoughness.baseColorTexture!.index]!.source]!, [w, h] = size(image.bufferView), px = unpng(bytes(image.bufferView), w, h);
+                for (const [vertex, corner] of [[first, 0], [first + count - 1, 2]] as const) {
+                    const [u, v] = uv.get(vertex)!, c = px(u, v), want = colorAt(own.id, uvs[corner * 2]!, 1 - uvs[corner * 2 + 1]!);
+                    // half a pixel of the image at its edge
+                    expect(Math.abs(c[0] - want[0]), `${own.id} across`).toBeLessThan(2.5);
+                    expect(Math.abs(c[1] - want[1]), `${own.id} down`).toBeLessThan(2.5);
+                    expect(c[2]).toBe(want[2]);
+                }
+            }
+        }
+    });
+    test('what nobody sees of a picture is not in the file', () => {
+        // zoomed three times
+        const [primitive] = furniture.find(x => x.p.id === 'own-wall')!.p.ranges.textured![3]!, prim = furniture.find(x => x.p.id === 'own-wall')!.mesh.primitives[primitive]!;
+        const image = g.images![g.textures[g.materials[prim.material]!.pbrMetallicRoughness.baseColorTexture!.index]!.source]!, [w, h] = size(image.bufferView), px = unpng(bytes(image.bufferView), w, h);
+        expect(px(0, 0)[0]).toBeGreaterThan(150);
+        expect(px(1, 0)[0]).toBeGreaterThan(250);
+    });
+    test('an older reader finds them among the opaque vertices of their piece, with colours, and no triangle twice', () => {
+        for (const {p, mesh} of furniture) for (const [primitive, first, count] of p.ranges.textured ?? []) {
+            const [from, n] = p.ranges.opaque, prim = mesh.primitives[primitive]!, base = mesh.primitives[0]!;
+            expect(first >= from && first + count <= from + n).toBe(true);
+            expect(prim.attributes['COLOR_0']).toBe(base.attributes['COLOR_0']);
+            expect(prim.attributes['POSITION']).toBe(base.attributes['POSITION']);
+            const inside = (i: number) => i >= first && i < first + count;
+            expect(indices(base).some(inside)).toBe(false);
+            expect(indices(prim).filter(inside).length).toBeGreaterThan(100);
+        }
+    });
+    test('they survive a house that has to be thinned out', async () => {
+        const thin = parsed((await feezalGlb(hung, model, {own: paintedSource, budget: 200})).glb).json;
+        expect(thin.images).toHaveLength(8);
+        expect(thin.nodes.flatMap(n => n.extras?.pieces ?? []).flatMap(p => p.ranges.textured ?? [])).toHaveLength(9);
+    });
+    test('a picture of a hidden storey stays at home', async () => {
+        const away = structuredClone(hung) as HomeDoc;
+        away.levels[0]!.hidden = true;
+        expect(parsed((await feezalGlb(away, new HouseBuilder().build(away), {own: paintedSource})).glb).json.images).toBeUndefined();
+    });
+});
+/** The writer of png.ts backwards. */
+function unpng(file: Uint8Array, w: number, h: number): (u: number, v: number) => [number, number, number] {
+    const at = file.findIndex((_, i) => String.fromCharCode(...file.subarray(i, i + 4)) === 'IDAT'), n = new DataView(file.buffer, file.byteOffset).getUint32(at - 4), raw = unzlibSync(file.subarray(at + 4, at + 4 + n)), px = new Uint8Array(w * h * 3);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w * 3; x++) px[y * w * 3 + x] = raw[y * (w * 3 + 1) + 1 + x]! + (x < 3 ? 0 : px[y * w * 3 + x - 3]!);
+    return (u, v) => { const i = (Math.min(h - 1, Math.floor(v * h)) * w + Math.min(w - 1, Math.floor(u * w))) * 3; return [px[i]!, px[i + 1]!, px[i + 2]!]; };
+}
 
 test('the more pictures, the coarser each, on a phone sooner', () => {
     expect([1, 15, 16, 60].map(n => pictureSide(n, false))).toEqual([2048, 2048, 1536, 1024]);

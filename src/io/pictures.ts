@@ -3,7 +3,7 @@
 import type {Id} from '../model/types.ts';
 import type {OwnPicture} from '../catalog/types.ts';
 import {getAsset, onAssets} from './assets.ts';
-import type {OwnSource} from './own-export.ts';
+import type {Cut, OwnSource} from './own-export.ts';
 import {canvasOf, decode, encodedAs, freed} from './read-picture.ts';
 
 export interface Picture { url: string; /** pixels */ w: number; h: number }
@@ -47,13 +47,13 @@ async function load(id: Id): Promise<void> {
     tell();
 }
 
-/** A picture's pixels, no longer than `longest`, on paper of a colour. Null: its bytes are not here, or no picture. Whoever asked frees the canvas. */
-export async function drawn(id: Id, longest: number, under: string | null): Promise<HTMLCanvasElement | null> {
+/** A picture's pixels or those of a part of it, no longer than `longest`, on paper of a colour. Null: its bytes are not here, or no picture. Whoever asked frees the canvas. */
+export async function drawn(id: Id, longest: number, under: string | null, part?: Cut): Promise<HTMLCanvasElement | null> {
     const bytes = await getAsset(id);
     if (!bytes) return null;
     try {
-        const p = await decode(new Blob([bytes])), k = Math.min(1, longest / Math.max(p.width, p.height)), [c, g] = canvasOf(p.width * k, p.height * k, under);
-        g.drawImage(p, 0, 0, c.width, c.height);
+        const p = await decode(new Blob([bytes])), {x, y, w, h} = part ?? {x: 0, y: 0, w: p.width, h: p.height}, k = Math.min(1, longest / Math.max(w, h)), [c, g] = canvasOf(w * k, h * k, under);
+        g.drawImage(p, x, y, w, h, 0, 0, c.width, c.height);
         if ('close' in p) p.close();
         return c;
     } catch (e) {
@@ -96,5 +96,10 @@ export const ownSource: OwnSource = {
         const {width, height, data} = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
         freed(c);
         return {width, height, data};
+    },
+    async cut(p, part, longest) {
+        const c = await drawn(p.id, longest, p.under, part), b = c && await encodedAs(c, 'image/jpeg', 0.85);
+        if (c) freed(c);
+        return b ? {bytes: new Uint8Array(await b.arrayBuffer()), mime: 'image/jpeg'} : null;
     },
 };

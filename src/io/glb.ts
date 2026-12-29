@@ -23,6 +23,12 @@ export interface GlbPrimitive {
     uvs?: Float32Array;
     /** where every vertex is when the part has moved all the way */
     moved?: Float32Array;
+    /** more triangles between the same vertices, each with a texture: they follow as primitives of their own after all those of the node */
+    sheets?: {
+        /** where vertices are in the pictures, 0…1, v downwards, by the number of the first of them; ascending */
+        uvs: readonly {first: number; uv: Float32Array}[];
+        faces: readonly {material: number; indices: Uint32Array}[];
+    };
 }
 export interface GlbNode {
     name: string;
@@ -42,7 +48,7 @@ export interface GlbStats { triangles: number; vertices: number; drawCalls: numb
 
 const align = (n: number): number => (n + 3) & ~3;
 
-export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {images?: readonly GlbImage[]; quantize?: boolean} = {}): {glb: Uint8Array<ArrayBuffer>; stats: GlbStats} {
+export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {images?: readonly GlbImage[]; /** the images end at their edges instead of being repeated */ clamp?: boolean; quantize?: boolean} = {}): {glb: Uint8Array<ArrayBuffer>; stats: GlbStats} {
     const chunks: Uint8Array[] = [];
     let length = 0;
     const views: object[] = [], accessors: object[] = [], meshes: object[] = [], nodes: Record<string, unknown>[] = [];
@@ -64,7 +70,30 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
         bufferView: view(data, VERTEX), componentType: 5126, count: data.length / (type === 'VEC2' ? 2 : 3), type, ...(bounds ? range(data) : {}),
     });
 
-    const primitive = (p: GlbPrimitive, frame: {min: V3; scale: number} | null): object => {
+    interface Written { attributes: Record<string, number>; material: number; indices: number }
+    const faces = (indices: Uint32Array, n: number): number => {
+        stats.triangles += indices.length / 3;
+        stats.drawCalls++;
+        const wide = n > 65535;
+        return accessor({bufferView: view(wide ? indices : Uint16Array.from(indices), INDEX), componentType: wide ? 5125 : 5123, count: indices.length, type: 'SCALAR'});
+    };
+    /** The vertices are shared with the primitive they lie in; only the few that have a place in a picture say so (a sparse accessor). */
+    const sheets = (p: GlbPrimitive, on: Written): Written[] => {
+        if (!p.sheets) return [];
+        const {uvs} = p.sheets, count = uvs.reduce((s, u) => s + u.uv.length / 2, 0), at = new Uint32Array(count), uv = new Uint16Array(count * 2);
+        let k = 0;
+        for (const u of uvs) for (let i = 0; i < u.uv.length / 2; i++, k++) {
+            at[k] = u.first + i;
+            for (const c of [0, 1]) uv[k * 2 + c] = Math.round(Math.min(1, Math.max(0, u.uv[i * 2 + c]!)) * 65535);
+        }
+        const n = p.mesh.positions.length / 3, TEXCOORD_0 = accessor({
+            componentType: 5123, normalized: true, count: n, type: 'VEC2',
+            sparse: {count, indices: {bufferView: view(at), componentType: 5125}, values: {bufferView: view(uv)}},
+        });
+        return p.sheets.faces.map(f => ({attributes: {...on.attributes, TEXCOORD_0}, material: f.material, indices: faces(f.indices, n)}));
+    };
+
+    const primitive = (p: GlbPrimitive, frame: {min: V3; scale: number} | null): Written & {targets?: object[]} => {
         const {positions, normals, indices} = p.mesh, n = positions.length / 3, attributes: Record<string, number> = {};
         if (frame) {
             // 16-bit positions in the mesh's box, 8-bit normals (KHR_mesh_quantization): half the size
@@ -93,13 +122,9 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
             }
             attributes['COLOR_0'] = accessor({bufferView: view(c, {...VERTEX, byteStride: 4}), componentType: 5121, normalized: true, count: n, type: 'VEC4'});
         }
-        const wide = n > 65535;
-        stats.triangles += indices.length / 3;
         stats.vertices += n;
-        stats.drawCalls++;
         return {
-            attributes, material: p.material,
-            indices: accessor({bufferView: view(wide ? indices : Uint16Array.from(indices), INDEX), componentType: wide ? 5125 : 5123, count: indices.length, type: 'SCALAR'}),
+            attributes, material: p.material, indices: faces(indices, n),
             ...(p.moved ? {targets: [{POSITION: floats(p.moved.map((v, i) => v - positions[i]!), 'VEC3', true)}]} : {}),
         };
     };
@@ -118,7 +143,8 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
                 frame = {min, scale: (Math.max(...max.map((v, k) => v - min[k]!)) || 1) / 65535};
             }
             const morph = prims.some(p => p.moved);
-            const mesh = meshes.push({name: d.name, primitives: prims.map(p => primitive(p, frame)), ...(morph ? {weights: [d.weight ?? 0]} : {})}) - 1;
+            const written = prims.map(p => primitive(p, frame)), primitives = [...written, ...prims.flatMap((p, i) => sheets(p, written[i]!))];
+            const mesh = meshes.push({name: d.name, primitives, ...(morph ? {weights: [d.weight ?? 0]} : {})}) - 1;
             const metres = frame ? {translation: frame.min, scale: [frame.scale, frame.scale, frame.scale]} : {};
             if (d.framed) Object.assign(out, metres);
             children.push(nodes.push({name: `${d.name}#mesh`, mesh, ...(d.framed ? {} : metres)}) - 1);
@@ -143,7 +169,7 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
             ...(m.emissive ? {emissiveFactor: rgb(m.emissive).map(linear)} : {}),
             ...(m.doubleSided ? {doubleSided: true} : {}), ...((m.opacity ?? 1) < 0.99 ? {alphaMode: 'BLEND'} : {}),
         })),
-        ...(images.length ? {images, samplers: [{magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497}], textures: images.map((_, source) => ({source, sampler: 0}))} : {}),
+        ...(images.length ? {images, samplers: [{magFilter: 9729, minFilter: 9987, wrapS: o.clamp ? 33071 : 10497, wrapT: o.clamp ? 33071 : 10497}], textures: images.map((_, source) => ({source, sampler: 0}))} : {}),
         ...(meshes.length ? {meshes, accessors, bufferViews: views, buffers: [{byteLength: length}]} : {}),
     };
     const text = new TextEncoder().encode(JSON.stringify(json)), jsonLength = align(text.length);

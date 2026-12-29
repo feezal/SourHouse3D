@@ -61,6 +61,7 @@ export class TopBar extends ShElement {
         .search span { margin-right: var(--sh-space-4); }
         .anchor { position: relative; }
         .menu { top: calc(100% + 6px); right: 0; }
+        .menu .note { max-width: 260px; padding: 0 var(--sh-space-2) var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.4; }
         .menu .row { display: flex; padding: var(--sh-space-1) var(--sh-space-2); }
         .state { margin: 0; padding: 0 var(--sh-space-3) var(--sh-space-2); max-width: 240px; color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .about { display: flex; flex-wrap: wrap; gap: 0 var(--sh-space-3); padding: var(--sh-space-2) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.6; user-select: text; }
@@ -150,9 +151,10 @@ export class TopBar extends ShElement {
     /** Pictures of one's own are private: that they go along is said where it happens. */
     #pictures() {
         const {store, settings} = this.editor;
-        return hasOwnPictures(store.doc) ? html`<button class="item" role="menuitemcheckbox" id="export-pictures" aria-checked=${settings.exportPictures}
+        return hasOwnPictures(store.doc) ? html`<button class="item" role="menuitemcheckbox" id="export-pictures" aria-describedby="export-pictures-note" aria-checked=${settings.exportPictures}
             @click=${() => this.editor.set({exportPictures: !settings.exportPictures})}>
-            <sh-icon name="photo"></sh-icon><span class="grow">${t('ui.export.pictures')}</span><span class="switch" aria-hidden="true"></span></button>` : nothing;
+            <sh-icon name="photo"></sh-icon><span class="grow">${t('ui.export.pictures')}</span><span class="switch" aria-hidden="true"></span></button>
+            <div class="note" id="export-pictures-note">${t(settings.exportPictures ? 'ui.export.pictures.with' : 'ui.export.pictures.without')}</div>` : nothing;
     }
 
     override render() {

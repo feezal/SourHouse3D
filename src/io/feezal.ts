@@ -16,7 +16,7 @@ import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} 
 import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
-import {mosaics, type OwnSource} from './own-export.ts';
+import {prints, type OwnSource} from './own-export.ts';
 import {scatter, simplifier} from './simplify.ts';
 
 /** feezal's own importer keeps to these: wall tablets have to draw it */
@@ -51,24 +51,30 @@ class Merged {
 }
 const isGlass = (p: Part): boolean => p.role === 'glass' || finishLook(p.finish).opacity < 0.99;
 
-type Dots = Awaited<ReturnType<typeof mosaics>>;
-/** opaque + glass, with the vertex ranges of every piece */
+type Print = Awaited<ReturnType<typeof prints>>['print'];
+type Ranges = {opaque?: [number, number]; glass?: [number, number]; /** primitive, first vertex, count */ textured?: [number, number, number][]};
+/** opaque + glass + one primitive per picture, with the vertex ranges of every piece */
 class Group {
     readonly opaque = new Merged();
     readonly glass = new Merged();
     readonly pieces: object[] = [];
-    #dots: Dots;
-    constructor(dots: Dots) {
-        this.#dots = dots;
+    #print: Print;
+    /** the sheets of paper with a picture on it: they are among the opaque vertices, their triangles are not */
+    #sheets: {image: number; first: number; uv: Float32Array; indices: Uint32Array; of: Ranges}[] = [];
+    constructor(print: Print) {
+        this.#print = print;
     }
     piece(extras: object, meshes: readonly {mesh: MeshData; part: Part}[]): void {
-        const ranges: Record<string, [number, number]> = {};
+        const ranges: Ranges = {};
         for (const [name, to] of [['opaque', this.opaque], ['glass', this.glass]] as const) {
             const from = to.builder.vertexCount;
             for (const m of meshes) {
                 if (isGlass(m.part) !== (name === 'glass')) continue;
-                const p = this.#dots(m.part, m.mesh);
-                to.add(p?.mesh ?? m.mesh, p?.colors ?? colorOf(m.part.finish));
+                const p = this.#print(m.part, m.mesh), first = to.builder.vertexCount;
+                if (p?.image) {
+                    this.#sheets.push({image: p.image.index, first, uv: p.image.uv, indices: p.mesh.indices.map(i => i + first), of: ranges});
+                    to.add({...p.mesh, indices: new Uint32Array(0)}, p.colors);
+                } else to.add(p?.mesh ?? m.mesh, p?.colors ?? colorOf(m.part.finish));
             }
             if (to.builder.vertexCount > from) ranges[name] = [from, to.builder.vertexCount - from];
         }
@@ -77,7 +83,18 @@ class Group {
     node(kind: string): GlbNode[] {
         if (this.pieces.length === 0) return [];
         // feezal hangs a piece it cuts out (a lamp that is on) beside the mesh and forgets the mesh's own transform: so that is the group's
-        return [{name: kind, framed: true, extras: {kind, pieces: this.pieces}, primitives: [this.opaque.primitive(M.colors), this.glass.primitive(M.glass)]}];
+        const opaque = this.opaque.primitive(M.colors), glass = this.glass.primitive(M.glass);
+        if (this.#sheets.length) {
+            // Before 0.7.0 feezal's element looks up every vertex in `opaque`. The pictures share its vertices and colours, so there they are
+            // the coloured points they always were, and belong to their piece.
+            const images = [...new Set(this.#sheets.map(s => s.image))], before = [opaque, glass].filter(p => p.mesh.indices.length > 0).length;
+            for (const s of this.#sheets) (s.of.textured ??= []).push([before + images.indexOf(s.image), s.first, s.uv.length / 2]);
+            opaque.sheets = {
+                uvs: this.#sheets.map(s => ({first: s.first, uv: s.uv})),
+                faces: images.map(i => ({material: MATERIALS.length + i, indices: Uint32Array.from(this.#sheets.filter(s => s.image === i).flatMap(s => [...s.indices]))})),
+            };
+        }
+        return [{name: kind, framed: true, extras: {kind, pieces: this.pieces}, primitives: [opaque, glass]}];
     }
 }
 
@@ -191,7 +208,7 @@ const bends = (m: Motion): boolean => m.type === 'roll' || m.type === 'gather';
 export interface FeezalOptions {
     /** triangles of furniture and garden; more are thinned out */
     budget?: number;
-    /** pictures of the person's own, as coloured points: the format has no textures. Without it their frames are empty */
+    /** pictures of the person's own. Without it their frames are empty */
     own?: OwnSource;
 }
 export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOptions = {}): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
@@ -201,7 +218,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);
         (byLevel.get(p.levelId) ?? byLevel.set(p.levelId, []).get(p.levelId)!).push(p);
     }
-    const dots = await mosaics(model.parts, o.own);
+    const {images, print} = await prints(model.parts.filter(p => !doc.levels.find(l => l.id === p.levelId)?.hidden), o.own);
     const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
 
@@ -213,7 +230,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             for (const p of list) m.add(worldMesh(p), colorOf(p.finish));
             return [{name: kind, extras: {kind, ...extras}, primitives: [m.primitive(material)]}];
         };
-        const furniture = new Group(dots), outdoor = new Group(dots), lights = new Group(dots), openings = new Group(dots);
+        const furniture = new Group(print), outdoor = new Group(print), lights = new Group(print), openings = new Group(print);
         const nodes: GlbNode[] = [], mobile: GlbNode[] = [];
         const piece = (kind: string, id: Id, name: string, type: string, more: object): object =>
             ({kind, id, name, catalogId: `SourHouse3D#${type}`, level: level.id, room: null, ...more});
@@ -399,7 +416,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         },
         children,
     };
-    return writeGlb(root, MATERIALS, {quantize: true});
+    return writeGlb(root, [...MATERIALS, ...images.map((_, image) => ({name: 'picture', image}))], {images, clamp: true, quantize: true});
 }
 
 /** The node of a leaf that turns or slides, put where it stands now. */

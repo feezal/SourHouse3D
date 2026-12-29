@@ -1,4 +1,5 @@
 // What the file menu can do.
+import {hasOwnPictures} from '../catalog/hang.ts';
 import {loadShapes} from '../catalog/index.ts';
 import type {Action, Editor} from '../app/editor.ts';
 import {t} from '../i18n/index.ts';
@@ -16,7 +17,7 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
         return [d.walls, d.items, d.roofs, d.stairs, d.zones, d.barriers, d.rooms].some(r => Object.keys(r).length > 0);
     };
     const act = (id: string, icon: string, run: Action['run'], more: Partial<Action> = {}): Action => ({id, label: id, icon, group: 'file', run, ...more});
-    /** An export: made after the "running" note is on the screen, saved as a download. */
+    /** An export: made after the "running" note is on the screen, saved as a download. `slow`: one in 3D. */
     const save = (id: string, icon: string, extension: string, type: string, make: () => Promise<BlobPart>, slow = false): Action =>
         act(id, icon, async () => {
             const name = fileName(store.doc, extension);
@@ -26,7 +27,8 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
                     await new Promise(go => setTimeout(go, 60));
                 }
                 download(name, new Blob([await make()], {type}));
-                editor.notify(t('io.exported', {name}), 'success');
+                // whoever started it from the search has not seen the switch
+                editor.notify(t(slow && editor.settings.exportPictures && hasOwnPictures(store.doc) ? 'io.exported.pictures' : 'io.exported', {name}), 'success');
             } catch (e) {
                 console.error(e);
                 editor.notify(t('io.export.failed', {why: whyNot(e)}), 'error');

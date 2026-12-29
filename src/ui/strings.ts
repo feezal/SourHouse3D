@@ -663,6 +663,8 @@ register({
     'ui.welcome.sh3d': {de: 'Sweet Home 3D öffnen', en: 'Open Sweet Home 3D'},
     // pictures of one's own
     'ui.export.pictures': {de: '3D-Export mit eigenen Bildern', en: '3D export with own pictures'},
+    'ui.export.pictures.with': {de: 'Die Bilder stecken in der Datei: Wer sie bekommt, sieht sie.', en: 'The pictures are in the file: whoever gets it sees them.'},
+    'ui.export.pictures.without': {de: 'Die Bilder bleiben hier, ihre Rahmen sind in der Datei leer.', en: 'The pictures stay here, their frames are empty in the file.'},
     'picture.own': {de: 'Eigenes Bild', en: 'Your own picture'},
     'picture.choose': {de: 'Eigenes Bild …', en: 'Your own picture …'},
     'picture.replace': {de: 'Ersetzen …', en: 'Replace …'},
