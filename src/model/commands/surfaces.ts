@@ -1,0 +1,270 @@
+// The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
+import {itemType} from '../../catalog/index.ts';
+import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
+import type {LevelRooms} from '../../geom/rooms.ts';
+import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
+import {levelGraph} from '../../geom/walls.ts';
+import {finishParams, materialDef} from '../../materials/index.ts';
+import type {MaterialUse} from '../../materials/types.ts';
+import {DEFAULTS, onLevel} from '../doc.ts';
+import type {EntityKind, EntityRef, Finish, HomeDoc, Id, Room, Wall} from '../types.ts';
+import {axisAt, axisLength, axisSegments, outerSide, plainWalls} from './lines.ts';
+
+type Side = 'left' | 'right';
+const SIDES = ['left', 'right'] as const;
+
+const outsides = new WeakMap<LevelRooms, Map<Id, Side | null>>();
+/** Which side of a wall is outdoors, looked up: it is asked for every wall with every colour that is tried. */
+export function outsideOf(doc: HomeDoc, w: Wall): Side | null {
+    const key = levelRooms(doc, w.levelId);
+    let all = outsides.get(key);
+    if (!all) {
+        const walls = plainWalls(doc, w.levelId), segments = axisSegments(walls);
+        outsides.set(key, (all = new Map(walls.map(x => [x.id, outerSide(walls, x, segments)]))));
+    }
+    return all.get(w.id) ?? null;
+}
+
+/** What a surface wears now, for the eyedropper. */
+export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
+    const part = r.part ?? '';
+    switch (r.kind) {
+        case 'wall': {
+            const w = doc.walls[r.id], own = part === 'left' ? w?.finishLeft : part === 'right' ? w?.finishRight : w?.finishTop;
+            // unpainted it looks as it is built: plaster where no room is
+            const room = w && (part === 'left' || part === 'right') ? levelRooms(doc, w.levelId).sides.get(r.id)?.[part] : 0;
+            return own ?? {...((room ?? 0) < 0 ? DEFAULTS.wallOutside : DEFAULTS.wallInside)};
+        }
+        case 'room': return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
+        case 'roof': return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
+        case 'zone': return doc.zones[r.id]?.finish ?? null;
+        case 'barrier': return doc.barriers[r.id]?.finish ?? null;
+        case 'item': {
+            const i = doc.items[r.id], slots = i && itemType(i.type)?.slots, slot = slots?.find(s => s.id === part) ?? slots?.[0];
+            return (slot && i?.finishes?.[slot.id]) ?? slot?.finish ?? null;
+        }
+        case 'stair': {
+            const s = doc.stairs[r.id];
+            return (part === 'risers' ? s?.risers : part === 'structure' ? s?.structure : undefined) ?? s?.treads ?? null;
+        }
+        case 'dormer': return (part === 'cheeks' ? doc.dormers[r.id]?.cheeks : doc.dormers[r.id]?.covering) ?? null;
+        case 'opening': {
+            const o = doc.openings[r.id], color = part === 'handle' ? o?.handleColor : part === 'leaf' ? o?.leafColor : o?.frameColor;
+            return color ? {material: 'paint', color} : null;
+        }
+        default: return null;
+    }
+}
+
+/** Puts a finish on one surface. false: there is nothing to paint. */
+export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
+    const part = r.part ?? '', own = (): Finish => structuredClone(f);
+    switch (r.kind) {
+        case 'wall': {
+            const w = d.walls[r.id];
+            if (!w) return false;
+            w[part === 'left' ? 'finishLeft' : part === 'right' ? 'finishRight' : 'finishTop'] = own();
+            return true;
+        }
+        case 'room': {
+            const x = d.rooms[r.id];
+            if (!x) return false;
+            x[part === 'ceiling' ? 'ceiling' : 'floor'] = own();
+            return true;
+        }
+        case 'roof': {
+            const x = d.roofs[r.id];
+            if (!x) return false;
+            if (part === 'fascia' || part === 'gutter') {
+                if (!f.color) return false;
+                x.fasciaColor = f.color;
+            } else x[part === 'lining' ? 'lining' : 'covering'] = own();
+            return true;
+        }
+        case 'zone': case 'barrier': {
+            const x = r.kind === 'zone' ? d.zones[r.id] : d.barriers[r.id];
+            if (x) x.finish = own();
+            return x !== undefined;
+        }
+        case 'item': {
+            const i = d.items[r.id], slots = i && itemType(i.type)?.slots, slot = slots?.find(s => s.id === part) ?? slots?.[0];
+            if (!i || !slot) return false;
+            i.finishes = {...i.finishes, [slot.id]: own()};
+            return true;
+        }
+        case 'stair': {
+            const s = d.stairs[r.id];
+            if (!s) return false;
+            if (part === 'railing') {
+                if (!f.color) return false;
+                s.railingColor = f.color;
+            } else s[part === 'risers' ? 'risers' : part === 'structure' ? 'structure' : 'treads'] = own();
+            return true;
+        }
+        case 'dormer': {
+            const x = d.dormers[r.id];
+            if (!x) return false;
+            if (['frame', 'leaf', 'glass', 'handle', 'shutter'].includes(part)) {
+                // its window knows a colour only, like every window
+                if (!x.window || !f.color) return false;
+                x.window.frameColor = f.color;
+            } else if (part === 'inside') {
+                // the inside of a dormer is the roof's lining
+                const roof = d.roofs[x.roofId];
+                if (!roof) return false;
+                roof.lining = own();
+            } else x[part === 'cheeks' || part === 'front' ? 'cheeks' : 'covering'] = own();
+            return true;
+        }
+        case 'opening': {
+            // doors and windows know colours only
+            const o = d.openings[r.id];
+            if (!o || !f.color) return false;
+            if (part === 'handle') o.handleColor = f.color;
+            else if (part === 'shutter') {
+                if (!o.shutter) return false;
+                o.shutter.color = f.color;
+            } else if (part === 'leaf' || (part === '' && o.kind === 'door')) o.leafColor = f.color;
+            else o.frameColor = f.color;
+            return true;
+        }
+        case 'roofWindow': {
+            const x = d.roofWindows[r.id];
+            if (!x || !f.color) return false;
+            x.frameColor = f.color;
+            return true;
+        }
+        default: return false;
+    }
+}
+
+/** Shift: all walls that look into the same room, the whole facade for an outer face, the floors of the storey for a floor. */
+export function wholeRoom(doc: HomeDoc, levelId: Id, r: EntityRef): EntityRef[] {
+    if (r.kind === 'room') return onLevel(doc.rooms, doc.rooms[r.id]?.levelId ?? levelId).filter(x => x.auto).map(x => ({...r, id: x.id}));
+    if (r.kind !== 'wall' || (r.part !== 'left' && r.part !== 'right')) return [r];
+    const {sides} = roomsOfGraph(levelGraph(doc, doc.walls[r.id]?.levelId ?? levelId)), room = sides.get(r.id)?.[r.part];
+    if (room === undefined) return [r];
+    const out: EntityRef[] = [];
+    for (const [id, s] of sides) {
+        // walls that stand free in the garden belong to no facade
+        if (room < 0 && s.left < 0 && s.right < 0) continue;
+        for (const part of ['left', 'right'] as const) if (s[part] === room) out.push({kind: 'wall', id, part});
+    }
+    return out.some(x => x.id === r.id) ? out : [r];
+}
+
+/** Where along a wall one looks at what lies in front of it. An odd number, off the middle, where partitions like to stand. */
+const PLACES = Array.from({length: 9}, (_, i) => (i + 0.55) / 9.1);
+/**
+ * The wall faces that look into these rooms. A long wall has one finish however many rooms it passes: it goes with the one it
+ * passes for longest, and with several rooms that are meant together as soon as no other room has more of it.
+ */
+export function facesOfRooms(doc: HomeDoc, rooms: readonly Room[]): EntityRef[] {
+    const mine = new Set(rooms.map(r => r.id)), out: EntityRef[] = [];
+    for (const levelId of new Set(rooms.map(r => r.levelId))) {
+        const all = onLevel(doc.rooms, levelId);
+        for (const w of onLevel(doc.walls, levelId)) {
+            const length = axisLength(w), at = PLACES.map(k => axisAt(w, length * k));
+            for (const part of SIDES) {
+                const s = (part === 'left' ? 1 : -1) * (w.thickness / 2 + 0.08);
+                let own = 0;
+                const others = new Map<Id, number>();
+                for (const {p, d} of at) {
+                    const q = add(p, mul(leftOf(d), s)), here = all.filter(r => pointInPolygon(q, r.polygon));
+                    if (here.some(r => mine.has(r.id))) own++;
+                    else for (const r of here) others.set(r.id, (others.get(r.id) ?? 0) + 1);
+                }
+                if (own > 0 && own >= Math.max(0, ...others.values())) out.push({kind: 'wall', id: w.id, part});
+            }
+        }
+    }
+    return out;
+}
+
+/** One row of finishes for what is selected: the surfaces that take what is chosen there. */
+export interface Surface {
+    id: 'chosen' | 'both' | 'inside' | 'outside' | 'walls' | 'floor' | 'ceiling';
+    use: MaterialUse;
+    /** each one once, `part` says which side */
+    refs: EntityRef[];
+    /** things these belong to, of the `total` selected ones of that kind */
+    kind: EntityKind;
+    count: number;
+    total: number;
+}
+
+const faceKey = (r: EntityRef): string => `${r.id} ${r.part}`;
+const once = (refs: readonly EntityRef[]): EntityRef[] => [...new Map(refs.map(r => [faceKey(r), r])).values()];
+
+/**
+ * The surfaces of the walls and rooms that are selected, the most likely one first. Walls: the faces that were clicked in 3D (`from`), else
+ * both sides, so that no wall stays as it was; then one side at a time. With rooms among them it is the walls around these rooms, on
+ * the side that looks into them, and both sides of the walls that stand elsewhere.
+ */
+export function surfacesOf(doc: HomeDoc, sel: readonly EntityRef[]): Surface[] {
+    const wallRefs = sel.filter(r => r.kind === 'wall' && doc.walls[r.id]), rooms = sel.flatMap(r => (r.kind === 'room' && doc.rooms[r.id]) || []);
+    const out: Surface[] = [];
+    const add = (id: Surface['id'], use: MaterialUse, refs: readonly EntityRef[], kind: EntityKind, total: number): void => {
+        const all = once(refs);
+        if (all.length) out.push({id, use, refs: all, kind, count: new Set(all.map(r => r.id)).size, total});
+    };
+    const sides = (r: EntityRef): EntityRef[] => SIDES.map(part => ({kind: 'wall', id: r.id, part}));
+    const both = wallRefs.flatMap(sides), out3d = both.filter(r => outsideOf(doc, doc.walls[r.id]!) === r.part), n = wallRefs.length;
+    const chosen = wallRefs.flatMap((r): EntityRef[] => (r.from ? [{kind: 'wall', id: r.id, part: r.from}] : sides(r)));
+    if (rooms.length) {
+        const around = facesOfRooms(doc, rooms), there = new Set(around.map(r => r.id)), walls = [...around, ...chosen.filter(r => !there.has(r.id))];
+        add('walls', 'wall', walls, 'wall', new Set(walls.map(r => r.id)).size);
+        add('floor', 'floor', rooms.map(r => ({kind: 'room', id: r.id, part: 'floor'})), 'room', rooms.length);
+        add('ceiling', 'ceiling', rooms.map(r => ({kind: 'room', id: r.id, part: 'ceiling'})), 'room', rooms.length);
+    } else if (wallRefs.some(r => r.from)) add('chosen', 'wall', chosen, 'wall', n);
+    add('both', 'wall', both, 'wall', n);
+    if (out3d.length) {
+        if (!rooms.length) add('inside', 'wall', both.filter(r => !out3d.includes(r)), 'wall', n);
+        add('outside', 'facade', out3d, 'wall', n);
+    }
+    return out;
+}
+
+/** What was changed of a finish while the rest of it stayed; a member that is there but undefined was taken away. */
+export type FinishPatch = {[K in keyof Finish]?: Finish[K] | undefined};
+
+export function patchFinish(f: Finish, patch: FinishPatch): Finish {
+    const next = {...f, ...patch, ...(patch.params ? {params: {...f.params, ...patch.params}} : {})} as Finish;
+    for (const k of Object.keys(next) as (keyof Finish)[]) if (next[k] === undefined) delete next[k];
+    return next;
+}
+
+export interface SharedFinish {
+    /** what they agree on; undefined when not even the material is the same */
+    finish: Finish | undefined;
+    /** what differs: 'material', 'color', 'rotation', the ids of parameters; empty: all look alike */
+    differs: ReadonlySet<string>;
+}
+/** What several surfaces wear, as far as it is the same. */
+export function sharedFinish(list: readonly Finish[]): SharedFinish {
+    const first = list[0];
+    if (!first || list.some(f => f.material !== first.material)) return {finish: undefined, differs: new Set(first ? ['material'] : [])};
+    const differs = new Set<string>(), finish: Finish = {material: first.material}, def = materialDef(first.material);
+    const color = (f: Finish) => (f.color ?? def.color).toLowerCase();
+    if (list.some(f => color(f) !== color(first))) differs.add('color');
+    else if (first.color !== undefined) finish.color = first.color;
+    if (list.some(f => (f.rotation ?? 0) !== (first.rotation ?? 0))) differs.add('rotation');
+    else if (first.rotation !== undefined) finish.rotation = first.rotation;
+    const params = list.map(f => finishParams(f));
+    for (const k of Object.keys(params[0]!)) if (params.some(p => p[k] !== params[0]![k])) differs.add(k);
+    const same = Object.entries(first.params ?? {}).filter(([k]) => !differs.has(k));
+    if (same.length) finish.params = Object.fromEntries(same);
+    return {finish, differs};
+}
+export const wearing = (doc: HomeDoc, refs: readonly EntityRef[]): Finish[] => refs.map(r => finishAt(doc, r)).filter(f => f !== null);
+
+/**
+ * Paints surfaces of a draft. With a `patch` only that is changed where the material is `f`'s already, so that what they differ in stays
+ * different until somebody changes it; `before` is the document the draft was made from.
+ */
+export function paintAll(draft: HomeDoc, before: HomeDoc, refs: readonly EntityRef[], f: Finish, patch?: FinishPatch): void {
+    for (const r of refs) {
+        const own = patch && finishAt(before, r);
+        paintSurface(draft, r, own && own.material === f.material ? patchFinish(own, patch) : f);
+    }
+}

@@ -43,7 +43,9 @@ export function makeChats({home, now, held = HELD, line, find, tell, room, there
         // the first half tells the page that it is its own; the second one stays between the two
         return h ? {page: h.token.split('.')[0], by: h.by, kind: h.kind} : null;
     };
-    const say = id => tell({type: 'chat', id, rev: known(id).rev, running: running(id)});
+    /** something was said about this house */
+    const any = id => known(id).rev > 0 && !known(id).empty;
+    const say = id => tell({type: 'chat', id, rev: known(id).rev, talk: any(id), running: running(id)});
     const free = id => {
         clearTimeout(holding.get(id)?.timer);
         holding.delete(id);
@@ -109,7 +111,7 @@ export function makeChats({home, now, held = HELD, line, find, tell, room, there
         return {};
     });
     return {
-        put, get, hold, release,
+        put, get, hold, release, any,
         assets: id => known(id).assets,
         forget(id) {
             free(id);

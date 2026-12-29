@@ -48,8 +48,9 @@ export abstract class BaseTool implements Tool {
         this.live = new Live(editor);
         this.options = options;
         this.last = null;
-        // what was selected has nothing to do with what is drawn now
-        if (this.id !== 'select' && editor.store.selection.length) editor.store.select([]);
+        // what was selected has nothing to do with what is drawn now; several things wait for the finish that is chosen next
+        const several = editor.store.selection.length > 1;
+        if (this.id !== 'select' && !(this.id === 'paint' && several) && editor.store.selection.length) editor.store.select([]);
         this.start();
     }
     deactivate(): void {

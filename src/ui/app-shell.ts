@@ -12,6 +12,7 @@ import {installTooltips} from './tooltip.ts';
 import './strings.ts';
 import './tokens.ts';
 import './sign-in.ts';
+import './open-house.ts';
 import './top-bar.ts';
 import './tool-rail.ts';
 import './level-bar.ts';
@@ -250,7 +251,7 @@ export class AppShell extends ShElement {
         this.style.translate = phone && this.keyboard?.top ? `0 ${this.keyboard.top}px` : '';
         return html`
             <sh-top-bar .editor=${editor}></sh-top-bar>
-            <sh-sign-in .editor=${editor}></sh-sign-in>
+            <div class="lines"><sh-sign-in .editor=${editor}></sh-sign-in><sh-namesakes .editor=${editor}></sh-namesakes></div>
             <div class="main" @sh-panel=${(e: CustomEvent<Panel>) => this.#setPanel(e.detail)} @sh-category=${(e: CustomEvent<string>) => { this.#category = e.detail; this.requestUpdate(); }}>
                 <sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>
                 ${this.panel === 'catalog' ? html`<sh-catalog-panel .editor=${editor} .start=${this.#category}></sh-catalog-panel>` : nothing}

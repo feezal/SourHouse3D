@@ -9,19 +9,36 @@ import {fmtWhen, t} from '../i18n/index.ts';
 import {newId} from '../model/doc.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {getAsset, loadAssets, putBytes} from './assets.ts';
+import {sameName, tellApart} from './names.ts';
 import {listProjects, loadProject, markSent, projectInfo, sent, takeOver, type FromServer, type ProjectInfo} from './db.ts';
 import {call, findServer, kindOfDevice, knownServer, onServer, thisDevice, Unreachable, type Person} from './server.ts';
 import type {Session} from './session.ts';
 import {HomeError, readHome} from './validate.ts';
 
 /** a house as the server lists it */
-export interface Remote { id: Id; name: string; rev: number; stamp: string; at: number; saved: number; kind: string; by: Person; owner: Person; created: number; deleted?: {at: number; by: Person} }
+export interface Remote { id: Id; name: string; rev: number; stamp: string; at: number; saved: number; kind: string; by: Person; owner: Person; created: number;
+    /** the sort of device it was begun on */
+    from?: string;
+    /** there is a conversation about it */
+    talk?: boolean;
+    deleted?: {at: number; by: Person} }
+/** a house, wherever it lies */
+export interface House { id: Id; name: string; saved: number; created: number;
+    /** names the very state */
+    key: string;
+    /** who changed it last, and on what sort of device; '' = nobody knows */
+    by: string; kind: string; from: string; owner: string; talk: boolean;
+    /** it is in this browser */
+    here: boolean }
+/** Which of these houses to go on with? `names`: of those this device brought along when it met the server */
+export interface Question { ids: Id[]; names: string[] | null }
 export interface RemoteState { rev: number; at: number; by: Person; name: string }
 /** of the open house: `none` no server; `out` not signed in; `refused` the server does not take it */
 export type SyncState = 'none' | 'out' | 'offline' | 'sending' | 'sent' | 'refused';
+interface Heard { type: string; project?: Remote; id?: Id; talk?: boolean }
 type Refused = 'large' | 'damaged' | 'full';
 
-const PAUSE = 1200, RETRY = [3000, 10_000, 30_000, 60_000], GONE = 'sh.gone', MET = 'sh.met', BEGUN = Date.now();
+const PAUSE = 1200, RETRY = [3000, 10_000, 30_000, 60_000], GONE = 'sh.gone', SAME = 'sh.same', MET = 'sh.met', BEGUN = Date.now();
 /** the start waits so long for the server, then it begins with what is here */
 const START = 2500;
 
@@ -48,8 +65,10 @@ export class Sync {
     #talks = new Set<(house: Id | null) => void>();
     #offered = 0;
     #told = 0;
-    /** the first time this browser and the server met, and both had houses: the names of those from here. The list asks which one to go on with */
-    met: string[] | null = null;
+    /** for the list of houses, when it is opened: both sides had houses when they met, or two have the same name */
+    question: Question | null = null;
+    /** the houses in this browser, as of the last save */
+    #here: ProjectInfo[] = [];
     /** the start opened another house than the one that was open here last */
     #instead: {id: Id; name: string} | null = null;
     /** when somebody last did something here */
@@ -75,6 +94,53 @@ export class Sync {
     get remotes(): Remote[] {
         const gone = this.#gone();
         return this.on ? [...this.#remotes.values()].filter(r => !gone.some(g => g.id === r.id)) : [];
+    }
+    /** Everything there is, here or on the server, the last changed first. */
+    houses(list: readonly ProjectInfo[] = this.#here): House[] {
+        const {remotes} = this, there = new Map(remotes.map(r => [r.id, r])), user = knownServer()?.user?.name ?? '', kind = this.on ? kindOfDevice() : '';
+        const here = list.map((p): House => {
+            const r = there.get(p.id), mine = !r || !sent(p);
+            return {id: p.id, name: p.name, saved: p.saved, created: r?.created ?? p.created, key: `${p.id} ${p.rev}`, by: mine ? user : r.by.name, kind: mine ? kind : r.kind,
+                from: r ? r.from ?? r.kind : kind, owner: r ? r.owner.name : user, talk: r?.talk === true, here: true};
+        });
+        const only = remotes.filter(r => !r.deleted && !here.some(p => p.id === r.id)).map((r): House =>
+            ({id: r.id, name: r.name, saved: r.saved, created: r.created, key: `${r.id} s${r.rev}`, by: r.by.name, kind: r.kind, from: r.from ?? r.kind, owner: r.owner.name, talk: r.talk === true, here: false}));
+        return [...here, ...only].toSorted((a, b) => b.saved - a.saved);
+    }
+    /** what tells the house from others of the same name; '' = it is the only one */
+    tag(id: Id = this.#session.projectId): string {
+        return tellApart(this.houses(), fmtWhen).get(id) ?? '';
+    }
+    /** the name, with what tells it from others of that name */
+    label(id: Id, name: string): string {
+        const tag = this.tag(id);
+        return tag ? t('io.tagged', {name, tag}) : name;
+    }
+    /** Houses with the name of the open one that this device has never had open, and that nobody here has been told of yet. */
+    get strangers(): House[] {
+        const all = this.houses(), open = this.#session.stored && all.find(h => h.id === this.#session.projectId);
+        if (!this.on || !open || this.question) return [];
+        const known = this.#known();
+        return all.filter(h => !h.here && sameName(h.name, open.name) && !known.includes(h.id));
+    }
+    /** The person has seen these beside each other. */
+    seen(ids: readonly Id[]): void {
+        this.#known([...new Set([...this.#known(), ...ids])].slice(-200));
+        this.#emit();
+    }
+    #known(set?: Id[]): Id[] {
+        try {
+            if (set) localStorage.setItem(SAME, JSON.stringify(set));
+            return JSON.parse(localStorage.getItem(SAME) ?? '[]') as Id[];
+        } catch {
+            return set ?? [];
+        }
+    }
+    /** Opens the list with a question: which of these is it to be? */
+    ask(ids: Id[], names: string[] | null = null): void {
+        this.question = {ids, names};
+        this.#emit();
+        this.#editor.run('file.projects');
     }
     subscribe(fn: () => void): () => void {
         this.#listeners.add(fn);
@@ -133,7 +199,7 @@ export class Sync {
         setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - this.#heard > 60_000) this.#now(); }, 60_000);
         const was = this.#instead, now = this.#remotes.get(this.#session.projectId);
         if (was && now && now.id !== was.id) {
-            this.#editor.notify(t('io.instead', {name: now.name}), 'info', {label: t('io.instead.back', {name: was.name}), run: () => void this.open(was.id)});
+            this.#editor.notify(t('io.instead', {name: this.label(now.id, now.name)}), 'info', {label: t('io.instead.back', {name: this.label(was.id, was.name)}), run: () => void this.open(was.id)});
         }
         this.#now();
     }
@@ -188,6 +254,8 @@ export class Sync {
     async #refresh(): Promise<void> {
         const {projectId: id, stored} = this.#session, info = stored ? await projectInfo(id).catch(() => undefined) : undefined;
         this.#waiting = Boolean(info && !sent(info));
+        // in the middle of a drag nothing of it changes
+        if (this.#session.state === 'saved') this.#here = await listProjects().catch(() => this.#here);
         if (info && this.#refused.get(id)?.stamp !== info.stamp) this.#refused.delete(id);
         this.#emit();
     }
@@ -233,8 +301,10 @@ export class Sync {
             // that there is another one is said by the list, with pictures of both
             this.#offered = Date.now();
             if (brought.length && others.length) {
-                this.met = brought.map(p => p.name);
-                this.#editor.run('file.projects');
+                this.#here = await listProjects();
+                const all = this.houses(), first = all.find(h => h.id === open) ?? all.find(h => brought.some(p => p.id === h.id))!, at = (h: House) => (h === first ? 0 : sameName(h.name, first.name) ? 1 : 2);
+                // the one that is open, those of the same name, and the last ones worked on; the others are in the list
+                this.ask(all.toSorted((a, b) => at(a) - at(b)).slice(0, Math.max(4, all.filter(h => at(h) < 2).length)).map(h => h.id), brought.map(p => p.name));
             } else if (brought.length) this.#editor.notify(t('io.met.alone'), 'success');
         } else if (whole) this.#offer();
     }
@@ -378,7 +448,7 @@ export class Sync {
         const there = this.#remotes.get(last.last);
         if (!there || there.deleted) return;
         this.#offered = last.at;
-        this.#editor.notify(t('io.elsewhere', {name: there.name}), 'info', {label: t('io.open'), run: () => void this.open(there.id)});
+        this.#editor.notify(t('io.elsewhere', {name: this.label(there.id, there.name)}), 'info', {label: t('io.open'), run: () => void this.open(there.id)});
     }
 
     // ---- hearing of changes at once
@@ -397,7 +467,7 @@ export class Sync {
                 this.#heard = Date.now();
                 const lines = (rest + words.decode(value, {stream: true})).split('\n');
                 rest = lines.pop()!;
-                for (const l of lines) if (l.startsWith('data: ')) this.#event(JSON.parse(l.slice(6)) as {type: string; project?: Remote; id?: Id});
+                for (const l of lines) if (l.startsWith('data: ')) this.#event(JSON.parse(l.slice(6)) as Heard);
             }
         } catch (e) {
             if (!line.signal.aborted && !(e instanceof Unreachable)) console.warn('the line to the server broke');
@@ -405,9 +475,13 @@ export class Sync {
         this.#line = null;
         if (this.on && document.visibilityState === 'visible') setTimeout(() => this.#now(), line.signal.aborted ? 0 : 3000);
     }
-    #event(e: {type: string; project?: Remote; id?: Id}): void {
+    #event(e: Heard): void {
         if (e.type === 'hello' || e.type === 'chat') {
             for (const fn of this.#talks) fn(e.id ?? null);
+            // the list says which houses have a conversation; one that is on its way just now may be older than this news
+            if (e.id && e.talk !== undefined && this.#remotes.get(e.id)?.talk !== e.talk) this.#later();
+            // what happened between the list and the first word on the line
+            if (e.type === 'hello') this.#now();
             return;
         }
         const known = e.project && this.#remotes.get(e.project.id);
@@ -457,11 +531,15 @@ export class Sync {
         this.#emit();
         this.#now();
     }
+    /** Asks the server for the whole list. */
+    async renew(): Promise<void> {
+        this.#whole = true;
+        await this.sync();
+    }
     async bringBack(id: Id): Promise<void> {
         const r = await call(`projects/${id}/restore`, {method: 'POST'});
         if (!r.ok) throw new Error(`bringing back: ${r.status}`);
-        this.#whole = true;
-        await this.sync();
+        await this.renew();
     }
     async states(id: Id): Promise<RemoteState[]> {
         const r = await call(`projects/${id}/states`);

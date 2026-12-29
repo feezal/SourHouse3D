@@ -5,21 +5,22 @@ import {fmtWhen as when, t} from '../i18n/index.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {ShElement, controls} from '../ui/base.ts';
 import '../ui/icons.ts';
+import {storeyArea} from '../geom/rooms.ts';
 import {listProjects, listVersions, loadProject, loadVersion, type ProjectInfo, type VersionInfo} from './db.ts';
+import {namesakes, tellApart} from './names.ts';
 import {svgOfPlan} from './plan-picture.ts';
 import {knownServer} from './server.ts';
 import type {Session} from './session.ts';
-import type {Remote, Sync} from './sync.ts';
+import type {House, Question, Remote, Sync} from './sync.ts';
 import {readHome} from './validate.ts';
 
-/** a house in the list, wherever it lies */
-interface Entry { id: Id; name: string; saved: number; key: string; by: string[]; here: boolean }
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 /** an earlier state: one of the server has a number */
 interface State { time: number; rev?: number; by?: string }
 
 export class ProjectsDialog extends ShElement {
     static override properties = {
-        list: {state: true}, versions: {state: true}, of: {state: true}, bin: {state: true}, picked: {state: true}, renaming: {state: true}, deleting: {state: true}, busy: {state: true},
+        list: {state: true}, question: {state: true}, versions: {state: true}, of: {state: true}, bin: {state: true}, picked: {state: true}, renaming: {state: true}, deleting: {state: true}, busy: {state: true},
     };
     static override styles = [controls, css`
         dialog { width: min(860px, calc(100vw - 32px)); height: min(620px, calc(100vh - 48px)); padding: 0; color: inherit; overflow: hidden; }
@@ -29,7 +30,8 @@ export class ProjectsDialog extends ShElement {
         header.sub { padding-left: var(--sh-space-3); }
         h2:focus-visible { box-shadow: none; }
         h2 { margin: 0; font: 600 var(--sh-font-xl) / 1.2 var(--sh-font); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); grid-auto-rows: max-content; gap: var(--sh-space-4); padding: var(--sh-space-5); }
+        .body { flex: 1; min-height: 0; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); grid-auto-rows: max-content; gap: var(--sh-space-4); padding: var(--sh-space-5); }
         .house { border: 1px solid var(--sh-border); border-radius: var(--sh-radius-lg); overflow: hidden; background: var(--sh-surface); display: flex; flex-direction: column;
             transition: border-color var(--sh-duration) var(--sh-ease); }
         .house:hover { border-color: var(--sh-border-strong); }
@@ -40,9 +42,14 @@ export class ProjectsDialog extends ShElement {
         .paper { display: grid; place-items: center; height: 140px; padding: var(--sh-space-3); background: #fff; border-bottom: 1px solid var(--sh-border); color: #71717a; }
         .paper img { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
         .house .paper img { width: 100%; height: 116px; }
-        .name { display: block; padding: var(--sh-space-2) var(--sh-space-3) 0; font: 600 var(--sh-font-lg) / 1.4 var(--sh-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .name { display: flex; align-items: baseline; gap: var(--sh-space-2); padding: var(--sh-space-2) var(--sh-space-3) 0; font: 600 var(--sh-font-lg) / 1.4 var(--sh-font); white-space: nowrap; }
+        .name > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        /* what tells it from the others of its name is never cut off before the name is */
+        .tag { flex: none; max-width: 70%; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-full); background: var(--sh-hover); color: var(--sh-text); font: 500 var(--sh-font-sm) / 20px var(--sh-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .about { margin: 0; padding: var(--sh-space-1) var(--sh-space-3) 0; color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; flex: 1; }
+        .about b { font-weight: 600; color: var(--sh-primary-text); }
         .field { padding: var(--sh-space-1) var(--sh-space-2) 0; }
-        .foot { display: flex; align-items: center; padding: 0 var(--sh-space-1) var(--sh-space-1) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-sm); min-height: 36px; }
+        .foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--sh-space-1); padding: 0 var(--sh-space-1) var(--sh-space-1) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-sm); min-height: 36px; }
         .foot .grow { flex: 1; min-width: 0; line-height: 1.35; padding-bottom: var(--sh-space-1); overflow-wrap: anywhere; }
         .foot .btn { color: var(--sh-text-muted); }
         .foot .btn:hover { color: var(--sh-text); }
@@ -58,22 +65,46 @@ export class ProjectsDialog extends ShElement {
         .times button:hover { background: var(--sh-hover); }
         .times button[aria-selected='true'] { background: var(--sh-primary-soft); color: var(--sh-primary); }
         .met { margin: 0; padding: var(--sh-space-4) var(--sh-space-5) 0; line-height: 1.45; }
+        .same { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sh-space-1) var(--sh-space-3); margin: var(--sh-space-4) var(--sh-space-5) 0; padding: var(--sh-space-1) var(--sh-space-1) var(--sh-space-1) var(--sh-space-3);
+            background: var(--sh-surface-sub); border-radius: var(--sh-radius-md); }
+        .same span { flex: 1; min-width: 160px; }
+        .which .house { cursor: default; }
+        .which .pick { display: flex; flex-wrap: wrap; gap: var(--sh-space-1); padding: var(--sh-space-3); }
+        .which .pick .primary { flex: 1 0 auto; }
+        .grid.which { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+        header.ask h2 { white-space: normal; }
         .times small { margin-left: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
         .house.gone { align-self: start; border-style: dashed; color: var(--sh-text-muted); }
         .states .paper { height: auto; min-height: 0; border: 0; padding: var(--sh-space-5); }
         .states .paper img { width: 100%; height: 100%; }
         .none { padding: var(--sh-space-6) var(--sh-space-5); color: var(--sh-text-muted); max-width: 460px; }
-        @media (max-width: 640px) { .states { grid-template-columns: 150px 1fr; } footer { flex-wrap: wrap; justify-content: center; }
+        @media (max-width: 720px) {
+            dialog.card { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0;
+                padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+            .states { grid-template-columns: 150px 1fr; }
+            footer { flex-wrap: wrap; justify-content: center; }
             footer p { flex: 1 0 100%; font-size: var(--sh-font-sm); }
+            .grid { padding: var(--sh-space-4); }
+            .met { padding: var(--sh-space-4) var(--sh-space-4) 0; font-size: var(--sh-font-lg); }
+            .same { margin: var(--sh-space-4) var(--sh-space-4) 0; }
             /* the houses come first where there is little room */
-            .new { min-height: 56px; grid-auto-flow: column; align-items: center; } .paper { height: 110px; } .house .paper img { height: 86px; } }
+            .new { min-height: 56px; grid-auto-flow: column; align-items: center; } .paper { height: 110px; } .house .paper img { height: 86px; }
+            /* two of them have to be seen at once: the picture beside the words */
+            .which .house { display: grid; grid-template-columns: 120px minmax(0, 1fr); grid-template-rows: auto 1fr auto; }
+            .which .paper { grid-row: 1 / 3; height: auto; min-height: 104px; border: 0; padding: var(--sh-space-2); }
+            .which .about { font-size: var(--sh-font-md); }
+            .which .pick { grid-column: 1 / -1; }
+            .which .btn { min-height: var(--sh-touch); }
+        }
     `];
     protected override watch = ['lang'] as const;
     declare session: Session;
     declare sync: Sync;
     /** the ways in from outside belong to the actions */
     declare list: ProjectInfo[] | null;
-    declare of: Entry | null;
+    /** which one to go on with? null: the plain list */
+    declare question: Question | null;
+    declare of: House | null;
     declare versions: State[];
     declare picked: number | null;
     declare renaming: Id | null;
@@ -83,11 +114,14 @@ export class ProjectsDialog extends ShElement {
     declare bin: boolean;
     /** object URLs of the plans by project and save, or version */
     #pictures = new Map<string, string | null>();
+    /** what is in them, by the same key */
+    #sizes = new Map<string, {rooms: number; area: number}>();
     #off: (() => void) | undefined;
 
     constructor() {
         super();
         this.list = null;
+        this.question = null;
         this.of = null;
         this.versions = [];
         this.picked = null;
@@ -98,16 +132,17 @@ export class ProjectsDialog extends ShElement {
     }
     override connectedCallback(): void {
         super.connectedCallback();
-        const offs = [this.session.subscribe(() => void this.#read()), this.sync.subscribe(() => this.requestUpdate())];
+        const offs = [this.session.subscribe(() => void this.#read()), this.sync.subscribe(() => { this.#asked(); this.requestUpdate(); })];
         this.#off = () => offs.forEach(f => f());
-        void this.sync.sync();
+        this.#asked();
+        void this.sync.renew();
         // what was changed a moment ago belongs into the list
         void this.session.save().finally(() => this.#read());
     }
     override disconnectedCallback(): void {
         super.disconnectedCallback();
         this.#off?.();
-        this.sync.met = null;
+        this.#answered();
         for (const url of this.#pictures.values()) if (url) URL.revokeObjectURL(url);
         this.#pictures.clear();
     }
@@ -118,6 +153,19 @@ export class ProjectsDialog extends ShElement {
         this.list = await listProjects().catch(() => []);
     }
     #close = (): void => this.remove();
+    /** a question that comes while the list is open is asked there */
+    #asked(): void {
+        if (!this.sync.question || this.question === this.sync.question) return;
+        this.question = this.sync.question;
+        this.of = null;
+    }
+    /** Whatever was chosen, or nothing: they have been seen beside each other. The list goes on saying that there are several. */
+    #answered(): void {
+        if (!this.question) return;
+        this.sync.question = null;
+        this.sync.seen(this.question.ids);
+        this.question = null;
+    }
 
     /** The picture for a key; drawn when it is first asked for, one after the other. */
     #queue: Promise<void> = Promise.resolve();
@@ -129,6 +177,7 @@ export class ProjectsDialog extends ShElement {
             if (!this.isConnected) return;
             try {
                 const doc: HomeDoc = readHome(await load()).doc;
+                this.#sizes.set(key, {rooms: Object.values(doc.rooms).filter(r => !r.hidden).length, area: doc.levels.reduce((sum, l) => sum + storeyArea(doc, l.id).area, 0)});
                 this.#pictures.set(key, URL.createObjectURL(new Blob([svgOfPlan(doc)], {type: 'image/svg+xml'})));
                 this.requestUpdate();
             } catch (e) {
@@ -153,7 +202,7 @@ export class ProjectsDialog extends ShElement {
         }
     }
     /** Those of the server hold what every device did; without it, what this browser remembers. */
-    async #states(p: Entry): Promise<void> {
+    async #states(p: House): Promise<void> {
         const there = this.sync.remotes.some(r => r.id === p.id) ? await this.sync.states(p.id).catch(() => null) : null;
         this.versions = there?.map(v => ({time: v.at, rev: v.rev, by: v.by.name})) ?? await listVersions(p.id).catch(() => [] as VersionInfo[]);
         this.of = p;
@@ -164,45 +213,53 @@ export class ProjectsDialog extends ShElement {
         this.editor.run(id);
     }
 
-    /** Everything there is, here or on the server, the last changed first. */
-    #entries(): Entry[] {
-        const who = (r?: Remote) => (r ? [r.by.name, r.kind].filter(Boolean) : []);
-        const {remotes} = this.sync, there = new Map(remotes.map(r => [r.id, r]));
-        const here = (this.list ?? []).map((p): Entry => ({id: p.id, name: p.name, saved: p.saved, key: `${p.id} ${p.rev}`, by: who(there.get(p.id)), here: true}));
-        const only = remotes.filter(r => !r.deleted && !here.some(p => p.id === r.id)).map((r): Entry => ({id: r.id, name: r.name, saved: r.saved, key: `${r.id} s${r.rev}`, by: who(r), here: false}));
-        return [...here, ...only].toSorted((a, b) => b.saved - a.saved);
-    }
     #deleted(): Remote[] {
         return this.sync.remotes.filter(r => r.deleted && !this.list?.some(p => p.id === r.id)).toSorted((a, b) => b.deleted!.at - a.deleted!.at);
     }
     /** what is done to a house needs it here */
-    async #with(p: Entry, fn: () => Promise<unknown>): Promise<unknown> {
+    async #with(p: House, fn: () => Promise<unknown>): Promise<unknown> {
         if (p.here || await this.sync.have(p.id)) return fn();
         this.editor.notify(t('io.away'), 'error');
         return false;
     }
 
-    #house(p: Entry) {
-        const current = p.id === this.session.projectId, picture = this.#picture(p.key, async () => (p.here ? (await loadProject(p.id))?.doc : this.sync.look(p.id)));
-        const plan = html`<span class="paper">${picture ? html`<img src=${picture} alt="">` : nothing}</span>`;
-        const icon = (name: string, label: string, run: () => void) =>
-            html`<button class="btn sm" data-tip=${label} data-tip-side="end" aria-label="${label}: ${p.name}" @click=${run}><sh-icon name=${name} size="16"></sh-icon></button>`;
+    #plan(p: House) {
+        const picture = this.#picture(p.key, async () => (p.here ? (await loadProject(p.id))?.doc : this.sync.look(p.id)));
+        return html`<span class="paper">${picture ? html`<img src=${picture} alt="">` : nothing}</span>`;
+    }
+    /** "zuletzt geändert von Anna am iPhone, heute, 16:03" */
+    #changed(p: House): string {
+        return t(`io.changed.${p.by && p.kind ? 'who.on' : p.by ? 'who' : p.kind ? 'on' : 'at'}`, {by: p.by, on: p.kind ? t(`io.on.${p.kind}`) : '', at: when(p.saved)});
+    }
+    #about(p: House) {
+        return p.id === this.session.projectId ? html`<b>${t('io.projects.current')}</b> · ${this.#changed(p)}` : capital(this.#changed(p));
+    }
+    #name = (p: House, tag: string | undefined) => html`<span class="name"><span>${p.name}</span>${tag ? html`<span class="tag">${tag}</span>` : nothing}</span>`;
+    #renamer(p: House) {
         const done = (e: Event) => {
             if (this.renaming !== p.id) return;
             this.renaming = null;
             const {value} = e.target as HTMLInputElement;
             void this.#do(() => this.#with(p, () => this.session.rename(value, p.id)));
         };
+        return html`<div class="field"><input type="text" aria-label=${t('io.projects.rename')} .value=${p.name}
+            ${ref(el => el && queueMicrotask(() => (el as HTMLInputElement).select()))} @blur=${done}
+            @keydown=${(e: KeyboardEvent) => {
+                if (e.key === 'Enter') done(e);
+                if (e.key !== 'Escape') return;
+                e.preventDefault();
+                this.renaming = null;
+            }}></div>`;
+    }
+
+    #house(p: House, tag: string | undefined) {
+        const current = p.id === this.session.projectId, plan = this.#plan(p), called = tag ? t('io.tagged', {name: p.name, tag}) : p.name;
+        const icon = (name: string, label: string, run: () => void) =>
+            html`<button class="btn sm" data-tip=${label} data-tip-side="end" aria-label="${label}: ${called}" @click=${run}><sh-icon name=${name} size="16"></sh-icon></button>`;
         return html`<article class="house ${current ? 'current' : ''}" data-id=${p.id}>
-            ${this.renaming === p.id ? html`${plan}<div class="field"><input type="text" aria-label=${t('io.projects.rename')} .value=${p.name}
-                    ${ref(el => el && queueMicrotask(() => (el as HTMLInputElement).select()))} @blur=${done}
-                    @keydown=${(e: KeyboardEvent) => {
-                        if (e.key === 'Enter') done(e);
-                        if (e.key !== 'Escape') return;
-                        e.preventDefault();
-                        this.renaming = null;
-                    }}></div>`
-                : html`<button class="open" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${plan}<span class="name">${p.name}</span></button>`}
+            ${this.renaming === p.id ? html`${plan}${this.#renamer(p)}`
+                : html`<button class="open" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${plan}${this.#name(p, tag)}</button>`}
+            <p class="about">${this.#about(p)}</p>
             <div class="foot">${this.deleting === p.id
                 ? html`<span class="grow">${t(this.sync.on && knownServer()?.login ? 'io.projects.delete.all' : 'io.projects.delete.ask')}</span>
                     <button class="btn sm danger" id="delete" @click=${() => void this.#do(async () => {
@@ -210,8 +267,7 @@ export class ProjectsDialog extends ShElement {
                         this.deleting = null;
                     })}>${t('io.projects.delete')}</button>
                     <button class="btn sm" @click=${() => (this.deleting = null)}>${t('io.projects.keep')}</button>`
-                : html`<span class="grow">${[current ? t('io.projects.current') : when(p.saved), ...p.by].join(' · ')}</span>
-                    ${icon('edit', t('io.projects.rename'), () => (this.renaming = p.id))}
+                : html`${icon('edit', t('io.projects.rename'), () => (this.renaming = p.id))}
                     ${icon('copy', t('file.duplicate'), () => void this.#do(() => this.#with(p, () => this.session.copy(p.id))))}
                     ${icon('history', t('io.versions'), () => void this.#states(p))}
                     ${icon('trash', t('io.projects.delete'), () => (this.deleting = p.id))}`}
@@ -220,23 +276,45 @@ export class ProjectsDialog extends ShElement {
     }
 
     #houses() {
+        const all = this.sync.houses(this.list ?? []), tags = tellApart(all, when);
         return html`<header><h2 tabindex="-1" autofocus>${t('io.projects.title')}</h2>
                 <button class="btn" aria-label=${t('ui.close')} @click=${this.#close}><sh-icon name="close"></sh-icon></button></header>
-            ${this.sync.met ? html`<p class="met">${t('io.met', {names: this.sync.met.join(', ')})}</p>` : nothing}
-            <div class="grid scroll">
+            <div class="scroll body">
+            ${this.list ? namesakes(all).map(g => html`<div class="same"><span>${t('io.same', {n: g.length, name: g[0]!.name.trim()})}</span>
+                <button class="btn outline" @click=${() => (this.question = {ids: g.map(h => h.id), names: null})}>${t('io.same.compare')}</button></div>`) : nothing}
+            <div class="grid">
                 <button class="new" id="new" @click=${() => void this.#do(() => this.session.create(), true)}><sh-icon name="plus" size="24"></sh-icon>${t('file.new')}</button>
-                ${this.list ? this.#entries().map(p => this.#house(p)) : nothing}
-                ${this.bin ? this.#deleted().map(r => html`<article class="house gone" data-id=${r.id}><span class="name">${r.name}</span>
+                ${this.list ? all.map(p => this.#house(p, tags.get(p.id))) : nothing}
+                ${this.bin ? this.#deleted().map(r => html`<article class="house gone" data-id=${r.id}><span class="name"><span>${r.name}</span></span>
                     <div class="foot"><span class="grow">${r.deleted!.by.name ? t('io.projects.gone.by', {at: when(r.deleted!.at), by: r.deleted!.by.name}) : when(r.deleted!.at)}</span>
                         <button class="btn sm" @click=${() => void this.#do(() => this.sync.bringBack(r.id))}>${t('io.projects.gone.back')}</button></div></article>`) : nothing}
-            </div>
+            </div></div>
             <footer><p>${t(this.sync.on ? 'io.projects.where.server' : knownServer()?.login ? 'io.projects.where.out' : 'io.projects.where')} ${this.bin ? t('io.projects.gone.hint') : ''}</p>
                 ${this.#deleted().length ? html`<button class="btn text" id="bin" aria-pressed=${this.bin} @click=${() => (this.bin = !this.bin)}><sh-icon name="trash"></sh-icon>${t('io.projects.gone')}</button>` : nothing}
                 <button class="btn text" @click=${() => this.#outside('file.open')}><sh-icon name="folder"></sh-icon>${t('file.open')}</button>
                 <button class="btn text" @click=${() => this.#outside('file.save')}><sh-icon name="download"></sh-icon>${t('file.save')}</button></footer>`;
     }
 
-    #earlier(p: Entry) {
+    /** A few houses beside each other, with everything one knows them by. Nothing happens to any of them. */
+    #which(q: Question) {
+        const all = this.sync.houses(this.list ?? []), tags = tellApart(all, when), few = q.ids.flatMap(id => all.find(h => h.id === id) ?? []), two = few.length === 2;
+        const size = (p: House) => {
+            const s = this.#sizes.get(p.key);
+            return s ? t(s.rooms === 0 ? 'io.has.none' : s.rooms === 1 ? 'io.has.room' : 'io.has.rooms', {n: s.rooms, area: Math.round(s.area)}) : '';
+        };
+        return html`<header class="ask"><h2 tabindex="-1" autofocus>${t('io.which')}</h2>
+                <button class="btn" aria-label=${t('ui.close')} @click=${this.#close}><sh-icon name="close"></sh-icon></button></header>
+            <div class="scroll body">
+            <p class="met">${q.names ? t(two && q.names.length === 1 ? 'io.met.two' : 'io.met', {names: q.names.map(name => t('io.quoted', {name})).join(', ')}) : few[0] ? t('io.same.differ', {n: few.length, name: few[0].name.trim()}) : nothing}</p>
+            <div class="grid which">${few.map(p => html`<article class="house ${p.id === this.session.projectId ? 'current' : ''}" data-id=${p.id}>
+                ${this.#plan(p)}${this.renaming === p.id ? this.#renamer(p) : this.#name(p, tags.get(p.id))}
+                <p class="about">${this.#about(p)}<br>${[size(p), p.talk ? t('io.has.talk') : ''].filter(Boolean).join(' · ')}</p>
+                <div class="pick"><button class="btn primary" @click=${() => void this.#do(() => this.sync.open(p.id), true)}>${t('io.which.this')}</button>
+                    <button class="btn text" @click=${() => (this.renaming = p.id)}>${t('io.projects.rename')}</button></div></article>`)}</div></div>
+            <footer><p>${t(two ? 'io.which.rest.two' : 'io.which.rest')}</p><button class="btn text" id="all" @click=${() => this.#answered()}>${t('io.which.all')}</button></footer>`;
+    }
+
+    #earlier(p: House) {
         const time = this.picked, rev = this.versions.find(v => v.time === time)?.rev;
         const picture = time === null ? null : this.#picture(`${p.id} v${time}`, () => (rev === undefined ? loadVersion(p.id, time) : this.sync.look(p.id, rev)));
         return html`<header class="sub">
@@ -259,7 +337,7 @@ export class ProjectsDialog extends ShElement {
         // the keys belong to the dialog while it is open
         return html`<dialog class="card" aria-label=${t('io.projects.title')} @close=${this.#close} @keydown=${(e: Event) => e.stopPropagation()}
             @pointerdown=${(e: Event) => e.target === e.currentTarget && this.#outsideCard(e as PointerEvent) && this.#close()}>
-            ${this.of ? this.#earlier(this.of) : this.#houses()}</dialog>`;
+            ${this.of ? this.#earlier(this.of) : this.question && this.list ? this.#which(this.question) : this.#houses()}</dialog>`;
     }
     #outsideCard(e: PointerEvent): boolean {
         const r = (e.currentTarget as Element).getBoundingClientRect();

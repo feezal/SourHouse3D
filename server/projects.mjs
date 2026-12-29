@@ -65,7 +65,7 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE,
 
     const file = (id, rev) => join(home, id, `${rev}.json.gz`);
     const who = user => ({id: user.id, name: user.name});
-    const summary = p => ({id: p.id, name: p.name, rev: p.rev, stamp: p.stamp, at: p.at, saved: p.saved, kind: p.kind, by: p.by, owner: p.owner, created: p.created, ...(p.deleted ? {deleted: p.deleted} : {})});
+    const summary = p => ({id: p.id, name: p.name, rev: p.rev, stamp: p.stamp, at: p.at, saved: p.saved, kind: p.kind, by: p.by, owner: p.owner, created: p.created, from: p.from ?? p.kind, talk: chats.any(p.id), ...(p.deleted ? {deleted: p.deleted} : {})});
     function find(user, id, what) {
         const p = PROJECT.test(id) ? all.get(id) : undefined;
         if (!p) throw new Refusal(404, 'not_found_error', 'there is no such house');
@@ -132,7 +132,10 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE,
                 } else gone.push(old.rev);
             }
             await whole(file(id, rev), packed);
-            const p = {id, owner: old?.owner ?? who(user), created: old?.created ?? t, name: doc.name, rev, stamp, at: t, saved: when, kind: KINDS.includes(kind) ? kind : '', by: who(user), device: device(req), size: n, assets, states};
+            const sort = KINDS.includes(kind) ? kind : '';
+            const p = {id, owner: old?.owner ?? who(user), created: old?.created ?? t, name: doc.name, rev, stamp, at: t, saved: when, kind: sort,
+                // the sort of device it was begun on: with it two houses of the same name are told apart. Older houses have only the last one
+                from: old ? old.from ?? old.kind ?? '' : sort, by: who(user), device: device(req), size: n, assets, states};
             await save(p);
             await Promise.all(gone.map(r => rm(file(id, r), {force: true})));
             if (here) await worked(user, id, device(req), when);

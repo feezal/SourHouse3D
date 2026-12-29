@@ -8,59 +8,39 @@ import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, dormerPitch, roofWindowFrame} from '../geom/roof.ts';
 import {countsAsLiving, roomFacts, storeyArea} from '../geom/rooms.ts';
-import {area, roundPt} from '../geom/vec.ts';
+import {add, area, leftOf, mul, pointInPolygon, roundPt} from '../geom/vec.ts';
 import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
-import {ALIGN_EDGES, duplicate, hiddenWindows, measuresOf, outerSide, plainWalls, remove, removeUnderlay, roofKindOf, setLevelHeight, setOpeningType, setPitch, setRoofKind, setThickness, sideParam} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, measuresOf, outerSide, outsideOf, paintAll, plainWalls, remove, removeUnderlay, roofKindOf, setLevelHeight, setOpeningType, setPitch, setRoofKind, setThickness, sideParam, surfacesOf} from '../model/commands/index.ts';
 import {BARRIER_STYLES} from '../build/barriers.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
 import {BARRIER_DEFAULTS} from '../geom/outside.ts';
 import {isCovered} from '../geom/overlap.ts';
 import {needsShaft} from '../geom/shafts.ts';
 import {betterSteps, betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairPreset, stairPresets} from '../geom/stairs.ts';
-import type {Measure} from '../model/commands/index.ts';
+import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {floorToFloor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Item, Opening, OpeningType, Pt, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
+import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Item, Opening, OpeningType, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
 import {ShElement, controls, dismissable, getPrefs, rememberFinish} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
+import type {FinishEvent} from './material-picker.ts';
+import {Painting, counted, putOn, surfaceLabel, wornBy} from './painting.ts';
+import type {Put} from './painting.ts';
 import {ICONS} from './icons.ts';
 import './material-picker.ts';
 import './number-field.ts';
 
 type Recipe = (d: HomeDoc) => void;
 type Side = 'left' | 'right';
-
-function inside(p: Pt, poly: readonly Pt[]): boolean {
-    let c = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-        const a = poly[i]!, b = poly[j]!;
-        if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
-    }
-    return c;
-}
-/** The point just in front of a wall's side, at its middle. */
-function before(w: Wall, side: Side): Pt {
-    const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, l = Math.hypot(dx, dy) || 1;
-    const s = (side === 'left' ? 1 : -1) * (w.thickness / 2 + 0.08);
-    return {x: (w.a.x + w.b.x) / 2 + (dy / l) * s, y: (w.a.y + w.b.y) / 2 - (dx / l) * s};
-}
-/** The wall faces that look into a room. */
-export function facesOfRoom(doc: HomeDoc, room: Room): {wallId: string; side: Side}[] {
-    const out: {wallId: string; side: Side}[] = [];
-    for (const w of onLevel(doc.walls, room.levelId)) {
-        for (const side of ['left', 'right'] as const) if (inside(before(w, side), room.polygon)) out.push({wallId: w.id, side});
-    }
-    return out;
-}
-const roomAt = (doc: HomeDoc, w: Wall, side: Side): Room | undefined => onLevel(doc.rooms, w.levelId).find(r => inside(before(w, side), r.polygon));
 const finishKey = (side: Side) => (side === 'left' ? 'finishLeft' : 'finishRight');
 
 const DOORS: OpeningType[] = ['door', 'door-front', 'door-double', 'door-sliding', 'door-glass', 'door-garage', 'passage'];
 const WINDOWS: OpeningType[] = ['window', 'window-fixed', 'window-round', 'terrace', 'terrace-sliding'];
+const SAME: ReadonlySet<string> = new Set();
 /** Two decimals, three when the length has a millimetre. */
 const decimalsOf = (m: number): number => (Math.abs(m * 100 - Math.round(m * 100)) > 1e-6 ? 3 : 2);
 const COMPASS = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'] as const;
@@ -163,7 +143,7 @@ export class Inspector extends ShElement {
     /** the finish that is being picked: its key, where the popover stands and how to write it */
     declare picking: {key: string; top: number; left: number | null} | null;
     declare renaming: boolean;
-    #pick: {set(d: HomeDoc, f: Finish): void; room?: (d: HomeDoc, f: Finish) => void; last?: Finish; recipes: Recipe[]} | null = null;
+    #pick: {painting: Painting; room?: (d: HomeDoc, f: Finish) => void} | null = null;
     #off: (() => void) | null = null;
     #offSwatches: (() => void) | null = null;
 
@@ -288,19 +268,20 @@ export class Inspector extends ShElement {
     }
 
     // ---------------------------------------------------------------- finishes
-    #finish(key: string, label: string, finish: Finish | undefined, set: (d: HomeDoc, f: Finish) => void, use: MaterialUse, room?: (d: HomeDoc, f: Finish) => void, mixed = false,
-        all = t('ui.materials.room')): TemplateResult {
-        const f = finish ?? {material: 'paint'};
-        const open = this.picking?.key === key;
-        return html`<button class="fin ${open ? 'on' : ''}" data-finish=${key} aria-expanded=${open} @click=${(e: Event) => this.#openPicker(key, e, set, room)}>
-            <i class=${mixed ? 'mixed' : ''} style=${mixed ? nothing : swatchStyle(f)}></i>
-            <span class="what"><small>${label}</small><span>${mixed ? t('ui.insp.mixed') : tx(materialDef(f.material).name)}</span></span>
+    #finish(key: string, label: string, worn: Finish | SharedFinish | undefined, put: Put, use: MaterialUse, room?: (d: HomeDoc, f: Finish) => void, all = t('ui.materials.room')): TemplateResult {
+        const {finish, differs}: SharedFinish = worn && 'differs' in worn ? worn : {finish: worn ?? {material: 'paint'}, differs: SAME};
+        const open = this.picking?.key === key, mixed = differs.size > 0;
+        // of different things it says what they have in common, and that the rest differs
+        const name = finish ? tx(materialDef(finish.material).name) : '';
+        return html`<button class="fin ${open ? 'on' : ''}" data-finish=${key} aria-expanded=${open} @click=${(e: Event) => this.#openPicker(key, e, put, room)}>
+            <i class=${mixed ? 'mixed' : ''} style=${mixed || !finish ? nothing : swatchStyle(finish)}></i>
+            <span class="what"><small>${label}</small><span>${mixed ? (name ? `${name}, ${t('ui.insp.mixed')}` : t('ui.insp.mixed')) : name}</span></span>
             <sh-icon name="chevron-right" size="16"></sh-icon></button>
             ${open ? html`<div class="picker card" style="top: ${this.picking!.top}px; ${this.picking!.left === null ? '' : `left: ${this.picking!.left}px; right: auto`}">
-                <sh-material-picker .finish=${f} use=${use} ?room=${!!room} all=${all}
-                    @sh-finish=${(e: CustomEvent<Finish>) => this.#picked(e.detail)} @sh-room=${() => this.#wholeRoom(f)}></sh-material-picker></div>` : nothing}`;
+                <sh-material-picker .finish=${finish} .differs=${differs} use=${use} ?room=${!!room && !!finish} all=${all}
+                    @sh-finish=${(e: FinishEvent) => this.#pick?.painting.choose(e.detail, e.patch)} @sh-room=${() => finish && this.#wholeRoom(finish)}></sh-material-picker></div>` : nothing}`;
     }
-    #openPicker(key: string, e: Event, set: (d: HomeDoc, f: Finish) => void, room?: (d: HomeDoc, f: Finish) => void): void {
+    #openPicker(key: string, e: Event, put: Put, room?: (d: HomeDoc, f: Finish) => void): void {
         const same = this.picking?.key === key;
         this.#closePicker();
         if (same) return;
@@ -309,40 +290,30 @@ export class Inspector extends ShElement {
         const plan = this.editor.settings.layout === 'split' ? (this.getRootNode() as ShadowRoot).querySelector?.('sh-plan')?.getBoundingClientRect() : undefined;
         const left = plan && plan.width >= 328 ? Math.round(plan.right - 304 - 12) : null;
         this.picking = {key, left, top: Math.max(56, Math.min(top - 48, innerHeight - Math.min(620, innerHeight - 96) - 40))};
-        this.#pick = {set, ...(room ? {room} : {}), recipes: []};
         // everything chosen while the picker is open is one step, shown live
-        this.#beginPick();
+        this.#pick = {painting: new Painting(this.editor, put), ...(room ? {room} : {})};
         this.#off = dismissable(this, () => this.#closePicker());
     }
-    #beginPick(): void {
-        this.editor.store.begin(t('ui.insp.change', {what: t('ui.insp.finishes')}));
-    }
-    #picked(f: Finish): void {
-        const pick = this.#pick;
-        if (!pick) return;
-        pick.last = f;
-        pick.recipes = [d => pick.set(d, f)];
-        // undone with the picker still open: the next choice is a new step
-        if (!this.editor.store.busy) this.#beginPick();
-        this.editor.store.preview(d => pick.recipes.forEach(r => r(d)));
-    }
     #wholeRoom(shown: Finish): void {
-        const pick = this.#pick;
-        if (!pick?.room) return;
-        const f = pick.last ?? shown, room = pick.room;
-        pick.recipes.push(d => room(d, f));
-        if (!this.editor.store.busy) this.#beginPick();
-        this.editor.store.preview(d => pick.recipes.forEach(r => r(d)));
+        const pick = this.#pick, room = pick?.room;
+        if (!pick || !room) return;
+        const f = pick.painting.last ?? shown;
+        pick.painting.also(d => room(d, f));
         this.#closePicker();
     }
     #closePicker(): void {
         this.#off?.();
         this.#off = null;
         if (!this.picking) return;
-        if (this.#pick?.last) rememberFinish(this.#pick.last);
+        const painting = this.#pick?.painting;
         this.picking = null;
         this.#pick = null;
-        if (this.editor.store.busy) this.editor.store.commit();
+        if (painting?.last) rememberFinish(painting.last);
+        painting?.end();
+    }
+    /** One row for the surfaces of several things, or for several of one thing. */
+    #surface(s: Surface): TemplateResult {
+        return this.#finish(s.id, surfaceLabel(s), wornBy(this.editor.store.doc, s), putOn(s.refs), s.use);
     }
 
     // ---------------------------------------------------------------- kinds
@@ -365,25 +336,28 @@ export class Inspector extends ShElement {
         const doc = this.editor.store.doc;
         const outer = outerSide(plainWalls(doc, w.levelId), plainWalls(doc, w.levelId).find(x => x.id === w.id) ?? w);
         const name = (side: Side) => (outer ? t(outer === side ? 'ui.insp.outside' : 'ui.insp.inside') : t(`ui.insp.${side}`));
+        const both = surfacesOf(doc, [ref]).find(s => s.id === 'both');
         const fin = (side: Side) => {
-            const key = finishKey(side);
-            const room = roomAt(doc, w, side);
+            const key = finishKey(side), face: EntityRef = {kind: 'wall', id: w.id, part: side}, room = facesOf(doc, side);
+            // the face that was clicked in 3D says so: "Seite A" alone tells nobody which one it is
+            const label = ref.from === side ? `${name(side)} · ${t('ui.insp.clicked')}` : name(side), worn = finishAt(doc, face) ?? undefined, put = putOn([face]);
+            const all = (refs: readonly EntityRef[]) => (d: HomeDoc, f: Finish) => paintAll(d, d, refs, f);
             // outside "all" is the whole façade, on every storey; inside it is the room
-            if (outer === side) return this.#finish(key, name(side), w[key], (d, f) => void (d.walls[w.id]![key] = f), 'facade', (d, f) => {
-                for (const l of d.levels) {
-                    const walls = plainWalls(d, l.id);
-                    for (const x of walls) {
-                        const out = outerSide(walls, x);
-                        if (out) d.walls[x.id]![finishKey(out)] = f;
-                    }
-                }
-            }, false, t('ui.materials.facade'));
-            return this.#finish(key, name(side), w[key], (d, f) => void (d.walls[w.id]![key] = f), 'wall',
-                room ? (d, f) => { for (const x of facesOfRoom(d, d.rooms[room.id] ?? room)) d.walls[x.wallId]![finishKey(x.side)] = f; } : undefined);
+            if (outer === side) return this.#finish(key, label, worn, put, 'facade', all(doc.levels.flatMap(l => onLevel(doc.walls, l.id)).flatMap((x): EntityRef[] => {
+                const part = outsideOf(doc, x);
+                return part ? [{kind: 'wall', id: x.id, part}] : [];
+            })), t('ui.materials.facade'));
+            return this.#finish(key, label, worn, put, 'wall', room ? all(room) : undefined);
+        };
+        // the walls of the room this side looks into, itself among them
+        const facesOf = (doc: HomeDoc, side: Side): EntityRef[] | null => {
+            const at = axisAt(w, axisLength(w) * 0.47), q = add(at.p, mul(leftOf(at.d), (side === 'left' ? 1 : -1) * (w.thickness / 2 + 0.08)));
+            const room = onLevel(doc.rooms, w.levelId).find(r => pointInPolygon(q, r.polygon));
+            return room ? [...facesOfRooms(doc, [room]).filter(r => r.id !== w.id || r.part !== side), {kind: 'wall', id: w.id, part: side}] : null;
         };
         return html`${this.#measures(ref)}
             <section>${this.#toggle(t('ui.insp.toRoof'), w.toRoof !== false, (d, on) => void (d.walls[w.id]!.toRoof = on ? undefined : false), 'toRoof')}</section>
-            <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${fin('left')}${fin('right')}</section>`;
+            <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${fin('left')}${fin('right')}${both ? this.#finish('both', t('ui.insp.surface.both'), wornBy(doc, both), putOn(both.refs), 'wall') : nothing}</section>`;
     }
 
     #opening(o: Opening, ref: EntityRef): TemplateResult {
@@ -452,8 +426,7 @@ export class Inspector extends ShElement {
     #room(r: Room, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.rooms[r.id]!;
         const doc = this.editor.store.doc;
-        const faces = facesOfRoom(doc, r);
-        const first = faces[0] && doc.walls[faces[0].wallId]?.[finishKey(faces[0].side)];
+        const walls = surfacesOf(doc, [ref]).find(s => s.id === 'walls');
         const facts = roomFacts(doc, r.id);
         // only under a slope the living area is another number than the floor's
         const sloped = facts !== null && Math.abs(facts.livingArea - facts.area) > 0.005 && facts.livingArea > 0;
@@ -466,7 +439,7 @@ export class Inspector extends ShElement {
             ${this.#measures(ref)}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${this.#finish('floor', t('ui.insp.floor'), r.floor, (d, f) => void (get(d).floor = f), 'floor')}
-                ${faces.length ? this.#finish('walls', t('ui.insp.walls'), first, (d, f) => { for (const x of facesOfRoom(d, get(d))) d.walls[x.wallId]![finishKey(x.side)] = f; }, 'wall') : nothing}
+                ${walls ? this.#finish('walls', t('ui.insp.walls'), wornBy(doc, walls), putOn(walls.refs), 'wall') : nothing}
                 ${this.#finish('ceiling', t('ui.insp.ceiling'), r.ceiling, (d, f) => void (get(d).ceiling = f), 'ceiling')}
             </section>
             <section>
@@ -850,9 +823,7 @@ export class Inspector extends ShElement {
             const k = r.kind === 'opening' ? doc.openings[r.id]?.kind ?? 'opening' : r.kind;
             kinds.set(k, (kinds.get(k) ?? 0) + 1);
         }
-        // German nouns keep their capital; an English list reads in lower case ("1 wall, 1 item, 1 door")
-        const noun = (k: string, n: number) => (n === 1 ? (language() === 'en' ? t(`ui.insp.one.${k}`) : t(`ui.insp.kind.${k}`)) : t(`ui.insp.kinds.${k}`));
-        const what = [...kinds].map(([k, n]) => `${n} ${noun(k, n)}`).join(', ');
+        const what = [...kinds].map(([k, n]) => counted(k, n)).join(', ');
         const items = sel.filter(r => r.kind === 'item').map(r => doc.items[r.id]).filter(x => x !== undefined);
         const walls = sel.filter(r => r.kind === 'wall').map(r => doc.walls[r.id]).filter(x => x !== undefined);
         // one value when all agree; an empty field with a dash when they differ — typing sets all
@@ -890,35 +861,10 @@ export class Inspector extends ShElement {
             </div>`;
     }
 
-    /** One finish for all selected walls, one for all rooms. */
+    /** The walls and rooms among them: one row for each kind of surface, the most likely one first. */
     #manyFinishes(sel: readonly EntityRef[]): TemplateResult | typeof nothing {
-        const doc = this.editor.store.doc;
-        const ids = (kind: EntityRef['kind']) => sel.filter(r => r.kind === kind).map(r => r.id);
-        const walls = ids('wall').map(id => doc.walls[id]).filter(w => w !== undefined), rooms = ids('room').map(id => doc.rooms[id]).filter(r => r !== undefined);
-        type Face = {id: string; side: Side};
-        const row = (key: string, label: string, use: MaterialUse, list: readonly (Finish | undefined)[], set: (d: HomeDoc, f: Finish) => void) => {
-            const first = JSON.stringify(list[0] ?? null);
-            return list.length ? this.#finish(key, label, list[0], set, use, undefined, list.some(f => JSON.stringify(f ?? null) !== first)) : nothing;
-        };
-        const faces = (key: string, label: string, use: MaterialUse, list: readonly Face[]) =>
-            row(key, label, use, list.map(x => doc.walls[x.id]![finishKey(x.side)]), (d, f) => { for (const x of list) d.walls[x.id]![finishKey(x.side)] = f; });
-        const parts: (TemplateResult | typeof nothing)[] = [];
-        if (walls.length > 1) {
-            const out: Face[] = [], inside: Face[] = [], plain = new Map<string, Wall[]>();
-            for (const w of walls) {
-                if (!plain.has(w.levelId)) plain.set(w.levelId, plainWalls(doc, w.levelId));
-                const outer = outerSide(plain.get(w.levelId)!, w);
-                for (const side of ['left', 'right'] as const) (outer === side ? out : inside).push({id: w.id, side});
-            }
-            parts.push(faces('walls-outside', t('ui.insp.walls.outside'), 'facade', out), faces('walls-inside', t('ui.insp.walls.inside'), 'wall', inside));
-        }
-        if (rooms.length > 1) {
-            const around = rooms.flatMap(r => facesOfRoom(doc, r).map(x => ({id: x.wallId, side: x.side})));
-            parts.push(row('floor', t('ui.insp.floors'), 'floor', rooms.map(r => r.floor), (d, f) => { for (const r of rooms) d.rooms[r.id]!.floor = f; }),
-                faces('walls', t('ui.insp.walls.rooms'), 'wall', around),
-                row('ceiling', t('ui.insp.ceilings'), 'ceiling', rooms.map(r => r.ceiling), (d, f) => { for (const r of rooms) d.rooms[r.id]!.ceiling = f; }));
-        }
-        return parts.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${parts}</section>` : nothing;
+        const rows = surfacesOf(this.editor.store.doc, sel);
+        return rows.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${rows.map(s => this.#surface(s))}</section>` : nothing;
     }
 
     #overview(): TemplateResult {

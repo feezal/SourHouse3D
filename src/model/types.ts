@@ -397,6 +397,6 @@ export interface EntityRef {
     id: Id;
     /** the part that was hit: 'left' | 'right' | 'top' of a wall, 'floor' | 'ceiling' of a room, a slot of an item… */
     part?: string;
-    /** of an opening taken in 3D: the side of its wall one looked from — left and right depend on it */
+    /** taken in 3D. Of a wall: the face that was clicked. Of an opening: the side of its wall one looked from — left and right depend on it */
     from?: 'left' | 'right';
 }

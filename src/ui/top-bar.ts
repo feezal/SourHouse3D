@@ -9,6 +9,7 @@ import {knownServer, onServer} from '../io/server.ts';
 import {leave} from './sign-in.ts';
 import {ICONS} from './icons.ts';
 import '../assistant/strings.ts';
+import './open-house.ts';
 import './view-options.ts';
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -147,6 +148,7 @@ export class TopBar extends ShElement {
             <input class="name" type="text" spellcheck="false" aria-label=${t('ui.project.rename')} .value=${store.doc.name}
                 style="width: ${Math.min(280, textWidth(store.doc.name) + 20)}px" @input=${(e: Event) => { const i = e.target as HTMLInputElement; i.style.width = `${Math.min(280, textWidth(i.value) + 20)}px`; }}
                 @change=${this.#rename} @keydown=${(e: KeyboardEvent) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()}>
+            <sh-open-house short .editor=${this.editor}></sh-open-house>
             <span class="save ${state}" id="save-state" role="status" data-tip=${t(`ui.save.${state}`)} aria-label=${t(`ui.save.${state}`)}></span>
             <span class="sep"></span>
             <button class="btn" id="undo" data-tip="${t('ui.undo')}${store.undoLabel ? `: ${store.undoLabel}` : ''}  ${shortcutLabel('Ctrl+Z', lang)}"

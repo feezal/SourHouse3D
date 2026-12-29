@@ -611,6 +611,8 @@ function crosses(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
 
 /** In 3D an opening remembers from which side one looked at it: left and right of it are as seen from there, not as on the plan. */
 function seenFrom(doc: HomeDoc, ref: EntityRef, e: PlanPointer): EntityRef {
+    // on the plan `part` is only the nearer half of a wall; in 3D it is the face one sees and means
+    if (ref.kind === 'wall') return e.view === '3d' && (ref.part === 'left' || ref.part === 'right') ? {...ref, from: ref.part} : ref;
     const w = ref.kind === 'opening' ? doc.walls[doc.openings[ref.id]?.wallId ?? ''] : undefined;
     if (!w || !e.ray) return ref;
     return {...ref, from: dot({x: -e.ray.dir[0], y: -e.ray.dir[2]}, leftOf(norm(sub(w.b, w.a)))) >= 0 ? 'left' : 'right'};

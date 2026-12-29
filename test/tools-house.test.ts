@@ -1,11 +1,10 @@
 import {describe, expect, it} from 'vitest';
 import {emptyHome} from '../src/model/doc.ts';
 import type {EntityRef, HomeDoc} from '../src/model/types.ts';
-import {addHouseBlock, plainWalls, outerSide} from '../src/model/commands/index.ts';
+import {addHouseBlock, finishAt, outerSide, paintSurface, plainWalls, wholeRoom} from '../src/model/commands/index.ts';
 import {endNames} from '../src/tools/base.ts';
 import {slopeAt, slopeMarks} from '../src/tools/onroof.ts';
 import {inwards, roundFrom} from '../src/tools/opening.ts';
-import {finishAt, paintSurface, wholeRoom} from '../src/tools/paint.ts';
 import {eaveHeight, wallUnder} from '../src/tools/shape.ts';
 import type {PlanPointer} from '../src/tools/types.ts';
 

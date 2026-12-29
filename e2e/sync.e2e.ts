@@ -1,6 +1,6 @@
 // Two devices and the real server between them: every browser context is a device of its own.
 import {expect, test, type Browser, type BrowserContext, type Page} from '@playwright/test';
-import {site, type Site} from './server-site.ts';
+import {site, words, type Site} from './server-site.ts';
 
 let s: Site;
 const open: BrowserContext[] = [];
@@ -42,14 +42,27 @@ const list = async (page: Page) => {
     return page.locator('sh-projects article');
 };
 /** a device that has built for itself, before there was a server */
-const alone = async (browser: Browser, length: number, phone = false): Promise<Page> => {
+const alone = async (browser: Browser, length: number, phone = false, answer = ''): Promise<Page> => {
     const c = await browser.newContext({locale: 'de-DE', ...(phone ? PHONE : {})});
     open.push(c);
     const page = await c.newPage();
+    if (answer) {
+        await page.addInitScript(() => localStorage.setItem('sh.assistant', JSON.stringify({key: 'sk-ant-test'})));
+        await page.route('https://api.anthropic.com/**', r => {
+            const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
+            return r.request().method() === 'OPTIONS' ? r.fulfill({status: 204, headers}) : r.fulfill({status: 200, headers, contentType: 'text/event-stream', body: words(answer)});
+        });
+    }
     await page.route('**/api/**', r => r.fulfill({status: 404, body: ''}));
     await page.goto(s.url);
     await page.waitForFunction(() => window.sourhouse?.editor);
     await build(page, 'w1', length, 'Home');
+    if (answer) {
+        await page.evaluate(() => { if (!window.sourhouse.editor.actions.get('view.assistant')?.checked?.()) window.sourhouse.editor.run('view.assistant'); });
+        await page.locator('sh-assistant-panel textarea').fill('Was meinst du?');
+        await page.locator('sh-assistant-panel #send').click();
+        await expect(page.locator('sh-assistant-panel .it .text')).toHaveText(answer);
+    }
     await page.waitForTimeout(1200);
     await page.unroute('**/api/**');
     return page;
@@ -71,29 +84,80 @@ test('from the desktop to the phone and back, without a button', async ({browser
     await expect(await list(a)).toHaveCount(1);
     await expect(a.locator('sh-projects footer p')).toContainText('auf dem Server');
 });
-test('two devices that both had a house of the same name: both stay, one can tell them apart, and chooses', async ({browser}) => {
-    const a = await alone(browser, 4), b = await alone(browser, 9, true);
+const both = async (page: Page, name: string) => {
+    if (!process.env['SH_SHOTS']) return;
+    for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate(x => window.sourhouse.editor.set({theme: x}), theme);
+        await page.waitForTimeout(400);
+        await shot(page, `${name}-${theme}`);
+    }
+    await page.evaluate(() => window.sourhouse.editor.set({theme: 'light'}));
+};
+test('two devices that both had a house of the same name: both stay, one can tell them apart, and is asked on both', async ({browser}) => {
+    test.setTimeout(120_000);
+    const a = await alone(browser, 4, false, 'Vom Rechner.'), b = await alone(browser, 9, true, 'Vom Telefon.');
     await signedIn(a);
     await expect(a.locator('body')).toContainText('liegen jetzt auch auf dem Server');
+    await expect(a.locator('sh-top-bar #my-houses .tag')).toHaveCount(0);
     await signedIn(b);
-    const houses = b.locator('sh-projects article');
+    // the phone is asked at once
+    const houses = b.locator('sh-projects article'), which = b.locator('sh-projects h2');
+    await expect(which).toHaveText('Mit welchem Haus möchtest du weitermachen?');
     await expect(houses).toHaveCount(2);
-    await expect(b.locator('sh-projects .met')).toContainText('Womit möchtest du weitermachen');
-    await expect(houses.filter({hasText: 'iPhone'})).toHaveCount(1);
-    await expect(houses.filter({hasText: 'Computer'})).toHaveCount(1);
+    await expect(houses.nth(0).locator('.name')).toHaveText(/Home\s*iPhone/);
+    await expect(houses.nth(0).locator('.about')).toContainText(/Hier geöffnet · zuletzt geändert von Anna am iPhone, heute, \d\d:\d\d/);
+    await expect(houses.nth(1).locator('.name')).toHaveText(/Home\s*Computer/);
+    await expect(houses.nth(1).locator('.about')).toContainText(/mit\sGespräch/);
+    await expect(houses.nth(0).locator('.about')).toContainText(/mit\sGespräch/);
+    // both can be chosen without scrolling
+    for (const h of await houses.all()) await expect(h.getByRole('button', {name: 'Mit diesem weitermachen'})).toBeInViewport({ratio: 1});
     expect(await walls(b)).toEqual({w1: 9});
-    await b.waitForTimeout(500);
-    await shot(b, 'met');
-    // the other device stays with its own, also over a new start
+    await both(b, 'met');
+    // the desk is told too, does not change by itself, and is still told after a new start
+    await expect(a.locator('sh-namesakes')).toContainText('Hier ist „Home (Computer)“ geöffnet. Auf dem Server liegt noch ein anderes Haus mit diesem Namen: „Home (iPhone)“.');
+    await expect(a.locator('sh-top-bar #my-houses .tag')).toHaveText('Computer');
     await a.reload();
     await expect.poll(() => walls(a)).toEqual({w1: 4});
-    await houses.filter({hasText: 'Computer'}).locator('.open').click();
+    await both(a, 'desk');
+    await a.locator('sh-namesakes #compare').click();
+    await expect(a.locator('sh-projects article')).toHaveCount(2);
+    await a.waitForTimeout(500);
+    await both(a, 'desk-compare');
+    await a.locator('sh-projects article').filter({hasText: 'Hier geöffnet'}).getByRole('button', {name: 'Mit diesem weitermachen'}).click();
+    await expect(a.locator('sh-projects')).toHaveCount(0);
+    await expect(a.locator('sh-namesakes #compare')).toHaveCount(0);
+    expect(await walls(a)).toEqual({w1: 4});
+    // the phone puts the question away: the assistant's tab says which house it is, and the list that there are two
+    await b.locator('sh-projects').getByRole('button', {name: 'Schließen'}).tap();
+    const whose = b.locator('sh-assistant-panel #my-houses');
+    await expect(whose).toHaveText(/Home\s*iPhone/);
+    await both(b, 'whose');
+    await whose.tap();
+    await expect(b.locator('sh-projects .same')).toContainText('2 Häuser heißen „Home“.');
+    await both(b, 'list');
+    await b.locator('sh-projects .same button').tap();
+    await houses.filter({hasText: 'Computer'}).getByRole('button', {name: 'Mit diesem weitermachen'}).tap();
     await expect.poll(() => walls(b)).toEqual({w1: 4});
+    await expect(whose).toHaveText(/Home\s*Computer/);
+    await expect(b.locator('sh-assistant-panel .it .text')).toHaveText('Vom Rechner.');
     await build(b, 'w2', 6);
     await expect.poll(() => walls(a)).toEqual({w1: 4, w2: 6});
+    // changed on the phone, but still the one that was begun at the desk
+    await expect(whose).toHaveText(/Home\s*Computer/);
     await b.reload();
     await expect.poll(() => walls(b)).toEqual({w1: 4, w2: 6});
     await expect(b.locator('sh-projects')).toHaveCount(0);
+    await expect(b.locator('sh-namesakes #compare')).toHaveCount(0);
+    // a name of its own, and nothing has to be told apart any more; nobody but the person changes a name
+    expect(await name(a)).toBe('Home');
+    await whose.tap();
+    await b.locator('sh-projects .same button').tap();
+    await houses.filter({has: b.locator('.tag', {hasText: 'iPhone'})}).getByRole('button', {name: 'Umbenennen'}).tap();
+    await b.locator('sh-projects input').fill('Ferienhaus');
+    await b.locator('sh-projects input').press('Enter');
+    await expect(b.locator('sh-projects .tag')).toHaveCount(0);
+    await b.locator('sh-projects').getByRole('button', {name: 'Schließen'}).tap();
+    await expect(whose).toHaveText(/^\s*Home\s*$/);
 });
 test('the same house by its id, changed on both before they met: both stay', async ({browser}) => {
     const a = await alone(browser, 4);

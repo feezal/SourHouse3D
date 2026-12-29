@@ -39,6 +39,17 @@ test('keeps a house whole, and tells who made and who changed it', async () => {
     expect(list['last']).toMatchObject({last: ID, device: 'desk'});
     for (const f of readdirSync(join(b.data, 'projects', ID))) expect(statSync(join(b.data, 'projects', ID, f)).mode & 0o777).toBe(0o600);
 });
+test('remembers what sort of device a house was begun on, and whether there is a conversation about it', async () => {
+    const b = await start(), one = async () => (await call(b, 'GET', 'projects')).body['projects'][0], path = `projects/${ID}/chat`, token = 'page-desk.secret-desk';
+    await put(b, null, named('Home'), {kind: 'iPhone'});
+    expect(await one()).toMatchObject({from: 'iPhone', kind: 'iPhone', talk: false});
+    await put(b, 1, named('Home'), {kind: 'Computer'});
+    expect(await one()).toMatchObject({from: 'iPhone', kind: 'Computer'});
+    await call(b, 'PUT', path, {base: 0, token, chat: {said: ['Hallo']}});
+    expect(await one()).toMatchObject({talk: true});
+    await call(b, 'PUT', path, {base: 1, token, chat: null});
+    expect(await one()).toMatchObject({talk: false});
+});
 test('nobody overwrites what they have not seen; the same save twice is one', async () => {
     const b = await start();
     await put(b, null, named('A'), {stamp: 'save-one'});

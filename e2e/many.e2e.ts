@@ -41,7 +41,7 @@ test('one finish for all selected walls is one undo step', async ({page}) => {
     await open(page);
     await select(page, 'wall');
     const before = (await doc(page)).walls;
-    await page.locator('sh-inspector [data-finish="walls-inside"]').click();
+    await page.locator('sh-inspector [data-finish="inside"]').click();
     const other = page.locator('sh-inspector sh-material-picker [data-material][aria-checked=false]').first();
     const id = await other.getAttribute('data-material');
     await other.click();
@@ -105,4 +105,187 @@ test('in 3D it is the side one looks from', async ({page}) => {
     }
     expect(await picked()).toBe('opening');
     expect(await leftGap(page)).toBeLessThan(3);
+});
+
+/** the house of `open` with two partitions, p1 in the middle of the long walls, and a door in it */
+async function rooms(page: Page): Promise<void> {
+    await open(page);
+    await page.evaluate(() => {
+        const {store} = window.sourhouse.editor, levelId = store.levelId;
+        store.update('partitions', d => {
+            d.walls.p1 = {id: 'p1', levelId, a: {x: 5, y: 0.1825}, b: {x: 5, y: 7.8175}, thickness: 0.115};
+            d.walls.p2 = {id: 'p2', levelId, a: {x: 5, y: 4}, b: {x: 9.8175, y: 4}, thickness: 0.115};
+            d.openings.d = {id: 'd', wallId: 'p1', kind: 'door', type: 'door', pos: 2, width: 0.9, height: 2.01, sill: 0};
+        });
+    });
+}
+const RED = '#aa2222';
+/** the walls of the storey: which of their sides are red */
+const red = (page: Page) => page.evaluate(RED => {
+    const {store} = window.sourhouse.editor;
+    return Object.fromEntries(Object.values(store.doc.walls).filter(w => w.levelId === store.levelId)
+        .map(w => [w.id, [w.finishLeft?.color === RED ? 'left' : '', w.finishRight?.color === RED ? 'right' : ''].filter(Boolean).join(' ')]));
+}, RED);
+const take = (page: Page, refs: object[]) => page.evaluate(refs => window.sourhouse.editor.store.select(refs as never), refs);
+const firstRow = (page: Page) => page.locator('sh-inspector [data-finish]').first();
+async function dye(page: Page, host: string, color = RED): Promise<void> {
+    const hex = page.locator(`${host} sh-material-picker .hex`);
+    await hex.fill(color);
+    await hex.press('Enter');
+}
+const undo = (page: Page) => page.evaluate(() => window.sourhouse.editor.store.undo());
+
+test('walls caught with a frame on the plan all get the colour, on both sides, while it is pulled and as one step', async ({page}) => {
+    await rooms(page);
+    await page.evaluate(() => window.sourhouse.editor.set({layout: '2d'}));
+    await page.waitForTimeout(400);
+    const box = await page.evaluate(() => {
+        const plan = document.querySelector('sh-app')!.shadowRoot!.querySelector('sh-plan') as HTMLElement & {setViewport(v: object): void}, r = plan.getBoundingClientRect();
+        plan.setViewport({x: -2, y: -1, scale: 70});
+        return {x: r.x, y: r.y};
+    });
+    const at = (x: number, y: number) => [box.x + (x + 2) * 70, box.y + (y + 1) * 70] as const;
+    await page.mouse.move(...at(-0.6, -0.5));
+    await page.mouse.down();
+    await page.mouse.move(...at(5, 5), {steps: 4});
+    await page.mouse.move(...at(10.7, 8.6), {steps: 4});
+    await page.mouse.up();
+    const before = await doc(page);
+    // furniture and the door are in the frame too
+    await expect(page.locator('sh-inspector header .title')).toContainText('6 Wände');
+    await expect(firstRow(page)).toContainText('Beide Seiten · 6 Wände');
+    await firstRow(page).click();
+    // the colour well of the browser, pulled: every step of it is on the walls at once
+    const well = page.locator('sh-inspector sh-material-picker input[type=color]');
+    for (const c of ['#112233', RED]) await well.evaluate((e: HTMLInputElement, c) => { e.value = c; e.dispatchEvent(new Event('input', {bubbles: true})); }, c);
+    expect(Object.values(await red(page))).toEqual(Array(6).fill('left right'));
+    await page.keyboard.press('Escape');
+    await undo(page);
+    expect((await doc(page)).walls).toEqual(before.walls);
+});
+
+test('one side at a time, and what differs says so', async ({page}) => {
+    await rooms(page);
+    await select(page, 'wall');
+    await page.locator('sh-inspector [data-finish=outside]').click();
+    await dye(page, 'sh-inspector');
+    await page.keyboard.press('Escape');
+    const now = await red(page);
+    expect([now.p1, now.p2]).toEqual(['', '']);
+    expect(Object.values(now).filter(x => x === 'left' || x === 'right')).toHaveLength(4);
+    await expect(page.locator('sh-inspector [data-finish=outside]')).toContainText('4 von 6');
+    await expect(page.locator('sh-inspector [data-finish=outside]')).not.toContainText('verschieden');
+    // plaster outside, paint inside: neither is shown as if all had it
+    await expect(page.locator('sh-inspector [data-finish=both] .what')).toContainText('verschieden');
+    await expect(page.locator('sh-inspector [data-finish=both] i')).toHaveClass('mixed');
+    await page.locator('sh-inspector [data-finish=both]').click();
+    await expect(page.locator('sh-inspector sh-material-picker .hex')).toHaveValue('');
+    await expect(page.locator('sh-inspector sh-material-picker [data-material][aria-checked=true]')).toHaveCount(0);
+    // opened and closed: nothing has changed
+    const before = await doc(page);
+    await page.keyboard.press('Escape');
+    expect(await doc(page)).toEqual(before);
+});
+
+test('of different walls the material one of them has can be chosen for all', async ({page}) => {
+    await rooms(page);
+    await page.evaluate(() => window.sourhouse.editor.store.update('x', d => {
+        d.walls.p1!.finishLeft = d.walls.p1!.finishRight = {material: 'paint', color: '#aa2222'};
+        d.walls.p2!.finishLeft = d.walls.p2!.finishRight = {material: 'tiles-ceramic'};
+    }));
+    await take(page, [{kind: 'wall', id: 'p1'}, {kind: 'wall', id: 'p2'}]);
+    await firstRow(page).click();
+    await page.locator('sh-inspector sh-material-picker [data-material=paint]').click();
+    await page.keyboard.press('Escape');
+    const {walls} = await doc(page);
+    expect([walls.p1!, walls.p2!].flatMap(w => [w.finishLeft?.material, w.finishRight?.material])).toEqual(Array(4).fill('paint'));
+    expect(walls.p1!.finishLeft).toEqual(walls.p2!.finishRight);
+});
+
+test('a wall among furniture and doors, and a wall with a room, can be painted', async ({page}) => {
+    await rooms(page);
+    await take(page, [{kind: 'wall', id: 'p2'}, {kind: 'item', id: 'i0'}, {kind: 'opening', id: 'd'}]);
+    await firstRow(page).click();
+    await dye(page, 'sh-inspector');
+    await page.keyboard.press('Escape');
+    expect((await red(page)).p2).toBe('left right');
+    await undo(page);
+    const west = await page.evaluate(() => Object.values(window.sourhouse.editor.store.doc.rooms).find(r => r.polygon.every(p => p.x < 5.1))!.id);
+    await take(page, [{kind: 'room', id: west}, {kind: 'wall', id: 'p2'}]);
+    await expect(firstRow(page)).toContainText('Rund um die Räume · 5 Wände');
+    await firstRow(page).click();
+    await dye(page, 'sh-inspector');
+    await page.keyboard.press('Escape');
+    const now = await red(page);
+    expect(now.p2).toBe('left right');
+    // the partition keeps its colour on the side of the other rooms
+    expect(['left', 'right']).toContain(now.p1);
+    expect(Object.values(now).filter(Boolean)).toHaveLength(5);
+});
+
+test('all rooms: every wall face that looks into them, though a partition meets the long walls in their middle', async ({page}) => {
+    await rooms(page);
+    await select(page, 'room');
+    await firstRow(page).click();
+    await dye(page, 'sh-inspector');
+    await page.keyboard.press('Escape');
+    const now = await red(page);
+    expect([now.p1, now.p2]).toEqual(['left right', 'left right']);
+    expect(Object.values(now).filter(x => x === 'left' || x === 'right')).toHaveLength(4);
+});
+
+test('the material panel and the command palette paint what is selected', async ({page}) => {
+    await rooms(page);
+    const before = await doc(page);
+    await select(page, 'wall');
+    await page.locator('sh-tool-rail [data-tool=paint]').click();
+    await expect(page.locator('sh-materials-panel [data-for=both]')).toContainText('Beide Seiten · 6 Wände');
+    await dye(page, 'sh-materials-panel', '#223344');
+    await dye(page, 'sh-materials-panel');
+    expect(Object.values(await red(page))).toEqual(Array(6).fill('left right'));
+    // a recent colour, one of the row above the materials
+    await page.locator('sh-materials-panel [data-recent]').nth(1).click();
+    expect(new Set(Object.values(await red(page)))).toEqual(new Set(['']));
+    await page.locator('sh-materials-panel header button').click();
+    expect((await doc(page)).walls).not.toEqual(before.walls);
+    await undo(page);
+    expect((await doc(page)).walls).toEqual(before.walls);
+
+    await select(page, 'wall');
+    await page.keyboard.press('Control+k');
+    await page.locator('sh-palette input').fill('Wandfarbe');
+    await page.keyboard.press('Enter');
+    const {walls} = await doc(page);
+    for (const w of Object.values(walls).filter(w => ['p1', 'p2'].includes(w.id))) expect([w.finishLeft?.material, w.finishRight?.material]).toEqual(['paint', 'paint']);
+    // the first press with the brush lets the selection go
+    await expect(page.locator('sh-materials-panel .for')).toHaveCount(1);
+    await page.locator('sh-materials-panel [data-act=drop-selection]').click();
+    await expect(page.locator('sh-materials-panel .for')).toHaveCount(0);
+});
+
+test('faces clicked in 3D are what is painted', async ({page}) => {
+    await rooms(page);
+    await page.evaluate(() => window.sourhouse.editor.set({layout: '3d', wallView: 'full'}));
+    await page.waitForTimeout(1200);
+    const size = page.viewportSize()!, sel = () => page.evaluate(() => window.sourhouse.editor.store.selection);
+    const found: string[] = [];
+    for (let y = 0.3; y < 0.8 && found.length < 2; y += 0.05) for (let x = 0.2; x < 0.75 && found.length < 2; x += 0.05) {
+        await page.mouse.click(size.width * x, size.height * y);
+        const one = (await sel())[0];
+        if (one?.kind !== 'wall' || !one.from || found.some(f => f.startsWith(`${one.id} `))) continue;
+        found.push(`${one.id} ${one.from} ${x} ${y}`);
+    }
+    expect(found).toHaveLength(2);
+    const [a, b] = found.map(f => f.split(' '));
+    await page.mouse.click(size.width * Number(a![2]), size.height * Number(a![3]));
+    await page.keyboard.down('Shift');
+    await page.mouse.click(size.width * Number(b![2]), size.height * Number(b![3]));
+    await page.keyboard.up('Shift');
+    await expect(firstRow(page)).toContainText('Angeklickte Seiten · 2 Wände');
+    await firstRow(page).click();
+    await dye(page, 'sh-inspector');
+    await page.keyboard.press('Escape');
+    // of all storeys: what one sees of the whole house may well be a wall further up
+    const now = Object.values((await doc(page)).walls).flatMap(w => [w.finishLeft?.color === RED ? [`${w.id} left`] : [], w.finishRight?.color === RED ? [`${w.id} right`] : []].flat());
+    expect(now.sort()).toEqual([`${a![0]} ${a![1]}`, `${b![0]} ${b![1]}`].sort());
 });

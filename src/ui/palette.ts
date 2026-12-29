@@ -5,7 +5,8 @@ import {allMaterials} from '../materials/index.ts';
 import {language, t} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
 import {RAIL, optionsOf} from './rail.ts';
-import {paintWith, placeItem} from './start.ts';
+import {chooseFinish} from './painting.ts';
+import {placeItem} from './start.ts';
 import './icons.ts';
 
 interface Entry { group: string; label: string; hay: string; icon: string; hint?: string; disabled?: boolean; run(): void }
@@ -74,7 +75,7 @@ export class Palette extends ShElement {
         }
         for (const m of allMaterials()) {
             out.push({group: 'ui.materials', label: m.name[lang], hay: `${m.name.de} ${m.name.en} ${m.keywords?.join(' ') ?? ''} ${m.id}`, icon: 'paint',
-                hint: t(`ui.mat.${m.category}`), run: () => paintWith(editor, {material: m.id})});
+                hint: t(`ui.mat.${m.category}`), run: () => chooseFinish(editor, {material: m.id})});
         }
         return out;
     }

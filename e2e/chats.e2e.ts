@@ -55,7 +55,8 @@ const panel = (page: Page) => page.locator('sh-assistant-panel');
 /** the assistant open and ready, on a page that is just loaded */
 const talk = async (page: Page) => {
     await page.reload();
-    await page.waitForFunction(() => window.sourhouse?.editor);
+    // the shell brings it along a moment after the editor
+    await page.waitForFunction(() => window.sourhouse?.editor.actions.has('view.assistant'));
     if (!await panel(page).count()) await page.evaluate(() => window.sourhouse.editor.run('view.assistant'));
     const start = panel(page).locator('#start');
     await expect(panel(page).locator('#start:enabled, textarea').first()).toBeVisible();
@@ -150,7 +151,9 @@ test('both send at the same moment: one is answered, the words of the other stay
     script = ['wait', 'wait'];
     await panel(a).locator('textarea').fill('von A');
     await panel(b).locator('textarea').fill('von B');
-    await Promise.all([panel(a).locator('#send').click(), panel(b).locator('#send').click()]);
+    // a press that comes to nothing if the other one was faster: `locator.click` would wait for the button to come back, and send then
+    const [sendA, sendB] = await Promise.all([a, b].map(p => panel(p).locator('#send').elementHandle()));
+    await Promise.all([sendA, sendB].map(s => s!.evaluate(e => (e as HTMLElement).click())));
     await expect.poll(() => waiting.length).toBe(1);
     await a.waitForTimeout(700);
     expect(waiting).toHaveLength(1);

@@ -10,6 +10,7 @@ import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, ty
 import '../assistant/strings.ts';
 import {ShElement, controls} from './base.ts';
 import './icons.ts';
+import './open-house.ts';
 
 /** the field grows with its text by itself; Safari has learnt that late */
 const GROWS = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
@@ -108,7 +109,7 @@ export class AssistantPanel extends ShElement {
         .private .label { color: var(--sh-text); margin: 0; }
         /* a phone: the whole screen, for thumbs */
         :host([phone]) { flex: 1; width: auto; min-width: 0; border: 0; }
-        :host([phone]) header { padding: var(--sh-space-1) var(--sh-space-1) var(--sh-space-1) var(--sh-space-4); }
+        :host([phone]) header { padding: var(--sh-space-1) var(--sh-space-1) var(--sh-space-1) var(--sh-space-2); }
         :host([phone]) h2 { font-size: var(--sh-font-xl); }
         :host([phone]) .btn { min-height: var(--sh-touch); min-width: var(--sh-touch); }
         :host([phone]) .bar .btn.primary { width: var(--sh-touch); border-radius: var(--sh-radius-full); }
@@ -441,7 +442,7 @@ export class AssistantPanel extends ShElement {
         if (!this.chat) return nothing;
         const {chat} = this;
         return html`<div style="display: contents" @dragenter=${this.#drag} @dragover=${this.#drag} @dragleave=${this.#drag} @drop=${this.#drag}>
-            <header><h2>${t('ai.name')}</h2>
+            <header>${this.phone ? html`<sh-open-house .editor=${this.editor}></sh-open-house><span style="flex: 1"></span>` : html`<h2>${t('ai.name')}</h2>`}
                 ${this.phone && this.editor.actions.get('file.share')?.enabled?.() ? html`<button class="btn" id="pass" aria-label=${t('file.share')} @click=${() => this.editor.run('file.share')}><sh-icon name="share"></sh-icon></button>` : nothing}
                 ${chat.entries.length && !chat.elsewhere ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.#ready; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
                 <button class="btn" id="setup" data-tip=${t(this.setup && this.#ready ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup ? (this.setup = false) : this.#openSetup())}><sh-icon name="gear"></sh-icon></button>

@@ -82,6 +82,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   A save names the revision it was made from. New states are taken over only while the session is `quiet`; that clears undo, the state before stays as a
   version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
   the server together with the page. What a browser had before it met the server is brought along without counting as worked on, so no device changes its house unasked.
+- **A house's name belongs to the person.** Two devices may each have had a "Home"; both stay, and no name is changed for anybody. What tells them apart (the device it
+  was begun on, the person, the day) is derived (`io/names.ts`, `Sync.tag`, `Sync.label`) and stands beside the name wherever a house is named. When this device meets a
+  second house of the open one's name, a line says so until somebody has looked (`ui/open-house.ts`), and the list asks which one to go on with (`Sync.ask`).
 - **A conversation belongs to a house** (`assistant/keep.ts` in the browser, `assistant/share.ts` and `server/chats.mjs` between devices), never to the document or
   a file. Whoever lets the model answer holds it (`hold`), one device at a time. Opening another house stops the answer; it can be gone on with where it belongs.
   Pictures are taken out before it is sent (`assistant/blobs.ts`) and must come back letter for letter.
