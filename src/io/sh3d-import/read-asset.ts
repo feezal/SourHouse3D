@@ -2,7 +2,7 @@
 import {strFromU8, unzipSync} from 'fflate';
 import type {Asset} from '../../model/types.ts';
 import {r4} from '../../geom/vec.ts';
-import {contentId} from '../assets.ts';
+import {contentId} from '../content-id.ts';
 import {ImportError} from './fault.ts';
 import {categoryOf, isRoofName, packModel, type NewAsset} from './import.ts';
 import {buildModel, readObj, type DecodePicture, type ModelData, type ModelMeta, type Raw} from './model.ts';

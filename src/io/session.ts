@@ -11,7 +11,7 @@ import '../model/strings.ts';
 import type {Step} from '../model/store.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {keepAssets, loadAssets} from './assets.ts';
-import {deleteProject, listProjects, listVersions, loadProject, loadVersion, patient, projectInfo, saveProject, STEPS, thinVersions} from './db.ts';
+import {deleteProject, listProjects, listVersions, loadProject, loadVersion, patient, projectInfo, saveProject, STEPS, takeOver, thinVersions, type FromServer} from './db.ts';
 import {HomeError, readHome, readSteps} from './validate.ts';
 
 export type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
@@ -96,6 +96,16 @@ export class Session {
     get state(): SaveState {
         return this.#failed || this.#incomplete ? 'error' : this.#running ? 'saving' : this.dirty ? 'unsaved' : 'saved';
     }
+    /** Nothing is being done here just now that another state of the house would disturb. */
+    get quiet(): boolean {
+        return !this.dirty && !this.editor.store.busy && !this.#running && !this.held?.();
+    }
+    /** somebody else is at work on the house here (the assistant); set by the shell */
+    held: (() => boolean) | null = null;
+    /** the open house went on as a copy of this one, because somebody else had changed it: what was said here goes along */
+    cameFrom: Id | null = null;
+    /** the project to begin with, when the server knows better than this browser */
+    first: Id | null = null;
     /** Told whenever the state, the project or the list of projects has changed. */
     subscribe(fn: () => void): () => void {
         this.#listeners.add(fn);
@@ -139,6 +149,7 @@ export class Session {
         this.#adopting = true;
         this.#fresh = null;
         if (doc) this.editor.store.load(doc, steps);
+        this.cameFrom = null;
         this.#id = id;
         const level = doc && this.#levels()[id];
         if (level) this.editor.store.setLevel(level);
@@ -236,6 +247,7 @@ export class Session {
                 const copy = newId('project');
                 r = await saveProject({id: copy, doc: written, base: null, stamp, steps: job.steps});
                 if (!r.ok) return false;
+                this.cameFrom = id;
                 this.#id = copy;
                 this.editor.notify(t('io.forked', {name: written.name}));
             }
@@ -404,6 +416,38 @@ export class Session {
         }
         await this.#look();
     }
+    /** What the server had is in the database now: every window with this house takes it over. */
+    async follow(id: Id): Promise<void> {
+        const info = await projectInfo(id);
+        if (info) this.#tell({type: 'saved', id, rev: info.rev});
+        if (id === this.#id) await this.#look();
+        this.#emit();
+    }
+    /**
+     * The house was changed here and elsewhere, and both stay: what is open goes on as `copy`, the project gets the state of the server.
+     * False: something is still being done, once more later.
+     */
+    async part(from: FromServer, copy: Id, name: string): Promise<boolean> {
+        const id = this.#id, {store} = this.editor;
+        if (store.busy || !(await this.save()) || id !== this.#id) return false;
+        if (!(await takeOver(id, from, {id: copy}))) return false;
+        this.cameFrom = id;
+        this.#id = copy;
+        this.#base = 1;
+        this.#remember();
+        this.#tell({type: 'saved', id, rev: from.rev});
+        // a step like any other; what was typed in the meantime is in the store and is saved with it
+        if (!store.busy) store.update(t('io.rename'), d => void (d.name = name));
+        await this.save();
+        return true;
+    }
+    /** Deleted on another device. What is open stays open; the next change brings it back. */
+    async gone(id: Id): Promise<void> {
+        await deleteProject(id);
+        this.#tell({type: 'deleted', id, rev: 0});
+        if (id === this.#id) this.#base = null;
+        this.#emit();
+    }
     /** Has another window gone on with this house? */
     async #look(): Promise<void> {
         while (this.#running) await this.#running;
@@ -415,11 +459,12 @@ export class Session {
         const p = await loadProject(id).catch(() => null);
         if (!p || id !== this.#id || this.dirty) return;
         try {
-            const {doc} = readHome(p.doc), level = this.editor.store.levelId;
+            const {doc} = readHome(p.doc), level = this.editor.store.levelId, selection = this.editor.store.selection;
             await loadAssets(Object.keys(doc.assets));
             if (id !== this.#id || this.dirty) return;
             this.#adopt(id, p.info.rev, doc);
             this.editor.store.setLevel(level);
+            this.editor.store.select(selection);
         } catch (e) {
             console.error('following', e);
         }
@@ -430,6 +475,7 @@ export class Session {
     async #openLast(): Promise<void> {
         try {
             const wanted: (Id | null)[] = [];
+            wanted.push(this.first);
             local(s => wanted.push(s.getItem(MINE)), 'sessionStorage');
             local(s => wanted.push(s.getItem(LAST)));
             const known = await listProjects();
@@ -442,6 +488,13 @@ export class Session {
         }
     }
 
+    /** the house this window, or else this browser, had open last */
+    get mine(): Id | null {
+        let id: Id | null = null;
+        local(s => (id = s.getItem(LAST)));
+        local(s => (id = s.getItem(MINE) ?? id), 'sessionStorage');
+        return id;
+    }
     /** Loads the project, or its youngest readable version when the current state is damaged. */
     async #load(id: Id): Promise<boolean> {
         const p = await loadProject(id);
@@ -590,9 +643,11 @@ export class Session {
 
     /** An older state of the open house. The present one is kept as a version, and the way back is an ordinary undo. */
     async restoreVersion(time: number): Promise<boolean> {
-        if (!(await this.#settle())) return false;
         const raw = await loadVersion(this.#id, time);
-        if (!raw) return false;
+        return raw ? this.restoreState(raw) : false;
+    }
+    async restoreState(raw: unknown): Promise<boolean> {
+        if (!(await this.#settle())) return false;
         const {doc} = readHome(raw);
         await loadAssets(Object.keys(doc.assets));
         this.#keep = true;

@@ -14,7 +14,7 @@ import {t} from '../i18n/index.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
 import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Level, Opening, Stair} from '../model/types.ts';
-import {contentId} from './assets.ts';
+import {contentId} from './content-id.ts';
 import {colorOf, floorKind, floorTexture, itemName, lampsOf, nameOf, openingName} from './entities.ts';
 import {png, pngImage, type Encode} from './model-glb.ts';
 import {turnedBox, worldMesh} from './meshes.ts';

@@ -1,8 +1,8 @@
 # The optional server
 
 SourHouse3D works without a server: it is a folder of static files, and the assistant's Anthropic key lies in the browser it was entered in. If you
-host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them, behind a login if you
-have an OpenID Connect provider. It runs with Node 20 or later. The page finds it by itself.
+host it yourself and use it from several devices, `server.mjs` keeps the key once for all of them, and, behind a
+login with your OpenID Connect provider, the houses too: what you change on one device is there on the next. It runs with Node 20 or later. The page finds it by itself.
 
 - The key goes in and never comes out again: a browser only learns whether there is one, and its last four characters.
 - The page's requests to the model go through it. It adds the key and passes them on to `https://api.anthropic.com/v1/messages`, nowhere else.
@@ -15,7 +15,7 @@ have an OpenID Connect provider. It runs with Node 20 or later. The page finds i
 | `SH_URL` | the address the page is opened under, e.g. `https://house.example.org/`; requests under another name are refused. Needed for a login |
 | `SH_PORT`, `SH_LISTEN` | default `5274` on `127.0.0.1` |
 | `SH_OIDC_ISSUER`, `SH_OIDC_CLIENT_ID`, `SH_OIDC_CLIENT_SECRET_FILE` | the login, see below; all three or none |
-| `SH_OPEN` | `yes`: without a login, listen on another address than localhost |
+| `SH_OPEN` | `yes`: without a login, listen on another address than localhost, and keep houses for whoever can open the page |
 
 ## Login
 
@@ -32,6 +32,22 @@ A session lasts until nobody has come by for 60 days, and a year at most. It is 
 read; `sessions.json` holds only its hash. Signing out ends it here, not at the provider. Somebody who is locked out at the provider keeps the
 session until then: delete `sessions.json` and restart the service, and everybody signs in anew.
 
+## Houses
+
+**Everybody who can sign in sees and can change all houses.** (Who may do what is decided in `access.mjs` alone.) A browser keeps its own copy and works
+without a connection; it sends what it saved a second or two later. The server never replaces a state the sender has not seen: when two devices have
+changed the same house apart from each other, both stay, one of them under a new name. Earlier states stay, thinned out with time; a deleted house can be
+brought back for 30 days. A house the program itself could not read is refused, and the last good state stays.
+
+`SH_DATA` holds everything. For a copy while the server runs:
+
+```sh
+SH_DATA=/var/lib/sourhouse node backup.mjs /a/new/folder
+```
+
+The copy can be used as `SH_DATA`. The key and the sessions are not in it. The server refuses to write when less than 300 MB are free.
+From a checkout it needs `npm run build` once in the main folder, which writes `server/house.mjs`: the part of the program that reads and checks houses.
+
 ## Behind a web server
 
 It belongs behind the web server that delivers the page (with HTTPS), under `api/` beside `index.html`.
@@ -45,7 +61,7 @@ location /api/ {
     proxy_buffering off;            # the answer is shown while it is written
     proxy_request_buffering off;    # photos do not go through a file on the disk
     proxy_read_timeout 15m;
-    client_max_body_size 32m;
+    client_max_body_size 110m;      # a large model
     access_log off;
 }
 ```

@@ -7,7 +7,7 @@ import {wallGraph} from '../../geom/walls.ts';
 import {hasMaterial} from '../../materials/index.ts';
 import {DEFAULTS, emptyHome} from '../../model/doc.ts';
 import type {Asset, Finish, HomeDoc, Id, Item, Level, Opening, Room, Wall} from '../../model/types.ts';
-import {contentId} from '../assets.ts';
+import {contentId} from '../content-id.ts';
 import {readHome} from '../validate.ts';
 import {pictureSize, surfaceFinish, type Surface} from './finishes.ts';
 import {openHome, type Archive, type XmlPiece, type XmlTexture} from './home-xml.ts';

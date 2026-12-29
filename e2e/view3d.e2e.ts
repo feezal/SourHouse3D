@@ -397,3 +397,54 @@ test('on foot the screen shows a picture, as large as the projector throws it', 
     expect(got.west).toBe(1);
     expect(got.off).toEqual([true, 0]);
 });
+
+test('a hand that is quicker than the layout: the first press on a view that is back, and the end of a drag in one that is gone', async ({page}) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('console', m => m.type() === 'error' && errors.push(m.text()));
+    await page.goto('/');
+    await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+    await page.evaluate(() => { window.sourhouse.editor.run('file.demo'); window.sourhouse.editor.set({layout: '3d'}); });
+    await page.waitForTimeout(1000);
+    const got = await page.evaluate(async () => {
+        const {editor} = window.sourhouse, app = document.querySelector('sh-app')! as HTMLElement & {updateComplete: Promise<unknown>};
+        const view = app.shadowRoot!.querySelector('sh-view3d')!, canvas = view.shadowRoot!.querySelector('canvas')!, out: Record<string, number> = {};
+        const rest = () => new Promise(go => setTimeout(go, 300));
+        const send = (type: string, x: number, y: number, buttons: number) =>
+            canvas.dispatchEvent(new PointerEvent(type, {pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0, buttons, bubbles: true, composed: true}));
+        // in one task, as when a press waits behind the change: no observer has run yet
+        const layout = async (l: '2d' | '3d') => { editor.set({layout: l}); await app.updateComplete; await Promise.resolve(); };
+        const r = view.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        send('pointerdown', x, y, 1);
+        send('pointerup', x, y, 0);
+        out.usual = editor.lastPointer!.pxPerM;
+        await layout('2d');
+        await rest();
+        await layout('3d');
+        out.shown = view.clientHeight;
+        // somewhere else than before: the old ray would answer with the old place
+        send('pointerdown', x + 120, y + 60, 1);
+        send('pointerup', x + 120, y + 60, 0);
+        out.back = editor.lastPointer!.pxPerM;
+        const early = {...editor.lastPointer!.p};
+        await rest();
+        send('pointerdown', x + 120, y + 60, 1);
+        send('pointerup', x + 120, y + 60, 0);
+        out.off = Math.hypot(editor.lastPointer!.p.x - early.x, editor.lastPointer!.p.y - early.y);
+        // a tool has the press, then the plan takes the whole window
+        editor.setTool('wall');
+        send('pointerdown', x, y, 1);
+        await layout('2d');
+        await rest();
+        send('pointerup', x + 5, y + 5, 0);
+        out.gone = editor.lastPointer!.pxPerM;
+        editor.setTool('select');
+        return out;
+    });
+    expect(got.usual).toBeGreaterThan(1);
+    expect(got.shown, 'the view is there before the press').toBeGreaterThan(100);
+    expect(got.back, 'just shown again').toBeGreaterThan(1);
+    expect(got.off, 'and it is the place under the pointer').toBeLessThan(0.05);
+    expect(got.gone, 'put away with the button down').toBeGreaterThan(1);
+    expect(errors).toEqual([]);
+});

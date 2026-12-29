@@ -4,9 +4,10 @@ import {t} from '../i18n/index.ts';
 import {download, fileName, whyNot, type Files} from './files.ts';
 import {pngOf} from './plan-picture.ts';
 import type {Session} from './session.ts';
+import type {Sync} from './sync.ts';
 import {planSvg} from '../plan2d/export.ts';
 
-export function fileActions(editor: Editor, session: Session, files: Files): Action[] {
+export function fileActions(editor: Editor, session: Session, files: Files, sync: Sync): Action[] {
     const {store} = editor;
     const drawn = (): boolean => {
         const d = store.doc;
@@ -36,7 +37,7 @@ export function fileActions(editor: Editor, session: Session, files: Files): Act
         act('file.projects', 'house', async () => {
             await import('./projects-dialog.ts');
             if (document.querySelector('sh-projects')) return;
-            document.body.append(Object.assign(document.createElement('sh-projects'), {editor, session}));
+            document.body.append(Object.assign(document.createElement('sh-projects'), {editor, session, sync}));
         }, {shortcut: 'Ctrl+Shift+O'}),
         act('file.demo', 'house', async () => void (await session.demo())),
         act('file.open', 'folder', () => files.pick(), {shortcut: 'Ctrl+O'}),

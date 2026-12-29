@@ -1,4 +1,5 @@
-// Optional. Keeps for all devices what otherwise lies in every browser of its own: the Anthropic key, and who is signed in.
+// Optional. Keeps for all devices what otherwise lies in every browser of its own: the Anthropic key, and the houses (projects.mjs).
+// Houses only behind a login, or where somebody has said that everybody may see everything (SH_OPEN).
 // The key comes in and never goes out again: the browser sends its requests here, this adds the key and passes them on to Anthropic.
 // Node 20 or later. How to install it behind a web server: README.md in this folder.
 import {readFileSync} from 'node:fs';
@@ -7,6 +8,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {join} from 'node:path';
 import {ANYBODY, may} from './access.mjs';
+import {data, fail, json, Refusal} from './body.mjs';
 import {whole} from './files.mjs';
 import {makeLogin} from './login.mjs';
 
@@ -55,17 +57,17 @@ async function keep(next, user) {
 }
 const login = LOGIN ? await makeLogin({url: PAGE.href, issuer: SH_OIDC_ISSUER, client: SH_OIDC_CLIENT_ID, secret: readFileSync(SH_OIDC_CLIENT_SECRET_FILE, 'utf8').trim(), data: SH_DATA}) : null;
 
-function json(res, status, body) {
-    if (res.headersSent) return void res.destroy();
-    // a body that is not read to its end must not be taken for the next request
-    res.writeHead(status, {'content-type': 'application/json', 'cache-control': 'no-store', ...(status >= 400 ? {connection: 'close'} : {})});
-    res.end(JSON.stringify(body));
+let projects = null;
+if (LOGIN || SH_OPEN === 'yes') {
+    const {makeProjects} = await import('./projects.mjs').catch(e => (e.code === 'ERR_MODULE_NOT_FOUND' ? stop('server/house.mjs is missing: "npm run build" in the folder above makes it') : Promise.reject(e)));
+    projects = await makeProjects({data: SH_DATA});
+    const sweep = () => projects.sweep().catch(e => console.error('tidying up failed:', e.code ?? e.name));
+    void sweep();
+    setInterval(sweep, 6 * 3600_000).unref();
 }
-/** in Anthropic's form, so that the page reads both alike */
-const fail = (res, status, type, message) => json(res, status, {type: 'error', error: {type, message}});
 /** whoever has not signed in learns only that they have to */
 const state = (res, user) => json(res, 200, {
-    service: 'sourhouse', login: LOGIN, user: LOGIN ? user : null,
+    service: 'sourhouse', login: LOGIN, user: LOGIN ? user : null, projects: Boolean(projects && user),
     ...(user ? {key: key !== '', ends: key.slice(-4), by: changed.by, at: changed.at} : {key: false, ends: '', by: '', at: 0}),
 });
 
@@ -85,12 +87,7 @@ function own(req) {
 }
 
 async function store(req, res, user) {
-    let text = '';
-    for await (const piece of req.setEncoding('utf8')) if ((text += piece).length > 2000) return fail(res, 413, 'request_too_large', 'too long for a key');
-    let next;
-    try {
-        next = JSON.parse(text).key;
-    } catch { /* said below */ }
+    const {key: next} = await data(req, 2000);
     if (typeof next !== 'string' || !/^[\x21-\x7e]{20,400}$/.test(next)) return fail(res, 400, 'invalid_request_error', 'that is no key');
     await keep(next, user);
     state(res, user);
@@ -134,6 +131,9 @@ const server = http.createServer((req, res) => {
     // whatever stands before it is the folder the page lies in
     const {search} = url, path = /\/api(\/.*)$/.exec(url.pathname)?.[1], what = `${req.method} ${path}`;
     const broken = e => {
+        if (e instanceof Refusal) return fail(res, e.status, e.type, e.message, e.more);
+        // whoever asked has gone away
+        if (req.destroyed && !req.complete) return void res.destroy();
         console.error('could not be done:', e.code ?? e.name);
         fail(res, 500, 'api_error', 'the server could not do that');
     };
@@ -153,6 +153,9 @@ const server = http.createServer((req, res) => {
     if (what === 'PUT /key') return void (allowed('change-key') && store(req, res, user).catch(broken));
     if (what === 'DELETE /key') return void (allowed('change-key') && keep('', user).then(() => state(res, user), broken));
     if (what === 'POST /v1/messages' && (search === '' || search === '?beta=true')) return void (allowed('ask') && ask(req, res, search));
+    if (projects && /^\/(projects|assets|events)(\/|$)/.test(path) && search === '') {
+        return void (allowed('list') && projects.handle(user, req.method, path, req, res).then(known => { if (!known) fail(res, 404, 'not_found_error', 'there is nothing here'); }, broken));
+    }
     fail(res, 404, 'not_found_error', 'there is nothing here');
 });
 // photos over a slow line take their time

@@ -3,7 +3,7 @@ import {css, html, nothing} from 'lit';
 import {language, t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
 import type {LengthUnit} from './parse.ts';
-import {session} from '../io/index.ts';
+import {session, sync} from '../io/index.ts';
 import {knownServer, onServer} from '../io/server.ts';
 import {leave} from './sign-in.ts';
 import {ICONS} from './icons.ts';
@@ -39,8 +39,9 @@ export class TopBar extends ShElement {
         input.name:focus { background: var(--sh-surface); border-color: var(--sh-primary); box-shadow: none; }
         .save { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
         .save::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--sh-success); opacity: 0.8; transition: background 200ms; }
-        .save.unsaved::before, .save.saving::before { background: var(--sh-text-muted); animation: breathe 1s ease-in-out infinite alternate; }
-        .save.error::before { background: var(--sh-danger); opacity: 1; }
+        .save.unsaved::before, .save.saving::before, .save.sending::before { background: var(--sh-text-muted); animation: breathe 1s ease-in-out infinite alternate; }
+        .save.out::before, .save.offline::before { background: var(--sh-warn); opacity: 1; }
+        .save.error::before, .save.refused::before { background: var(--sh-danger); opacity: 1; }
         @keyframes breathe { to { opacity: 0.25; } }
         .switch { width: 28px; height: 16px; border-radius: 8px; background: var(--sh-border-strong); position: relative; flex: none; transition: background var(--sh-duration) var(--sh-ease); }
         .switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--sh-surface); transition: transform var(--sh-duration) var(--sh-ease); }
@@ -55,6 +56,7 @@ export class TopBar extends ShElement {
         .anchor { position: relative; }
         .menu { top: calc(100% + 6px); right: 0; }
         .menu .row { display: flex; padding: var(--sh-space-1) var(--sh-space-2); }
+        .state { margin: 0; padding: 0 var(--sh-space-3) var(--sh-space-2); max-width: 240px; color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .menu.more { max-height: calc(100vh - 64px); }
         @media (max-width: 1100px) { .search span, .search kbd { display: none; } .search { padding: 0; border: 0; color: var(--sh-text); } .search sh-icon { --s: 20px !important; }
             .mid .word { display: none; } }
@@ -84,8 +86,10 @@ export class TopBar extends ShElement {
     }
     #offSession: (() => void) | undefined;
     #offServer: (() => void) | undefined;
+    #offSync: (() => void) | undefined;
     override connectedCallback(): void {
         super.connectedCallback();
+        this.#offSync = sync()?.subscribe(() => this.requestUpdate());
         this.#offServer = onServer(() => this.requestUpdate());
         this.#offSession = session()?.subscribe(() => this.requestUpdate());
         NARROW?.addEventListener('change', this.#resized);
@@ -95,6 +99,7 @@ export class TopBar extends ShElement {
         super.disconnectedCallback();
         this.#offSession?.();
         this.#offServer?.();
+        this.#offSync?.();
         NARROW?.removeEventListener('change', this.#resized);
         PHONE?.removeEventListener('change', this.#resized);
     }
@@ -129,7 +134,9 @@ export class TopBar extends ShElement {
         // whatever the project lane registers, in its order; the exports last
         const all = [...this.editor.actions.values()].filter(a => a.group === 'file');
         const files = [...all.filter(a => !a.id.startsWith('file.export.')), ...all.filter(a => a.id.startsWith('file.export.'))];
-        const state = session()?.state ?? 'saved';
+        const here = session()?.state ?? 'saved', there = sync()?.state ?? 'none';
+        // first whether it is safe here, then whether the other devices can have it
+        const state = here !== 'saved' || there === 'none' ? here : there;
         const phone = PHONE?.matches ?? false, user = knownServer()?.user;
         const shown = phone && settings.layout === 'split' ? '2d' : settings.layout;
         return html`
@@ -193,6 +200,7 @@ export class TopBar extends ShElement {
                     <hr>
                     ${this.#item('help.shortcuts', t('ui.shortcuts'), 'keyboard')}
                     ${user ? html`<hr><div class="head" id="who">${t('sign.who', {name: user.name})}</div>
+                        ${there === 'none' ? nothing : html`<p class="state">${t(`ui.save.${state}`)}</p>`}
                         <button class="item" role="menuitem" id="sign-out" @click=${() => { this.#toggle(null); void leave().catch(() => this.editor.notify(t('sign.out.failed'), 'error')); }}><sh-icon name="back"></sh-icon><span class="grow">${t('sign.out')}</span></button>` : nothing}
                 </div>` : nothing}
             </div>

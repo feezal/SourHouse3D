@@ -8,3 +8,4 @@ playwright-report/
 *.sh3f
 !public/**
 .claude/settings.local.json
+server/house.mjs

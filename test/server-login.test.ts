@@ -54,7 +54,7 @@ class Visitor {
 
 test('nobody gets at anything without signing in, and everybody the provider knows gets in', async () => {
     const {p, b} = await start(), anna = new Visitor(), ben = new Visitor(), nobody = new Visitor();
-    expect(await (await nobody.api(b, 'status')).json()).toEqual({service: 'sourhouse', login: true, user: null, key: false, ends: '', by: '', at: 0});
+    expect(await (await nobody.api(b, 'status')).json()).toEqual({service: 'sourhouse', login: true, user: null, projects: false, key: false, ends: '', by: '', at: 0});
     for (const [method, path] of [['PUT', 'key'], ['DELETE', 'key'], ['POST', 'v1/messages']]) {
         const r = await nobody.api(b, path!, {method: method!, ...(method === 'DELETE' ? {} : {body: JSON.stringify({key: KEY})})});
         expect([r.status, (await r.json() as {error: {type: string}}).error.type]).toEqual([401, 'login_required']);

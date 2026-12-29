@@ -22,7 +22,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
-| `server/` (beside `src/`) | the optional server: login, the assistant's key for all devices | `server.mjs`, `access.mjs` (who may do what: only there), `README.md` |
+| `server/` (beside `src/`) | the optional server: login, the assistant's key and the houses for all devices | `server.mjs`, `projects.mjs`, `access.mjs` (who may do what: only there), `README.md` |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code
@@ -58,6 +58,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Nothing gets lost** (`io/session.ts`, `io/db.ts`): each change is in IndexedDB within half a second, document and dated versions in one transaction,
   and only over the state this window knows (`rev`), so two windows never overwrite each other. A page that is left puts the document into localStorage first.
   Whoever brings a document from outside calls `session().openNew(doc)`, never `store.load`.
+- **A number that is none (NaN, Infinity) does not get into the document**: the store refuses that change and says so in the console, and `derive` throws.
+  `io/validate.ts` would otherwise leave out the whole wall or roof when the house is opened again.
 - **Exports read the built parts**, not the document's geometry: `io/feezal.ts` (merged, thinned, moving parts as nodes), `io/model-glb.ts` (with textures),
   `io/sh3d-export.ts` (walls and rooms as such, everything else as pieces with their mesh). `node scripts/check-feezal.mjs` reads the results with the
   code of a feezal checkout next to this one; what feezal should do with them: [feezal-importer-prompt.md](feezal-importer-prompt.md).
@@ -76,6 +78,10 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
   and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
+- **The browser's database is where one works, the server has the copy all devices share** (`io/sync.ts`, rules in its head comment; `server/projects.mjs`).
+  A save names the revision it was made from. New states are taken over only while the session is `quiet`; that clears undo, the state before stays as a
+  version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
+  the server together with the page. What a browser had before it met the server is brought along without counting as worked on, so no device changes its house unasked.
 - **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
   lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be

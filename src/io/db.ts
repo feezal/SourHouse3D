@@ -1,6 +1,7 @@
 // The browser's database: projects with their current document, dated versions, the bytes of assets.
 // Everything that belongs together is written in ONE transaction, so a crash leaves either the old state or the new one.
 import {openDB, type DBSchema, type IDBPDatabase} from 'idb';
+import {newId} from '../model/doc.ts';
 import type {Step} from '../model/store.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {size, surplusVersions} from './versions.ts';
@@ -16,6 +17,8 @@ export interface ProjectInfo {
     stamp: string;
     /** the stamps before it: what a window left in localStorage although its save had arrived is known by them */
     past?: string[];
+    /** the save the optional server has: nothing is on its way when it is this one */
+    server?: {rev: number; stamp: string};
 }
 export interface VersionInfo { projectId: Id; time: number; name: string }
 export interface AssetRow { id: Id; bytes: Uint8Array<ArrayBuffer>; added: number }
@@ -119,6 +122,54 @@ export async function saveProject({id, doc, base, stamp, keep, steps, step}: Sav
             past: [...(info?.past ?? []), ...(info ? [info.stamp] : [])].slice(-50)});
         await tx.done;
         return {ok: true, rev};
+    } catch (e) {
+        try {
+            tx.abort();
+        } catch { /* it already is */ }
+        await tx.done.catch(() => undefined);
+        throw e;
+    }
+}
+
+/** Everything of it is on the server. */
+export const sent = (p: ProjectInfo): boolean => p.server?.stamp === p.stamp;
+export async function markSent(id: Id, server: {rev: number; stamp: string}): Promise<void> {
+    const tx = (await db()).transaction('projects', 'readwrite'), info = await tx.store.get(id);
+    if (info) await tx.store.put({...info, server});
+    await tx.done;
+}
+export interface FromServer { doc: HomeDoc; rev: number; stamp: string; at: number; created: number }
+/**
+ * The state of the server takes the place of the one here, which stays as a version. Only when nothing here is unknown to the server;
+ * with `copy` what is here goes on under that id first (both have changed), in the same transaction: nothing is ever in no place.
+ */
+export async function takeOver(id: Id, from: FromServer, copy?: {id: Id; name?: string}): Promise<boolean> {
+    const tx = (await db()).transaction(['projects', 'docs', 'versions'], 'readwrite', {durability: 'strict'});
+    const projects = tx.objectStore('projects'), docs = tx.objectStore('docs'), versions = tx.objectStore('versions');
+    try {
+        const info = await projects.get(id), row = await docs.get(id), now = Date.now();
+        if (info && !sent(info) && !copy) {
+            await tx.done;
+            return false;
+        }
+        if (copy && info && row) {
+            const name = copy.name ?? info.name;
+            await docs.put({...row, id: copy.id, doc: {...row.doc, name}});
+            await projects.put({id: copy.id, name, created: now, saved: now, rev: 1, stamp: newId('save')});
+        } else if (info && row) {
+            const times = (await versions.getAllKeys(all(id))).map(k => k[1]);
+            if (info.saved > (times.at(-1) ?? 0)) {
+                await versions.put({projectId: id, time: info.saved, name: info.name, doc: row.doc});
+                for (const t of surplusVersions([...times, info.saved], now)) await versions.delete([id, t]);
+            }
+        }
+        await docs.put({id, doc: from.doc});
+        await projects.put({
+            id, name: from.doc.name, created: info?.created ?? from.created, saved: Math.max(from.at, (info?.saved ?? 0) + 1), rev: (info?.rev ?? 0) + 1, stamp: from.stamp,
+            past: [...(info?.past ?? []), ...(info ? [info.stamp] : [])].slice(-50), server: {rev: from.rev, stamp: from.stamp},
+        });
+        await tx.done;
+        return true;
     } catch (e) {
         try {
             tx.abort();

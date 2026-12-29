@@ -40,6 +40,15 @@ function setup(...script: ((hear: Hearing, signal: AbortSignal) => Turn | Promis
     return {opened, provider, editor, store: editor.store, chat, log, last, words, results};
 }
 
+/** a keeper as the browser has one */
+function shelf() {
+    const all = new Map<string, Kept>();
+    const keeper: Keeper = {
+        load: async house => structuredClone({kept: all.get(house) ?? null, draft: null}), save: async (house, k) => void all.set(house, structuredClone(k)), draft: async () => undefined, clear: async house => void all.delete(house),
+    };
+    return {keeper, all};
+}
+
 describe('the conversation', () => {
     it('builds in steps, and all of an answer can be taken back at once', async () => {
         const s = setup(() => turn('tools', build('a', 'Haus bauen', HOUSE)), () => turn('tools', build('b', 'Sofa stellen', {op: 'item', type: 'sofa-3', at: [3, 3], back_to: 'left'}, {op: 'fly'})),
@@ -127,7 +136,7 @@ describe('the conversation', () => {
     it('is there again after the page was thrown away, in the middle of a step too', async () => {
         let stored: Kept | null = null, draft: Draft | null = null;
         const keeper: Keeper = {
-            load: async () => structuredClone({kept: stored, draft}), save: async k => void (stored = structuredClone(k)), draft: async d => void (draft = structuredClone(d)), clear: async () => void (stored = null),
+            load: async () => structuredClone({kept: stored, draft}), save: async (_, k) => void (stored = structuredClone(k)), draft: async d => void (draft = structuredClone(d)), clear: async () => void (stored = null),
         };
         const s = setup(() => turn('tools', build('a', 'Haus', HOUSE)), () => new Promise(() => undefined));
         const chat = new Chat(s.editor, s.provider, async () => null, keeper);
@@ -148,14 +157,13 @@ describe('the conversation', () => {
     });
     it('does not go on with a conversation about another house', async () => {
         const s = setup(() => turn('done'));
-        let stored: Kept | null = null;
-        const keeper: Keeper = {load: async () => ({kept: stored, draft: null}), save: async k => void (stored = k), draft: async () => undefined, clear: async () => void (stored = null)};
+        const {keeper, all} = shelf();
         await new Chat(s.editor, s.provider, async () => null, keeper).send('x');
         s.store.load(emptyHome('Anderes'));
         const again = new Chat(s.editor, s.provider, async () => null, keeper);
         await again.wake();
         expect(again.entries).toEqual([]);
-        await vi.waitFor(() => expect(stored).toBeNull());
+        expect(all.size).toBe(1);
     });
     it('tells the model what was wrong with its input', async () => {
         const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -164,6 +172,49 @@ describe('the conversation', () => {
         expect(s.results(1).map(r => (r.content[0] as {text: string}).text)).toEqual(['operations: is missing', 'there is no tool "fly"', 'there is no photo9; there are no photos']);
         expect(quiet).not.toHaveBeenCalled();
         quiet.mockRestore();
+    });
+    it('every house has its own conversation, and it is there again when the house is', async () => {
+        const s = setup(() => turn('done'), () => turn('done')), {keeper} = shelf(), chat = new Chat(s.editor, s.provider, async () => null, keeper), first = s.store.doc;
+        await chat.wake();
+        await chat.send('Haus eins');
+        s.store.load(emptyHome('Anderes'));
+        expect(chat.entries).toHaveLength(0);
+        await chat.send('Haus zwei');
+        s.store.load(first);
+        await vi.waitFor(() => expect(chat.entries).toMatchObject([{text: 'Haus eins'}, {end: 'done'}]));
+        chat.reset();
+        s.store.load(emptyHome('Drittes'));
+        s.store.load(first);
+        await new Promise(go => setTimeout(go, 20));
+        expect(chat.entries).toHaveLength(0);
+    });
+    it('an answer never goes on in another house: it stops, and can be gone on with in its own', async () => {
+        const other = emptyHome('Anderes');
+        const s = setup(() => { s.store.load(other); return turn('tools', build('a', 'x', HOUSE)); }, () => turn('done')), {keeper} = shelf(), first = s.store.doc;
+        const chat = new Chat(s.editor, s.provider, async () => null, keeper);
+        await chat.wake();
+        await chat.send('Bau');
+        await vi.waitFor(() => expect(chat.entries).toHaveLength(0));
+        expect(Object.keys(s.store.doc.walls)).toHaveLength(0);
+        expect(chat.busy).toBe(false);
+        s.store.load(first);
+        await vi.waitFor(() => expect(chat.entries).toHaveLength(2));
+        const a = chat.entries[1] as Answer;
+        expect(a.end).toBe('lost');
+        // every call has its answer, or the conversation could not go on
+        expect(s.results(1)).toMatchObject([{id: 'a', failed: true}]);
+        await chat.resume(a);
+        expect(a.end).toBe('done');
+    });
+    it('goes along when the house has to go on as a copy', async () => {
+        const s = setup(() => turn('done')), {keeper, all} = shelf(), told = new Set<() => void>();
+        const where = {projectId: 'p1', cameFrom: null as string | null, subscribe: (f: () => void) => (told.add(f), () => told.delete(f))};
+        const chat = new Chat(s.editor, s.provider, async () => null, keeper, where);
+        await chat.send('x');
+        Object.assign(where, {projectId: 'p2', cameFrom: 'p1'});
+        told.forEach(f => f());
+        expect(chat.entries).toHaveLength(2);
+        await vi.waitFor(() => expect([...all.keys()]).toEqual(['p1', 'p2']));
     });
     it('begins anew with another house', async () => {
         const s = setup(() => turn('done'));

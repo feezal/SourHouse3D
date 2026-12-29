@@ -1,7 +1,7 @@
 // Furniture libraries (.sh3f): a ZIP with a properties file that lists the pieces, and their models.
 import {strFromU8} from 'fflate';
 import {r4} from '../../geom/vec.ts';
-import {contentId} from '../assets.ts';
+import {contentId} from '../content-id.ts';
 import {pathPolygons} from './path.ts';
 import {ImportError} from './fault.ts';
 import {Archive} from './home-xml.ts';

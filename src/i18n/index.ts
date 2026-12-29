@@ -36,3 +36,14 @@ export function fmtLength(m: number, digits = 2): string {
     return `${m.toLocaleString(lang, {minimumFractionDigits: digits, maximumFractionDigits: digits})} m`;
 }
 export const fmtArea = (m2: number): string => `${m2.toLocaleString(lang, {minimumFractionDigits: 2, maximumFractionDigits: 2})} m²`;
+/** "today, 14:20"; the year only when it is another one */
+export function fmtWhen(time: number, now = new Date()): string {
+    const d = new Date(time), lang = language();
+    const clock = d.toLocaleTimeString(lang, {hour: '2-digit', minute: '2-digit'});
+    const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((midnight(now) - midnight(d)) / 86_400_000);
+    const day = days === 0 || days === 1
+        ? new Intl.RelativeTimeFormat(lang, {numeric: 'auto'}).format(-days, 'day')
+        : d.toLocaleDateString(lang, {day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : {year: 'numeric'})});
+    return `${day}, ${clock}`;
+}

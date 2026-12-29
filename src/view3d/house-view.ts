@@ -556,6 +556,8 @@ export class HouseView extends LitElement {
     }
     #lastRay: Ray | null = null;
     #ray(e: {clientX: number; clientY: number}): Ray {
+        // shown again a moment ago: a quick hand presses before the observer has said how large the view is
+        if (!this.#width) this.#resize();
         // put away in the middle of a drag (the layout changed): the hand is still heard, but there is no picture it could point into
         if (!this.#width && this.#lastRay) return this.#lastRay.clone();
         const {x, y} = this.#local(e);
@@ -842,15 +844,15 @@ export class HouseView extends LitElement {
     #resize(): void {
         const w = this.clientWidth, h = this.clientHeight;
         if (!this.#stage) return;
-        // hidden behind the plan: nothing is drawn, everything is kept
-        this.#width = w;
-        this.#height = h;
+        // hidden behind the plan: nothing is drawn, everything is kept, also the height: a drag that ends now still asks for pixels per metre
         if (!w || !h) {
             this.#width = 0;
             cancelAnimationFrame(this.#frame);
             this.#frame = 0;
             return;
         }
+        this.#width = w;
+        this.#height = h;
         this.#stage.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
         this.#stage.renderer.setSize(w, h, false);
         const c = this.#stage.renderer.domElement;

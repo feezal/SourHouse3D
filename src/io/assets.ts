@@ -7,27 +7,13 @@
 // The id is made from the content: the same file twice is one asset, in all projects together. Bytes no project and no version refers to
 // are swept away after a day. When a project is opened, its bytes are there before the document is loaded.
 import type {Asset, Id} from '../model/types.ts';
+import {contentId} from './content-id.ts';
 import {db} from './db.ts';
 
 const memory = new Map<Id, Uint8Array<ArrayBuffer>>();
 const listeners = new Set<(id: Id) => void>();
 /** in memory only: the browser did not take them */
 const homeless = new Set<Id>();
-
-/** Two 53-bit hashes. crypto.subtle is missing on plain http, and nobody attacks their own house. */
-export function contentId(bytes: Uint8Array): string {
-    const hash = (seed: number): string => {
-        let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed;
-        for (const x of bytes) {
-            a = Math.imul(a ^ x, 2654435761);
-            b = Math.imul(b ^ x, 1597334677);
-        }
-        a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-        b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-        return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0');
-    };
-    return `asset-${hash(1)}${hash(2)}`;
-}
 
 /** Keeps the bytes and gives back the entry for `doc.assets`. In memory at once, in the database when the promise is done. */
 export async function putAsset(bytes: Uint8Array, meta: Omit<Asset, 'id'>): Promise<Asset> {

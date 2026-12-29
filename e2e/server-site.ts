@@ -10,7 +10,10 @@ const words = (text: string): string => ([
     ['message_delta', {delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 5}}], ['message_stop', {}],
 ] as [string, object][]).map(([type, e]) => `event: ${type}\ndata: ${JSON.stringify({type, ...e})}\n\n`).join('');
 
-export interface Site { url: string; asked: Asked[]; b: Backend; p: Provider; stop(): Promise<void> }
+export interface Site { url: string; asked: Asked[]; b: Backend; p: Provider;
+    /** the server comes back after `b.stop(true)`, with what it had */
+    again(): Promise<void>;
+    stop(): Promise<void> }
 /** `login`: one has to sign in, at the provider of oidc-kit */
 export async function site(pages: string, login = false): Promise<Site> {
     const m = await fakeModel((_, res) => { res.writeHead(200, {'content-type': 'text/event-stream'}); res.end(words('Hallo vom Server')); });
@@ -21,12 +24,14 @@ export async function site(pages: string, login = false): Promise<Site> {
             res.writeHead(r.statusCode!, r.headers);
             r.pipe(res);
         });
-        to.on('error', () => res.destroy());
+        // nginx says so when the server is away
+        to.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
         res.on('close', () => to.destroy());
         req.pipe(to);
     });
     await new Promise<void>(go => front.listen(0, go));
     const url = `http://localhost:${(front.address() as AddressInfo).port}`, p = await provider();
-    b = await backend({SH_UPSTREAM: m.url, ...(login ? withLogin(p, url) : {})});
-    return {url, asked: m.asked, b, p, stop: async () => { front.closeAllConnections(); front.close(); m.stop(); p.stop(); await b.stop(); }};
+    const env = {SH_UPSTREAM: m.url, ...(login ? withLogin(p, url) : {})};
+    b = await backend(env);
+    return {url, asked: m.asked, get b() { return b; }, p, again: async () => { b = await backend(env, b.data); }, stop: async () => { front.closeAllConnections(); front.close(); m.stop(); p.stop(); await b.stop(); }};
 }

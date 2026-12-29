@@ -44,8 +44,14 @@ export type Entry = Mine | Answer;
 /** more rounds than any house needs; it is there so that a model that goes in circles does not do it on the person's bill */
 const ROUNDS = 60;
 
+/** Which house is open: a conversation belongs to one. The session of `io` is it; `cameFrom`: the open house went on as a copy of that one. */
+export interface Where { readonly projectId: Id; readonly cameFrom: Id | null; subscribe(fn: () => void): () => void }
+const byDocument = ({store}: Editor): Where => ({
+    get projectId() { return store.doc.id; }, cameFrom: null, subscribe: fn => store.subscribe(e => { if (e === 'doc') fn(); }),
+});
+
 /** What is kept over a reload. Documents are not in here, only what they are recognised by. */
-interface Memory { docId: Id; entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; after: string; session: Dump['head'] }
+interface Memory { entries: Entry[]; usage: Usage; count: number; refs: unknown; known: string; after: string; session: Dump['head'] }
 /** Is it the same house as before the reload? */
 function mark(doc: HomeDoc | null): string {
     if (!doc) return '';
@@ -73,30 +79,74 @@ export class Chat {
     #count = 0;
     /** the house as the model knows it */
     #known: HomeDoc | null = null;
-    #docId: Id;
+    #where: Where;
+    /** the house this conversation is about */
+    #house: Id;
+    #ending: Promise<void> | null = null;
+    /** from one house to the next */
+    #moving: Promise<void> | null = null;
+    #woken = false;
     #listeners = new Set<() => void>();
     #off: () => void;
 
-    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null) {
+    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null) {
         this.#keeper = keeper;
         this.#editor = editor;
         this.#provider = provider;
         this.#photograph = photograph;
-        this.#docId = editor.store.doc.id;
-        this.#off = editor.store.subscribe(e => {
-            // another house: what was said was not about this one
-            if (e === 'doc' && editor.store.doc.id !== this.#docId) this.reset();
-            else if (e === 'doc' || e === 'history') this.#tell();
+        this.#where = where ?? byDocument(editor);
+        this.#house = this.#where.projectId;
+        const offs = [this.#where.subscribe(() => this.#look()), editor.store.subscribe(e => {
+            if (e === 'doc' || e === 'history') this.#tell();
+        })];
+        this.#off = () => offs.forEach(f => f());
+    }
+    /** Another house has its own conversation. An answer that is going on is stopped cleanly, and can be gone on with where it belongs. */
+    #look(): void {
+        const {projectId, cameFrom} = this.#where;
+        if (projectId === this.#house || this.#moving) return;
+        if (cameFrom === this.#house) {
+            this.#house = projectId;
+            return this.#keep();
+        }
+        const go = async (): Promise<void> => {
+            this.stop();
+            await this.#ending;
+            this.#empty();
+            if (this.#woken) await this.#load();
+        };
+        // at once when nothing is going on: nobody shall see what was said about the other one
+        if (!this.#running) this.#empty();
+        this.#moving = go().finally(() => {
+            this.#moving = null;
+            this.#look();
+            this.#tell();
         });
+    }
+    #empty(): void {
+        this.#house = this.#where.projectId;
+        this.#session = null;
+        this.#refs = new Refs();
+        this.#known = null;
+        this.#count = 0;
+        this.entries = [];
+        this.usage = NOTHING;
+        this.photos.clear();
+        this.#tell();
     }
     /** Goes on where the page was left. */
     async wake(): Promise<void> {
-        const found = await this.#keeper?.load();
-        if (!found) return;
+        this.#woken = true;
+        await this.#moving;
+        await this.#load();
+    }
+    async #load(): Promise<void> {
+        const house = this.#house, found = await this.#keeper?.load(house, this.#editor.store.doc.id);
+        if (!found || house !== this.#house) return;
         // whoever was quicker than the database keeps what they have written
         if (found.draft && !this.draft.text && !this.draft.photos.length) this.draft = found.draft;
         const m = found.kept?.head as Memory | undefined, doc = this.#editor.store.doc;
-        if (found.kept && m && m.docId === doc.id && !this.entries.length) {
+        if (found.kept && m && !this.entries.length) {
             const now = mark(doc);
             this.entries = m.entries;
             this.usage = m.usage;
@@ -110,7 +160,7 @@ export class Chat {
                 if (m.after && m.after === now) last.after = doc;
                 if (!last.end) this.#close(last, 'lost');
             }
-        } else if (found.kept && !this.entries.length) void this.#keeper?.clear().then(() => this.keepDraft());
+        }
         this.#tell();
     }
     keepDraft(): void {
@@ -120,10 +170,10 @@ export class Chat {
         if (!this.#keeper || !this.#session) return;
         const {head, said: words} = this.#session.dump(), last = this.entries.at(-1);
         const memory: Memory = {
-            docId: this.#docId, usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), after: mark(last?.who === 'it' ? last.after : null), session: head,
+            usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), after: mark(last?.who === 'it' ? last.after : null), session: head,
             entries: this.entries.map(e => (e.who === 'it' ? {...e, after: null, pieces: e.pieces.map(p => ({...p}))} : e)),
         };
-        void this.#keeper.save({head: memory, said: [...words], photos: [...this.photos.values()]});
+        void this.#keeper.save(this.#house, {head: memory, said: [...words], photos: [...this.photos.values()]});
     }
     /** photo1, photo2, …: the model calls them by these names, so none is given twice */
     nextPhoto(): string {
@@ -149,19 +199,12 @@ export class Chat {
     stop(): void {
         this.#running?.abort();
     }
-    /** A new conversation. */
+    /** A new conversation about this house. */
     reset(): void {
         this.stop();
-        if (this.entries.length) void this.#keeper?.clear().then(() => this.keepDraft());
+        void this.#keeper?.clear(this.#house);
         this.#running = null;
-        this.#session = null;
-        this.#refs = new Refs();
-        this.#known = null;
-        this.#docId = this.#editor.store.doc.id;
-        this.entries = [];
-        this.usage = NOTHING;
-        this.photos.clear();
-        this.#tell();
+        this.#empty();
     }
 
     /** The steps of an answer can be taken back together as long as nothing else has happened since. */
@@ -177,7 +220,9 @@ export class Chat {
     }
 
     async send(text: string, photos: readonly Photo[] = []): Promise<void> {
+        if (this.#moving) await this.#moving;
         if (this.#running) return;
+        photos = this.#named(photos);
         const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING, solid: 0};
         this.entries = [...this.entries, {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb}))}, answer];
         for (const p of photos) this.photos.set(p.id, p);
@@ -199,6 +244,13 @@ export class Chat {
         this.#tell();
     }
 
+    /** What was picked while another conversation was open may have a name this one has given already. */
+    #named(photos: readonly Photo[]): readonly Photo[] {
+        if (!photos.some(p => this.photos.has(p.id))) return photos;
+        let n = Math.max(0, ...[...this.photos.keys()].map(id => Number(id.slice(5)) || 0));
+        return photos.map(p => ({...p, id: `photo${++n}`}));
+    }
+
     canResume(a: Answer): boolean {
         return !this.#running && a === this.entries.at(-1) && RESUMABLE.includes(a.end);
     }
@@ -216,8 +268,12 @@ export class Chat {
         await this.#run(session, a);
     }
 
+    get #here(): boolean {
+        const {projectId, cameFrom} = this.#where;
+        return projectId === this.#house || cameFrom === this.#house;
+    }
     #place(): Workplace {
-        return {editor: this.#editor, refs: this.#refs, levelId: this.#editor.store.levelId, photos: this.photos, photograph: this.#photograph};
+        return {editor: this.#editor, refs: this.#refs, levelId: this.#editor.store.levelId, photos: this.photos, photograph: this.#photograph, still: () => this.#here};
     }
     /** What is left hanging is no longer going on. */
     #close(a: Answer, end: End): void {
@@ -226,7 +282,10 @@ export class Chat {
         if (RESUMABLE.includes(end)) a.pieces = a.pieces.filter((p, i) => i < a.solid || (p.kind === 'step' && (p.state === 'done' || p.state === 'partly')));
         for (const p of a.pieces) if (p.kind === 'step' && (p.state === 'coming' || p.state === 'running')) p.state = 'failed';
     }
-    async #run(session: Session, answer: Answer): Promise<void> {
+    #run(session: Session, answer: Answer): Promise<void> {
+        return this.#ending = this.#answer(session, answer);
+    }
+    async #answer(session: Session, answer: Answer): Promise<void> {
         const run = this.#running = new AbortController();
         let end: End;
         this.#keep();
@@ -241,6 +300,8 @@ export class Chat {
                 if (!(e instanceof ProviderError)) console.error('assistant', e);
             }
         }
+        // the house was left, not the answer: it can go on when somebody comes back
+        if (end === 'stopped' && !this.#here) end = 'lost';
         this.#close(answer, end);
         // another conversation has begun meanwhile: this one is not kept any more
         if (this.#running !== run) return;
@@ -300,6 +361,8 @@ export class Chat {
                         answer.after = this.#known = done.made;
                     }
                     if (step && done.picture) step.picture = done.picture;
+                    // a picture of another house would mislead it
+                    if (!done.made && !this.#here) throw new Error('another house has been opened');
                     results.push({id: c.id, failed: done.failed, content: done.content});
                     say(done.failed ? 'failed' : done.partly ? 'partly' : 'done');
                 } catch (e) {

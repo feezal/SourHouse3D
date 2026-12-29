@@ -1,5 +1,7 @@
 // The optional server (server/server.mjs) that keeps things for all devices, and who is signed in there. Where the page is only a
 // folder of files there is none, and everything stays in the browser.
+import {newId} from '../model/doc.ts';
+
 export interface Person { id: string; name: string }
 export interface Server {
     /** where it is, without a slash at the end; the model is asked through it too */
@@ -7,6 +9,8 @@ export interface Server {
     /** one has to sign in there */
     login: boolean;
     user: Person | null;
+    /** it keeps houses, and this person may see them */
+    projects: boolean;
     /** it has an Anthropic key; the last characters, to tell it from others; who put it there or took it away, and when */
     key: boolean;
     ends: string;
@@ -40,8 +44,42 @@ export const letIn = (s: Server | null | undefined): s is Server => Boolean(s &&
 
 /** The session is over, whoever noticed it. */
 export function signedOut(): void {
-    if (known?.user) learn({...known, user: null, key: false, ends: ''});
+    if (known?.user) learn({...known, user: null, projects: false, key: false, ends: ''});
 }
+/** nobody answered */
+export class Unreachable extends Error {}
+/** This device, so that the server can say where somebody worked last. No name and no trace of the machine, just a number. */
+let device = '';
+export function thisDevice(): string {
+    if (device) return device;
+    try {
+        device = localStorage.getItem('sh.device') ?? '';
+        if (!device) localStorage.setItem('sh.device', device = newId('device'));
+    } catch {
+        device ||= newId('device');
+    }
+    return device;
+}
+/** What sort of device this is, to tell two houses of the same name apart in the list. */
+export function kindOfDevice(): 'iPhone' | 'iPad' | 'Android' | 'Computer' {
+    const {userAgent: is, maxTouchPoints: fingers} = navigator;
+    // an iPad says it is a Mac
+    return is.includes('iPhone') ? 'iPhone' : is.includes('iPad') || (is.includes('Macintosh') && fingers > 1) ? 'iPad' : is.includes('Android') ? 'Android' : 'Computer';
+}
+/** A question to the server. Throws `Unreachable` when nobody answers in time; whoever is not signed in any more is noticed. */
+export async function call(path: string, init: RequestInit = {}, patience = 30_000): Promise<Response> {
+    let r: Response;
+    try {
+        r = await fetch(`${base()}/${path}`, {...init, headers: {...OURS, 'x-device': thisDevice(), ...init.headers as Record<string, string>}, cache: 'no-store', signal: init.signal ?? AbortSignal.timeout(patience)});
+    } catch (e) {
+        throw new Unreachable(e instanceof Error ? e.message : String(e));
+    }
+    if (r.status === 401) signedOut();
+    // what stands before the server says so when it is not there
+    if ([401, 502, 503, 504].includes(r.status)) throw new Unreachable(`${r.status}`);
+    return r;
+}
+
 async function request(path: string, init: RequestInit = {}): Promise<Server | null> {
     const r = await fetch(`${base()}/${path}`, {...init, headers: {...OURS, ...init.headers as Record<string, string>}, cache: 'no-store'});
     if (r.status === 401) signedOut();
@@ -51,8 +89,8 @@ async function request(path: string, init: RequestInit = {}): Promise<Server | n
         if (init.method || r.status >= 500) throw new Error(`the server said ${r.status}`);
         return null;
     }
-    const {login, user, key, ends = '', by = '', at = 0} = said;
-    return {base: base(), login: login === true, user: user ?? null, key: key === true, ends, by, at};
+    const {login, user, projects, key, ends = '', by = '', at = 0} = said;
+    return {base: base(), login: login === true, user: user ?? null, projects: projects === true, key: key === true, ends, by, at};
 }
 /** Is there one? Asked once, and again with `anew`. */
 export async function findServer(anew = false): Promise<Server | null> {

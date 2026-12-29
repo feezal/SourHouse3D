@@ -121,7 +121,7 @@ test('keeps the photo, the words and the conversation when the browser throws th
     await panel.locator('#new').tap();
     await page.waitForTimeout(500);
     const left = await page.evaluate(() => new Promise<number[]>((ok, no) => {
-        const r = indexedDB.open('sourhouse-assistant');
+        const r = indexedDB.open('sourhouse-chats');
         r.addEventListener('error', () => no(r.error!));
         r.addEventListener('success', () => {
             const tx = r.result.transaction(['said', 'photos']), counts = ['said', 'photos'].map(s => tx.objectStore(s).count());
@@ -169,4 +169,49 @@ test('passes the project on over the share sheet', async ({page}) => {
     await expect(panel.locator('.it .text')).toHaveText('Ja.', {timeout: 40_000});
     await panel.locator('#pass').tap();
     await expect.poll(() => page.evaluate(() => (window as unknown as {shared?: unknown[]}).shared?.[0])).toBe('Mein Haus.sourhouse');
+});
+
+test('every house has its conversation, and the one from before there were several is found again', async ({page}) => {
+    test.setTimeout(90_000);
+    await model(page, [[ROOM], [{text: 'Erstes Haus.'}], [ROOM], [{text: 'Zweites Haus.'}]]);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel'), said = panel.locator('.it .text');
+    const ask = async (answer: string) => {
+        await panel.locator('textarea').fill('Bau das');
+        await panel.locator('#send').tap();
+        await expect(said).toHaveText(answer, {timeout: 40_000});
+        await expect.poll(() => page.locator('sh-top-bar #save-state').getAttribute('class')).toContain('saved');
+        await page.waitForTimeout(500);
+    };
+    await ask('Erstes Haus.');
+    // back to how it was kept before: one conversation, known by the document
+    await page.evaluate(() => new Promise<void>((ok, no) => {
+        const doc = window.sourhouse.editor.store.doc.id, a = indexedDB.open('sourhouse-chats');
+        a.addEventListener('success', () => {
+            const tx = a.result.transaction(['heads', 'said', 'photos'], 'readwrite'), head = tx.objectStore('heads').getAll(), words = tx.objectStore('said').getAll();
+            for (const s of ['heads', 'said', 'photos']) tx.objectStore(s).clear();
+            tx.addEventListener('complete', () => {
+                a.result.close();
+                const b = indexedDB.open('sourhouse-assistant', 1);
+                b.addEventListener('success', () => {
+                    const t = b.result.transaction(['head', 'said'], 'readwrite');
+                    t.objectStore('head').put({own: 'x', head: {...(head.result[0] as {head: object}).head, docId: doc}}, 'chat');
+                    words.result.forEach((w, i) => t.objectStore('said').put(w, i));
+                    t.addEventListener('complete', () => { b.result.close(); ok(); });
+                    t.addEventListener('error', () => no(t.error!));
+                });
+            });
+        });
+    }));
+    await page.reload();
+    await expect(said).toHaveText('Erstes Haus.');
+    const first = await page.evaluate(() => sessionStorage.getItem('sh.project'));
+    await page.evaluate(() => window.sourhouse.editor.run('file.new'));
+    await expect(said).toHaveCount(0);
+    await ask('Zweites Haus.');
+    await page.evaluate(() => window.sourhouse.editor.run('file.projects'));
+    await page.locator(`sh-projects [data-id="${first}"] .open`).tap();
+    await expect(said).toHaveText('Erstes Haus.');
+    await page.reload();
+    await expect(said).toHaveText('Erstes Haus.');
+    expect(errors).toEqual([]);
 });

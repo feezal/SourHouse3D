@@ -1,6 +1,6 @@
 import {expect, test} from 'vitest';
 import {strToU8, zipSync} from 'fflate';
-import {contentId} from '../src/io/assets.ts';
+import {contentId} from '../src/io/content-id.ts';
 import {packProject, unpackProject} from '../src/io/project-file.ts';
 import {readHome} from '../src/io/validate.ts';
 import {surplusVersions} from '../src/io/versions.ts';

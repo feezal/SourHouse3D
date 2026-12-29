@@ -26,6 +26,18 @@ export type StoreEvent = 'doc' | 'selection' | 'hover' | 'level' | 'history';
 
 const LIMIT = 300;
 
+/** Where in `next` a number is none (NaN, Infinity); null: nowhere. Looks only at what is not shared with `was`, so a drag pays for what it drags. */
+function unsound(next: unknown, was: unknown, path = ''): string | null {
+    if (typeof next === 'number') return Number.isFinite(next) ? null : `${path} = ${next}`;
+    if (next === was || typeof next !== 'object' || next === null) return null;
+    const old = (typeof was === 'object' && was !== null ? was : {}) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(next)) {
+        const found = unsound(v, old[k], path ? `${path}.${k}` : k);
+        if (found) return found;
+    }
+    return null;
+}
+
 export class Store {
     #doc: HomeDoc;
     #levelId: Id;
@@ -94,7 +106,7 @@ export class Store {
     /** One undoable step — or, between begin() and commit(), a part of it. */
     update(label: string, recipe: Recipe): void {
         const before = this.#doc;
-        const next = this.#apply(before, recipe);
+        const next = this.#sound(label, this.#apply(before, recipe), before);
         if (next === before) return;
         if (!this.#open) this.#push({doc: before, label});
         this.#doc = next;
@@ -112,7 +124,20 @@ export class Store {
 
     /** What a recipe would make of a document, rooms and all, without touching the open one: for whoever tries several things first. */
     derive(base: HomeDoc, recipe: Recipe): HomeDoc {
-        return this.#apply(base, recipe);
+        const next = this.#apply(base, recipe), wrong = unsound(next, base);
+        if (wrong) throw new Error(`no number: ${wrong}`);
+        return next;
+    }
+    /**
+     * The last door before the house is kept: a number that is none would cost its owner the wall or the roof it belongs to, because that is
+     * left out when the house is opened again. The change is refused and the document stays as it was; the error is loud, for the fault is
+     * where the number was made.
+     */
+    #sound(label: string, next: HomeDoc, before: HomeDoc): HomeDoc {
+        const wrong = unsound(next, before);
+        if (!wrong) return next;
+        console.error(`"${label}" refused, no number: ${wrong}`);
+        return before;
     }
     /** Takes over what was made with `derive`, as one step. */
     adopt(label: string, next: HomeDoc): void {
@@ -137,7 +162,7 @@ export class Store {
     preview(recipe: Recipe): void {
         // undone, or another house was opened, while the hand is still moving: what it does now belongs to no step and could not be undone
         if (!this.#open) return;
-        const next = this.#apply(this.#open.doc, recipe);
+        const next = this.#sound(this.#open.label, this.#apply(this.#open.doc, recipe), this.#doc);
         if (next === this.#doc) return;
         this.#doc = next;
         this.#prune();

@@ -21,7 +21,7 @@ const ask = (b: Backend, body: string | Uint8Array<ArrayBuffer> = '{"a":1}', ini
 
 test('keeps the key for itself: a file nobody else reads, four characters for the page, nothing in the log', async () => {
     const {b} = await start();
-    expect(await (await fetch(`${b.url}/api/status`, {headers: OURS})).json()).toEqual({service: 'sourhouse', login: false, user: null, key: false, ends: '', by: '', at: 0});
+    expect(await (await fetch(`${b.url}/api/status`, {headers: OURS})).json()).toEqual({service: 'sourhouse', login: false, user: null, projects: false, key: false, ends: '', by: '', at: 0});
     const said = [await put(b, KEY), await fetch(`${b.url}/sub/folder/api/status`, {headers: OURS}), await ask(b)];
     expect(await said[1]!.clone().json()).toMatchObject({service: 'sourhouse', key: true, ends: 'wxyz'});
     for (const r of said) expect(await r.text() + JSON.stringify([...r.headers])).not.toContain('for-tests-only');

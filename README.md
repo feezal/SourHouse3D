@@ -54,6 +54,7 @@ Open <http://localhost:5273>. The welcome card offers an example house; or drag 
 | Floor plan (SVG 1:100, PNG) | | ✓ |
 
 Your houses are saved in the browser as you work. Clearing the site's data deletes them, so save a file (`Ctrl+S`) now and then.
+With the [optional server](server/README.md) and its login they are there too, and open on all your devices.
 
 ## Keys worth knowing
 

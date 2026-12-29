@@ -1,6 +1,7 @@
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
+import type {HomeDoc} from '../src/model/types.ts';
 import {Editor} from '../src/app/editor.ts';
 import {signedArea, leftOf} from '../src/geom/vec.ts';
 import {MeshBuilder} from '../src/geom/mesh.ts';
@@ -48,4 +49,30 @@ test('a box looks outwards', () => {
 test('the model is built once per document', () => {
     const e = new Editor();
     expect(e.model).toBe(e.model);
+});
+
+test('a number that is none never gets into the document, and is said aloud', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const s = new Store(emptyHome('a')), id = s.levelId, height = (v: number) => (d: HomeDoc) => void (d.levels[0]!.height = v);
+    const was = s.doc;
+    s.update('height', height(NaN));
+    expect(s.doc).toBe(was);
+    expect(s.canUndo).toBe(false);
+    expect(said.mock.lastCall?.join(' ')).toContain('levels.0.height');
+    // a drag stays at its last good place, and goes on from there
+    s.begin('drag');
+    s.preview(height(2.6));
+    s.preview(height(Infinity));
+    expect(s.doc.levels[0]!.height).toBe(2.6);
+    s.preview(height(2.7));
+    s.preview(height(NaN));
+    s.commit();
+    expect(s.doc.levels[0]!.height).toBe(2.7);
+    s.undo();
+    expect(s.doc).toBe(was);
+    expect(s.levelId).toBe(id);
+    // whoever tries things out is told: the assistant takes back that one operation
+    expect(() => s.derive(s.doc, height(NaN))).toThrow('levels.0.height');
+    expect(said).toHaveBeenCalledTimes(3);
+    said.mockRestore();
 });

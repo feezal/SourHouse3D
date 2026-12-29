@@ -27,6 +27,7 @@ import './assistant-panel.ts';
 import {anthropic} from '../assistant/anthropic.ts';
 import {Chat} from '../assistant/chat.ts';
 import {readSettings} from '../assistant/settings.ts';
+import {session} from '../io/index.ts';
 import '../plan2d/plan-view.ts';
 import '../view3d/house-view.ts';
 
@@ -161,7 +162,10 @@ export class AppShell extends ShElement {
 
     #toggleAssistant(): void {
         if (!this.#chat) {
-            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), keeper());
+            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), keeper(), session());
+            // another device's state of the house waits until the answer is done
+            const s = session();
+            if (s) s.held = () => chat.busy;
             chat.subscribe(() => this.#awake?.want(chat.busy && (PHONE?.matches ?? false)));
             void chat.wake();
         }

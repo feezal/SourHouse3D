@@ -22,6 +22,8 @@ export interface Workplace {
     levelId: Id;
     photos: ReadonlyMap<string, Photo>;
     photograph: Photograph;
+    /** false: another house has been opened meanwhile */
+    still: () => boolean;
 }
 export interface Done {
     content: Content[];
@@ -100,6 +102,7 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     const {editor} = at, {store} = editor;
     // the person is pulling at something: their hand goes first
     for (let i = 0; i < 200 && store.busy; i++) await new Promise(go => setTimeout(go, 100));
+    if (!at.still()) throw new Problem('not done: the person has opened another house');
     if (store.busy) throw new Problem('the person is working on the house at this moment; try again');
     const before = store.doc, empty = !Object.keys(before.walls).length && !Object.keys(before.items).length;
     const start = levelOf(before, at.levelId) ? at.levelId : store.levelId;

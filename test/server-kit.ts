@@ -1,6 +1,6 @@
 // The real server in a process of its own, with a model behind it that this file plays.
-import {spawn, type ChildProcess} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import http, {type IncomingHttpHeaders} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -22,8 +22,15 @@ export async function fakeModel(play: Play): Promise<{url: string; asked: Asked[
     return {url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, asked, stop: () => { s.closeAllConnections(); s.close(); }};
 }
 
+// what the server needs of the program; made anew each time, it takes a moment only
+let bundled = false;
+function bundle(): void {
+    if (!bundled) execFileSync(process.execPath, [join(import.meta.dirname, '../scripts/server-bundle.mjs')]);
+    bundled = existsSync(join(import.meta.dirname, '../server/house.mjs'));
+}
 export interface Backend { url: string; port: number; data: string; log(): string; stop(keep?: boolean): Promise<void> }
 export async function backend(env: Record<string, string>, data = mkdtempSync(join(tmpdir(), 'sh-server-'))): Promise<Backend> {
+    bundle();
     const p: ChildProcess = spawn(process.execPath, [join(import.meta.dirname, '../server/server.mjs')], {env: {PATH: process.env['PATH'], SH_PORT: '0', SH_DATA: data, ...env}});
     let log = '';
     const port = await new Promise<number>((go, no) => {

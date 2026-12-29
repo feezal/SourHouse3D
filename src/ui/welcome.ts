@@ -1,6 +1,7 @@
 // The first moment: no dialog, one sentence over the empty lawn and a few quiet ways in.
 import {css, html, nothing} from 'lit';
 import {t} from '../i18n/index.ts';
+import {sync} from '../io/index.ts';
 import {ShElement, controls} from './base.ts';
 
 export class Welcome extends ShElement {
@@ -19,7 +20,19 @@ export class Welcome extends ShElement {
     `];
     protected override watch = ['lang', 'actions'] as const;
 
+    #off: (() => void) | undefined;
+    override connectedCallback(): void {
+        super.connectedCallback();
+        this.#off = sync()?.subscribe(() => this.requestUpdate());
+    }
+    override disconnectedCallback(): void {
+        super.disconnectedCallback();
+        this.#off?.();
+    }
+
     override render() {
+        // somebody who comes for the first time finds what the others have built
+        const houses = sync()?.remotes.filter(r => !r.deleted).length ?? 0;
         const has = (id: string) => this.editor.actions.has(id);
         return html`
             <h1>${t('ui.welcome.title')}</h1>
@@ -27,6 +40,7 @@ export class Welcome extends ShElement {
             <div class="first"><button class="btn primary" id="demo" @click=${() => this.editor.run('file.demo')}>${t('ui.welcome.demo')}</button>
                 ${has('view.assistant') ? html`<button class="btn outline" id="assistant" @click=${() => this.editor.run('view.assistant')}>${t('ui.welcome.assistant')}</button>` : nothing}</div>
             <div class="ways">
+                ${houses ? html`<button class="btn" id="houses" @click=${() => this.editor.run('file.projects')}>${t('ui.welcome.houses', {count: houses})}</button>` : nothing}
                 ${has('file.underlay') ? html`<button class="btn" id="underlay" @click=${() => this.editor.run('file.underlay')}>${t('ui.welcome.underlay')}</button>` : nothing}
                 ${has('file.open') ? html`<button class="btn" id="open" @click=${() => this.editor.run('file.open')}>${t('ui.welcome.open')}</button>` : nothing}
                 ${has('file.import.sh3d') ? html`<button class="btn" id="sh3d" @click=${() => this.editor.run('file.import.sh3d')}>${t('ui.welcome.sh3d')}</button>` : nothing}
