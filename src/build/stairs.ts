@@ -1,0 +1,333 @@
+// stairs and the holes they need in the floor above
+import type {Finish, HomeDoc, Id, Level, Pt, Stair} from '../model/types.ts';
+import type {Part} from './types.ts';
+import type {BuildContext} from './house.ts';
+import type {MeshData, V3} from '../geom/mesh.ts';
+import {MeshBuilder} from '../geom/mesh.ts';
+import {add, cross, dist, dot, leftOf, lerp, mul, norm, rotate, sub} from '../geom/vec.ts';
+import {itemType} from '../catalog/index.ts';
+import {Path, STAIR, layoutStair, stairHoleOf, stairLayoutOf} from '../geom/stairs.ts';
+import type {StairLayout} from '../geom/stairs.ts';
+import {cylinder, extrude, roundedBox, sweep} from '../catalog/kit/index.ts';
+import type {P2} from '../catalog/kit/index.ts';
+import {floorToFloor, levelOf} from '../model/doc.ts';
+
+export function buildStairs({doc, cache, parts}: BuildContext): void {
+    for (const s of Object.values(doc.stairs)) {
+        const level = levelOf(doc, s.levelId);
+        if (!level || s.hidden) continue;
+        parts.push(...cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id)], () => partsOf(s, stairLayoutOf(doc, s), level)));
+    }
+}
+/** level id → holes in ITS floor slab (cut by the stairs that arrive there) */
+export function stairHoles(doc: HomeDoc): Record<Id, Pt[][]> {
+    const out: Record<Id, Pt[][]> = {};
+    for (const stair of Object.values(doc.stairs)) {
+        const hole = stairHoleOf(doc, stair), i = doc.levels.findIndex(l => l.id === stair.levelId);
+        if (hole) (out[doc.levels[i + 1]!.id] ??= []).push(hole);
+    }
+    // imported stairs are furniture that says which hole it needs, if it reaches the ceiling
+    for (const item of Object.values(doc.items)) {
+        const holes = itemType(item.type)?.hole;
+        if (!holes || item.hidden) continue;
+        const i = doc.levels.findIndex(l => l.id === item.levelId), above = doc.levels[i + 1];
+        if (!above || doc.levels[i]!.elevation + item.elevation + item.h < above.elevation - above.slab - 0.01) continue;
+        for (const h of holes) {
+            (out[above.id] ??= []).push(h.map(p => {
+                const q = rotate({x: (item.mirrored ? 0.5 - p.x : p.x - 0.5) * item.w, y: (p.y - 0.5) * item.d}, item.rotation);
+                return {x: item.x + q.x, y: item.y + q.y};
+            }));
+        }
+    }
+    return out;
+}
+export const stairParts = (stair: Stair, rise: number, level: Pick<Level, 'id' | 'elevation'>): Part[] => partsOf(stair, layoutStair(stair, rise), level);
+
+const WHITE: Finish = {material: 'lacquer', color: '#f1efea'}, STEEL: Finish = {material: 'metal-painted', color: '#3b3e41'};
+const CONCRETE: Finish = {material: 'plaster', color: '#e9e6df'};
+const RAIL = 0.9, NOSE = 0.03;
+
+/** What the stair's structure and risers look like when nothing is chosen. */
+export const stairStructure = (s: Stair): Finish => s.structure ?? (s.style === 'solid' ? CONCRETE : s.style === 'open' ? STEEL : WHITE);
+export const stairRisers = (s: Stair): Finish => s.risers ?? (s.style === 'solid' ? stairStructure(s) : WHITE);
+
+/** One edge of the stair: its line, the way into the stair, and the slope that goes through the front edges of the steps. */
+class Side {
+    readonly path: Path;
+    /** 0 = left, 1 = right */
+    readonly k: 0 | 1;
+    readonly #z: number[];
+    readonly #step: number;
+    constructor(layout: StairLayout, k: 0 | 1) {
+        this.k = k;
+        this.path = new Path(k === 0 ? layout.left : layout.right);
+        const L = this.path.length, knots: [number, number][] = [];
+        layout.steps.forEach((s, i) => {
+            knots.push([s.at[k], s.z]);
+            // level along a landing, up again within one step's length
+            const next = layout.steps[i + 1]?.at[k] ?? L;
+            if (s.kind === 'landing') knots.push([Math.max(s.at[k], next - 0.28), s.z]);
+        });
+        knots.push([L, layout.rise]);
+        const n = Math.max(1, Math.ceil(L / 0.03));
+        let z = Array.from({length: n + 1}, (_, i) => {
+            const s = (L * i) / n, j = Math.max(1, knots.findIndex(q => q[0] >= s - 1e-9));
+            const [a, b] = [knots[j - 1]!, knots[j]!];
+            return b[0] - a[0] < 1e-6 ? b[1] : a[1] + ((b[1] - a[1]) * (s - a[0])) / (b[0] - a[0]);
+        });
+        // a rail or a string is one bent line, not a chain of straight bits
+        for (let pass = 0; pass < 3; pass++) {
+            z = z.map((_, i) => {
+                const m = Math.min(4, i, n - i);
+                let sum = 0;
+                for (let q = -m; q <= m; q++) sum += z[i + q]!;
+                return sum / (2 * m + 1);
+            });
+        }
+        this.#z = z;
+        this.#step = L / n;
+    }
+    /** the height of the line through the front edges */
+    nose(s: number): number {
+        const i = Math.min(this.#z.length - 2, Math.max(0, Math.floor(s / (this.#step || 1)))), t = Math.min(1, Math.max(0, s / (this.#step || 1) - i));
+        return this.#z[i]! + (this.#z[i + 1]! - this.#z[i]!) * t;
+    }
+    /** `d` inside the edge; at a corner on the mitre */
+    in(s: number, d: number): Pt {
+        const {pts, at} = this.path, n = pts.length;
+        const j = at.findIndex(q => Math.abs(q - s) < 1e-6);
+        const normal = (i: number): Pt => mul(leftOf(norm(sub(pts[i + 1]!, pts[i]!))), this.k === 0 ? -1 : 1);
+        if (n < 2) return pts[0]!;
+        if (j < 0) {
+            const i = Math.min(n - 2, Math.max(0, at.findIndex(q => q > s) - 1));
+            return add(this.path.point(s), mul(normal(i), d));
+        }
+        const a = normal(Math.max(0, j - 1)), b = normal(Math.min(n - 2, j)), m = add(a, b), l = dot(m, m);
+        // a hairpin has no mitre
+        return add(pts[j]!, l < 0.2 ? mul(a, d) : mul(m, (2 * d) / l));
+    }
+    /** Lengths along the edge: all its corners and enough in between; nothing so near a corner that an inset would fold. */
+    stations(step: number, keep = 0.06): number[] {
+        const {pts, at} = this.path, L = this.path.length, n = Math.max(1, Math.round(L / step));
+        const sharp = at.filter((_, i) => {
+            if (i === 0 || i === pts.length - 1) return true;
+            const u = norm(sub(pts[i]!, pts[i - 1]!)), v = norm(sub(pts[i + 1]!, pts[i]!));
+            return Math.abs(cross(u, v)) > 0.3 || dot(u, v) < 0;
+        });
+        const between = [...at, ...Array.from({length: n + 1}, (_, i) => (L * i) / n)].filter(s => sharp.every(q => Math.abs(q - s) > keep || q === s));
+        const out: number[] = [];
+        for (const s of [...sharp, ...between].toSorted((a, b) => a - b)) if (!out.length || s - out.at(-1)! > 1e-4) out.push(s);
+        return out;
+    }
+}
+
+function partsOf(stair: Stair, layout: StairLayout, level: Pick<Level, 'id' | 'elevation'>): Part[] {
+    const parts: Part[] = [], base = level.elevation;
+    if (!layout.steps.length) return parts;
+    const emit = (part: string, role: Part['role'], finish: Finish, b: MeshBuilder) => {
+        if (b.empty) return;
+        const up = new MeshBuilder();
+        up.append(b.build(), p => [p[0], p[1] + base, p[2]]);
+        parts.push({key: `stair:${stair.id}:${part}`, ref: {kind: 'stair', id: stair.id, part}, levelId: level.id, role, finish, mesh: up.build()});
+    };
+    const sides = [new Side(layout, 0), new Side(layout, 1)] as const;
+    const solid = stair.style === 'solid', open = stair.style === 'open', spiral = stair.preset === 'spiral';
+    const string = solid ? 0 : open ? 0.015 : 0.045;
+    // which sides have a string: a spiral stair hangs on its pole
+    const strings = solid ? [] : spiral ? sides.filter(s => s.k !== inner(stair)) : [...sides];
+    const thick = solid ? 0.02 : open ? 0.05 : STAIR.tread;
+
+    // treads: with a nose, ending inside the strings
+    const treads = new MeshBuilder(), risers = new MeshBuilder(), body = new MeshBuilder(), rails = new MeshBuilder();
+    const all = layout.steps;
+    all.forEach((s, i) => {
+        const next = all[i + 1]?.at ?? [sides[0].path.length, sides[1].path.length];
+        const edge = (side: Side, a: number, b: number): Pt[] => {
+            const d = strings.includes(side) ? string / 2 : solid ? 0 : 0.002;
+            const inside = side.path.at.filter(q => q > a + 1e-5 && q < b - 1e-5);
+            return [a, ...inside, b].map(q => side.in(q, d));
+        };
+        const l = edge(sides[0], s.at[0], next[0]), r = edge(sides[1], s.at[1], next[1]);
+        const front = norm(sub(r[0]!, l[0]!)), down = leftOf(front), nose = mul(down, -(solid && stair.risers === undefined ? 0 : NOSE));
+        plate(treads, tidy([...l, ...r.toReversed(), add(r[0]!, nose), add(l[0]!, nose)]), s.z - thick, thick, front);
+    });
+    emit('treads', 'stair', stair.treads, treads);
+
+    // risers, the last one up to the floor above
+    if (!open && (!solid || stair.risers)) {
+        const d = 0.018;
+        for (let i = 0; i <= all.length; i++) {
+            const s = all[i], [a, b] = s ? s.front : all.at(-1)!.back, low = i === 0 ? 0 : all[i - 1]!.z, high = s ? s.z - thick : layout.rise - 0.002;
+            if (!a || !b || dist(a, b) < 0.05) continue;
+            const u = norm(sub(b, a)), back = mul(leftOf(u), d), c = string / 2, p = add(a, mul(u, c)), q = sub(b, mul(u, c));
+            // under the nose; the last one stands in front of the slab's edge, and on concrete all of them do
+            const shift = s && !solid ? {x: 0, y: 0} : mul(back, -1);
+            plate(risers, [p, q, add(q, back), add(p, back)].map(v => add(v, shift)), low, high - low, u);
+        }
+        emit('risers', 'stair', stairRisers(stair), risers);
+    }
+
+    if (solid) concrete(body, layout, sides, thick);
+    for (const s of strings) {
+        // below the treads by a hand, above them by a little; never through either floor
+        ribbon(body, s.stations(0.12).map(q => {
+            const z = s.nose(q);
+            return {a: s.in(q, 0), b: s.in(q, string), top: Math.min(z + 0.05, layout.rise), bottom: Math.max(0, z - (open ? 0.2 : 0.27))};
+        }), s.k === 0);
+    }
+    const seg = stair.segments.find(q => q.type === 'turn');
+    if (spiral && seg?.type === 'turn') {
+        const s = sides[inner(stair)], m = s.path, c = centreOf(m.pts);
+        body.append(cylinder(Math.max(0.04, seg.radius + 0.005), layout.rise + RAIL + 0.05, {seg: 28, edge: 0.01}), p => [p[0] + c.x, p[1], p[2] + c.y]);
+    }
+    emit('structure', 'stair', stairStructure(stair), body);
+
+    if (stair.railing !== 'none') {
+        const hand = new MeshBuilder();
+        for (const s of sides) {
+            const wanted = stair.railing === 'both' || (stair.railing === 'left') === (s.k === 0);
+            if (!wanted || s.path.length < 0.3) continue;
+            if (spiral && s.k === inner(stair)) continue; // that is where the pole is
+            railing(rails, hand, layout, s, solid || !strings.includes(s));
+        }
+        const finish: Finish = stair.railingColor ? {material: 'metal-painted', color: stair.railingColor} : {material: 'metal', color: '#b9bcbf'};
+        emit('railing', 'railing', finish, rails);
+        emit('handrail', 'railing', stair.railingColor ? finish : {...stair.treads, rotation: 0}, hand);
+    }
+    return parts;
+}
+/** Which side a turned stair winds around. */
+const inner = (stair: Stair): 0 | 1 => ((stair.segments.find(s => s.type === 'turn') as {angle: number} | undefined)?.angle ?? 0) < 0 ? 0 : 1;
+/** The middle of an arc given as a polyline. */
+function centreOf(pts: readonly Pt[]): Pt {
+    const a = pts[0]!, b = pts[Math.floor(pts.length / 3)]!, c = pts[Math.floor((2 * pts.length) / 3)]!;
+    const m = lerp(a, b, 0.5), n = lerp(b, c, 0.5), u = leftOf(sub(b, a)), v = leftOf(sub(c, b)), den = cross(u, v);
+    return Math.abs(den) < 1e-12 ? a : add(m, mul(u, cross(sub(n, m), v) / den));
+}
+function tidy(poly: Pt[]): Pt[] {
+    return poly.filter((p, i) => dist(p, poly[(i + 1) % poly.length]!) > 1e-4);
+}
+
+/** A flat plate from `z` up, its texture along `dir`. */
+function plate(b: MeshBuilder, poly: readonly Pt[], z: number, h: number, dir: Pt): void {
+    if (h < 1e-3 || poly.length < 3) return;
+    const o = poly[0]!, side = {x: -dir.y, y: dir.x};
+    const flat = poly.map((p): P2 => [dot(sub(p, o), dir), dot(sub(p, o), side)]);
+    const m = extrude(flat, h, {axis: 'y', r: Math.min(0.004, h / 4), seg: 1});
+    b.append(m, p => [o.x + dir.x * p[0] + side.x * p[2], z + p[1], o.y + dir.y * p[0] + side.y * p[2]], n => [dir.x * n[0] + side.x * n[2], n[1], dir.y * n[0] + side.y * n[2]]);
+}
+
+interface Rib { a: Pt; b: Pt; top: number; bottom: number }
+/** A board on edge that follows a line and climbs with it. `left`: b lies to the right of the way up. */
+function ribbon(out: MeshBuilder, ribs: readonly Rib[], left: boolean): void {
+    let run = 0;
+    const quad = (p: V3[], n: V3, uv: [number, number][]) => {
+        const i = p.map((q, k) => out.vertex(q, n, ...uv[k]!));
+        const e = (a: V3, b: V3): V3 => [b[0] - a[0], b[1] - a[1], b[2] - a[2]], u = e(p[0]!, p[1]!), v = e(p[0]!, p[2]!);
+        const c = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        const f = c[0]! * n[0] + c[1]! * n[1] + c[2]! * n[2] >= 0;
+        for (const [x, y, z] of [[0, 1, 2], [0, 2, 3]] as const) out.triangle(i[x]!, i[f ? y : z]!, i[f ? z : y]!);
+    };
+    const v3 = (p: Pt, y: number): V3 => [p.x, y, p.y];
+    ribs.forEach((q, i) => {
+        const r = ribs[i + 1];
+        if (!r) return;
+        const d = norm(sub(r.a, q.a)), n = mul(leftOf(d), left ? 1 : -1), l = dist(q.a, r.a), u0 = run, u1 = (run += l);
+        const uv = (a: Rib, u: number): [number, number][] => [[u, a.bottom], [u, a.top]];
+        const [[q0, q1], [r0, r1]] = [uv(q, u0), uv(r, u1)] as [[[number, number], [number, number]], [[number, number], [number, number]]];
+        quad([v3(q.a, q.bottom), v3(r.a, r.bottom), v3(r.a, r.top), v3(q.a, q.top)], [n.x, 0, n.y], [q0, r0, r1, q1]);
+        quad([v3(q.b, q.bottom), v3(r.b, r.bottom), v3(r.b, r.top), v3(q.b, q.top)], [-n.x, 0, -n.y], [q0, r0, r1, q1]);
+        const w = dist(q.a, q.b);
+        for (const up of [1, -1]) {
+            const za = up > 0 ? q.top : q.bottom, zb = up > 0 ? r.top : r.bottom, k = l > 1e-6 ? (zb - za) / l : 0, h = Math.hypot(1, k);
+            quad([v3(q.a, za), v3(r.a, zb), v3(r.b, zb), v3(q.b, za)], [(-d.x * k * up) / h, up / h, (-d.y * k * up) / h], [[u0, 0], [u1, 0], [u1, w], [u0, w]]);
+        }
+    });
+    for (const [e, next, sign] of [[ribs[0], ribs[1], -1], [ribs.at(-1), ribs.at(-2), -1]] as const) {
+        if (!e || !next) continue;
+        const d = mul(norm(sub(next.a, e.a)), sign), w = dist(e.a, e.b);
+        quad([v3(e.a, e.bottom), v3(e.b, e.bottom), v3(e.b, e.top), v3(e.a, e.top)], [d.x, 0, d.y], [[0, e.bottom], [w, e.bottom], [w, e.top], [0, e.top]]);
+    }
+}
+
+/** A stair of concrete: steps on a slab that climbs with them, plastered below. */
+function concrete(b: MeshBuilder, layout: StairLayout, sides: readonly [Side, Side], cover: number): void {
+    const each = layout.steps[0]?.z ?? 0.17;
+    const under = (side: Side, s: number) => Math.max(0, side.nose(s) - each - 0.17);
+    layout.steps.forEach((s, i) => {
+        const next = layout.steps[i + 1]?.at ?? [sides[0].path.length, sides[1].path.length] as [number, number];
+        const top = s.z - cover, low = i === 0 ? 0 : layout.steps[i - 1]!.z - cover;
+        const line = (k: 0 | 1): {p: Pt; z: number}[] => {
+            const a = s.at[k], e = next[k], n = Math.max(1, Math.ceil((e - a) / 0.15));
+            const at = [...sides[k].path.at.filter(q => q > a + 1e-5 && q < e - 1e-5), ...Array.from({length: n + 1}, (_, j) => a + ((e - a) * j) / n)].toSorted((x, y) => x - y);
+            return at.filter((q, j) => j === 0 || q - at[j - 1]! > 1e-5).map(q => ({p: sides[k].path.point(q), z: Math.min(top - 0.02, under(sides[k], q))}));
+        };
+        const l = line(0), r = line(1), v = (p: Pt, z: number): V3 => [p.x, z, p.y];
+        const ring = [...l, ...r.toReversed()].filter((q, j, a) => dist(q.p, a[(j + 1) % a.length]!.p) > 1e-5);
+        b.polygon(ring.map(q => v(q.p, top)), {normal: [0, 1, 0]});
+        for (const [pts, sign] of [[l, 1], [r, -1]] as const) {
+            for (let j = 1; j < pts.length; j++) {
+                const p = pts[j - 1]!, q = pts[j]!;
+                if (dist(p.p, q.p) < 1e-5) continue;
+                const n = mul(leftOf(norm(sub(q.p, p.p))), sign);
+                b.polygon([v(p.p, p.z), v(q.p, q.z), v(q.p, top), v(p.p, top)], {normal: [n.x, 0, n.y]});
+            }
+        }
+        const face = (p: Pt, q: Pt, z0: [number, number], z1: number, sign: number) => {
+            const n = mul(leftOf(norm(sub(q, p))), sign);
+            b.polygon([v(p, z0[0]), v(q, z0[1]), v(q, z1), v(p, z1)], {normal: [n.x, 0, n.y]});
+        };
+        face(s.front[0], s.front[1], [low, low], top, -1);
+        if (i === 0) face(s.front[0], s.front[1], [0, 0], top, -1);
+        if (i === layout.steps.length - 1) {
+            face(s.back[0], s.back[1], [l.at(-1)!.z, r.at(-1)!.z], top, 1);
+            face(s.back[0], s.back[1], [top, top], layout.rise - 0.002, -1);
+        }
+        // the underside is not flat in a turn: a fan of small triangles between the two edges
+        const strip = (p: {p: Pt; z: number}, q: {p: Pt; z: number}, t: {p: Pt; z: number}) => {
+            if (Math.abs(cross(sub(q.p, p.p), sub(t.p, p.p))) < 1e-8) return;
+            const tri = [v(p.p, p.z), v(q.p, q.z), v(t.p, t.z)], e = (x: V3, y: V3): V3 => [y[0] - x[0], y[1] - x[1], y[2] - x[2]];
+            const [f, g] = [e(tri[0]!, tri[1]!), e(tri[0]!, tri[2]!)];
+            const c: V3 = [f[1] * g[2] - f[2] * g[1], f[2] * g[0] - f[0] * g[2], f[0] * g[1] - f[1] * g[0]], m = c[1] > 0 ? -1 : 1;
+            b.polygon(tri, {normal: [c[0] * m, c[1] * m, c[2] * m]});
+        };
+        for (let x = 0, y = 0; x < l.length - 1 || y < r.length - 1;) {
+            const go = y >= r.length - 1 || (x < l.length - 1 && (x + 1) / l.length <= (y + 1) / r.length);
+            if (go) strip(l[x]!, l[++x]!, r[y]!);
+            else strip(l[x]!, r[y]!, r[++y]!);
+        }
+    });
+}
+
+/** Posts at the ends and corners, thin bars at most 12 cm apart, a round handrail 90 cm over the front edges. */
+function railing(b: MeshBuilder, hand: MeshBuilder, layout: StairLayout, side: Side, onSteps: boolean): void {
+    const d = onSteps ? 0.05 : 0.0225, L = side.path.length, r = 0.021;
+    const foot = (s: number): number => {
+        if (!onSteps) return side.nose(s);
+        const i = layout.steps.findLastIndex(q => q.at[side.k] <= s + 1e-6);
+        return layout.steps[Math.max(0, i)]!.z - 0.01;
+    };
+    const stations = side.stations(0.06, 0.08);
+    const line = stations.map((s): V3 => {
+        const p = side.in(s, d);
+        return [p.x, side.nose(s) + RAIL - r, p.y];
+    });
+    hand.append(sweep(line, r, {sides: 14}));
+    const put = (m: MeshData, p: Pt, y: number) => b.append(m, q => [q[0] + p.x, q[1] + y, q[2] + p.y]);
+    const corners = side.path.at.filter((_, i, at) => {
+        if (i === 0 || i === at.length - 1) return true;
+        const {pts} = side.path;
+        return dot(norm(sub(pts[i]!, pts[i - 1]!)), norm(sub(pts[i + 1]!, pts[i]!))) < 0.8;
+    });
+    for (const s of corners) {
+        const low = s === 0 ? 0 : s === L ? side.nose(s) - 0.25 : foot(s);
+        put(roundedBox([0.04, side.nose(s) + RAIL - r - low, 0.04], 0.003, 1), side.in(s, d), low);
+    }
+    for (let i = 1; i < corners.length; i++) {
+        const a = corners[i - 1]!, e = corners[i]!, n = Math.max(1, Math.ceil((e - a) / 0.12));
+        for (let j = 1; j < n; j++) {
+            const s = a + ((e - a) * j) / n, low = foot(s);
+            put(cylinder(0.006, side.nose(s) + RAIL - r - low, {seg: 8, edge: 0}), side.in(s, d), low);
+        }
+    }
+}

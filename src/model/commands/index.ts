@@ -1,0 +1,24 @@
+// The commands: pure functions on a draft, `store.update(t('…'), d => void moveWallLine(d, …))`, or in store.preview during a drag.
+// They read the same from a finished document, and they work without the room reconciler.
+//
+//   draw      addWallChain, addRectangle, splitWall, mergeCollinear
+//   house     addHouseBlock, setEavesHeight, shapeForHeight, addLevel, removeLevel, setLevelHeight, setFloorToFloor
+//   reshape   moveWallLine, wallLineRange, moveCorner, setWallLength, setRoomSize, setDistance, setThickness, setOpeningType
+//   roof      setRoofKind, roofKindOf, setKneeInside, setRidge, setPitch
+//   anything  remove, duplicate, copyEntities / pasteEntities, translate, mirror, turn, centreOf, align, distribute, besideStep
+//   underlay  addUnderlay, calibrate, straighten, movePicture, removeUnderlay
+//   measure   measuresOf, wallLength, faceSpan, itemClearance
+//   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
+//   hints     hiddenWindows
+export * from './reshape.ts';
+export * from './walls.ts';
+export * from './house.ts';
+export * from './edit.ts';
+export * from './align.ts';
+export * from './beside.ts';
+export * from './covers.ts';
+export * from './measures.ts';
+export * from './opening-kind.ts';
+export * from './stretch.ts';
+export * from './underlay.ts';
+export {axisAt, axisLength, axisPoints, openingsOf, outerSide, outerWalls, plainWalls, otherEnd, type End} from './lines.ts';

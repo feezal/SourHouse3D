@@ -1,0 +1,71 @@
+// furniture, lamps, plants from the catalogue
+import {levelOf} from '../model/doc.ts';
+import {rad, rotate} from '../geom/vec.ts';
+import {itemType, resolveParams} from '../catalog/index.ts';
+import {restsOnRoof} from '../geom/on-roof.ts';
+import type {BuildContext} from './house.ts';
+import type {Motion, Part} from './types.ts';
+import type {V3} from '../geom/mesh.ts';
+
+/** Turns and sideways ways go the other way in a mirrored piece; what changes the mesh itself is mirrored with it. */
+function mirrored(m: Motion, side: number): Motion {
+    if (side > 0) return m;
+    if (m.type === 'hinge') return {...m, turn: -m.turn};
+    if (m.type === 'slide') return {...m, by: [-m.by[0], m.by[1], m.by[2]]};
+    return m;
+}
+
+export function buildItems(ctx: BuildContext): void {
+    const {doc, cache} = ctx;
+    for (const item of Object.values(doc.items)) {
+        const level = levelOf(doc, item.levelId);
+        const type = itemType(item.type);
+        if (!level || !type || item.hidden) continue;
+        const size = {w: item.w, d: item.d, h: item.h};
+        const position: V3 = [item.x, level.elevation + item.elevation, item.y];
+        /** where a point of the item is in the world */
+        const at = (p: V3 = [0, 0, 0]): V3 => {
+            const o = rotate({x: item.mirrored ? -p[0] : p[0], y: p[2]}, item.rotation);
+            return [position[0] + o.x, position[1] + p[1], position[2] + o.y];
+        };
+        // moving a piece keeps its meshes: they are built from the size, the parameters and the type alone
+        const paramsKey = JSON.stringify(item.params ?? {});
+        const mirror = item.mirrored ? -1 : 1;
+        // a picture gives way to a finish of the user's own; its mesh then has metres on it again
+        const own = item.finishes ? Object.keys(item.finishes).toSorted().join('|') : '';
+        // equal pieces share their meshes, so the 3D view keeps and draws them once
+        const form = cache.get(`form:${item.type}|${item.w}|${item.d}|${item.h}|${paramsKey}|${own}`, [type], () =>
+            type.build(size, resolveParams(type, item.params)).map(p => (item.finishes?.[p.slot] ? {...p, picture: undefined} : p)).map((p, i): Part => ({
+                key: `${p.slot}:${i}`,
+                ref: {kind: 'item', id: '', part: p.slot},
+                levelId: '',
+                role: p.glass ? 'glass' : type.roof ? 'roof' : 'item',
+                mesh: p.picture?.mesh ?? p.mesh,
+                finish: p.finish ?? {material: 'paint'},
+                ...(p.glow ? {glow: true} : {}),
+                ...(p.doubleSided ? {doubleSided: true} : {}),
+                ...(p.picture ? {picture: p.picture.image} : {}),
+                ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
+            })));
+        const built = cache.get(`item-mesh:${item.id}`, [form], () =>
+            form.map(p => ({...p, key: `item:${item.id}:${p.key}`, ref: {...p.ref, id: item.id}, levelId: item.levelId})));
+        // what lies on the roof goes with it when one looks into the rooms
+        const roofed = Boolean(type.onRoof && restsOnRoof(doc, item));
+        ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () =>
+            built.map(m => ({
+                ...m,
+                ...(roofed ? {role: 'roof' as const} : {}),
+                levelId: item.levelId,
+                finish: item.finishes?.[m.ref.part!] ?? type.slots.find(s => s.id === m.ref.part)?.finish ?? m.finish,
+                node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
+                ...(m.motion ? {motion: mirrored(m.motion, mirror)} : {}),
+            }))));
+        for (const l of type.light?.(size) ?? []) {
+            ctx.lights.push({
+                ref: {kind: 'item', id: item.id}, levelId: item.levelId, kind: l.kind,
+                position: at(l.position),
+                color: item.light?.color ?? l.color, power: (item.light?.power ?? 1) * l.power, on: item.light?.on ?? false,
+            });
+        }
+    }
+}

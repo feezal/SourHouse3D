@@ -1,0 +1,581 @@
+// Roofs, dormers and roof windows as parts: covering, lining, the boards at eaves and verges, gutters, ridge tiles.
+// The surfaces come from geom/roof.ts already cut against each other; here they only get thickness and detail.
+import type {Finish, HomeDoc, Opening, Pt, Wall} from '../model/types.ts';
+import type {BuildContext} from './house.ts';
+import type {Part, PartRole} from './types.ts';
+import {MeshBuilder, norm3} from '../geom/mesh.ts';
+import type {V3} from '../geom/mesh.ts';
+import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, cutter, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
+import {type Region, dissolve, intersectConvex, splitConvex} from '../geom/clip.ts';
+import {openingPlace} from '../geom/openings.ts';
+import {DEFAULTS} from '../model/doc.ts';
+import {openingParts} from './openings.ts';
+
+export function buildRoofs({doc, cache, parts}: BuildContext): void {
+    parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels], () => roofParts(doc)));
+    // the downpipes look at the walls and windows below; kept apart so that moving a wall does not rebuild the roofs
+    parts.push(...cache.get('roofs:downpipes', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels, doc.walls, doc.openings, doc.site], () => downpipeParts(doc)));
+}
+
+const ZINC: Finish = {material: 'metal', color: '#8f979c'};
+const GLASS: Finish = {material: 'glass'};
+/** sheet metal that lies in the roof: dull and dark, a bright one reads as a white board from afar */
+const SHEET: Finish = {material: 'metal-painted', color: '#4a4f54'};
+const GUTTER = 0.065, RIDGE = 0.095;
+
+const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const add3 = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+const on = (plane: Plane, p: Pt): V3 => [p.x, planeAt(plane, p), p.y];
+
+/** All parts of all roofs: they cut each other, so they are built together. */
+export function roofParts(doc: HomeDoc): Part[] {
+    const s = roofSurfaces(doc);
+    const parts: Part[] = [];
+    s.bodies.forEach((body, bi) => {
+        if (body.owner.hidden || body.dormer?.hidden) return;
+        const ref: Part['ref'] = body.dormer ? {kind: 'dormer', id: body.dormer.id} : {kind: 'roof', id: body.owner.id};
+        const key = `${ref.kind}:${ref.id}:r-${body.cross ? `x${body.cross.edge}-` : ''}`;
+        const levelId = body.level.id;
+        const put = (name: string, part: string, role: PartRole, mb: MeshBuilder, finish: Finish): void => {
+            if (!mb.empty) parts.push({key: key + name, ref: {...ref, part}, levelId, role, mesh: mb.build(), finish});
+        };
+        const others = s.hides.flatMap((h, i) => (i === bi ? [] : h));
+        const base = body.level.elevation;
+        const top = solveRoof(body.roof, base, 'top'), under = solveRoof(body.roof, base, 'under');
+        const flat = top.faces.every(f => f.m === 0);
+
+        for (const sf of s.top) {
+            if (sf.body !== body) continue;
+            const mb = new MeshBuilder();
+            covering(mb, sf);
+            const part = body.dormer ? 'roof' : body.cross ? `face:${body.cross.edge}` : sf.face.edge < 0 ? 'face:flat' : `face:${sf.face.edge}`;
+            put(`face:${sf.face.edge}:${sf.face.part}`, part, 'roof', mb, body.roof.covering);
+        }
+        const lining = new MeshBuilder();
+        for (const sf of s.under) {
+            if (sf.body !== body) continue;
+            const pl = sf.face.plane;
+            for (const r of sf.regions) lining.polygon(r.outer.map(p => on(pl, p)), {holes: r.holes.map(h => h.map(p => on(pl, p))), normal: [pl.a, -1, pl.b]});
+        }
+        put('lining', 'lining', 'roof-lining', lining, body.roof.lining ?? DEFAULTS.lining);
+
+        const trim = new MeshBuilder(), gutters = new MeshBuilder();
+        const n = top.outline.length;
+        const eaves: ({z: number} | null)[] = [];
+        for (let k = 0; k < n; k++) {
+            const a = top.outline[k]!, b = top.outline[(k + 1) % n]!;
+            const upper = profileOn(top, a, b), lower = profileOn(under, a, b);
+            band(trim, a, b, lower, upper, others);
+            const kind = body.owner.edges[top.outlineEdges[k]!]?.type ?? 'slope';
+            const level = upper.length > 0 && upper.every(q => Math.abs(q.z0 - upper[0]!.z0) < 1e-6 && Math.abs(q.z1 - upper[0]!.z0) < 1e-6);
+            eaves.push(!flat && !body.dormer && !body.cross && kind === 'slope' && level ? {z: upper[0]!.z0} : null);
+        }
+        put('trim', 'trim', 'roof-trim', trim, {material: 'lacquer', color: body.roof.fasciaColor ?? '#f1efe9'});
+        if (body.roof.gutters !== false) {
+            for (let k = 0; k < n; k++) {
+                const e = eaves[k];
+                if (!e) continue;
+                const a = top.outline[k]!, b = top.outline[(k + 1) % n]!, p = top.outline[(k - 1 + n) % n]!, q = top.outline[(k + 2) % n]!;
+                const turn = (u: Pt, v: Pt, w: Pt): number => (v.x - u.x) * (w.y - v.y) - (v.y - u.y) * (w.x - v.x);
+                // round an outward corner the gutter goes on to meet the next one; in a valley it stops short,
+                // and at a verge it ends behind the verge board instead of sticking out beside it
+                const ext = (other: {z: number} | null | undefined, t: number): number => (other ? (t > 0 ? 1 : -1) * (GUTTER + 0.012) : -0.05);
+                gutter(gutters, a, b, e.z - 0.05, ext(eaves[(k - 1 + n) % n], turn(p, a, b)), ext(eaves[(k + 1) % n], turn(a, b, q)), others);
+            }
+            put('gutter', 'gutter', 'roof-trim', gutters, ZINC);
+        }
+        if (!flat) {
+            const ridge = new MeshBuilder();
+            for (const l of roofLines(body.roof, base, 'top')) {
+                if (l.kind !== 'ridge' && l.kind !== 'hip') continue;
+                for (const [t0, t1] of visible(l.a, l.b, l.za, l.zb, others)) {
+                    const at = (t: number): V3 => [l.a.x + (l.b.x - l.a.x) * t, l.za + (l.zb - l.za) * t, l.a.y + (l.b.y - l.a.y) * t];
+                    halfPipe(ridge, at(t0), at(t1), RIDGE, 0, Math.PI, -0.045, 6);
+                }
+            }
+            put('ridge', 'ridge', 'roof', ridge, body.roof.covering);
+        }
+        if (body.dormer && body.frame) parts.push(...dormerWalls(body, body.frame, s));
+    });
+    parts.push(...valleys(s));
+    for (const w of s.windows) if (!w.body.owner.hidden) parts.push(...roofWindow(w.frame, w.body));
+    return parts;
+}
+
+/**
+ * Sheet metal in every valley, also where two roofs or a roof and a dormer meet: found on the surfaces as they are
+ * after cutting. A narrow strip on each side.
+ */
+function valleys(s: RoofSurfaces): Part[] {
+    // narrow and hardly above the tiles: it lies in the valley, it is not a board on the roof
+    const WIDTH = 0.09, LIFT = 0.004;
+    const builders = new Map<RoofBody, MeshBuilder>();
+    const lines = faceLines(s.top.map(sf => ({plane: sf.face.plane, regions: sf.regions})));
+    for (const l of lines) {
+        if (l.kind !== 'valley' || !l.faces) continue;
+        const F = s.top[l.faces[0]]!, G = s.top[l.faces[1]]!;
+        if (F.body.owner.hidden || G.body.owner.hidden) continue;
+        const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len = Math.hypot(dx, dy);
+        if (len < 0.05) continue;
+        let mb = builders.get(F.body);
+        if (!mb) builders.set(F.body, (mb = new MeshBuilder()));
+        for (const side of [1, -1]) {
+            const px = (-dy / len) * WIDTH * side, py = (dx / len) * WIDTH * side;
+            const quad = [l.a, l.b, {x: l.b.x + px, y: l.b.y + py}, {x: l.a.x + px, y: l.a.y + py}];
+            // on each side lies the face that is the higher one there
+            const probe = {x: (l.a.x + l.b.x) / 2 + px, y: (l.a.y + l.b.y) / 2 + py};
+            const sf = planeAt(F.face.plane, probe) >= planeAt(G.face.plane, probe) ? F : G, pl = sf.face.plane;
+            // only where that face is still there after the cutting
+            for (const region of sf.regions) {
+                for (const piece of convexPieces(region.outer)) {
+                    const cut = intersectConvex(quad, piece);
+                    if (cut) mb.polygon(cut.map(p => [p.x, planeAt(pl, p) + LIFT, p.y] as V3), {normal: [-pl.a, 1, -pl.b]});
+                }
+            }
+        }
+    }
+    const parts: Part[] = [];
+    for (const [body, mb] of builders) {
+        if (mb.empty) continue;
+        const ref: Part['ref'] = body.dormer ? {kind: 'dormer', id: body.dormer.id} : {kind: 'roof', id: body.owner.id};
+        parts.push({key: `${ref.kind}:${ref.id}:r-${body.cross ? `x${body.cross.edge}-` : ''}valley`, ref: {...ref, part: 'valley'}, levelId: body.level.id, role: 'roof-trim', mesh: mb.build(), finish: SHEET});
+    }
+    return parts;
+}
+
+const PIPE = 0.04;
+
+/**
+ * A downpipe near each end of every gutter, on the wall: an outlet, a bend back to the wall and the pipe down to the
+ * ground or onto a lower roof. It moves along the wall until no door or window is behind it.
+ */
+export function downpipeParts(doc: HomeDoc): Part[] {
+    const s = roofSurfaces(doc);
+    const parts: Part[] = [];
+    const openings = Object.values(doc.openings).flatMap(o => {
+        const wall = doc.walls[o.wallId];
+        return wall && !wall.sagitta ? [{place: openingPlace(o, wall), thickness: wall.thickness}] : [];
+    });
+    s.bodies.forEach((body, bi) => {
+        if (body.dormer || body.cross || body.owner.hidden || body.roof.gutters === false) return;
+        const others = s.hides.flatMap((h, i) => (i === bi ? [] : h));
+        const base = body.level.elevation, top = solveRoof(body.roof, base, 'top');
+        if (top.faces.every(f => f.m === 0)) return;
+        const n = top.outline.length, fp = body.roof.footprint;
+        const mb = new MeshBuilder();
+        const eaveAt = (k: number): number | null => {
+            const a = top.outline[(k + n) % n]!, b = top.outline[(k + 1 + n) % n]!;
+            const upper = profileOn(top, a, b);
+            const level = upper.length > 0 && upper.every(q => Math.abs(q.z0 - upper[0]!.z0) < 1e-6 && Math.abs(q.z1 - upper[0]!.z0) < 1e-6);
+            return level && (body.roof.edges[top.outlineEdges[(k + n) % n]!]?.type ?? 'slope') === 'slope' ? upper[0]!.z0 : null;
+        };
+        for (let k = 0; k < n; k++) {
+            const z = eaveAt(k);
+            if (z === null) continue;
+            const a = top.outline[k]!, b = top.outline[(k + 1) % n]!;
+            const l = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+            // the wall below: the footprint edge, in metres along the outline's edge and inwards from it
+            const e = top.outlineEdges[k]!, f0 = fp[e]!, f1 = fp[(e + 1) % fp.length]!;
+            const along = (p: Pt): number => (p.x - a.x) * dx + (p.y - a.y) * dy, inwards = (p: Pt): number => -(p.x - a.x) * dy + (p.y - a.y) * dx;
+            const lo = Math.min(along(f0), along(f1)), hi = Math.max(along(f0), along(f1)), wall = inwards(f0);
+            const blocked = openings.filter(o => Math.abs(inwards(o.place.p) - wall) < o.thickness + 0.05 && Math.abs(o.place.dir.x * dx + o.place.dir.y * dy) > 0.9)
+                .map(o => [along(o.place.p) - o.place.width / 2 - 0.15, along(o.place.p) + o.place.width / 2 + 0.15] as const);
+            const free = (u: number, step: number): number | null => {
+                for (let i = 0; i < 40 && u > lo + 0.1 && u < hi - 0.1; i++) {
+                    const hit = blocked.find(q => u > q[0] && u < q[1]);
+                    if (!hit) return u;
+                    u = step > 0 ? hit[1] + 0.001 : hit[0] - 0.001;
+                }
+                return null;
+            };
+            const zg = z - 0.05;
+            const shown = visible(a, b, zg, zg, others);
+            if (!shown.length) continue;
+            // where two eaves meet at a corner one pipe is enough: the edge that arrives there has it
+            const shared = eaveAt(k - 1) !== null;
+            const first = shared && shown[0]![0] === 0 ? null : free(Math.max(lo + 0.3, shown[0]![0] * l + 0.2), 1);
+            const last = free(Math.min(hi - 0.3, shown[shown.length - 1]![1] * l - 0.2), -1);
+            // a short eave has one
+            const places = first !== null && last !== null && last - first < 1.5 ? [last] : [first, last];
+            for (const u of places) {
+                if (u === null) continue;
+                const at = (x: number, y: number): V3 => [a.x + dx * u + -dy * x, y, a.y + dy * u + dx * x];
+                const foot = at(wall - PIPE - 0.03, 0), spot = {x: foot[0], y: foot[2]};
+                // down to the ground, or onto a roof that lies below
+                let end = doc.site.groundElevation;
+                for (const sp of spansUnder({x: spot.x - 1e-4, y: spot.y}, {x: spot.x + 1e-4, y: spot.y}, others)) if (sp.z0 < zg - 0.3) end = Math.max(end, sp.z0);
+                const y0 = zg - GUTTER, y1 = y0 - 0.07, y2 = y1 - Math.max(0.1, (wall + GUTTER) * 0.9);
+                if (y2 - end < 0.2) continue;
+                tube(mb, at(-(GUTTER + 0.012), y0 + 0.01), at(-(GUTTER + 0.012), y1), PIPE);
+                tube(mb, at(-(GUTTER + 0.012), y1), at(wall - PIPE - 0.03, y2), PIPE);
+                tube(mb, at(wall - PIPE - 0.03, y2), at(wall - PIPE - 0.03, end), PIPE);
+            }
+        }
+        if (!mb.empty) {
+            parts.push({
+                key: `roof:${body.owner.id}:r-downpipes`, ref: {kind: 'roof', id: body.owner.id, part: 'gutter'}, levelId: body.level.id, role: 'roof-trim',
+                mesh: mb.build(), finish: ZINC,
+            });
+        }
+    });
+    return parts;
+}
+
+/** A round pipe from a to b. */
+function tube(mb: MeshBuilder, a: V3, b: V3, radius: number): void {
+    const t = norm3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    const ref: V3 = Math.abs(t[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const side = norm3(cross3(t, ref)), up = cross3(side, t);
+    const N = 10, length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const rings: number[][] = [[], []];
+    for (let i = 0; i <= N; i++) {
+        const phi = (2 * Math.PI * i) / N;
+        const dir = add3([side[0] * Math.cos(phi), side[1] * Math.cos(phi), side[2] * Math.cos(phi)], up, Math.sin(phi));
+        [a, b].forEach((c, e) => rings[e]!.push(mb.vertex(add3(c, dir, radius), dir, phi * radius, e * length)));
+    }
+    for (let i = 0; i < N; i++) {
+        const a0 = rings[0]![i]!, a1 = rings[0]![i + 1]!, b0 = rings[1]![i]!, b1 = rings[1]![i + 1]!;
+        mb.triangle(a0, b1, b0);
+        mb.triangle(a0, a1, b1);
+    }
+}
+
+/** One face of the covering. The texture runs along the eave (u) and up the slope (v) from the face's lowest edge. */
+function covering(mb: MeshBuilder, sf: SurfaceFace): void {
+    const {face} = sf, pl = face.plane;
+    const normal = norm3([-pl.a, 1, -pl.b]);
+    let axes: {u: V3; v: V3} | undefined, uvOrigin: V3 | undefined;
+    if (face.m > 0) {
+        const v = norm3([face.n.x, face.m, face.n.y]);
+        axes = {u: cross3(v, normal), v};
+        let low: V3 | undefined;
+        for (const piece of face.pieces) for (const p of piece) if (!low || planeAt(pl, p) < low[1]) low = on(pl, p);
+        uvOrigin = low;
+    }
+    for (const r of sf.regions) {
+        mb.polygon(r.outer.map(p => on(pl, p)), {holes: r.holes.map(h => h.map(p => on(pl, p))), normal, ...(axes ? {axes} : {}), ...(uvOrigin ? {uvOrigin} : {})});
+    }
+}
+
+interface Span { u0: number; u1: number; z0: number; z1: number }
+
+/** The height of a solved roof along one edge of its outline: u in metres from a. */
+function profileOn(solved: SolvedRoof, a: Pt, b: Pt): Span[] {
+    const l = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+    const out: Span[] = [];
+    for (const f of solved.faces) {
+        for (const r of f.regions) {
+            for (const ring of [r.outer, ...r.holes]) {
+                for (let i = 0; i < ring.length; i++) {
+                    const p = ring[i]!, q = ring[(i + 1) % ring.length]!;
+                    if (Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) > 1e-6 || Math.abs((q.x - a.x) * dy - (q.y - a.y) * dx) > 1e-6) continue;
+                    const up = (p.x - a.x) * dx + (p.y - a.y) * dy, uq = (q.x - a.x) * dx + (q.y - a.y) * dy;
+                    if (Math.abs(up - uq) < 1e-7 || Math.max(up, uq) < 1e-7 || Math.min(up, uq) > l - 1e-7) continue;
+                    // a face may run on past this edge along the same line (two eaves in one line): only this edge's stretch
+                    const zp = planeAt(f.plane, p), zq = planeAt(f.plane, q);
+                    const u0 = Math.max(0, Math.min(up, uq)), u1 = Math.min(l, Math.max(up, uq));
+                    const z = (u: number): number => zp + ((zq - zp) * (u - up)) / (uq - up);
+                    out.push({u0, u1, z0: z(u0), z1: z(u1)});
+                }
+            }
+        }
+    }
+    return out;
+}
+const zAt = (s: Span, u: number): number => s.z0 + ((s.z1 - s.z0) * (u - s.u0)) / (s.u1 - s.u0);
+
+/** Polygons in the upright plane over a → b (x = metres from a, y = elevation) minus what lies under other roofs. */
+function unhidden(polys: Pt[][], a: Pt, b: Pt, others: readonly Cutter[]): Pt[][] {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    for (const s of spansUnder(a, b, others)) {
+        const u0 = s.t0 * l, u1 = s.t1 * l, k = (s.z1 - s.z0) / (u1 - u0);
+        const next: Pt[][] = [];
+        for (const poly of polys) {
+            const [right, left] = splitConvex(poly, 1, 0, u0);
+            if (left) next.push(left);
+            if (!right) continue;
+            const [far, mid] = splitConvex(right, 1, 0, u1);
+            if (far) next.push(far);
+            const above = mid && splitConvex(mid, -k, 1, s.z0 - k * u0)[0];
+            if (above) next.push(above);
+        }
+        polys = next;
+    }
+    return polys;
+}
+
+/** The board that closes the roof's edge between its underside and its upper surface: fascia at an eave, verge at a gable. */
+function band(mb: MeshBuilder, a: Pt, b: Pt, lower: Span[], upper: Span[], others: readonly Cutter[]): void {
+    const l = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+    const us = [...new Set([...lower, ...upper].flatMap(s => [s.u0, s.u1]).map(u => Math.round(u * 1e6) / 1e6))].sort((p, q) => p - q);
+    let polys: Pt[][] = [];
+    for (let i = 0; i + 1 < us.length; i++) {
+        const u0 = us[i]!, u1 = us[i + 1]!, um = (u0 + u1) / 2;
+        const lo = lower.find(s => s.u0 <= um && s.u1 >= um), hi = upper.find(s => s.u0 <= um && s.u1 >= um);
+        if (!lo || !hi || u1 - u0 < 1e-6) continue;
+        polys.push([{x: u0, y: zAt(lo, u0)}, {x: u1, y: zAt(lo, u1)}, {x: u1, y: zAt(hi, u1)}, {x: u0, y: zAt(hi, u0)}]);
+    }
+    polys = unhidden(polys, a, b, others);
+    for (const poly of polys) mb.polygon(poly.map(p => [a.x + dx * p.x, p.y, a.y + dy * p.x] as V3), {normal: [dy, 0, -dx]});
+}
+
+/** The stretches (0…1) of a line in space that no other roof covers. */
+function visible(a: Pt, b: Pt, za: number, zb: number, others: readonly Cutter[]): [number, number][] {
+    let free: [number, number][] = [[0, 1]];
+    for (const s of spansUnder(a, b, others)) {
+        // hidden where the other roof is above the line
+        const d0 = s.z0 - (za + (zb - za) * s.t0) - 0.02, d1 = s.z1 - (za + (zb - za) * s.t1) - 0.02;
+        if (d0 <= 0 && d1 <= 0) continue;
+        let h0 = s.t0, h1 = s.t1;
+        if (d0 < 0) h0 = s.t0 + ((s.t1 - s.t0) * -d0) / (d1 - d0);
+        if (d1 < 0) h1 = s.t0 + ((s.t1 - s.t0) * d0) / (d0 - d1);
+        free = free.flatMap(([f0, f1]): [number, number][] => {
+            if (h1 <= f0 || h0 >= f1) return [[f0, f1]];
+            const out: [number, number][] = [];
+            if (h0 - f0 > 1e-6) out.push([f0, h0]);
+            if (f1 - h1 > 1e-6) out.push([h1, f1]);
+            return out;
+        });
+    }
+    return free.filter(([f0, f1]) => (f1 - f0) * Math.hypot(b.x - a.x, b.y - a.y) > 0.02);
+}
+
+/**
+ * Part of a tube from a to b: the arc from angle `from` to `to` (0 = to the right of the direction of travel, π/2 = up),
+ * its axis `lift` above the line. Closed at both ends. A negative radius turns it inside out (the inside of a gutter).
+ */
+function halfPipe(mb: MeshBuilder, a: V3, b: V3, radius: number, from: number, to: number, lift: number, steps: number): void {
+    const t = norm3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    const side = norm3(cross3(t, [0, 1, 0])), up = cross3(side, t);
+    const r = Math.abs(radius), inside = radius < 0;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const rings: number[][] = [[], []];
+    const ends: V3[][] = [[], []];
+    for (let i = 0; i <= steps; i++) {
+        const phi = from + ((to - from) * i) / steps;
+        const dir = add3([side[0] * Math.cos(phi), side[1] * Math.cos(phi), side[2] * Math.cos(phi)], up, Math.sin(phi));
+        const nrm: V3 = inside ? [-dir[0], -dir[1], -dir[2]] : dir;
+        [a, b].forEach((c, e) => {
+            const p = add3(add3(c, up, lift), dir, r);
+            ends[e]!.push(p);
+            rings[e]!.push(mb.vertex(p, nrm, e * length, phi * r));
+        });
+    }
+    for (let i = 0; i < steps; i++) {
+        const a0 = rings[0]![i]!, a1 = rings[0]![i + 1]!, b0 = rings[1]![i]!, b1 = rings[1]![i + 1]!;
+        if (inside) {
+            mb.triangle(a0, b0, b1);
+            mb.triangle(a0, b1, a1);
+        } else {
+            mb.triangle(a0, b1, b0);
+            mb.triangle(a0, a1, b1);
+        }
+    }
+    if (!inside) {
+        mb.polygon(ends[0]!, {normal: [-t[0], -t[1], -t[2]]});
+        mb.polygon(ends[1]!, {normal: t});
+    }
+}
+
+function gutter(mb: MeshBuilder, a: Pt, b: Pt, z: number, extA: number, extB: number, others: readonly Cutter[]): void {
+    const l = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+    // outwards of an outline that runs in the positive sense
+    const ox = dy, oy = -dx, off = GUTTER + 0.012;
+    for (const [t0, t1] of visible(a, b, z, z, others)) {
+        const u0 = t0 * l - (t0 === 0 ? extA : 0), u1 = t1 * l + (t1 === 1 ? extB : 0);
+        if (u1 - u0 < 0.05) continue;
+        const p0: V3 = [a.x + dx * u0 + ox * off, z, a.y + dy * u0 + oy * off], p1: V3 = [a.x + dx * u1 + ox * off, z, a.y + dy * u1 + oy * off];
+        halfPipe(mb, p0, p1, GUTTER, Math.PI, 2 * Math.PI, 0, 8);
+        halfPipe(mb, p0, p1, -(GUTTER - 0.006), Math.PI, 2 * Math.PI, 0, 8);
+    }
+}
+
+/**
+ * A slab that stands upright over the line o + dir·u: the region (x = u, y = elevation) pushed `depth` along `inward`.
+ * Its far face can go to a builder of its own: the inside of a dormer is not finished like its outside.
+ */
+function upright(mb: MeshBuilder, region: Region, o: Pt, dir: Pt, inward: Pt, depth: number, inside: MeshBuilder = mb): void {
+    const at = (p: Pt, w: number): V3 => [o.x + dir.x * p.x + inward.x * w, p.y, o.y + dir.y * p.x + inward.y * w];
+    const out: V3 = [-inward.x, 0, -inward.y], inn: V3 = [inward.x, 0, inward.y];
+    mb.polygon(region.outer.map(p => at(p, 0)), {holes: region.holes.map(h => h.map(p => at(p, 0))), normal: out});
+    inside.polygon(region.outer.map(p => at(p, depth)), {holes: region.holes.map(h => h.map(p => at(p, depth))), normal: inn});
+    for (const ring of [region.outer, ...region.holes]) {
+        // the rings run in the positive sense (holes the other way): outside is to the right
+        ring.forEach((p, i) => {
+            const q = ring[(i + 1) % ring.length]!;
+            const ex = q.x - p.x, ey = q.y - p.y, el = Math.hypot(ex, ey);
+            if (el < 1e-7) return;
+            const n2 = {x: ey / el, y: -ex / el};
+            // the lower edge of the slab, where it passes through the roof, is seen from the room; its ends and the
+            // reveal of a window are seen from outside
+            (ring === region.outer && n2.y < -0.2 ? inside : mb).polygon([at(p, 0), at(q, 0), at(q, depth), at(p, depth)], {normal: [dir.x * n2.x, n2.y, dir.y * n2.x]});
+        });
+    }
+}
+
+/** What stands between a lower and an upper surface along a line: the area where the upper one is above the lower one. */
+function between(a: Pt, b: Pt, low: readonly Cutter[], high: readonly Cutter[]): Region[] {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    const polys: Pt[][] = [];
+    for (const lo of spansUnder(a, b, low)) {
+        for (const hi of spansUnder(a, b, high)) {
+            const t0 = Math.max(lo.t0, hi.t0), t1 = Math.min(lo.t1, hi.t1);
+            if (t1 - t0 < 1e-7) continue;
+            const z = (s: {t0: number; t1: number; z0: number; z1: number}, t: number): number => s.z0 + ((s.z1 - s.z0) * (t - s.t0)) / (s.t1 - s.t0);
+            // a tall box over the stretch, cut from below by the lower line and from above by the upper one
+            let poly: Pt[] | null = [{x: t0 * l, y: -1e3}, {x: t1 * l, y: -1e3}, {x: t1 * l, y: 1e3}, {x: t0 * l, y: 1e3}];
+            const kl = (z(lo, t1) - z(lo, t0)) / ((t1 - t0) * l), kh = (z(hi, t1) - z(hi, t0)) / ((t1 - t0) * l);
+            poly = splitConvex(poly, -kl, 1, z(lo, t0) - kl * t0 * l)[0];
+            poly = poly && splitConvex(poly, -kh, 1, z(hi, t0) - kh * t0 * l)[1];
+            if (poly) polys.push(poly);
+        }
+    }
+    return dissolve(polys);
+}
+
+const cuttersOf = (solved: SolvedRoof): Cutter[] => solved.faces.flatMap(f => f.pieces.map(p => cutter(p, f.plane)));
+
+/** Front wall and cheeks of a dormer, from the big roof's underside up to its own, and the window in front. */
+function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
+    const dormer = body.dormer!, base = body.level.elevation;
+    const main = cuttersOf(solveRoof(body.owner, base)), own = cuttersOf(solveRoof(body.roof, base));
+    const T = DORMER_WALL, w = dormer.width;
+    const inFrom = (p: Pt, u: number, x: number): Pt => ({x: p.x + fr.d.x * u + fr.n.x * x, y: p.y + fr.d.y * u + fr.n.y * x});
+    const mb = new MeshBuilder(), inside = new MeshBuilder();
+    const parts: Part[] = [];
+    // cheeks: along the sides, a hair inside the dormer so that its own roof is what is above
+    for (const side of [0, 1]) {
+        const o = inFrom(fr.f0, side ? w - 1e-4 : 1e-4, 0), end = inFrom(o, 0, fr.depth - 1e-4);
+        for (const r of between(o, end, main, own)) upright(mb, r, side ? inFrom(fr.f0, w, 0) : fr.f0, fr.n, side ? {x: -fr.d.x, y: -fr.d.y} : fr.d, T, inside);
+    }
+    // the front, with the hole for the window
+    const a = inFrom(fr.f0, 0, 1e-4), b = inFrom(fr.f0, w, 1e-4);
+    const front = between(a, b, main, own);
+    let hole: {u0: number; u1: number; z0: number; z1: number} | null = null;
+    const win = dormer.window;
+    if (win && front.length === 1) {
+        // the window sits under the dormer's eave and stays clear of the big roof's tiles
+        const skin = s.hides[s.bodies.findIndex(q => !q.dormer && q.owner === body.owner)] ?? [];
+        const sill = Math.max(...spansUnder(a, b, skin).flatMap(q => [q.z0, q.z1]), ...front[0]!.outer.map(p => p.y).filter(y => y < base + body.roof.eave - 0.3)) + 0.06;
+        const head = base + body.roof.eave - 0.06;
+        const width = Math.min(win.width, w - 2 * T - 0.1), height = Math.min(win.height, head - sill);
+        if (width > 0.2 && height > 0.2) {
+            hole = {u0: w / 2 - width / 2, u1: w / 2 + width / 2, z0: head - height, z1: head};
+            front[0]!.holes.push([{x: hole.u0, y: hole.z0}, {x: hole.u0, y: hole.z1}, {x: hole.u1, y: hole.z1}, {x: hole.u1, y: hole.z0}]);
+        }
+    }
+    for (const r of front) upright(mb, r, fr.f0, fr.d, fr.n, T, inside);
+    if (!mb.empty) {
+        parts.push({
+            key: `dormer:${dormer.id}:r-walls`, ref: {kind: 'dormer', id: dormer.id, part: 'cheeks'}, levelId: body.level.id, role: 'wall',
+            mesh: mb.build(), finish: dormer.cheeks ?? DEFAULTS.wallOutside,
+        });
+    }
+    if (!inside.empty) {
+        // seen from the room these are its walls: they take the roof's lining, not the cladding
+        parts.push({
+            key: `dormer:${dormer.id}:r-inside`, ref: {kind: 'dormer', id: dormer.id, part: 'inside'}, levelId: body.level.id, role: 'roof-lining',
+            mesh: inside.build(), finish: body.owner.lining ?? DEFAULTS.lining,
+        });
+    }
+    if (hole && win) {
+        // an ordinary window in a wall that stands where the front is; its left side is the inside
+        const dir = {x: -fr.n.y, y: fr.n.x};
+        const along = dir.x * fr.d.x + dir.y * fr.d.y > 0;
+        const p0 = inFrom(fr.f0, along ? 0 : w, T / 2), p1 = inFrom(fr.f0, along ? w : 0, T / 2);
+        const wall: Wall = {id: `${dormer.id}:front`, levelId: body.level.id, a: p0, b: p1, thickness: T};
+        const opening: Opening = {
+            id: `${dormer.id}:window`, wallId: wall.id, kind: 'window', type: 'window', pos: w / 2, width: hole.u1 - hole.u0, height: hole.z1 - hole.z0,
+            sill: hole.z0 - base, sashes: win.sashes, boards: false, ...(win.shutter ? {shutter: win.shutter} : {}), ...(win.frameColor ? {frameColor: win.frameColor} : {}),
+        };
+        parts.push(...openingParts(opening, wall, body.level, {kind: 'dormer', id: dormer.id}));
+    }
+    return parts;
+}
+
+/**
+ * A window lying in the roof: fixed frame and shaft, and — named as the parts of an opening are — the sash that swings
+ * about its middle axis (`leaf1`, glass with part 'leaf') and the roller shutter above it (`shutter-box`, `shutter`).
+ */
+function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
+    const win = fr.window, roof = body.owner;
+    const lift = roof.thickness * Math.sqrt(1 + fr.m * fr.m);
+    const topPlane: Plane = {...fr.plane, c: fr.plane.c + lift};
+    // a frame of its own: x along the eave, y up the slope, z out of the roof
+    const o = on(topPlane, fr.rect[0]!);
+    const ex: V3 = [fr.d.x, 0, fr.d.y], ey = norm3([fr.n.x, fr.m, fr.n.y]);
+    let ez = cross3(ex, ey);
+    if (ez[1] < 0) ez = [-ez[0], -ez[1], -ez[2]];
+    type Basis = {o: V3; x: V3; y: V3; z: V3};
+    const world: Basis = {o, x: ex, y: ey, z: ez};
+    const neg = (v: V3): V3 => [-v[0], -v[1], -v[2]];
+    const box = (mb: MeshBuilder, b: Basis, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
+        const at = (x: number, y: number, z: number): V3 => add3(add3(add3(b.o, b.x, x), b.y, y), b.z, z);
+        const c = (i: number): V3 => at(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0);
+        mb.polygon([c(4), c(5), c(7), c(6)], {normal: b.z});
+        mb.polygon([c(0), c(1), c(3), c(2)], {normal: neg(b.z)});
+        mb.polygon([c(0), c(1), c(5), c(4)], {normal: neg(b.y)});
+        mb.polygon([c(2), c(3), c(7), c(6)], {normal: b.y});
+        mb.polygon([c(0), c(2), c(6), c(4)], {normal: neg(b.x)});
+        mb.polygon([c(1), c(3), c(7), c(5)], {normal: b.x});
+    };
+    const ring = (mb: MeshBuilder, b: Basis, x0: number, y0: number, x1: number, y1: number, bar: number, z0: number, z1: number): void => {
+        box(mb, b, x0, y0, z0, x1, y0 + bar, z1);
+        box(mb, b, x0, y1 - bar, z0, x1, y1, z1);
+        box(mb, b, x0, y0 + bar, z0, x0 + bar, y1 - bar, z1);
+        box(mb, b, x1 - bar, y0 + bar, z0, x1, y1 - bar, z1);
+    };
+    const W = win.width, H = win.height, OUT = 0.03, FIX = 0.04, SASH = 0.05;
+    const frame = new MeshBuilder(), sash = new MeshBuilder(), glass = new MeshBuilder(), shaft = new MeshBuilder();
+    ring(frame, world, -OUT, -OUT, W + OUT, H + OUT, OUT + FIX, -0.02, 0.05);
+    // what moves is modelled around its node: the node stands in the middle of the window and is turned so that its
+    // x axis runs along the eave; the slope is in the mesh
+    const yaw = Math.atan2(-fr.d.y, fr.d.x);
+    const toLocal = (v: V3): V3 => [v[0] * Math.cos(yaw) - v[2] * Math.sin(yaw), v[1], v[0] * Math.sin(yaw) + v[2] * Math.cos(yaw)];
+    const ly = toLocal(ey), lz = toLocal(ez);
+    const local = (x: number, y: number, z: number): Basis => ({o: add3(add3([x, 0, 0], ly, y), lz, z), x: [1, 0, 0], y: ly, z: lz});
+    const pivot = add3(add3(add3(o, ex, W / 2), ey, H / 2), ez, 0.03);
+    const mid = local(-W / 2, -H / 2, -0.03);
+    ring(sash, mid, FIX + 0.004, FIX + 0.004, W - FIX - 0.004, H - FIX - 0.004, SASH, 0, 0.065);
+    box(glass, mid, FIX + SASH, FIX + SASH, 0.022, W - FIX - SASH, H - FIX - SASH, 0.042);
+    // the lower edge swings outwards: about the local x axis, in the sense that depends on which way the slope faces
+    const sense = Math.sign(ly[2]) || 1;
+    const swing = {node: {position: pivot, rotationY: yaw}, motion: {type: 'tilt' as const, turn: sense * 0.75}, state: Math.min(1, Math.max(0, win.open ?? 0))};
+    // the shaft: straight down through the roof
+    const centre = {x: (fr.rect[0]!.x + fr.rect[2]!.x) / 2, y: (fr.rect[0]!.y + fr.rect[2]!.y) / 2};
+    fr.rect.forEach((p, i) => {
+        const q = fr.rect[(i + 1) % 4]!;
+        const m = {x: (p.x + q.x) / 2, y: (p.y + q.y) / 2};
+        shaft.polygon([on(fr.plane, p), on(fr.plane, q), on(topPlane, q), on(topPlane, p)], {normal: [centre.x - m.x, 0, centre.y - m.y]});
+    });
+    const ref = {kind: 'roofWindow' as const, id: win.id}, levelId = body.level.id;
+    const dark = {material: 'metal-painted', color: win.frameColor ?? '#4b4f53'};
+    const parts: Part[] = [
+        {key: `roofWindow:${win.id}:frame`, ref: {...ref, part: 'frame'}, levelId, role: 'frame', mesh: frame.build(), finish: dark},
+        {key: `roofWindow:${win.id}:leaf1`, ref: {...ref, part: 'leaf'}, levelId, role: 'leaf', mesh: sash.build(), finish: dark, ...swing},
+        {key: `roofWindow:${win.id}:leaf1-glass`, ref: {...ref, part: 'leaf'}, levelId, role: 'glass', mesh: glass.build(), finish: GLASS, ...swing},
+        {key: `roofWindow:${win.id}:shaft`, ref: {...ref, part: 'shaft'}, levelId, role: 'roof-lining', mesh: shaft.build(), finish: roof.lining ?? DEFAULTS.lining},
+    ];
+    const sh = win.shutter;
+    if (sh) {
+        // a roller shutter (or an awning blind) in a box above the window; it is wound up into the box
+        const closed = Math.min(1, Math.max(0, sh.closed ?? 0)), BOX = 0.11;
+        const housing = new MeshBuilder(), curtain = new MeshBuilder();
+        box(housing, world, -OUT, H + OUT, 0, W + OUT, H + OUT + BOX, 0.1);
+        for (const x of [-OUT, W + OUT - 0.025]) box(housing, world, x, -OUT, 0.05, x + 0.025, H + OUT, 0.085);
+        const top = add3(add3(add3(o, ex, W / 2), ey, H + OUT), ez, 0.068);
+        const hang = local(-W / 2, -(H + 2 * OUT), -0.006);
+        const run = H + 2 * OUT, slats = sh.kind === 'awning' ? 1 : Math.max(2, Math.round(run / 0.055));
+        for (let i = 0; i < slats; i++) box(curtain, hang, 0, (run * i) / slats + (slats > 1 ? 0.002 : 0), 0, W, (run * (i + 1)) / slats, 0.012);
+        const color = sh.color ?? '#5a5f63';
+        parts.push(
+            {key: `roofWindow:${win.id}:shutter-box`, ref: {...ref, part: 'shutter'}, levelId, role: 'frame', mesh: housing.build(), finish: {material: 'metal-painted', color: win.frameColor ?? color}},
+            {
+                key: `roofWindow:${win.id}:shutter`, ref: {...ref, part: 'shutter'}, levelId, role: 'shutter', mesh: curtain.build(),
+                finish: sh.kind === 'awning' ? {material: 'fabric', color} : {material: 'metal-painted', color},
+                node: {position: top, rotationY: yaw}, motion: {type: 'roll', by: [ly[0] * run, ly[1] * run, ly[2] * run]}, state: 1 - closed,
+            },
+        );
+    }
+    return parts;
+}

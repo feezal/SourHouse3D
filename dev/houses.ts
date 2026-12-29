@@ -1,0 +1,157 @@
+// Test houses for the development pages and the tests of the shell: plain documents, reconciled like the store does it.
+import type {HomeDoc, Opening, OpeningType, Roof, RoofEdge, Wall} from '../src/model/types.ts';
+import {emptyHome} from '../src/model/doc.ts';
+import {openingDefaults} from '../src/geom/openings.ts';
+import {reconcileRooms} from '../src/geom/rooms.ts';
+
+export class HouseMaker {
+    doc: HomeDoc = emptyHome('Test');
+    #n = 0;
+    get ground(): string {
+        return this.doc.levels[0]!.id;
+    }
+    level(name: string, height = 2.5): string {
+        const below = this.doc.levels[this.doc.levels.length - 1]!;
+        const id = `level-${this.doc.levels.length}`;
+        this.doc.levels.push({id, name, elevation: below.elevation + below.height + 0.25, height, slab: 0.25});
+        return id;
+    }
+    wall(levelId: string, ax: number, ay: number, bx: number, by: number, thickness = 0.365, more: Partial<Wall> = {}): Wall {
+        const w: Wall = {id: `w${++this.#n}`, levelId, a: {x: ax, y: ay}, b: {x: bx, y: by}, thickness, ...more};
+        this.doc.walls[w.id] = w;
+        return w;
+    }
+    /** a closed loop, clockwise on the plan when the points are */
+    loop(levelId: string, pts: [number, number][], thickness = 0.365): Wall[] {
+        return pts.map((p, i) => this.wall(levelId, p[0], p[1], pts[(i + 1) % pts.length]![0], pts[(i + 1) % pts.length]![1], thickness));
+    }
+    opening(wall: Wall, type: OpeningType, pos: number, more: Partial<Opening> = {}): Opening {
+        const o: Opening = {id: `o${++this.#n}`, wallId: wall.id, pos, ...openingDefaults(type), ...more};
+        this.doc.openings[o.id] = o;
+        return o;
+    }
+    /** over the outside of a loop of axis points */
+    roof(levelId: string, pts: [number, number][], grow: number, eave: number, edges: RoofEdge[], more: Partial<Roof> = {}): Roof {
+        const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+        const r: Roof = {
+            id: `r${++this.#n}`, levelId, footprint: pts.map(p => ({x: p[0] + Math.sign(p[0] - cx) * grow, y: p[1] + Math.sign(p[1] - cy) * grow})), edges, eave,
+            thickness: 0.3, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles', color: '#a4503c'}, ...more,
+        };
+        this.doc.roofs[r.id] = r;
+        return r;
+    }
+    done(): HomeDoc {
+        reconcileRooms(this.doc, this.doc);
+        return this.doc;
+    }
+}
+const slope = (pitch: number): RoofEdge => ({type: 'slope', pitch});
+const gable: RoofEdge = {type: 'gable', pitch: 0};
+const RECT: [number, number][] = [[0, 0], [9, 0], [9, 7], [0, 7]];
+
+function twoStoreys(m: HouseMaker): {up: string; walls: Wall[][]} {
+    const up = m.level('Obergeschoss');
+    const walls = [m.ground, up].map(lv => {
+        const ws = m.loop(lv, RECT);
+        m.wall(lv, 4, 0, 4, 7, 0.115);
+        m.wall(lv, 4, 3.5, 9, 3.5, 0.115);
+        return ws;
+    });
+    const [g, u] = walls as [Wall[], Wall[]];
+    m.opening(g[0]!, 'window', 2);
+    m.opening(g[0]!, 'door-front', 6.5);
+    m.opening(g[1]!, 'window-round', 3.5);
+    m.opening(g[2]!, 'terrace', 4.5);
+    m.opening(g[3]!, 'window', 3.5);
+    m.opening(u[0]!, 'window', 2);
+    m.opening(u[0]!, 'window', 6.5);
+    m.opening(u[2]!, 'window', 4.5);
+    return {up, walls};
+}
+
+export const houses: Record<string, () => HomeDoc> = {
+    /** two storeys, a hip roof on top of the upper one */
+    hip() {
+        const m = new HouseMaker(), {up} = twoStoreys(m);
+        m.roof(up, RECT, 0.1825, 2.5, [slope(35), slope(35), slope(35), slope(35)]);
+        return m.done();
+    },
+    /** ground floor and an attic with a knee wall under a gable roof */
+    gable() {
+        const m = new HouseMaker(), {up, walls} = twoStoreys(m);
+        for (const o of Object.values(m.doc.openings)) if (walls[1]!.some(w => w.id === o.wallId)) delete m.doc.openings[o.id];
+        m.opening(walls[1]![1]!, 'window', 3.5, {sill: 0.9});
+        m.opening(walls[1]![3]!, 'window-round', 3.5, {sill: 2.3});
+        m.roof(up, RECT, 0.1825, 1, [slope(40), gable, slope(40), gable]);
+        return m.done();
+    },
+    flat() {
+        const m = new HouseMaker();
+        twoStoreys(m);
+        return m.done();
+    },
+    /** two storeys with a straight stair along the partition */
+    stair() {
+        const m = new HouseMaker();
+        twoStoreys(m);
+        m.doc.stairs['s1'] = {
+            id: 's1', levelId: m.ground, x: 3.4, y: 6.2, rotation: 0, preset: 'straight', segments: [{type: 'flight', length: 4}], width: 1,
+            style: 'closed', railing: 'left', treads: {material: 'parquet'},
+        };
+        for (const r of Object.values(m.done().rooms)) if (r.levelId === m.ground) r.ceiling = {material: 'paint', color: '#c9d8e6'};
+        return m.doc;
+    },
+    /** what goes wrong first: sharp corners, a curve, a step in thickness, crossing walls, an L with a cross gable */
+    nasty() {
+        const m = new HouseMaker(), g = m.ground;
+        const L: [number, number][] = [[0, 0], [10, 0], [10, 4], [6, 4], [6, 9], [0, 9]];
+        m.loop(g, L);
+        const p = m.wall(g, 3, 0, 3, 9, 0.115);
+        m.wall(g, 0, 5, 6, 5, 0.175);
+        m.wall(g, 6, 2, 10, 2, 0.115, {height: 1.2});
+        m.opening(p, 'door', 2);
+        m.opening(p, 'passage', 7, {width: 1.6});
+        m.roof(g, [[0, 0], [10, 0], [10, 4], [0, 4]], 0.1825, 2.5, [slope(38), gable, slope(38), gable]);
+        m.roof(g, [[0, 0], [6, 0], [6, 9], [0, 9]], 0.1825, 2.5, [gable, slope(38), gable, slope(38)]);
+        const c = m.wall(g, 12, 0, 16, 0, 0.3, {sagitta: 1.5});
+        m.wall(g, 16, 0, 12, 0, 0.3);
+        m.opening(c, 'window', 2.6);
+        m.wall(g, 12, 3, 14, 3, 0.4);
+        m.wall(g, 14, 3, 16, 3, 0.15);
+        m.wall(g, 12, 5, 16, 5, 0.2);
+        m.wall(g, 12, 5, 16, 5.6, 0.2);
+        m.wall(g, 12, 7, 16, 9, 0.24, {height: 1, heightB: 2.4});
+        return m.done();
+    },
+    /** walls through walls: a cross of equal ones, a thick one, a low one, two on the same line, one twice */
+    cross() {
+        const m = new HouseMaker(), g = m.ground;
+        m.loop(g, [[0, 0], [8, 0], [8, 6], [0, 6]]);
+        const p = m.wall(g, 3, 0, 3, 6, 0.115);
+        m.wall(g, 0, 2.5, 8, 2.5, 0.115);
+        m.wall(g, 5.5, -1.5, 5.5, 7.5, 0.24);
+        m.wall(g, 0, 4.5, 8, 4.8, 0.175, {height: 1.2});
+        m.opening(p, 'door', 1.2, {open: 0.4});
+        m.wall(g, 10, 0, 14, 0, 0.3, {finishLeft: {material: 'paint', color: '#c65b4a'}});
+        m.wall(g, 12, 0, 16, 0, 0.3, {finishLeft: {material: 'paint', color: '#4a7fc6'}});
+        m.wall(g, 10, 2, 14, 2, 0.2);
+        m.wall(g, 10, 2, 14, 2, 0.2);
+        m.wall(g, 10, 4, 14, 4, 0.2, {sagitta: 0.6});
+        m.wall(g, 11.2, 2.8, 12.6, 5, 0.2);
+        return m.done();
+    },
+    /** doors between floors of different kinds, straight, curved, sliding, open passage, outside */
+    thresholds() {
+        const m = new HouseMaker(), g = m.ground, ws = m.loop(g, RECT);
+        const p = m.wall(g, 4, 0, 4, 7, 0.24), q = m.wall(g, 4, 3.5, 9, 3.5, 0.24, {sagitta: 0.5});
+        m.opening(p, 'door', 1.5, {open: 0.6});
+        m.opening(p, 'passage', 5.2, {width: 1.4});
+        m.opening(q, 'door', 1.6, {open: 0.6, flipSide: true});
+        m.opening(q, 'door-sliding', 3.4, {open: 1});
+        m.opening(ws[2]!, 'terrace', 2.5, {flipSide: true, open: 0.7});
+        m.opening(ws[0]!, 'door-front', 7, {flipSide: true, open: 0.7});
+        const looks = [{material: 'parquet'}, {material: 'tiles', color: '#7d8a92'}, {material: 'tiles', color: '#b0603f'}];
+        Object.values(m.done().rooms).forEach((r, i) => void (r.floor = looks[i % 3]!));
+        return m.doc;
+    },
+};

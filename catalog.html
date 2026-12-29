@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Catalogue sheet (development)</title>
+<style>
+body { margin: 0; font: 12px system-ui, sans-serif; background: #f4f3f0; color: #333; }
+#grid { display: grid; gap: 6px; padding: 6px; position: relative; }
+.cell { position: relative; background: #fff; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
+.cell canvas { display: block; width: 100%; }
+.cell p { margin: 0; padding: 3px 6px; white-space: nowrap; overflow: hidden; }
+.cell svg { position: absolute; right: 4px; top: 4px; width: 26%; height: 30%; }
+.bad { color: #c00; }
+</style>
+</head>
+<body><div id="grid"></div><script type="module" src="/dev/catalog.ts"></script></body>
+</html>

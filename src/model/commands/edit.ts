@@ -1,0 +1,292 @@
+// What can be done to anything that is selected: move, copy, remove, mirror, turn.
+import {add, boundsOf, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, sub} from '../../geom/vec.ts';
+import {itemType} from '../../catalog/index.ts';
+import {stairLayoutOf} from '../../geom/stairs.ts';
+import type {ParamSpec} from '../../catalog/types.ts';
+import {clone, COLLECTION, newId} from '../doc.ts';
+import {entityOf} from '../store.ts';
+import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, StairSegment} from '../types.ts';
+import {axisLength, isStraight, openingsOf, plainWall, plainWalls} from './lines.ts';
+import {itemCorners} from './reshape.ts';
+import {dropRoof} from './house.ts';
+
+type Rec = Record<Id, EntityBase & {levelId?: Id}>;
+const recOf = (doc: HomeDoc, kind: EntityKind): Rec => doc[COLLECTION[kind]] as unknown as Rec;
+/** Things that sit in another one, and the field that names it. */
+const HOST = {opening: ['wallId', 'wall'], dormer: ['roofId', 'roof'], roofWindow: ['roofId', 'roof']} as const;
+const isHosted = (k: EntityKind): k is keyof typeof HOST => k in HOST;
+
+/** The storey a thing is on, also for doors, windows and dormers. */
+export function levelIdOf(doc: HomeDoc, ref: EntityRef): Id | undefined {
+    const e = entityOf(doc, ref) as (EntityBase & {levelId?: Id; wallId?: Id; roofId?: Id}) | undefined;
+    return e?.levelId ?? (e?.wallId ? doc.walls[e.wallId]?.levelId : e?.roofId ? doc.roofs[e.roofId]?.levelId : undefined);
+}
+
+/** Removes the things and what sits in them. Locked ones stay. Returns how many went. */
+export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
+    let n = 0;
+    for (const {kind, id} of refs) {
+        const e = recOf(draft, kind)[id];
+        // a found room is there as long as its walls are
+        if (!e || e.locked || (kind === 'room' && draft.rooms[id]!.auto)) continue;
+        if (kind === 'wall') for (const o of openingsOf(draft, id)) delete draft.openings[o.id];
+        if (kind === 'roof') dropRoof(draft, id);
+        else delete recOf(draft, kind)[id];
+        n++;
+    }
+    return n;
+}
+
+/** Copied things, independent of the document they came from. */
+export interface Clip { levelId: Id; entries: {kind: EntityKind; entity: EntityBase}[] }
+
+export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
+    const all = new Map<Id, EntityKind>();
+    for (const r of refs) if (entityOf(doc, r) && !(r.kind === 'room' && doc.rooms[r.id]!.auto)) all.set(r.id, r.kind);
+    for (const [kind, [field, host]] of Object.entries(HOST) as [keyof typeof HOST, readonly [string, EntityKind]][]) {
+        for (const e of Object.values(recOf(doc, kind))) if (all.get((e as unknown as Record<string, Id>)[field]!) === host) all.set(e.id, kind);
+    }
+    const levels = refs.map(r => levelIdOf(doc, r));
+    return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)}))};
+}
+
+/** New ids for everything on the clipboard; the same ones twice when the same copies are to be made again. */
+export const clipIds = (clip: Clip): Map<Id, Id> => new Map(clip.entries.map(e => [e.entity.id, newId(e.kind)]));
+
+/** Puts copies into a storey, moved by `offset`. Doors and windows without their wall go next to the original. */
+export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: Pt = {x: 0, y: 0}, ids: ReadonlyMap<Id, Id> = clipIds(clip)): EntityRef[] {
+    const out: EntityRef[] = [], free: EntityRef[] = [];
+    const entries = clip.entries.toSorted((p, q) => Number(isHosted(p.kind)) - Number(isHosted(q.kind)));
+    for (const {kind, entity} of entries) {
+        const id = ids.get(entity.id)!, copy = {...clone(entity), id} as unknown as Record<string, unknown>;
+        delete copy.locked;
+        if (isHosted(kind)) {
+            const [field, host] = HOST[kind], old = copy[field] as Id, now = ids.get(old);
+            if (now) copy[field] = now;
+            else if (!recOf(draft, host)[old] || (kind === 'opening' && !placeBeside(draft, copy as unknown as Opening))) continue;
+            else if (kind !== 'opening') copy.along = r4((copy.along as number) + (copy.width as number) + 0.3);
+            if (!now) out.push({kind, id});
+        } else {
+            copy.levelId = levelId;
+            out.push({kind, id});
+            free.push({kind, id});
+        }
+        (recOf(draft, kind) as unknown as Record<Id, unknown>)[id] = copy;
+    }
+    if (offset.x || offset.y) translate(draft, free, offset);
+    return out;
+}
+/** The nearest free place in the same wall, first further along it. */
+function placeBeside(draft: HomeDoc, o: Opening): boolean {
+    const w = draft.walls[o.wallId];
+    if (!w) return false;
+    const L = axisLength(plainWall(w)), gap = 0.3;
+    const others = openingsOf(draft, o.wallId).filter(p => o.sill < p.sill + p.height && p.sill < o.sill + o.height);
+    const fits = (pos: number) => pos - o.width / 2 >= 0 && pos + o.width / 2 <= L
+        && others.every(p => Math.abs(p.pos - pos) >= (p.width + o.width) / 2 - 1e-6);
+    const near = (g: number) => others.flatMap(p => [1, -1].map(s => p.pos + s * ((p.width + o.width) / 2 + g))).filter(fits)
+        .toSorted((p, q) => Math.abs(p - o.pos) - Math.abs(q - o.pos) || q - p)[0];
+    const best = near(gap) ?? near(0);
+    if (best === undefined) return false;
+    o.pos = r4(best);
+    return true;
+}
+
+export function duplicate(draft: HomeDoc, refs: readonly EntityRef[], offset: Pt = {x: 0.5, y: 0.5}): EntityRef[] {
+    const clip = copyEntities(draft, refs);
+    return pasteEntities(draft, clip, clip.levelId, offset);
+}
+
+interface Change {
+    point(p: Pt): Pt;
+    /** applied to a clockwise rotation in degrees */
+    turn(rotation: number): number;
+    mirrored: boolean;
+}
+
+/** Which of a type's parameters says left or right. */
+export const sideParam = (type: string): ParamSpec | undefined =>
+    itemType(type)?.params?.find(p => p.type === 'select' && ['left', 'right'].every(v => p.options.some(o => o.value === v)));
+/** The other way round: a type that has a left and a right one becomes the other one, everything else is mirrored. */
+function flipSide(e: Item): void {
+    const p = sideParam(e.type), side = p && (e.params?.[p.id] ?? p.default);
+    if (!p) e.mirrored = !e.mirrored;
+    // it was mirrored by hand before: that is undone, and nothing else
+    else if (e.mirrored) delete e.mirrored;
+    else if (side === 'left' || side === 'right') e.params = {...e.params, [p.id]: side === 'left' ? 'right' : 'left'};
+}
+
+function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void {
+    const put = (e: {x: number; y: number}) => Object.assign(e, roundPt(c.point({x: e.x, y: e.y})));
+    const poly = (list: readonly Pt[]) => list.map(p => roundPt(c.point(p)));
+    const angle = (e: {rotation: number}) => void (e.rotation = r4((((c.turn(e.rotation) % 360) + 360) % 360)));
+    for (const ref of refs) {
+        const {id} = ref;
+        if (recOf(draft, ref.kind)[id]?.locked) continue;
+        switch (ref.kind) {
+            case 'wall': {
+                const w = draft.walls[id];
+                if (!w) break;
+                [w.a, w.b] = poly([w.a, w.b]) as [Pt, Pt];
+                if (!c.mirrored) break;
+                if (w.sagitta) w.sagitta = -w.sagitta;
+                const {finishLeft: l, finishRight: r} = w;
+                if (r) w.finishLeft = r; else delete w.finishLeft;
+                if (l) w.finishRight = l; else delete w.finishRight;
+                for (const o of openingsOf(draft, id)) o.flipSide = !o.flipSide;
+                break;
+            }
+            case 'item': {
+                const e = draft.items[id];
+                if (!e) break;
+                put(e);
+                angle(e);
+                if (c.mirrored) flipSide(e);
+                break;
+            }
+            case 'stair': {
+                const e = draft.stairs[id];
+                if (!e) break;
+                put(e);
+                angle(e);
+                if (!c.mirrored) break;
+                e.segments = e.segments.map((s): StairSegment => (s.type === 'turn' ? {...s, angle: -s.angle} : {...s}));
+                e.railing = e.railing === 'left' ? 'right' : e.railing === 'right' ? 'left' : e.railing;
+                break;
+            }
+            case 'room': {
+                const e = draft.rooms[id];
+                if (!e || e.auto) break;
+                e.polygon = poly(e.polygon);
+                if (e.holes) e.holes = e.holes.map(poly);
+                break;
+            }
+            case 'zone':
+                if (draft.zones[id]) draft.zones[id].polygon = poly(draft.zones[id].polygon);
+                break;
+            case 'roof':
+                if (draft.roofs[id]) draft.roofs[id].footprint = poly(draft.roofs[id].footprint);
+                break;
+            case 'barrier':
+                if (draft.barriers[id]) draft.barriers[id].points = poly(draft.barriers[id].points);
+                break;
+            case 'dimension': {
+                const e = draft.dimensions[id];
+                if (!e) break;
+                [e.a, e.b] = poly([e.a, e.b]) as [Pt, Pt];
+                if (c.mirrored) e.offset = -e.offset;
+                break;
+            }
+            case 'underlay': {
+                const e = draft.underlays[id];
+                if (!e) break;
+                put(e);
+                if (!c.mirrored) angle(e);
+                break;
+            }
+            default:
+        }
+    }
+}
+
+/** Moves things as they are, without anything following. Doors and windows slide along their wall, dormers along the eaves. */
+export function translate(draft: HomeDoc, refs: readonly EntityRef[], v: Pt): void {
+    transform(draft, refs, {point: p => add(p, v), turn: r => r, mirrored: false});
+    for (const {kind, id} of refs) {
+        if (recOf(draft, kind)[id]?.locked) continue;
+        if (kind === 'opening') {
+            const o = draft.openings[id], w = o && draft.walls[o.wallId];
+            if (!o || !w || refs.some(r => r.kind === 'wall' && r.id === o.wallId)) continue;
+            const d = norm(sub(w.b, w.a)), L = axisLength(plainWall(w));
+            o.pos = r4(Math.max(o.width / 2, Math.min(L - o.width / 2, o.pos + v.x * d.x + v.y * d.y)));
+        } else if (kind === 'dormer' || kind === 'roofWindow') {
+            const e = kind === 'dormer' ? draft.dormers[id] : draft.roofWindows[id], roof = e && draft.roofs[e.roofId];
+            if (!e || !roof || refs.some(r => r.kind === 'roof' && r.id === e.roofId)) continue;
+            const a = roof.footprint[e.edge]!, b = roof.footprint[(e.edge + 1) % roof.footprint.length]!, d = norm(sub(b, a));
+            e.along = r4(Math.max(e.width / 2, Math.min(dist(a, b) - e.width / 2, e.along + v.x * d.x + v.y * d.y)));
+            // pushed up the slope: against the eaves' outer side is inwards
+            const up = -(v.x * leftOf(d).x + v.y * leftOf(d).y) * (inwards(roof.footprint) ? 1 : -1);
+            if ('setback' in e) {
+                // a dormer keeps its height above the tiles when it goes up the slope
+                const to = r4(Math.max(0, e.setback + up));
+                e.eave = r4(e.eave + (to - e.setback) * Math.tan((roof.edges[e.edge]?.pitch ?? 0) * Math.PI / 180));
+                e.setback = to;
+            }
+        }
+    }
+}
+/** A footprint that runs clockwise on the plan has its inside on the right of every edge. */
+function inwards(poly: readonly Pt[]): boolean {
+    let s = 0;
+    poly.forEach((a, i) => {
+        const b = poly[(i + 1) % poly.length]!;
+        s += a.x * b.y - b.x * a.y;
+    });
+    return s > 0;
+}
+
+/** Every point that says how big a thing is on the plan. */
+export function pointsOf(doc: HomeDoc, ref: EntityRef): Pt[] {
+    switch (ref.kind) {
+        case 'wall': {
+            const w = doc.walls[ref.id];
+            if (!w) return [];
+            const n = mul(leftOf(norm(sub(w.b, w.a))), w.thickness / 2);
+            return [add(w.a, n), sub(w.a, n), add(w.b, n), sub(w.b, n)];
+        }
+        case 'item': return doc.items[ref.id] ? itemCorners(doc.items[ref.id]!) : [];
+        case 'room': return doc.rooms[ref.id]?.polygon ?? [];
+        case 'roof': return doc.roofs[ref.id]?.footprint ?? [];
+        case 'zone': return doc.zones[ref.id]?.polygon ?? [];
+        case 'barrier': return doc.barriers[ref.id]?.points ?? [];
+        case 'dimension': return doc.dimensions[ref.id] ? [doc.dimensions[ref.id]!.a, doc.dimensions[ref.id]!.b] : [];
+        case 'stair': return doc.stairs[ref.id] ? stairLayoutOf(doc, doc.stairs[ref.id]!).outline : [];
+        case 'underlay': return doc.underlays[ref.id] ? [{x: doc.underlays[ref.id]!.x, y: doc.underlays[ref.id]!.y}] : [];
+        case 'opening': {
+            const o = doc.openings[ref.id], w = o && doc.walls[o.wallId];
+            return w ? [add(w.a, mul(norm(sub(w.b, w.a)), o.pos))] : [];
+        }
+        default: return [];
+    }
+}
+export function centreOf(doc: HomeDoc, refs: readonly EntityRef[]): Pt {
+    const b = boundsOf(refs.flatMap(r => pointsOf(doc, r)));
+    return b ? {x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2} : {x: 0, y: 0};
+}
+
+/** Mirrors at an upright ('x': left becomes right) or level ('y') line through `centre` (default: the middle of the things). */
+export function mirror(draft: HomeDoc, refs: readonly EntityRef[], axis: 'x' | 'y', centre: Pt = centreOf(draft, refs)): void {
+    transform(draft, refs, axis === 'x'
+        ? {point: p => ({x: 2 * centre.x - p.x, y: p.y}), turn: r => -r, mirrored: true}
+        : {point: p => ({x: p.x, y: 2 * centre.y - p.y}), turn: r => 180 - r, mirrored: true});
+}
+
+/** Turns clockwise on the plan. */
+export function turn(draft: HomeDoc, refs: readonly EntityRef[], degrees: number, centre: Pt = centreOf(draft, refs)): void {
+    transform(draft, refs, {point: p => add(centre, rotate(sub(p, centre), degrees)), turn: r => r + degrees, mirrored: false});
+}
+
+/** The wall faces these points lie against: a point of each, and the way it looks. */
+function touched(doc: HomeDoc, levelId: Id, pts: readonly Pt[]): {p: Pt; n: Pt}[] {
+    const NEAR = 0.01, out: {p: Pt; n: Pt}[] = [];
+    for (const w of plainWalls(doc, levelId)) {
+        if (!isStraight(w)) continue;
+        const d = norm(sub(w.b, w.a)), l = dist(w.a, w.b), along = pts.map(p => dot(sub(p, w.a), d));
+        if (Math.min(...along) > l - NEAR || Math.max(...along) < NEAR) continue;
+        for (const n of [leftOf(d), mul(leftOf(d), -1)]) {
+            const p = add(w.a, mul(n, w.thickness / 2));
+            // two that are square to each other can both be kept; of opposite or crooked ones only the first
+            const both = out.every(o => Math.abs(dot(o.n, n)) < 0.01 || dot(o.n, n) > 0.99);
+            if (both && Math.abs(Math.min(...pts.map(q => dot(sub(q, p), n)))) < NEAR) out.push({p, n});
+        }
+    }
+    return out;
+}
+/** Turns a stair about its middle. The walls it stood against it stands against afterwards, with whatever side is there then. */
+export function turnStair(draft: HomeDoc, id: Id, degrees: number): void {
+    const s = draft.stairs[id], ref: EntityRef = {kind: 'stair', id};
+    if (!s || s.locked) return;
+    const faces = touched(draft, s.levelId, pointsOf(draft, ref));
+    turn(draft, [ref], degrees);
+    for (const {p, n} of faces) translate(draft, [ref], mul(n, -Math.min(...pointsOf(draft, ref).map(q => dot(sub(q, p), n)))));
+}

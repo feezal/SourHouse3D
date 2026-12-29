@@ -1,0 +1,264 @@
+// The editor: the store, the settings, the tools and the actions. Views and panels get this one object.
+import {itemType} from '../catalog/index.ts';
+import {restsOnRoof} from '../geom/on-roof.ts';
+import {HouseBuilder} from '../build/house.ts';
+import type {HouseModel} from '../build/types.ts';
+import {pointInPolygon} from '../geom/vec.ts';
+import {emptyHome} from '../model/doc.ts';
+import {Store} from '../model/store.ts';
+import type {Id, Pt} from '../model/types.ts';
+import type {Hud, PlanPointer, Tool} from '../tools/types.ts';
+
+export interface Settings {
+    layout: '2d' | '3d' | 'split';
+    theme: 'light' | 'dark' | 'auto';
+    /** which storeys the 3D view shows: the current one (and what is below it), all, all lifted apart */
+    levels: 'current' | 'all' | 'exploded';
+    /** walls of the shown storey: whole, cut at 1.2 m, or lowered automatically between the camera and the room */
+    wallView: 'full' | 'cut' | 'auto';
+    showRoof: boolean;
+    showCeilings: boolean;
+    showFurniture: boolean;
+    showGrid: boolean;
+    /** plan exports show the whole plot, not only the house */
+    exportGarden: boolean;
+    /** the plan shows floors with their colour and joints */
+    showFloors: boolean;
+    showDimensions: boolean;
+    snap: boolean;
+    gridSize: number;
+    /** hours, 0…24 */
+    time: number;
+    /** 1…365 */
+    day: number;
+    /** 3D camera */
+    camera: 'orbit' | 'walk';
+    quality: 'low' | 'medium' | 'high';
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+    layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true,
+    showGrid: true, exportGarden: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high',
+};
+
+/** what the 3D view changes by itself to show what one works on */
+const FOLLOWING = ['levels', 'showRoof'] as const;
+export type KeptSettings = Partial<Settings> & {chosen?: (typeof FOLLOWING)[number][]};
+
+/** Something the user can do: a toolbar button, a menu entry, a shortcut, a line in the command palette. */
+export interface Action {
+    id: string;
+    /** i18n key */
+    label: string;
+    icon?: string;
+    /** 'Ctrl+Z', 'W', 'Shift+R'… several: 'Delete|Backspace' */
+    shortcut?: string;
+    /** i18n key of other words one would search for */
+    words?: string;
+    group: 'file' | 'edit' | 'view' | 'tool' | 'level' | 'object' | 'help';
+    enabled?(): boolean;
+    checked?(): boolean;
+    run(): void | Promise<void>;
+}
+
+export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye';
+
+export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: {label: string; run(): void} }
+
+export class Editor {
+    readonly store: Store;
+    readonly actions = new Map<string, Action>();
+    readonly tools = new Map<string, Tool>();
+    #builder = new HouseBuilder();
+    #settings: Settings;
+    #tool: Tool | null = null;
+    #asked: (() => Hud | null) | null = null;
+    #listeners = new Set<(e: EditorEvent) => void>();
+    /** what the user chose by hand: the view following the work leaves it alone */
+    #chosen = new Set<keyof Settings>();
+    /** the last toast, for the shell */
+    toast: Toast | null = null;
+    /** asks the 3D view (and the plan) to move there; set, then emitted as 'camera' */
+    cameraRequest: {to: 'fit' | 'top' | 'selection' | 'north' | 'south' | 'east' | 'west' | 'room'; id?: Id; /** asked for by hand: asked twice in a row, the plan shows everything there is */ press?: boolean} | null = null;
+    /** what the view has to say in the hint line, instead of the tool */
+    viewHint: string | null = null;
+    /** the last pointer position over a view, for the HUD and for pasting */
+    lastPointer: PlanPointer | null = null;
+
+    /** The 3D view draws coarser while something moves, because the machine is slow; for the view menu. */
+    eased = false;
+    /** where the next walk begins: at a point of the current storey, or in a room; read by the 3D view */
+    walkAt: {p?: Pt; roomId?: Id} | null = null;
+    /** who walks: where, which way and how wide they look (radians, across); null when nobody does. `steer` moves or turns them. */
+    eye: {p: Pt; yaw: number; fov: number; steer(to: {p?: Pt; yaw?: number}): void} | null = null;
+    setEye(eye: Editor['eye']): void {
+        const a = this.eye;
+        if (a === eye || (a && eye && a.p.x === eye.p.x && a.p.y === eye.p.y && a.yaw === eye.yaw && a.fov === eye.fov)) return;
+        this.eye = eye;
+        this.emit('eye');
+    }
+    /** Into the house on foot; without a place into the selected room or the biggest one, and out again when one is in it already. */
+    walk(at?: {p?: Pt; roomId?: Id}): void {
+        if (this.#settings.camera === 'walk' && !at) return this.set({camera: 'orbit'});
+        const one = this.store.selection[0];
+        this.walkAt = at ?? (one?.kind === 'room' ? {roomId: one.id} : null);
+        this.set({camera: 'walk'});
+    }
+    ease(on: boolean): void {
+        if (on === this.eased) return;
+        this.eased = on;
+        this.emit('settings');
+    }
+
+    constructor(store: Store = new Store(emptyHome()), settings: Partial<Settings> = {}) {
+        this.store = store;
+        this.#settings = {...DEFAULT_SETTINGS, ...settings};
+        store.subscribe(e => {
+            if (e === 'doc') this.emit('model');
+            // picking a storey says that one wants to see it; storeys that come and go during a drag say nothing
+            if (e === 'level' && !store.busy) this.lookInto();
+            if (e === 'selection') this.#follow(this.#shownBySelection());
+            if (e === 'doc' || e === 'selection' || e === 'level') this.emit('overlay');
+        });
+    }
+
+    /** The current storey, cut open, whatever was chosen before (storeys lifted apart stay so: there every storey can be seen). */
+    lookInto(): void {
+        // on foot one sees every storey anyway, and outside again it is as it was
+        if (this.#settings.levels !== 'all' || this.#settings.camera === 'walk') return;
+        this.#chosen.delete('levels');
+        this.#follow('storey');
+    }
+    /** The 3D view shows what one works on, unless the user has decided otherwise. */
+    #follow(what: 'house' | 'storey' | undefined): void {
+        if (!what || this.store.busy) return;
+        const want: Partial<Settings> = what === 'house' ? {levels: 'all', showRoof: true} : {levels: 'current'};
+        for (const k of Object.keys(want) as (keyof Settings)[]) if (this.#chosen.has(k) || want[k] === this.#settings[k]) delete want[k];
+        if (Object.keys(want).length) this.#apply(want);
+    }
+    #shownBySelection(): 'house' | 'storey' | undefined {
+        const {doc, levelId, selection} = this.store, one = selection[0];
+        if (one?.kind === 'item' || one?.kind === 'stair') {
+            const e = one.kind === 'item' ? doc.items[one.id] : doc.stairs[one.id];
+            // panels on the roof are gone with it when one looks into the rooms
+            if (one.kind === 'item' && itemType(doc.items[one.id]?.type ?? '')?.onRoof && restsOnRoof(doc, doc.items[one.id]!)) return 'house';
+            // what stands in the garden is seen from outside as well
+            return e && Object.values(doc.rooms).some(r => r.auto && r.levelId === e.levelId && pointInPolygon(e, r.polygon)) ? 'storey' : undefined;
+        }
+        if (one?.kind === 'room') return doc.rooms[one.id]?.auto ? 'storey' : undefined;
+        const roof = one?.kind === 'roof' ? doc.roofs[one.id] : one?.kind === 'dormer' ? doc.roofs[doc.dormers[one.id]?.roofId ?? '']
+            : one?.kind === 'roofWindow' ? doc.roofs[doc.roofWindows[one.id]?.roofId ?? ''] : undefined;
+        return roof && roof.levelId !== levelId ? 'house' : undefined;
+    }
+
+    subscribe(fn: (e: EditorEvent) => void): () => void {
+        this.#listeners.add(fn);
+        return () => this.#listeners.delete(fn);
+    }
+    emit(e: EditorEvent): void {
+        for (const fn of Array.from(this.#listeners)) fn(e);
+    }
+
+    /** The built house; only what changed is built again. */
+    get model(): HouseModel {
+        return this.#builder.build(this.store.doc);
+    }
+    rebuild(): void {
+        this.#builder.invalidate();
+        this.emit('model');
+    }
+
+    get settings(): Readonly<Settings> {
+        return this.#settings;
+    }
+    /** What is worth keeping for the next start: all settings, but the view that follows the work only where the user has decided about it. */
+    get keep(): KeptSettings {
+        const kept: KeptSettings = {...this.#settings, chosen: FOLLOWING.filter(k => this.#chosen.has(k))};
+        for (const k of FOLLOWING) if (!this.#chosen.has(k)) delete kept[k];
+        // nobody wakes up in a room
+        delete kept.camera;
+        return kept;
+    }
+    /** Takes `keep` back, from whichever version of the program. */
+    restore(kept: KeptSettings): void {
+        const chosen: readonly string[] = Array.isArray(kept.chosen) ? kept.chosen : [];
+        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'camera' && (chosen.includes(k) || !(FOLLOWING as readonly string[]).includes(k)));
+        if (known.length) this.set(Object.fromEntries(known));
+    }
+    /** By the user, or in the user's name. */
+    set(patch: Partial<Settings>): void {
+        if ('quality' in patch) this.eased = false;
+        for (const k of FOLLOWING) if (k in patch) this.#chosen.add(k);
+        this.#apply(patch);
+    }
+    #apply(patch: Partial<Settings>): void {
+        this.#settings = {...this.#settings, ...patch};
+        this.emit('settings');
+    }
+
+    registerTool(tool: Tool): void {
+        this.tools.set(tool.id, tool);
+    }
+    get tool(): Tool | null {
+        return this.#tool;
+    }
+    setTool(id: string, options?: unknown): void {
+        const next = this.tools.get(id);
+        if (!next) return;
+        this.#asked = null;
+        this.#tool?.deactivate?.();
+        this.#tool = next;
+        // the light on what the last tool pointed at would stay on: most tools never touch it
+        this.store.setHover(null);
+        next.activate?.(this, options);
+        this.#follow(next.shows);
+        this.emit('tool');
+        this.emit('overlay');
+    }
+    /** For the views. The tool is told, then everybody redraws the overlay. */
+    pointer(type: 'down' | 'move' | 'up' | 'doubleClick', e: PlanPointer): void {
+        this.lastPointer = e;
+        if (type === 'down') this.#asked = null;
+        this.#tool?.[type]?.(e);
+        this.emit('overlay');
+    }
+    /**
+     * A view asks for a number that belongs to no tool (a dimension chain): its field stands before the tool's own until `ask(null)`, Esc,
+     * another tool or the next press. The source is read anew each time; null from it ends the question.
+     */
+    ask(source: (() => Hud | null) | null): void {
+        this.#asked = source;
+        this.emit('overlay');
+    }
+    /** The fields at the pointer. */
+    get hud(): Hud | null {
+        const asked = this.#asked?.();
+        if (asked) return asked;
+        this.#asked = null;
+        return this.#tool?.hud?.() ?? null;
+    }
+    /** Esc. */
+    cancel(): void {
+        if (this.#asked) this.#asked = null;
+        else if (!this.#tool?.cancel?.() && this.#tool?.id !== 'select') this.setTool('select');
+        this.emit('overlay');
+    }
+
+    registerAction(...list: Action[]): void {
+        for (const a of list) this.actions.set(a.id, a);
+        this.emit('actions');
+    }
+    run(id: string): void {
+        const a = this.actions.get(id);
+        if (a && (a.enabled?.() ?? true)) void a.run();
+    }
+
+    notify(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']): void {
+        this.toast = {text, kind, ...(action ? {action} : {})};
+        this.emit('toast');
+    }
+    lookAt(request: NonNullable<Editor['cameraRequest']>): void {
+        this.cameraRequest = request;
+        this.emit('camera');
+    }
+}
