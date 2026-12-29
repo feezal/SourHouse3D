@@ -13,7 +13,7 @@ import {whole} from './files.mjs';
 import {makeLogin} from './login.mjs';
 
 const {
-    SH_PORT = '5274', SH_LISTEN = '127.0.0.1', SH_DATA = '', SH_URL = '', SH_OPEN = '', SH_UPSTREAM = 'https://api.anthropic.com',
+    SH_PORT = '5274', SH_LISTEN = '127.0.0.1', SH_DATA = '', SH_URL = '', SH_OPEN = '', SH_UPSTREAM = 'https://api.anthropic.com', SH_HELD = '',
     SH_OIDC_ISSUER = '', SH_OIDC_CLIENT_ID = '', SH_OIDC_CLIENT_SECRET_FILE = '',
 } = process.env;
 const stop = why => {
@@ -60,7 +60,7 @@ const login = LOGIN ? await makeLogin({url: PAGE.href, issuer: SH_OIDC_ISSUER, c
 let projects = null;
 if (LOGIN || SH_OPEN === 'yes') {
     const {makeProjects} = await import('./projects.mjs').catch(e => (e.code === 'ERR_MODULE_NOT_FOUND' ? stop('server/house.mjs is missing: "npm run build" in the folder above makes it') : Promise.reject(e)));
-    projects = await makeProjects({data: SH_DATA});
+    projects = await makeProjects({data: SH_DATA, ...(SH_HELD ? {held: Number(SH_HELD)} : {})});
     const sweep = () => projects.sweep().catch(e => console.error('tidying up failed:', e.code ?? e.name));
     void sweep();
     setInterval(sweep, 6 * 3600_000).unref();

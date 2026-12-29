@@ -4,6 +4,7 @@ import type {PropertyValues} from 'lit';
 import {registerUiActions} from './actions.ts';
 import {Awake, onKeyboard} from './phone.ts';
 import {keeper} from '../assistant/keep.ts';
+import {Sharing} from '../assistant/share.ts';
 import {t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, inspectorShown, setPrefs, setSidePanel} from './base.ts';
 import {installKeyboard} from './keyboard.ts';
@@ -27,7 +28,7 @@ import './assistant-panel.ts';
 import {anthropic} from '../assistant/anthropic.ts';
 import {Chat} from '../assistant/chat.ts';
 import {readSettings} from '../assistant/settings.ts';
-import {session} from '../io/index.ts';
+import {session, sync} from '../io/index.ts';
 import '../plan2d/plan-view.ts';
 import '../view3d/house-view.ts';
 
@@ -103,6 +104,7 @@ export class AppShell extends ShElement {
                 openPalette: () => (this.overlay = 'palette'), openShortcuts: () => (this.overlay = 'shortcuts'),
                 toggleAssistant: () => this.#toggleAssistant(), get assistant() { return shown(); },
             });
+            this.#share();
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
@@ -160,9 +162,16 @@ export class AppShell extends ShElement {
         this.requestUpdate();
     }
 
+    readonly #keeper = keeper();
+    /** also when the assistant is not opened: what was said on this device shall be found on the others */
+    #sharing: Sharing | null = null;
+    #share(): Sharing | null {
+        const there = sync();
+        return this.#sharing ??= there && new Sharing(this.#keeper, there);
+    }
     #toggleAssistant(): void {
         if (!this.#chat) {
-            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), keeper(), session());
+            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), this.#keeper, session(), this.#share());
             // another device's state of the house waits until the answer is done
             const s = session();
             if (s) s.held = () => chat.busy;

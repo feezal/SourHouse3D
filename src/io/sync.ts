@@ -45,6 +45,7 @@ export class Sync {
     #reached = true;
     #line: AbortController | null = null;
     #heard = 0;
+    #talks = new Set<(house: Id | null) => void>();
     #offered = 0;
     #told = 0;
     /** the first time this browser and the server met, and both had houses: the names of those from here. The list asks which one to go on with */
@@ -78,6 +79,10 @@ export class Sync {
     subscribe(fn: () => void): () => void {
         this.#listeners.add(fn);
         return () => this.#listeners.delete(fn);
+    }
+    /** Told when a conversation about a house may have changed on the server; null: any of them, the line was away. */
+    onChat(fn: (house: Id | null) => void): void {
+        this.#talks.add(fn);
     }
     #emit(): void {
         for (const fn of this.#listeners) fn();
@@ -392,7 +397,7 @@ export class Sync {
                 this.#heard = Date.now();
                 const lines = (rest + words.decode(value, {stream: true})).split('\n');
                 rest = lines.pop()!;
-                for (const l of lines) if (l.startsWith('data: ')) this.#event(JSON.parse(l.slice(6)) as {type: string; project?: Remote});
+                for (const l of lines) if (l.startsWith('data: ')) this.#event(JSON.parse(l.slice(6)) as {type: string; project?: Remote; id?: Id});
             }
         } catch (e) {
             if (!line.signal.aborted && !(e instanceof Unreachable)) console.warn('the line to the server broke');
@@ -400,8 +405,11 @@ export class Sync {
         this.#line = null;
         if (this.on && document.visibilityState === 'visible') setTimeout(() => this.#now(), line.signal.aborted ? 0 : 3000);
     }
-    #event(e: {type: string; project?: Remote}): void {
-        if (e.type === 'hello') return;
+    #event(e: {type: string; project?: Remote; id?: Id}): void {
+        if (e.type === 'hello' || e.type === 'chat') {
+            for (const fn of this.#talks) fn(e.id ?? null);
+            return;
+        }
         const known = e.project && this.#remotes.get(e.project.id);
         // the echo of what was sent from here
         if (e.project && known?.rev === e.project.rev && !known.deleted === !e.project.deleted) return;

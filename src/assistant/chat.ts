@@ -4,10 +4,13 @@ import type {HomeDoc, Id} from '../model/types.ts';
 import {levelOf} from '../model/doc.ts';
 import {said, selectionText} from './describe.ts';
 import {systemText} from './knowledge.ts';
-import type {Draft, Keeper} from './keep.ts';
+import type {Draft, Keeper, Kept} from './keep.ts';
 import type {Photo} from './photos.ts';
 import {ProviderError, type Content, type Dump, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
 import {Refs} from './refs.ts';
+import {AGAIN, type Running, type Sharing} from './share.ts';
+import {t} from '../i18n/index.ts';
+import {knownServer} from '../io/server.ts';
 import {readHouse, TOOLS, useTool, type Photograph, type Workplace} from './tools.ts';
 
 export type StepState = 'coming' | 'running' | 'done' | 'partly' | 'failed';
@@ -22,7 +25,7 @@ const RESUMABLE: readonly (End | undefined)[] = ['lost', 'offline', 'login', 'ra
 /** what was said is itself the trouble: it is taken back and put into the field again */
 const TAKEN_BACK: readonly (End | undefined)[] = ['refused', 'large', 'model', 'other'];
 
-export interface Mine { who: 'me'; id: number; text: string; photos: {id: string; name: string; thumb: string}[] }
+export interface Mine { who: 'me'; id: number; text: string; photos: {id: string; name: string; thumb: string}[]; /** where several people talk about the same house */ by?: string }
 export interface Answer {
     who: 'it';
     id: number;
@@ -55,7 +58,8 @@ interface Memory { entries: Entry[]; usage: Usage; count: number; refs: unknown;
 /** Is it the same house as before the reload? */
 function mark(doc: HomeDoc | null): string {
     if (!doc) return '';
-    const s = JSON.stringify(doc);
+    // the order of the names inside may be another one after the way over the server
+    const s = JSON.stringify(doc, (_, v: unknown) => (typeof v === 'object' && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => (a < b ? -1 : 1))) : v));
     let h = 0;
     for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
     return `${s.length}:${h}`;
@@ -86,17 +90,25 @@ export class Chat {
     /** from one house to the next */
     #moving: Promise<void> | null = null;
     #woken = false;
+    readonly #sharing: Sharing | null;
+    /** another device lets the model answer just now */
+    elsewhere: Running | null = null;
+    /** the conversation is being asked for */
+    #asking = false;
+    #again: ReturnType<typeof setInterval> | undefined;
+    #meeting: Promise<void> | null = null;
     #listeners = new Set<() => void>();
     #off: () => void;
 
-    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null) {
+    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null) {
         this.#keeper = keeper;
         this.#editor = editor;
         this.#provider = provider;
         this.#photograph = photograph;
         this.#where = where ?? byDocument(editor);
         this.#house = this.#where.projectId;
-        const offs = [this.#where.subscribe(() => this.#look()), editor.store.subscribe(e => {
+        this.#sharing = sharing;
+        const offs = [sharing?.subscribe(house => { if (house === null || house === this.#house) void this.#meet(); }) ?? (() => undefined), this.#where.subscribe(() => this.#look()), editor.store.subscribe(e => {
             if (e === 'doc' || e === 'history') this.#tell();
         })];
         this.#off = () => offs.forEach(f => f());
@@ -107,7 +119,9 @@ export class Chat {
         if (projectId === this.#house || this.#moving) return;
         if (cameFrom === this.#house) {
             this.#house = projectId;
-            return this.#keep();
+            this.#keep();
+            if (this.#running) this.#sharing?.release(cameFrom);
+            return this.#sharing?.leave(cameFrom);
         }
         const go = async (): Promise<void> => {
             this.stop();
@@ -129,6 +143,7 @@ export class Chat {
         this.#refs = new Refs();
         this.#known = null;
         this.#count = 0;
+        this.elsewhere = null;
         this.entries = [];
         this.usage = NOTHING;
         this.photos.clear();
@@ -145,24 +160,88 @@ export class Chat {
         if (!found || house !== this.#house) return;
         // whoever was quicker than the database keeps what they have written
         if (found.draft && !this.draft.text && !this.draft.photos.length) this.draft = found.draft;
-        const m = found.kept?.head as Memory | undefined, doc = this.#editor.store.doc;
-        if (found.kept && m && !this.entries.length) {
+        if (found.kept && !this.entries.length) this.#show(found.kept);
+        this.#tell();
+        await this.#meet();
+    }
+    #show(kept: Kept): void {
+        const m = kept.head as Memory, doc = this.#editor.store.doc;
+        {
             const now = mark(doc);
             this.entries = m.entries;
             this.usage = m.usage;
             this.#count = m.count;
             this.#refs = Refs.from(m.refs);
             this.#known = m.known === now ? doc : null;
-            for (const p of found.kept.photos) this.photos.set(p.id, p);
-            this.#session = this.#provider.open({system: '', tools: []}, {head: m.session, said: found.kept.said});
+            for (const p of kept.photos) this.photos.set(p.id, p);
+            this.#session = this.#provider.open({system: '', tools: []}, {head: m.session, said: kept.said});
             const last = this.entries.at(-1);
             if (last?.who === 'it') {
                 if (m.after && m.after === now) last.after = doc;
-                if (!last.end) this.#close(last, 'lost');
+                if (!last.end && !this.elsewhere) this.#close(last, 'lost');
             }
         }
-        this.#tell();
     }
+    /** What was said on other devices comes here, and the other way round. Not while an answer is given here: then this is the place where it goes on. */
+    #meet(): Promise<void> {
+        const share = this.#sharing;
+        if (!share || !this.#woken) return Promise.resolve();
+        // what is heard while it is being fetched is asked for once more
+        if (this.#meeting) {
+            this.#once = true;
+            return this.#meeting;
+        }
+        const once = async (): Promise<void> => {
+            this.#once = false;
+            if (this.#running) return;
+            const house = this.#house, r = await share.meet(house);
+            if (!r || house !== this.#house || this.#running) return;
+            this.elsewhere = r.running;
+            if (r.news !== undefined) {
+                const running = r.running;
+                this.#empty();
+                this.elsewhere = running;
+                if (r.news) this.#show(r.news);
+                if (r.over) this.#editor.notify(t('ai.over'));
+            }
+            const last = this.entries.at(-1);
+            if (last?.who === 'it' && !last.end && !this.elsewhere) this.#close(last, 'lost');
+            this.#tell();
+        };
+        const all = async (): Promise<void> => {
+            do await once(); while (this.#once);
+        };
+        return this.#meeting = all().finally(() => (this.#meeting = null));
+    }
+    /** Before the model is asked: only one device at a time, and with all that was said before. */
+    async #claim(): Promise<boolean> {
+        const share = this.#sharing, house = this.#house;
+        if (!share?.has(house)) return true;
+        this.#asking = true;
+        this.#tell();
+        try {
+            for (let i = 0; i < 4; i++) {
+                const r = await share.hold(house);
+                if (house !== this.#house) return false;
+                if (r === 'ok' || r === 'away') return true;
+                await this.#meeting;
+                await this.#meet();
+                if (r === 'running' && this.elsewhere) return false;
+            }
+            this.#editor.notify(t('ai.unreached'), 'error');
+            return false;
+        } finally {
+            this.#asking = false;
+            this.#tell();
+        }
+    }
+    /** Somebody else has gone on, because nothing was heard from here for too long. */
+    #yield(): void {
+        this.#taken = true;
+        this.stop();
+    }
+    #taken = false;
+    #once = false;
     keepDraft(): void {
         void this.#keeper?.draft({...this.draft});
     }
@@ -173,7 +252,13 @@ export class Chat {
             usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), after: mark(last?.who === 'it' ? last.after : null), session: head,
             entries: this.entries.map(e => (e.who === 'it' ? {...e, after: null, pieces: e.pieces.map(p => ({...p}))} : e)),
         };
-        void this.#keeper.save(this.#house, {head: memory, said: [...words], photos: [...this.photos.values()]});
+        const house = this.#house;
+        void this.#keeper.save(house, {head: memory, said: [...words], photos: [...this.photos.values()]}).then(async () => {
+            const r = await this.#sharing?.push(house);
+            if (r !== 'changed' && r !== 'running') return;
+            if (house === this.#house && this.#running) this.#yield();
+            else void this.#meet();
+        });
     }
     /** photo1, photo2, …: the model calls them by these names, so none is given twice */
     nextPhoto(): string {
@@ -194,15 +279,18 @@ export class Chat {
     }
 
     get busy(): boolean {
-        return this.#running !== null;
+        return this.#running !== null || this.#asking;
     }
     stop(): void {
         this.#running?.abort();
     }
     /** A new conversation about this house. */
     reset(): void {
+        if (this.elsewhere) return;
         this.stop();
-        void this.#keeper?.clear(this.#house);
+        const house = this.#house;
+        if (this.#sharing) void this.#sharing.clear(house);
+        else void this.#keeper?.clear(house);
         this.#running = null;
         this.#empty();
     }
@@ -221,10 +309,10 @@ export class Chat {
 
     async send(text: string, photos: readonly Photo[] = []): Promise<void> {
         if (this.#moving) await this.#moving;
-        if (this.#running) return;
+        if (this.busy || this.elsewhere || (this.#sharing && !(await this.#claim()))) return;
         photos = this.#named(photos);
         const answer: Answer = {who: 'it', id: ++this.#count, pieces: [], steps: 0, after: null, undone: false, usage: NOTHING, solid: 0};
-        this.entries = [...this.entries, {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb}))}, answer];
+        this.entries = [...this.entries, {who: 'me', id: ++this.#count, text, photos: photos.map(({id, name, thumb}) => ({id, name, thumb})), ...(this.#sharing && knownServer()?.user?.name ? {by: knownServer()!.user!.name} : {})}, answer];
         for (const p of photos) this.photos.set(p.id, p);
         const session = this.#session ??= this.#provider.open({system: systemText(), tools: TOOLS}), from = session.mark();
         this.draft = {text: '', photos: []};
@@ -252,12 +340,20 @@ export class Chat {
     }
 
     canResume(a: Answer): boolean {
-        return !this.#running && a === this.entries.at(-1) && RESUMABLE.includes(a.end);
+        return !this.busy && !this.elsewhere && a === this.entries.at(-1) && RESUMABLE.includes(a.end);
     }
     /** The same answer, from where the way was blocked. */
     async resume(a: Answer): Promise<void> {
+        if (!this.canResume(a)) return;
+        if (this.#sharing) {
+            if (!(await this.#claim())) return;
+            // what is there now may have come from the other device
+            const last = this.entries.at(-1);
+            if (last?.who !== 'it' || !this.canResume(last)) return this.#sharing.release(this.#house);
+            a = last;
+        }
         const session = this.#session;
-        if (!this.canResume(a) || !session) return;
+        if (!session) return;
         // with a house that is not as the model knows it, it has to look first: a step may have been taken whose result it never got
         if (this.#known !== this.#editor.store.doc) {
             session.say([{kind: 'text', text: '<state>\nThe connection broke while you were working. The house may contain more than you were told. Use read_house, then go on where you were.\n</state>'}]);
@@ -288,6 +384,11 @@ export class Chat {
     async #answer(session: Session, answer: Answer): Promise<void> {
         const run = this.#running = new AbortController();
         let end: End;
+        const house = this.#house;
+        this.#taken = false;
+        clearInterval(this.#again);
+        const again = this.#sharing && setInterval(() => void this.#sharing!.hold(this.#house).then(r => { if (this.#running === run && (r === 'changed' || r === 'running')) this.#yield(); }), AGAIN);
+        if (again) this.#again = again;
         this.#keep();
         this.#tell();
         try {
@@ -300,13 +401,16 @@ export class Chat {
                 if (!(e instanceof ProviderError)) console.error('assistant', e);
             }
         }
+        if (again) clearInterval(again);
         // the house was left, not the answer: it can go on when somebody comes back
-        if (end === 'stopped' && !this.#here) end = 'lost';
+        if (end === 'stopped' && (this.#taken || !this.#here)) end = 'lost';
         this.#close(answer, end);
         // another conversation has begun meanwhile: this one is not kept any more
         if (this.#running !== run) return;
         this.#running = null;
+        if (this.#taken) return this.#meet();
         this.#keep();
+        void this.#keeper?.settled?.().then(() => this.#sharing?.release(house));
         this.#tell();
     }
 

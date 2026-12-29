@@ -135,6 +135,7 @@ test('a copy made while it runs is a whole one, without key and sessions', async
     await call(b, 'PUT', `assets/${id}`, bytes);
     await put(b, null, {...named('A'), assets: {[id]: {id, name: 'x', kind: 'model', format: 'glb'}}});
     await put(b, 1, named('A2'));
+    await call(b, 'PUT', `projects/${ID}/chat`, {base: 0, token: 'page-desk.secret-desk', chat: {said: ['Hallo']}});
     writeFileSync(join(b.data, 'anthropic-key'), 'x');
     const to = join(mkdtempSync(join(tmpdir(), 'sh-server-')), 'copy');
     execFileSync(process.execPath, [join(import.meta.dirname, '../server/backup.mjs'), to], {env: {SH_DATA: b.data}});
@@ -144,6 +145,40 @@ test('a copy made while it runs is a whole one, without key and sessions', async
     expect((await call(c, 'GET', `projects/${ID}`)).body['doc'].name).toBe('A2');
     expect((await call(c, 'GET', `projects/${ID}/states/1`)).body['doc'].name).toBe('A');
     expect((await fetch(`${c.url}/api/assets/${id}`, {headers: OURS})).status).toBe(200);
+    expect((await call(c, 'GET', `projects/${ID}/chat`)).body['chat']).toEqual({said: ['Hallo']});
+});
+test('a conversation lies with its house: one answer at a time, nothing unseen replaced, a device that is gone blocks nobody', async () => {
+    const b = await backend({SH_OPEN: 'yes', SH_HELD: '600'}), ME = 'page-desk.secret-desk', YOU = 'page-phone.secret-phone', path = `projects/${ID}/chat`;
+    done.push(() => b.stop());
+    const bytes = new Uint8Array([7, 8, 9]), id = contentId(bytes), chat = {said: [{image: {$blob: id, as: ''}}]};
+    const say = (base: number, token: string, it: unknown) => call(b, 'PUT', path, {base, token, chat: it}), hold = (base: number, token: string) => call(b, 'POST', `${path}/hold`, {base, token, kind: 'iPhone'});
+    expect((await call(b, 'GET', path)).status).toBe(404);
+    await put(b, null, named('A'));
+    expect((await call(b, 'GET', path)).body).toEqual({rev: 0, running: null, chat: null});
+    expect((await hold(0, ME)).status).toBe(200);
+    const no = await say(0, YOU, chat);
+    expect([no.status, no.body['error'].type, no.body['running']]).toEqual([409, 'running', {page: 'page-desk', by: {id: '', name: ''}, kind: 'iPhone'}]);
+    expect(JSON.stringify(no.body)).not.toContain('secret');
+    expect((await hold(0, YOU)).status).toBe(409);
+    expect((await say(0, ME, chat)).body).toMatchObject({missing: [id]});
+    await call(b, 'PUT', `assets/${id}`, bytes);
+    expect((await say(0, ME, chat)).body).toEqual({rev: 1});
+    expect((await fetch(`${b.url}/api/assets/${id}`, {headers: OURS})).status).toBe(200);
+    expect((await call(b, 'GET', path, undefined, {'x-have': '1'})).body['chat']).toBeNull();
+    expect((await call(b, 'GET', path)).body['chat']).toEqual(chat);
+    // somebody else's word does not release it
+    await call(b, 'DELETE', `${path}/hold`, undefined, {'x-token': YOU});
+    expect((await hold(1, YOU)).status).toBe(409);
+    await expect.poll(async () => (await call(b, 'GET', path)).body['running'], {timeout: 3000}).toBeNull();
+    expect((await hold(0, YOU)).body['error'].type).toBe('changed');
+    expect((await hold(1, YOU)).status).toBe(200);
+    // the one that comes back finds out
+    expect((await hold(1, ME)).body['error'].type).toBe('running');
+    expect((await say(1, YOU, null)).body).toEqual({rev: 2});
+    expect((await call(b, 'GET', path)).body['chat']).toBeNull();
+    expect(readdirSync(join(b.data, 'projects', ID)).filter(f => f.startsWith('chat'))).toEqual(['chat.json']);
+    expect((await fetch(`${b.url}/api/assets/${id}`, {headers: OURS})).status).toBe(404);
+    expect(b.log()).not.toContain('$blob');
 });
 test('tells the others at once', async () => {
     const b = await start(), stop = new AbortController(), r = await fetch(`${b.url}/api/events`, {headers: OURS, signal: stop.signal}), reader = r.body!.getReader(), text = new TextDecoder();

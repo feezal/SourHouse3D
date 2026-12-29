@@ -110,8 +110,8 @@ register({
         en: 'The key is kept in this browser only. It is not in the project and not in any export. Whoever uses this browser can read it.',
     },
     'ai.setup.private.sent.server': {
-        de: 'Deine Nachrichten, die angehängten Fotos, die Beschreibung des Hauses und Bilder davon gehen über den Server, von dem diese Seite kommt, an Anthropic, an niemanden sonst. Der Server speichert davon nichts.',
-        en: 'Your messages, the photos you attach, the description of the house and pictures of it go to Anthropic through the server this page comes from, and to nobody else. The server stores none of it.',
+        de: 'Deine Nachrichten, die angehängten Fotos, die Beschreibung des Hauses und Bilder davon gehen über den Server, von dem diese Seite kommt, an Anthropic, an niemanden sonst.',
+        en: 'Your messages, the photos you attach, the description of the house and pictures of it go to Anthropic through the server this page comes from, and to nobody else.',
     },
     'ai.setup.private.key.server': {
         de: 'Der Schlüssel liegt auf dem Server, kein Browser bekommt ihn zu sehen. Wer diese Seite öffnen kann, kann aber den Assistenten auf deine Kosten benutzen und den Schlüssel austauschen oder entfernen.',
@@ -122,9 +122,16 @@ register({
         en: 'The key is on the server, and no browser gets to see it. Everybody who can sign in here uses the assistant on the same account, and can replace or remove the key.',
     },
     'ai.setup.private.here': {
-        de: 'Das Gespräch und die Fotos bleiben in diesem Browser gespeichert, auch über ein Neuladen. „Neues Gespräch“ löscht sie.',
-        en: 'The conversation and the photos stay stored in this browser, also over a reload. “New conversation” deletes them.',
+        de: 'Das Gespräch und die Fotos bleiben in diesem Browser gespeichert, auch über ein Neuladen. „Neues Gespräch“ löscht sie. Jedes Haus hat sein eigenes Gespräch.',
+        en: 'The conversation and the photos stay stored in this browser, also over a reload. “New conversation” deletes them. Every house has a conversation of its own.',
     },
+    'ai.setup.private.there': {
+        de: 'Das Gespräch und die Fotos liegen beim Haus auf dem Server, damit du auf jedem Gerät weitermachen kannst. Alle, die sich hier anmelden können, sehen sie. „Neues Gespräch“ löscht sie für alle, die Fotos verschwinden nach zwei Tagen vom Server. In Dateien, die du speicherst oder teilst, ist nichts davon.',
+        en: 'The conversation and the photos lie with the house on the server, so that you can go on with any device. Everybody who can sign in here sees them. “New conversation” deletes them for everybody; the photos are gone from the server after two days. Files you save or share contain none of it.',
+    },
+    'ai.elsewhere': {de: 'Auf einem anderen Gerät wird gerade geantwortet ({who}). Danach kannst du hier weitermachen.', en: 'An answer is being given on another device ({who}). After that you can go on here.'},
+    'ai.unreached': {de: 'Das Gespräch lässt sich gerade nicht vom Server holen. Versuch es gleich noch einmal.', en: 'The conversation cannot be fetched from the server just now. Try again in a moment.'},
+    'ai.over': {de: 'Das Gespräch ging auf einem anderen Gerät weiter. Hier ist der Stand von dort.', en: 'The conversation went on on another device. This is how it stands there.'},
     'ai.setup.private.kept': {
         de: 'Für Claude Opus 5.6 bewahrt Anthropic Anfragen 30 Tage auf. Lehnt die Sicherheitsprüfung von Opus oder Sonnet eine Anfrage ab, antwortet stattdessen ein anderes Claude-Modell.',
         en: 'For Claude Opus 5.6 Anthropic keeps requests for 30 days. If the safety check of Opus or Sonnet declines a request, another Claude model answers instead.',

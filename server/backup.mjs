@@ -28,6 +28,14 @@ for (const id of await list('projects')) {
         try {
             const text = await readFile(join(dir, 'project.json'), 'utf8'), p = JSON.parse(text);
             for (const {rev} of [...p.states, p]) await copyFile(join(dir, `${rev}.json.gz`), join(out, `${rev}.json.gz`));
+            // the conversation about it, if there is one
+            const chat = await readFile(join(dir, 'chat.json'), 'utf8').catch(() => null);
+            if (chat) {
+                const c = JSON.parse(chat);
+                if (!c.empty) await copyFile(join(dir, `chat-${c.rev}.json.gz`), join(out, `chat-${c.rev}.json.gz`));
+                await writeFile(join(out, 'chat.json'), chat, {mode: 0o600});
+                for (const a of c.assets) assets.add(a);
+            }
             await writeFile(join(out, 'project.json'), text, {mode: 0o600});
             for (const a of [...p.assets, ...p.states.flatMap(s => s.assets)]) assets.add(a);
             houses++;

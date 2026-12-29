@@ -6,7 +6,7 @@ login with your OpenID Connect provider, the houses too: what you change on one 
 
 - The key goes in and never comes out again: a browser only learns whether there is one, and its last four characters.
 - The page's requests to the model go through it. It adds the key and passes them on to `https://api.anthropic.com/v1/messages`, nowhere else.
-- It writes no requests, no answers and no key into its log.
+- It writes no requests, no answers, no photos and no key into its log.
 - Other web pages cannot use it from your browser. Give the key a spending limit in the Anthropic Console all the same.
 
 | Variable | |
@@ -47,6 +47,12 @@ SH_DATA=/var/lib/sourhouse node backup.mjs /a/new/folder
 
 The copy can be used as `SH_DATA`. The key and the sessions are not in it. The server refuses to write when less than 300 MB are free.
 From a checkout it needs `npm run build` once in the main folder, which writes `server/house.mjs`: the part of the program that reads and checks houses.
+
+## Conversations
+
+The conversation with the assistant lies with its house, with its photos, and any device can go on with it. Everybody who sees the house sees it. Only one
+device at a time lets the model answer; one that has gone away blocks the others for 45 seconds at most. A new conversation removes the old one at once and its
+photos after about two days; a deleted house takes its conversation along. Project files contain nothing of it. `backup.mjs` copies it too.
 
 ## Behind a web server
 

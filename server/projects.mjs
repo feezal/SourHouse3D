@@ -6,6 +6,7 @@
 //
 //   projects/<id>/project.json     names, owner, who changed what last, the list of states
 //   projects/<id>/<rev>.json.gz    a state: the document, as in a project file
+//   projects/<id>/chat*.json*     the conversation about it, see chats.mjs
 //   assets/<id>                    bytes of models and pictures, named by their content, shared by all houses
 //   people.json                    which house somebody worked on last
 import {mkdirSync, readdirSync, readFileSync, renameSync, statSync} from 'node:fs';
@@ -15,6 +16,7 @@ import {promisify} from 'node:util';
 import {gunzip, gzip} from 'node:zlib';
 import {may} from './access.mjs';
 import {bytes, data, json, Refusal} from './body.mjs';
+import {makeChats} from './chats.mjs';
 import {whole} from './files.mjs';
 import {contentId, readHome, size, surplusVersions} from './house.mjs';
 
@@ -28,7 +30,7 @@ const PROJECT = /^project-[a-z0-9]{6,40}$/, ASSET_ID = /^asset-[a-z0-9]{22}$/, S
 /** what a device may say of itself */
 const KINDS = ['iPhone', 'iPad', 'Android', 'Computer'];
 
-export async function makeProjects({data: folder, now = Date.now, spare = SPARE}) {
+export async function makeProjects({data: folder, now = Date.now, spare = SPARE, held}) {
     const home = join(folder, 'projects'), store = join(folder, 'assets'), peopleFile = join(folder, 'people.json');
     mkdirSync(home, {recursive: true, mode: 0o700});
     mkdirSync(store, {recursive: true, mode: 0o700});
@@ -79,6 +81,8 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
         if (s.bavail * s.bsize - need < spare) throw new Refusal(507, 'storage_full', 'the disk is full');
     }
     const there = async id => ASSET_ID.test(id) && await stat(join(store, id)).then(() => true, () => false);
+
+    const chats = makeChats({home, now, held, line, find, tell: event => tell(event), room, there, kinds: KINDS});
 
     async function worked(user, id, device, at = now()) {
         // work that arrives late does not push aside what was done since
@@ -178,12 +182,13 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
     }
 
     /** Puts away what nobody can ask for any more. */
-    async function sweep(alsoUsed = () => []) {
+    async function sweep() {
         for (const p of Array.from(all.values())) {
             if (p.deleted && now() - p.deleted.at > RECOVER) {
                 await line(p.id, async () => {
                     if (!all.get(p.id)?.deleted) return;
                     all.delete(p.id);
+                    chats.forget(p.id);
                     await rm(join(home, p.id), {recursive: true, force: true});
                     tell({type: 'gone', id: p.id});
                 });
@@ -191,17 +196,18 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
             }
             // states whose `project.json` never came, after a crash
             await line(p.id, async () => {
+                await chats.tidy(p.id);
                 const q = all.get(p.id), known = new Set([q.rev, ...q.states.map(s => s.rev)].map(r => `${r}.json.gz`));
                 for (const f of await readdir(join(home, p.id))) {
                     if ((/^\d+\.json\.gz$/.test(f) && !known.has(f)) || (f.endsWith('.part') && now() - statSync(join(home, p.id, f)).mtimeMs > DAY)) await rm(join(home, p.id, f), {force: true});
                 }
             });
         }
-        const used = new Set([...alsoUsed(), ...[...all.values()].flatMap(p => [...p.assets, ...p.states.flatMap(s => s.assets)])]);
+        const used = new Set([...all.values()].flatMap(p => [...p.assets, ...chats.assets(p.id), ...p.states.flatMap(s => s.assets)]));
         for (const f of await readdir(store)) {
             const s = await stat(join(store, f)).catch(() => null);
             // once more after the wait: a house may have come that names it
-            if (s && !used.has(f) && now() - s.mtimeMs > ORPHAN && ![...all.values()].some(p => p.assets.includes(f))) await rm(join(store, f), {force: true});
+            if (s && !used.has(f) && now() - s.mtimeMs > ORPHAN && ![...all.values()].some(p => p.assets.includes(f) || chats.assets(p.id).includes(f))) await rm(join(store, f), {force: true});
         }
     }
 
@@ -227,7 +233,7 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
     /** Answers, or gives false: not for this part. */
     async function handle(user, method, path, req, res) {
         const [, first, id, more, rest] = path.split('/');
-        const what = `${method} ${first}${id === undefined ? '' : '/:id'}${more === undefined ? '' : `/${more}`}${rest === undefined ? '' : '/:rev'}`;
+        const what = `${method} ${first}${id === undefined ? '' : '/:id'}${more === undefined ? '' : `/${more}`}${rest === undefined ? '' : rest === 'hold' ? '/hold' : '/:rev'}`;
         switch (what) {
             case 'GET projects':
                 json(res, 200, {projects: [...all.values()].filter(p => may(user, 'read', p)).map(summary), last: people[user.id] ?? null});
@@ -262,6 +268,20 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
             case 'GET projects/:id/states/:rev':
                 json(res, 200, await read(user, id, Number(rest)));
                 return true;
+            case 'GET projects/:id/chat': {
+                const have = req.headers['x-have'];
+                json(res, 200, await chats.get(user, id, have === undefined ? undefined : Number(have)));
+                return true;
+            }
+            case 'PUT projects/:id/chat':
+                json(res, 200, await chats.put(user, id, req));
+                return true;
+            case 'POST projects/:id/chat/hold':
+                json(res, 200, await chats.hold(user, id, req));
+                return true;
+            case 'DELETE projects/:id/chat/hold':
+                json(res, 200, await chats.release(user, id, String(req.headers['x-token'] ?? '')));
+                return true;
             case 'POST assets': {
                 const {ids} = await data(req, 1024 * 1024);
                 if (!Array.isArray(ids) || !ids.every(x => typeof x === 'string')) throw new Refusal(400, 'invalid_request_error', 'ids are needed');
@@ -275,7 +295,7 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
             case 'GET assets/:id': {
                 if (!ASSET_ID.test(id)) throw new Refusal(404, 'not_found_error', 'there is no such thing');
                 // named by houses this person may see, not by guessing
-                if (![...all.values()].some(p => (p.assets.includes(id) || p.states.some(s => s.assets.includes(id))) && may(user, 'read', p))) throw new Refusal(404, 'not_found_error', 'there is no such thing');
+                if (![...all.values()].some(p => (p.assets.includes(id) || chats.assets(p.id).includes(id) || p.states.some(s => s.assets.includes(id))) && may(user, 'read', p))) throw new Refusal(404, 'not_found_error', 'there is no such thing');
                 const it = await readFile(join(store, id)).catch(() => null);
                 if (!it) throw new Refusal(404, 'not_found_error', 'there is no such thing');
                 res.writeHead(200, {'content-type': 'application/octet-stream', 'content-length': it.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-disposition': 'attachment'});
@@ -285,5 +305,5 @@ export async function makeProjects({data: folder, now = Date.now, spare = SPARE}
         }
         return false;
     }
-    return {handle, sweep, find, line, tell, room};
+    return {handle, sweep, room};
 }

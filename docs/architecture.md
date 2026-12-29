@@ -22,7 +22,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `ui/` | `<sh-app>`: bars, panels, inspector, catalogue, pickers, dialogs | `app-shell.ts`, `tokens.ts` |
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
-| `server/` (beside `src/`) | the optional server: login, the assistant's key and the houses for all devices | `server.mjs`, `projects.mjs`, `access.mjs` (who may do what: only there), `README.md` |
+| `server/` (beside `src/`) | the optional server: login, the assistant's key, the houses and the conversations for all devices | `server.mjs`, `projects.mjs`, `chats.mjs`, `access.mjs` (who may do what: only there), `README.md` |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
 ## Decisions that shape the code
@@ -82,6 +82,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   A save names the revision it was made from. New states are taken over only while the session is `quiet`; that clears undo, the state before stays as a
   version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
   the server together with the page. What a browser had before it met the server is brought along without counting as worked on, so no device changes its house unasked.
+- **A conversation belongs to a house** (`assistant/keep.ts` in the browser, `assistant/share.ts` and `server/chats.mjs` between devices), never to the document or
+  a file. Whoever lets the model answer holds it (`hold`), one device at a time. Opening another house stops the answer; it can be gone on with where it belongs.
+  Pictures are taken out before it is sent (`assistant/blobs.ts`) and must come back letter for letter.
 - **The model is spoken to straight from the browser** (`assistant/anthropic.ts`, behind the interface in `provider.ts`; the SDK is a chunk of its own), with a key that
   lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be

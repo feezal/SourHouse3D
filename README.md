@@ -8,7 +8,7 @@ blinds and doors come to life. Everything runs in your browser; it needs no serv
 
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
 your own: only then do your messages, the photos you attach and a description of the house (with pictures of it) go to Anthropic.
-Without a key nothing leaves the browser. The conversation and its photos are kept in your browser until you start a new conversation.
+Without a key nothing leaves the browser. Every house has its own conversation; it and its photos are kept in your browser until you start a new one.
 The key lies in your browser too, or, if you host the page yourself with the small [optional server](server/README.md), there, once for all your devices.
 
 On a phone the assistant comes first: take photos right in the chat, and switch to the 3D view or the plan at the bottom.
@@ -54,7 +54,7 @@ Open <http://localhost:5273>. The welcome card offers an example house; or drag 
 | Floor plan (SVG 1:100, PNG) | | ✓ |
 
 Your houses are saved in the browser as you work. Clearing the site's data deletes them, so save a file (`Ctrl+S`) now and then.
-With the [optional server](server/README.md) and its login they are there too, and open on all your devices.
+With the [optional server](server/README.md) and its login they are there too, with the conversation about them, and open on all your devices.
 
 ## Keys worth knowing
 
