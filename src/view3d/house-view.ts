@@ -1,0 +1,1094 @@
+// The 3D view: brings scene, light, camera, tools and overlay together. Draws only when something has changed.
+import {LitElement, css, html, nothing, render, svg} from 'lit';
+import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Ray, Vector3} from 'three';
+import type {Editor, EditorEvent, Settings} from '../app/editor.ts';
+import {DEG} from '../geom/vec.ts';
+import {onLanguage, t} from '../i18n/index.ts';
+import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
+import type {HouseModel, Part} from '../build/types.ts';
+import type {StoreEvent} from '../model/store.ts';
+import type {OverlayShape, PlanPointer} from '../tools/types.ts';
+import {DRAG_TYPE} from '../plan2d/plan-view.ts';
+import {Cinema} from './cinema.ts';
+import {cornersOf, CameraRig, type Pose} from './camera.ts';
+import {groundHoles} from '../geom/outside.ts';
+import {roofLinesOn} from '../geom/roof-lines.ts';
+import {WindowLight} from './daylight.ts';
+import {onPictures} from '../io/pictures.ts';
+import {FloorPictures} from './floor-pictures.ts';
+import {Lamps} from './lamps.ts';
+import {ContactShade} from './contact.ts';
+import {Mirrors} from './mirrors.ts';
+import {MaterialLibrary} from './materials.ts';
+import type {PlacedChip} from '../tools/chips.ts';
+import {drawOverlay, Projector, targetAt, type Target} from './overlay.ts';
+import {HouseScene, isHouse} from './scene.ts';
+import {Picture, type PictureOptions} from './picture.ts';
+import {halton, Stage} from './stage.ts';
+import './strings.ts';
+import {Walker} from './walk.ts';
+
+type Mode = 'none' | 'tool' | 'maybe' | 'turn' | 'pan' | 'touch' | 'look';
+interface Press { id: number; x: number; y: number; button: number; pointer: PlanPointer }
+
+const UP = new Vector3(0, 1, 0);
+/** how many frames the picture at rest is made of; the first, live one counts for several so that nothing jumps */
+/** so long nothing has to move before the picture is refined (ms) */
+const REST = 140;
+/** what may be used of a frame before the rest waits for the next one (ms) */
+const FRAME = 12;
+/** pictures that take longer are too slow to follow a hand (ms) */
+const SLOW = 42;
+/** the storeys fanned out are looked at from the side: from above the upper one hides the gap */
+const FANNED = -0.36;
+const REFINE = {low: 0, medium: 24, high: 64}, HEAD = 6;
+const SKY_SHARE = 0.4;
+/** this near (px) a line of the roof is meant; what is small keeps a click on itself */
+const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'roofWindow']);
+
+export class HouseView extends LitElement {
+    static override properties = {editor: {attribute: false}};
+    static override styles = css`
+        :host { display: block; position: relative; overflow: hidden; touch-action: none; user-select: none; outline: none; background: var(--sh-canvas); }
+        canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+        svg.overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+        .compass { position: absolute; left: var(--sh-space-4); bottom: var(--sh-space-4); width: 64px; height: 64px; cursor: pointer; }
+        .compass .disc { fill: var(--sh-surface); opacity: 0.82; }
+        .compass .side circle, .compass .top { fill: transparent; }
+        .compass .side:hover circle { fill: var(--sh-primary-soft); }
+        .compass .top:hover { fill: var(--sh-primary-soft); }
+        .compass text { fill: var(--sh-text-muted); font: 500 11px var(--sh-font); text-anchor: middle; dominant-baseline: central; }
+        .compass .north text { fill: var(--sh-text); font-weight: 700; }
+        .compass .side:hover text { fill: var(--sh-primary); }
+        .compass .needle { fill: var(--sh-danger); }
+        .compass .tail { fill: var(--sh-border-strong); }
+        sh-sun { position: absolute; left: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
+        .walk { position: absolute; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); height: 40px; min-width: 40px; box-sizing: border-box;
+            display: inline-flex; align-items: center; justify-content: center; gap: var(--sh-space-2); border-radius: var(--sh-radius-full); cursor: pointer; outline: none;
+            background: var(--sh-surface); color: var(--sh-text); border: 1px solid var(--sh-border); box-shadow: var(--sh-shadow-1); font: 500 var(--sh-font-sm) var(--sh-font); white-space: nowrap; }
+        .walk:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
+        .walk:focus-visible { box-shadow: var(--sh-focus); }
+        .walk[aria-pressed='true'], .walk[aria-pressed='true']:hover { padding: 0 var(--sh-space-4) 0 var(--sh-space-3); background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
+        .line, .dim { fill: none; stroke-width: 1.5px; stroke-linejoin: round; stroke-linecap: round; stroke: var(--c); }
+        .line.dash { stroke-dasharray: 5 4; }
+        .line.accent, .line.preview { stroke-width: 2px; }
+        .dim { stroke-width: 1px; }
+        .dim.help { opacity: 0.5; }
+        .dim.tick { stroke-width: 1.5px; }
+        .area { fill: var(--c); fill-opacity: 0.16; fill-rule: evenodd; stroke: none; }
+        .mark { fill: var(--sh-surface); stroke: var(--c); stroke-width: 2px; }
+        .mark.open { fill: none; }
+        .label rect { fill: var(--sh-surface); stroke: var(--sh-border); }
+        .label text { fill: var(--sh-text); font: 500 var(--sh-font-sm) var(--sh-font); font-variant-numeric: tabular-nums; text-anchor: middle; dominant-baseline: central; }
+        .label.button rect { stroke: var(--c); }
+        .label.button text { fill: var(--c); }
+        .label.hot rect { fill: var(--sh-primary-fill); stroke: var(--sh-primary-fill); }
+        .label.hot text { fill: var(--sh-on-primary); }
+        .handle > rect, .handle > circle { fill: var(--sh-surface); stroke: var(--c); stroke-width: 1.5px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.25)); }
+        .handle .ink { fill: none; stroke: var(--c); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+        .handle.hot > rect, .handle.hot > circle { fill: var(--sh-primary-fill); stroke: var(--sh-primary-fill); }
+        .handle.hot .ink { stroke: var(--sh-on-primary); }
+        .preview, .accent, .measure, .handle { --c: var(--sh-primary); }
+        .guide { --c: var(--sh-guide); }
+        .muted { --c: var(--sh-text-muted); }
+        .danger { --c: var(--sh-danger); }
+    `;
+    declare editor: Editor;
+
+    rig = new CameraRig();
+    #stage: Stage | null = null;
+    #picture: Picture | null = null;
+    #house: HouseScene | null = null;
+    #materials: MaterialLibrary | null = null;
+    #lamps: Lamps | null = null;
+    #windows: WindowLight | null = null;
+    #mirrors = new Mirrors();
+    #contact = new ContactShade();
+    #pictures: FloorPictures | null = null;
+    #cinema = new Cinema();
+    #walker: Walker | null = null;
+    /** the layout from which one went for a walk, when it had no 3D view */
+    #planned: Settings['layout'] | null = null;
+    #offs: (() => void)[] = [];
+    #frame = 0;
+    #last = 0;
+    #width = 0;
+    #height = 0;
+    /** nobody has moved the camera yet: it keeps the whole house in view by itself */
+    #untouched = true;
+    #levels: Settings['levels'] = 'current';
+    #housed = false;
+    #framed = '';
+    #docId = '';
+    #levelElevation = 0;
+    #lightStale = true;
+    #mode: Mode = 'none';
+    #press: Press | null = null;
+    #touches = new Map<number, {x: number; y: number}>();
+    #move: PointerEvent | null = null;
+    #targets: Target[] = [];
+    #hot: string | null = null;
+    /** the numbers of the selected thing as they stand, and the pointer they come to */
+    #chips: PlacedChip[] = [];
+    #near: {x: number; y: number} | null = null;
+    /** where one would walk to */
+    #ring: Vector3 | null = null;
+    #space = false;
+    #wheel = {t: 0, at: new Vector3()};
+    #touch = false;
+    /** the picture on the screen no longer shows the scene as it is */
+    #stale = true;
+    #refined = 0;
+    /** when the picture was last another one */
+    #stirred = 0;
+    #restTimer: ReturnType<typeof setTimeout> | undefined;
+    #before = 0;
+    /** milliseconds from one moving picture to the next */
+    #pace = 16;
+    #seen = new Matrix4();
+    #marks = true;
+    #colors = {selected: new Color(), hovered: new Color()};
+
+    override render() {
+        return html`<canvas></canvas><svg class="overlay"></svg>
+            ${this.#compass()}
+            ${this.editor ? html`<sh-sun .editor=${this.editor} @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${(e: Event) => e.stopPropagation()}
+                @pointerdown=${(e: Event) => e.stopPropagation()} @pointerup=${(e: Event) => e.stopPropagation()} @dblclick=${(e: Event) => e.stopPropagation()} @wheel=${(e: Event) => e.stopPropagation()}></sh-sun>
+                ${this.#walkButton()}` : nothing}
+            ${this.editor ? html`<sh-hud .editor=${this.editor} view="3d"></sh-hud>` : nothing}`;
+    }
+
+    #compass() {
+        const side = (key: 'north' | 'east' | 'south' | 'west', letter: string, turn: number) => svg`<g class="side ${key}" role="button" tabindex="-1" transform="rotate(${turn})"
+            @click=${() => this.editor.lookAt({to: key})}><title>${t(`view3d.${key}`)}</title><circle cy="-21" r="9"/>
+            <text class="upright" y="-21" data-turn=${turn}>${t(`view3d.${letter}`)}</text></g>`;
+        return html`<svg class="compass" viewBox="-32 -32 64 64" aria-label=${t('view3d.compass')} @pointerdown=${(e: Event) => e.stopPropagation()} @dblclick=${(e: Event) => e.stopPropagation()}>
+            <circle class="disc" r="31"/><g class="rose">${side('north', 'n', 0)}${side('east', 'e', 90)}${side('south', 's', 180)}${side('west', 'w', 270)}
+                <path class="needle" d="M0 -10L3.4 0H-3.4Z"/><path class="tail" d="M0 10L3.4 0H-3.4Z"/></g>
+            <circle class="top" r="10" role="button" tabindex="-1" @click=${() => this.editor.lookAt({to: 'top'})}><title>${t('view3d.top')}</title></circle></svg>`;
+    }
+
+    /** In and out on foot; the figure can also be put down on a floor, as on the maps one knows. Not a <button>: Firefox does not let one drag those. */
+    #walkButton() {
+        const on = this.editor.settings.camera === 'walk', go = (e: Event) => {
+            // the next space bar is not for the button
+            (e.currentTarget as HTMLElement).blur();
+            this.editor.walk();
+        };
+        const stop = (e: Event) => e.stopPropagation();
+        return html`<div class="walk" role="button" tabindex="0" aria-pressed=${on} aria-label=${t(on ? 'view3d.walk.leave' : 'view3d.walk')} draggable=${on ? 'false' : 'true'}
+            data-tip=${on ? `${t('view3d.walk.leave')}  Esc` : `${t('view3d.walk.tip')}  N`} data-tip-side="up"
+            @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${stop} @pointerdown=${stop} @pointerup=${stop} @dblclick=${stop} @click=${go}
+            @keydown=${(e: KeyboardEvent) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                e.stopPropagation();
+                go(e);
+            }}
+            @dragstart=${(e: DragEvent) => {
+                e.dataTransfer?.setData(DRAG_TYPE, 'walk');
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+                e.dataTransfer?.setDragImage(e.currentTarget as HTMLElement, 20, 44);
+                this.editor.setTool('walkin');
+            }}
+            @dragend=${() => {
+                if (this.editor.tool?.id === 'walkin') this.editor.setTool('select');
+            }}><sh-icon name="walk"></sh-icon>${on ? html`<span>${t('view3d.walk.leave')}</span>` : nothing}</div>`;
+    }
+
+    override firstUpdated(): void {
+        const canvas = this.renderRoot.querySelector('canvas')!;
+        this.tabIndex = -1;
+        this.#stage = new Stage(canvas);
+        this.#picture = new Picture(this.#stage.renderer);
+        this.#materials = new MaterialLibrary(() => this.#outdated());
+        this.#materials.anisotropy = Math.min(16, this.#stage.renderer.capabilities.getMaxAnisotropy());
+        this.#house = new HouseScene(this.editor, this.#materials);
+        this.#lamps = new Lamps(this.editor, () => (this.#house?.model ?? this.editor.model).lights);
+        this.#house.lamps = ref => this.#lamps!.glow(ref);
+        this.#windows = new WindowLight(this.editor, this.#house, this.#stage.renderer.capabilities.maxTextures);
+        this.#pictures = new FloorPictures(() => this.#outdated(), this.#materials.anisotropy);
+        this.#stage.scene.add(this.#house.root, this.#lamps.group, this.#windows.group, this.#mirrors.group, this.#contact.plane, this.#pictures.group, this.#cinema.group);
+        this.#walker = new Walker(this.editor, this.rig, this.#house);
+        this.#levelElevation = this.#floor();
+        this.#listen();
+        this.invalidate();
+    }
+    override connectedCallback(): void {
+        super.connectedCallback();
+        if (this.#stage) {
+            this.#listen();
+            this.invalidate();
+        }
+    }
+    override disconnectedCallback(): void {
+        super.disconnectedCallback();
+        for (const off of this.#offs.splice(0)) off();
+        cancelAnimationFrame(this.#frame);
+        clearTimeout(this.#restTimer);
+        this.#frame = 0;
+    }
+
+    #listen(): void {
+        const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
+            this.addEventListener(type, fn as EventListener, o);
+            this.#offs.push(() => this.removeEventListener(type, fn as EventListener, o));
+        };
+        const win = <K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void) => {
+            window.addEventListener(type, fn);
+            this.#offs.push(() => window.removeEventListener(type, fn));
+        };
+        on('pointerdown', e => this.#down(e));
+        on('pointermove', e => this.#moved(e));
+        on('pointerup', e => this.#up(e));
+        on('pointercancel', e => this.#up(e));
+        on('pointerleave', () => {
+            this.#move = null;
+            if (this.#mode !== 'none') return;
+            this.#hot = null;
+            this.#near = this.#ring = null;
+            this.editor.store.setHover(null);
+            this.invalidate();
+        });
+        on('wheel', e => this.#wheeled(e), {passive: false});
+        on('dblclick', e => this.editor.pointer('doubleClick', this.#pointer(e)));
+        on('dragover', e => this.#dragged(e, false));
+        on('drop', e => this.#dragged(e, true));
+        on('contextmenu', e => e.preventDefault());
+        win('keydown', e => {
+            if (e.code === 'Space') this.#space = true;
+        });
+        win('keyup', e => {
+            if (e.code === 'Space') this.#space = false;
+        });
+        win('blur', () => {
+            this.#space = false;
+            this.#walker!.releaseAll();
+        });
+        // before the shortcuts of the shell: while walking, W is not "wall"
+        const keys = (down: boolean) => (e: KeyboardEvent) => {
+            if (!this.#walker!.active) return;
+            const at = e.composedPath()[0];
+            if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement) return;
+            if (down && e.key === 'Escape') this.editor.set({camera: 'orbit'});
+            else if (!this.#walker!.key(e, down)) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            this.invalidate();
+        };
+        for (const [type, fn] of [['keydown', keys(true)], ['keyup', keys(false)]] as const) {
+            window.addEventListener(type, fn, true);
+            this.#offs.push(() => window.removeEventListener(type, fn, true));
+        }
+        this.#offs.push(onLanguage(() => this.requestUpdate()), onPictures(() => this.invalidate()));
+        const theme = new MutationObserver(() => this.#readColors());
+        theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+        this.#offs.push(() => theme.disconnect());
+        this.#readColors();
+        const calm = matchMedia('(prefers-reduced-motion: reduce)');
+        this.rig.reduced = calm.matches;
+        const size = new ResizeObserver(() => this.#resize());
+        size.observe(this);
+        this.#offs.push(() => size.disconnect(), this.editor.subscribe(e => this.#editorEvent(e)), this.editor.store.subscribe(e => this.#storeEvent(e)));
+        this.#resize();
+    }
+
+    /** The picture without lines and outlines, as fine as it gets; default: as big as on the screen. */
+    async screenshot(width = 0, height = 0): Promise<Blob | null> {
+        const stage = this.#stage!, picture = this.#picture!, cam = this.rig.camera, r = stage.renderer;
+        const w = Math.round(width || r.domElement.width), h = Math.round(height || r.domElement.height);
+        this.#draw(performance.now());
+        const was = {w: r.domElement.width, h: r.domElement.height, aspect: cam.aspect}, light = stage.daylight;
+        r.setPixelRatio(1);
+        r.setSize(w, h, false);
+        picture.resize(w, h);
+        this.rig.resize(w / h);
+        const o = {corners: 'deep' as const, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark};
+        for (let i = 0; i < 64; i++) {
+            stage.refine(i, SKY_SHARE);
+            this.#windows!.refine(i);
+            cam.setViewOffset(w, h, halton(i, 2) - 0.5, halton(i, 3) - 0.5, w, h);
+            picture.add(stage.scene, cam, {...o, weight: 1 / (i + 1), turn: (i * 0.618034) % 1});
+        }
+        cam.clearViewOffset();
+        picture.show(this.#colors.selected, this.#colors.hovered, null, false);
+        // in the same task, before the browser clears the canvas
+        const blob = new Promise<Blob | null>(go => r.domElement.toBlob(go, 'image/png'));
+        stage.live();
+        this.#windows!.live();
+        this.rig.resize(was.aspect);
+        this.#resize();
+        return blob;
+    }
+
+    /** Eyes that have been in a room for a moment see it brighter. */
+    #exposure(): number {
+        const {exposure, dark} = this.#stage!.daylight;
+        return exposure * (1 + 0.75 * this.#windows!.inside * (1 - dark));
+    }
+
+    #outdated(): void {
+        this.#stale = true;
+        this.invalidate();
+    }
+    /** The outlines are mixed in after the conversion to sRGB, so the token's numbers are used as they are. */
+    #readColors(): void {
+        const get = (name: string, to: Color) => to.setStyle(getComputedStyle(this).getPropertyValue(name).trim() || '#0284c7', LinearSRGBColorSpace);
+        get('--sh-primary', this.#colors.selected);
+        get('--sh-primary', this.#colors.hovered);
+        this.invalidate();
+    }
+
+    // --- what happens elsewhere ----------------------------------------------------------------------------------
+    #editorEvent(e: EditorEvent): void {
+        // our own news
+        if (e === 'eye') return;
+        if (e === 'camera') this.#request();
+        if (e === 'settings') {
+            const walk = this.editor.settings.camera === 'walk', w = this.#walker!;
+            if (walk !== w.active) {
+                if (walk) {
+                    if (this.editor.tool?.id !== 'select') this.editor.setTool('select');
+                    this.editor.store.setHover(null);
+                    w.enter(this.editor.walkAt);
+                    this.editor.walkAt = null;
+                    // only the plan is shown: one goes to where there is something to see, and back afterwards
+                    if (!this.offsetWidth) {
+                        this.#planned = this.editor.settings.layout;
+                        this.editor.set({layout: '3d'});
+                    }
+                } else {
+                    w.leave();
+                    const back = this.#planned;
+                    this.#planned = null;
+                    if (back && this.editor.settings.layout === '3d') this.editor.set({layout: back});
+                }
+                this.#open();
+                this.#untouched = false;
+                this.requestUpdate();
+            } else if (walk && this.editor.settings.layout === '2d') {
+                // nobody walks where nothing is shown
+                this.#planned = null;
+                this.editor.set({camera: 'orbit'});
+                return;
+            }
+            this.#lightStale = true;
+            this.#house!.applyVisibility();
+            this.#house!.changed = true;
+        }
+        if (e === 'tool') {
+            // whoever takes a tool wants to build, and that is done from outside
+            if (this.#walker!.active && this.editor.tool && this.editor.tool.id !== 'select') this.editor.set({camera: 'orbit'});
+            this.#house!.applyVisibility();
+            this.#showCursor();
+        }
+        this.invalidate();
+    }
+    #storeEvent(e: StoreEvent): void {
+        if (e === 'level') {
+            this.#house!.applyVisibility();
+            this.#house!.changed = true;
+            this.#leaveHome();
+            const now = this.#floor(), d = now - this.#levelElevation;
+            this.#levelElevation = now;
+            const w = this.#walker!;
+            if (w.active && w.levelId !== this.editor.store.levelId) w.visit();
+            if (d && this.editor.settings.camera === 'orbit') {
+                const r = this.rig;
+                r.fly({position: r.position.clone().add(new Vector3(0, d, 0)), yaw: r.yaw, pitch: r.pitch}, r.focus, 250);
+            }
+        }
+        if (e === 'selection') this.#house!.applyVisibility();
+        if (e === 'doc') {
+            this.#lightStale = true;
+            // what was in the hand is let go
+            if (!this.editor.store.busy) this.#house!.applyVisibility();
+        }
+        this.#marks = true;
+        this.invalidate();
+    }
+    #floor(): number {
+        const s = this.editor.store;
+        return s.doc.levels.find(l => l.id === s.levelId)?.elevation ?? 0;
+    }
+    /** the current floor where it is drawn (lifted in the exploded view) */
+    #base(): number {
+        return this.#floor() + (this.#house?.lift(this.editor.store.levelId) ?? 0);
+    }
+
+    // --- camera --------------------------------------------------------------------------------------------------
+    #box(refs?: readonly EntityRef[]): Box3 {
+        const b = this.#house!.bounds(refs);
+        if (b.isEmpty()) {
+            const y = this.#floor();
+            b.set(new Vector3(-6, y, -5), new Vector3(6, y + 2.5, 5));
+        }
+        return b;
+    }
+    /** From outside, roof on, one looks at the house in its garden; cut open, at the rooms. */
+    #withPlot(): boolean {
+        const {levels, showRoof} = this.editor.settings, d = this.editor.store.doc;
+        return levels === 'all' && showRoof && (Object.keys(d.zones).length > 0 || Object.values(d.barriers).some(b => b.kind === 'hedge' || b.kind === 'fence'));
+    }
+    /** `margin` for `#whole()`: a hedge may come nearer to the edge than a wall */
+    #margin(): number {
+        return this.#withPlot() ? 0.9 : 0.8;
+    }
+    #whole(): readonly Vector3[] {
+        const all = this.#house!.outline(this.#withPlot());
+        return all.length ? all : cornersOf(this.#box());
+    }
+    #request(): void {
+        const q = this.editor.cameraRequest;
+        if (!q || !this.#house) return;
+        if (this.#walker!.active) {
+            if (q.to === 'room') this.#walker!.visit(q.id);
+            this.invalidate();
+            return;
+        }
+        this.#house.sync();
+        this.#untouched = false;
+        this.#leaveHome();
+        const r = this.rig, north = this.editor.store.doc.site.north * DEG;
+        const go = (box: Box3 | readonly Vector3[], yaw: number, pitch: number, margin?: number) => {
+            const {pose, focus} = r.frame(box, yaw, pitch, margin);
+            r.fly(pose, focus);
+        };
+        const sloped = Math.min(-0.42, Math.max(-1.05, r.pitch));
+        const fanned = this.editor.settings.levels === 'exploded';
+        switch (q.to) {
+            case 'fit': this.#home = true; go(this.#whole(), r.yaw, fanned ? FANNED : sloped, this.#margin()); break;
+            case 'top': this.#home = true; go(this.#whole(), 0, -Math.PI / 2, this.#margin()); break;
+            // the side that is looked AT: "north" shows the north face
+            case 'north': go(this.#whole(), north + Math.PI, -0.3, this.#margin()); break;
+            case 'east': go(this.#whole(), north - Math.PI / 2, -0.3, this.#margin()); break;
+            case 'south': go(this.#whole(), north, -0.3, this.#margin()); break;
+            case 'west': go(this.#whole(), north + Math.PI / 2, -0.3, this.#margin()); break;
+            case 'selection': {
+                const sel = this.editor.store.selection;
+                // a plan picture belongs to the plan: the house stays in view
+                if (sel.length && sel.every(r => r.kind === 'underlay')) break;
+                go(this.#box(sel.length ? sel : undefined).expandByScalar(sel.length ? 0.4 : 0), r.yaw, sloped, 0.7);
+                break;
+            }
+            case 'room': {
+                const s = this.editor.store, room = q.id ? s.doc.rooms[q.id] : undefined;
+                const level = s.doc.levels.find(l => l.id === room?.levelId);
+                if (!room || !level) break;
+                const box = new Box3();
+                for (const p of room.polygon) box.expandByPoint(new Vector3(p.x, level.elevation, p.y));
+                box.max.y += 1;
+                go(box, r.yaw, Math.min(-0.8, r.pitch));
+                break;
+            }
+        }
+        this.invalidate();
+    }
+
+    // --- pointer -------------------------------------------------------------------------------------------------
+    #local(e: {clientX: number; clientY: number}): {x: number; y: number} {
+        const r = this.getBoundingClientRect();
+        return {x: e.clientX - r.left, y: e.clientY - r.top};
+    }
+    /** the view before the storeys were fanned out, as long as nobody has moved the camera since */
+    #unfanned: {pose: Pose; focus: number} | null = null;
+    /** the whole house was asked for, and nobody has moved the camera since: it stays whole when the pane becomes narrower */
+    #home = false;
+    #leaveHome(): void {
+        this.#unfanned = null;
+        this.#home = false;
+    }
+    #lastRay: Ray | null = null;
+    #ray(e: {clientX: number; clientY: number}): Ray {
+        // put away in the middle of a drag (the layout changed): the hand is still heard, but there is no picture it could point into
+        if (!this.#width && this.#lastRay) return this.#lastRay.clone();
+        const {x, y} = this.#local(e);
+        return this.#lastRay = this.rig.ray((x / (this.#width || 1)) * 2 - 1, 1 - (y / (this.#height || 1)) * 2);
+    }
+    /** What the pointer rests on: the house, else the ground, else a point in the middle distance. */
+    #under(e: {clientX: number; clientY: number}): Vector3 {
+        const ray = this.#ray(e);
+        const hit = this.#house!.pick(ray);
+        if (hit) return hit.point;
+        const p = ray.intersectPlane(new Plane(UP, -this.#base()), new Vector3());
+        const far = Math.max(25, this.rig.focus * 2.5);
+        return p && p.distanceTo(this.rig.position) < far ? p : ray.at(Math.min(far, this.rig.focus), new Vector3());
+    }
+    /** What a turn goes around: the point of the house in the hand; begun beside the house, the house, or it would swing out of the picture. */
+    #pivot(e: {clientX: number; clientY: number}): Vector3 {
+        const house = this.#house!, at = this.#under(e), box = house.core();
+        if (box.isEmpty() || box.clone().expandByScalar(0.3).containsPoint(at)) return at;
+        const seen = (p: Vector3): Vector3 | null => {
+            const q = p.clone().project(this.rig.camera);
+            return Math.abs(q.x) < 0.95 && Math.abs(q.y) < 0.95 && q.z < 1 ? q : null;
+        };
+        // close to a wall the nearest place of the house, farther out more and more its middle
+        const near = box.clampPoint(at, new Vector3()), pivot = near.lerp(box.getCenter(new Vector3()), Math.min(1, near.distanceTo(at) / 4));
+        if (seen(pivot)) return pivot;
+        // only a part of the house is in the picture: what of it is nearest to the pointer
+        const own = this.#local(e), x0 = own.x / this.#width * 2 - 1, y0 = 1 - own.y / this.#height * 2;
+        let best: Vector3 | null = null, d = Infinity;
+        for (let i = 0; i < 48; i++) {
+            const x = -0.875 + (i % 8) * 0.25, y = -0.85 + Math.floor(i / 8) * 0.34, away = Math.hypot((x - x0) * this.rig.camera.aspect, y - y0);
+            if (away >= d) continue;
+            const hit = house.pick(this.rig.ray(x, y));
+            if (!hit || !isHouse(hit.part)) continue;
+            best = hit.point;
+            d = away;
+        }
+        return best ?? at;
+    }
+    #pointer(e: MouseEvent): PlanPointer {
+        const ray = this.#ray(e), {x, y} = this.#local(e);
+        this.#near = {x, y};
+        const hit = this.#house!.pick(ray);
+        const base = this.#base();
+        let q = ray.intersectPlane(new Plane(UP, -base), new Vector3());
+        // towards the horizon the floor runs away: hold it at a distance one can still work with
+        const far = Math.max(60, this.rig.focus * 4);
+        if (!q || q.distanceTo(ray.origin) > far) q = ray.at(far, new Vector3()).setY(base);
+        const lift = hit ? this.#house!.lift(hit.part.levelId) : 0;
+        return {
+            p: {x: q.x, y: q.z}, hit: (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null, ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
+            ray: {origin: ray.origin.toArray(), dir: ray.direction.toArray()},
+            handle: targetAt(this.#targets, x, y)?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
+            clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button),
+        };
+    }
+
+    /** The roof whose eave, verge or ridge the pointer is on: like in the plan the line wins over the wall or the roof behind it. */
+    #roofLine(ray: Ray, x: number, y: number, hit: Vector3 | undefined): EntityRef | null {
+        if (this.#walker!.active || this.#press || (this.editor.tool && this.editor.tool.id !== 'select')) return null;
+        const doc = this.editor.store.doc, eye = this.rig.camera, a = new Vector3(), b = new Vector3(), p = new Vector3();
+        // a line that lies behind something is not seen; the boards at the eaves may be a little in front of it
+        const far = hit ? hit.distanceTo(ray.origin) + 0.3 : Infinity;
+        let best: Id | null = null, near = ROOF_LINE;
+        for (const level of doc.levels) {
+            const lift = this.#house!.lift(level.id), shown = new Map<Id, boolean>();
+            for (const l of roofLinesOn(doc, level.id)) {
+                if (!shown.has(l.roofId)) shown.set(l.roofId, !doc.roofs[l.roofId]?.hidden && this.#house!.meshesOf({kind: 'roof', id: l.roofId}).length > 0);
+                if (!shown.get(l.roofId)) continue;
+                a.set(l.a.x, l.za + lift, l.a.y);
+                b.set(l.b.x, l.zb + lift, l.b.y);
+                // where the ray comes nearest to it, and how far apart the two are in the picture
+                ray.distanceSqToSegment(a, b, undefined, p);
+                if (p.clone().sub(ray.origin).dot(ray.direction) <= 0 || p.distanceTo(ray.origin) > far) continue;
+                p.project(eye);
+                const d = Math.hypot((p.x + 1) / 2 * this.#width - x, (1 - p.y) / 2 * this.#height - y);
+                if (d <= near) {
+                    near = d;
+                    best = l.roofId;
+                }
+            }
+        }
+        return best ? {kind: 'roof', id: best} : null;
+    }
+
+    #down(e: PointerEvent): void {
+        this.focus({preventScroll: true});
+        this.#touch = e.pointerType === 'touch';
+        this.setPointerCapture(e.pointerId);
+        if (this.#touch) {
+            this.#touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
+            if (this.#touches.size === 2 && !this.#walker!.active) return this.#pinchStart();
+            if (this.#touches.size > 1) return;
+        } else if (this.#mode !== 'none') return;
+        this.#flushMove();
+        const pointer = this.#pointer(e);
+        this.#press = {id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, pointer};
+        if (this.#walker!.active) this.#mode = 'look';
+        else if (e.button === 1 || (e.button === 0 && this.#space) || (e.button === 2 && e.shiftKey)) {
+            this.#untouched = false;
+            this.#leaveHome();
+            this.rig.startPan(this.#under(e));
+            this.#mode = 'pan';
+        } else if (e.button === 2) this.#startTurn(e);
+        else if (e.button === 0) {
+            if (this.#belongsToTool(pointer)) {
+                this.#mode = 'tool';
+                this.rig.stop();
+                this.editor.pointer('down', pointer);
+            } else this.#mode = 'maybe';
+        }
+        this.#showCursor();
+    }
+    /** With the select tool a drag on something not selected turns the house; a click still selects.
+     *  Furniture too: a furnished house is full of it, and who wants to look around must not push the kitchen through the wall. */
+    #belongsToTool(p: PlanPointer): boolean {
+        if (p.handle || this.editor.tool?.id !== 'select') return !!this.editor.tool;
+        // Shift + drag beside the house: a frame to select with
+        if (!p.hit) return p.shift;
+        return this.editor.store.isSelected(p.hit.kind, p.hit.id);
+    }
+    #startTurn(e: {clientX: number; clientY: number}): void {
+        this.#untouched = false;
+        this.#leaveHome();
+        this.rig.startTurn(this.#pivot(e));
+        this.#mode = 'turn';
+    }
+
+    #moved(e: PointerEvent): void {
+        if (this.#touches.has(e.pointerId)) this.#touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
+        if (this.#mode === 'touch') {
+            this.#pinch();
+            return;
+        }
+        if (this.#press && e.pointerId !== this.#press.id) return;
+        const s = this.#press;
+        if (s && this.#mode === 'maybe') {
+            if (Math.hypot(e.clientX - s.x, e.clientY - s.y) < (this.#touch ? 8 : 4)) return;
+            this.#startTurn({clientX: s.x, clientY: s.y});
+            s.x = e.clientX;
+            s.y = e.clientY;
+            this.#showCursor();
+        }
+        if (s && this.#mode === 'look') {
+            this.#walker!.look(e.clientX - s.x, e.clientY - s.y);
+            s.x = e.clientX;
+            s.y = e.clientY;
+        } else if (s && this.#mode === 'turn') {
+            this.rig.turn(e.clientX - s.x, e.clientY - s.y);
+            s.x = e.clientX;
+            s.y = e.clientY;
+        } else if (s && this.#mode === 'pan') this.rig.pan(this.#ray(e));
+        // everything else waits for the next frame: a mouse reports far more often than there are pictures
+        else this.#move = e;
+        this.invalidate();
+    }
+    #flushMove(): void {
+        const e = this.#move;
+        this.#move = null;
+        if (!e) return;
+        if (this.#walker!.active) {
+            // nothing can be selected here, so nothing lights up: a ring says where a click would lead
+            const to = this.#foot(e);
+            this.#ring = to?.floor ? to.p : null;
+            return;
+        }
+        const p = this.#pointer(e);
+        if (this.#hot !== p.handle) {
+            this.#hot = p.handle;
+            this.#showCursor();
+        }
+        // a tool that draws says itself what matters under the pointer
+        const id = this.editor.tool?.id;
+        if (!id || id === 'select') this.editor.store.setHover(p.handle ? null : p.hit);
+        this.editor.pointer('move', p);
+    }
+    /** A piece from the catalogue: the dragging panel has set the tool, here it gets the same events as from the mouse. */
+    #dragged(e: DragEvent, drop: boolean): void {
+        if (!e.dataTransfer?.types.includes(DRAG_TYPE)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        this.#move = null;
+        const p = {...this.#pointer(e), button: 0};
+        this.editor.pointer('move', p);
+        if (drop) {
+            this.editor.pointer('down', p);
+            this.editor.pointer('up', p);
+            this.focus({preventScroll: true});
+        }
+        this.invalidate();
+    }
+    #up(e: PointerEvent): void {
+        this.#touches.delete(e.pointerId);
+        if (this.#mode === 'touch') {
+            this.rig.endPan();
+            if (!this.#touches.size) this.#mode = 'none';
+            this.invalidate();
+            return;
+        }
+        const s = this.#press;
+        if (!s || s.id !== e.pointerId) return;
+        this.#flushMove();
+        const mode = this.#mode;
+        this.#press = null;
+        this.#mode = 'none';
+        if (mode === 'look') {
+            const a = s.pointer, still = Math.hypot(e.clientX - a.clientX, e.clientY - a.clientY) < 5;
+            const to = still && s.button === 0 ? this.#foot(e) : null;
+            if (to) this.#walker!.click(to.p, to.normal, to.floor, to.part);
+        } else if (mode === 'turn') this.rig.endTurn();
+        else if (mode === 'pan') this.rig.endPan();
+        else if (mode === 'maybe') {
+            this.editor.pointer('down', s.pointer);
+            this.editor.pointer('up', {...this.#pointer(e), button: s.button});
+        } else if (mode === 'tool') this.editor.pointer('up', {...this.#pointer(e), button: s.button});
+        this.#showCursor();
+        this.invalidate();
+    }
+
+    /** Where a click leads: to the floor under the pointer, or up to what stands there. */
+    #foot(e: {clientX: number; clientY: number}): {p: Vector3; floor: boolean; part?: Part; normal: Vector3} | null {
+        // one means what one sees through a window, not its pane or its post
+        const glazed = new Set(this.#house!.model?.parts.filter(p => p.role === 'glass' && p.ref.kind === 'opening').map(p => p.ref.id));
+        const ray = this.#ray(e), hit = this.#house!.pick(ray, undefined, p => !(p.ref.kind === 'opening' && glazed.has(p.ref.id) && ['glass', 'frame', 'leaf'].includes(p.role)));
+        if (hit) return {p: hit.point, normal: hit.normal, part: hit.part, floor: ['floor', 'stair', 'zone', 'slab'].includes(hit.part.role) && hit.point.y < this.rig.position.y};
+        const p = ray.intersectPlane(new Plane(UP, -this.editor.store.doc.site.groundElevation), new Vector3());
+        return p && p.distanceTo(ray.origin) < 60 ? {p, normal: UP, floor: true} : null;
+    }
+
+    #two = {x: 0, y: 0, d: 1, a: 0};
+    #fingers() {
+        const [a, b] = [...this.#touches.values()];
+        return {x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2, d: Math.max(20, Math.hypot(b!.x - a!.x, b!.y - a!.y)), a: Math.atan2(b!.y - a!.y, b!.x - a!.x)};
+    }
+    #pinchStart(): void {
+        if (this.#mode === 'tool') this.editor.tool?.cancel?.();
+        this.#press = null;
+        this.#move = null;
+        this.#mode = 'touch';
+        this.#two = this.#fingers();
+        this.rig.startPan(this.#under({clientX: this.#two.x, clientY: this.#two.y}));
+    }
+    #pinch(): void {
+        if (this.#touches.size < 2) return;
+        this.#untouched = false;
+        this.#leaveHome();
+        const f = this.#fingers(), o = this.#two;
+        this.rig.pan(this.#ray({clientX: f.x, clientY: f.y}));
+        this.rig.pinch(Math.log(f.d / o.d), Math.atan2(Math.sin(f.a - o.a), Math.cos(f.a - o.a)));
+        this.#two = f;
+        this.invalidate();
+    }
+
+    #wheeled(e: WheelEvent): void {
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+        const d = Math.max(-240, Math.min(240, e.deltaY * unit));
+        if (this.#walker!.active) {
+            this.#walker!.step(-Math.sign(d) * 0.7);
+            this.invalidate();
+            return;
+        }
+        const now = performance.now();
+        this.#untouched = false;
+        this.#leaveHome();
+        // one turn of the wheel keeps its point, even while the house moves under the pointer
+        if (now - this.#wheel.t > 220) this.#wheel.at = this.#under(e);
+        this.#wheel.t = now;
+        this.rig.zoom(-d * (e.ctrlKey ? 0.012 : 0.0019), this.#wheel.at);
+        this.invalidate();
+    }
+    #showCursor(): void {
+        const target = this.#hot ? this.#targets.find(t => t.id === this.#hot) : null;
+        this.style.cursor = this.#mode === 'turn' || this.#mode === 'pan' ? 'grabbing' : target ? (target.button ? 'pointer' : 'grab') : (this.editor.tool?.cursor ?? 'default');
+    }
+
+    // --- drawing -------------------------------------------------------------------------------------------------
+    /** How wide the camera sees. On foot at least 70° to the sides, or a narrow pane is a tube. */
+    #open(): void {
+        const c = this.rig.camera, fov = !this.#walker!.active ? 38 : Math.min(95, Math.max(62, 2 / DEG * Math.atan(Math.tan(35 * DEG) / c.aspect)));
+        if (Math.abs(c.fov - fov) < 1e-3) return;
+        c.fov = fov;
+        c.updateProjectionMatrix();
+    }
+    #resize(): void {
+        const w = this.clientWidth, h = this.clientHeight;
+        if (!this.#stage) return;
+        // hidden behind the plan: nothing is drawn, everything is kept
+        this.#width = w;
+        this.#height = h;
+        if (!w || !h) {
+            this.#width = 0;
+            cancelAnimationFrame(this.#frame);
+            this.#frame = 0;
+            return;
+        }
+        this.#stage.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+        this.#stage.renderer.setSize(w, h, false);
+        const c = this.#stage.renderer.domElement;
+        this.#coarse = false;
+        this.#picture!.resize(c.width, c.height);
+        this.#stale = true;
+        const other = Math.abs(this.rig.camera.aspect - w / h) > 0.001;
+        this.rig.resize(w / h);
+        this.#open();
+        if (other && !this.#walker!.active && (this.#home || (this.#untouched && this.#housed))) {
+            const {yaw, pitch} = this.rig.heading, {pose, focus} = this.rig.frame(this.#whole(), yaw, pitch, this.#margin());
+            this.rig.fly(pose, focus, 0);
+        }
+        // at once: waiting for the next frame would show an empty canvas
+        this.#draw(performance.now());
+    }
+    invalidate(): void {
+        if (this.#frame || !this.#stage || !this.#width) return;
+        this.#frame = requestAnimationFrame(t => {
+            this.#frame = 0;
+            this.#draw(t);
+        });
+    }
+
+    /** what has been built but not shown yet, and what each step of getting there took lately (ms) */
+    #built: {doc: HomeDoc; model: HouseModel} | null = null;
+    #drawnDoc: HomeDoc | null = null;
+    #ready = false;
+    #took = {build: 0, sync: 0, draw: 0};
+    /**
+     * How long the frames after a picture take shows what it costs the graphics card, which nobody else tells. `rest`: frames
+     * still to be watched, `worst`: the longest of them, `usual`: over the last pictures (one hiccup is none), `until`: before that the plan has the machine for itself.
+     */
+    #cost = {rest: 0, worst: 0, usual: 16, until: 0, at: 0};
+    /** drawn coarser while something moves, because this machine is too slow for the whole picture */
+    #coarse = false;
+    /**
+     * Something is pulled in the plan: that has to follow the hand at every frame, this picture may come after it. Building,
+     * taking over and drawing are spread over frames as far as there is time in them. True when it is time to draw.
+     */
+    #inSteps(t: number): boolean {
+        const {store} = this.editor, house = this.#house!;
+        let first = true;
+        const c = this.#cost, gap = t - c.at;
+        c.at = t;
+        if (c.rest > 0 && gap < 1000) {
+            c.worst = Math.max(c.worst, gap);
+            if (--c.rest === 0) {
+                c.usual += (Math.min(c.worst, 100) - c.usual) * 0.08;
+                c.until = c.usual > SLOW ? t + 2 * c.worst : 0;
+                if (c.usual > SLOW) this.editor.ease(true);
+            }
+        }
+        const wait = t < c.until || (c.rest > 0 && c.usual > SLOW);
+        // what has been taken over is shown before the next one is begun
+        if (this.#ready) return !wait;
+        const step = (name: 'build' | 'sync', work: () => void): boolean => {
+            const from = performance.now();
+            if (!first && from - t + this.#took[name] > FRAME) return false;
+            work();
+            this.#took[name] += (performance.now() - from - this.#took[name]) * 0.3;
+            first = false;
+            return true;
+        };
+        if (!this.#built && this.#drawnDoc !== store.doc && !step('build', () => { this.#built = {doc: store.doc, model: this.editor.model}; })) return false;
+        const built = this.#built;
+        if (built && !step('sync', () => {
+            house.sync(false, built.model, built.doc);
+            this.#built = null;
+            this.#drawnDoc = built.doc;
+            this.#ready = true;
+        })) return false;
+        return !wait && (first || performance.now() - t + this.#took.draw <= FRAME);
+    }
+
+    #scale(coarse: boolean): void {
+        const c = this.#stage!.renderer.domElement;
+        this.#coarse = coarse;
+        this.#picture!.resize(...([c.width, c.height].map(v => (coarse ? Math.ceil(v * 0.6) : v)) as [number, number]));
+        this.#marks = true;
+    }
+
+    #draw(t: number): void {
+        const stage = this.#stage!, house = this.#house!, s = this.editor.settings;
+        if (!this.#width) return;
+        const dt = Math.min(0.05, Math.max(0.001, (t - this.#last) / 1000));
+        this.#last = t;
+        this.#flushMove();
+        const apart = this.editor.store.busy && this.editor.lastPointer?.view === '2d';
+        if (!apart) {
+            house.sync();
+            this.#built = null;
+            this.#drawnDoc = this.editor.store.doc;
+        }
+        else if (!this.#inSteps(t)) return this.invalidate();
+        this.#ready = false;
+        const began = performance.now();
+        stage.setQuality(s.quality);
+        const site = this.editor.store.doc.site;
+        if (this.#lightStale) {
+            this.#lightStale = false;
+            if (stage.setTime(site, s.day, s.time, this.#materials!)) house.changed = true;
+            if (this.#lamps!.setDark(stage.daylight.dark)) house.relight();
+        }
+        this.#firstLook();
+        // fanned out, the house is twice as high and only from the side the storeys stand apart; afterwards back to where one was
+        if (s.levels !== this.#levels) {
+            this.#levels = s.levels;
+            const r = this.rig, back = this.#unfanned;
+            if (s.levels === 'exploded' && !this.#untouched && !this.#walker!.active) {
+                const from = {position: r.position.clone(), yaw: r.yaw, pitch: r.pitch}, focus = r.focus;
+                this.editor.lookAt({to: 'fit'});
+                this.#unfanned = {pose: from, focus};
+            } else {
+                this.#unfanned = null;
+                if (back && !this.#walker!.active) r.fly(back.pose, back.focus);
+            }
+        }
+        if (!this.#walker!.active) this.rig.floor = Math.min(site.groundElevation, this.#floor()) + 0.25;
+        let busy = this.rig.update(dt);
+        if (this.#walker!.active && this.#walker!.update(dt)) busy = true;
+        if (house.openDoors(this.#walker!.active ? this.#walker!.feet : null, this.#walker!.going, dt, this.rig.reduced)) busy = true;
+        this.rig.apply();
+        const {position, yaw, camera} = this.rig;
+        this.editor.setEye(this.#walker!.active ? {p: {x: position.x, y: position.z}, yaw, fov: 2 * Math.atan(Math.tan(camera.fov * DEG / 2) * camera.aspect), steer: this.#steer} : null);
+        house.enter(this.rig.position);
+        if (house.aimWalls(this.rig.position)) busy = true;
+        if (house.animate(dt, this.rig.reduced)) busy = true;
+        const walking = this.#walker!.active, windows = this.#windows!;
+        if (windows.adapt(walking || house.within ? this.rig.position : null, dt, this.rig.reduced)) {
+            busy = true;
+            this.#stale = true;
+        }
+        stage.indoors = windows.inside > 0.5;
+        if (windows.place(this.rig.position, stage.daylight.skyColor, stage.daylight.dark, house.changed)) this.#stale = true;
+        if (this.#pictures!.sync(this.editor.store.doc, id => house.shows(id), id => house.lift(id))) this.#stale = true;
+        if (this.#cinema.sync(this.editor.store.doc, walking, 0.85 / this.#exposure(), id => house.shows(id), id => house.lift(id))) this.#stale = true;
+        // what is under the ground is looked at as if the ground were lower: a little under the floor, however low the lawn is
+        const lowest = s.levels === 'exploded' ? Math.min(...this.editor.store.doc.levels.map(l => l.elevation)) : s.levels === 'current' ? this.#floor() : 0;
+        const sunk = !walking && lowest < site.groundElevation - 0.5;
+        if (stage.sink(sunk ? lowest + Math.max(-0.25, Math.min(0, site.groundElevation)) : site.groundElevation, dt, this.rig.reduced)) {
+            busy = true;
+            house.changed = true;
+        }
+        if (house.changed) {
+            house.changed = false;
+            house.arrange();
+            this.#stale = true;
+            stage.fitSun(house.bounds());
+            // what is dug into the ground is not in the way of a lawn that lies under the storey
+            stage.dig(house.below(site.groundElevation - 0.5), sunk ? [] : groundHoles(this.editor.store.doc));
+            this.#placeLamps(true);
+            this.#mirrors.find(house.mirrors());
+            if (this.#contact.plane.visible) this.#contact.keep(house.standing(this.#standsOn()).key);
+        }
+        if (s.quality !== 'high' && this.#contact.keep('')) this.#stale = true;
+        if (this.#mirrors.place(this.rig.position, s.quality, stage.renderer.domElement.height)) this.#stale = true;
+        const cam = this.rig.camera;
+        const near = Math.min(1, Math.max(0.04, this.rig.focus * 0.01));
+        if (Math.abs(cam.near - near) / near > 0.2) {
+            cam.near = near;
+            cam.updateProjectionMatrix();
+            this.#stale = true;
+        }
+        if (!this.#seen.equals(cam.matrixWorld)) {
+            this.#seen.copy(cam.matrixWorld);
+            this.#stale = true;
+        }
+        stage.dressGround(site, this.#materials!);
+        const tool = this.editor.tool?.id, from = this.editor.lastPointer;
+        const drawing = s.showGrid && s.camera === 'orbit' && !!tool && tool !== 'select' && from?.view === '3d';
+        // before the first wall the lawn carries the plan's squares: here one can draw
+        const lawn = s.showGrid && s.camera === 'orbit' && !drawing && !house.model?.parts.length;
+        if (stage.showGrid(lawn ? new Vector3(0, site.groundElevation, 0) : drawing ? new Vector3(from.p.x, this.#base(), from.p.y) : null, lawn ? 30 : Math.max(4, this.rig.focus * 0.8), lawn ? 0 : from?.pxPerM ?? 0, lawn)) this.#stale = true;
+        const picture = this.#picture!, light = stage.daylight;
+        // on a slow machine the moving picture does without the corners' shade; at rest it comes back
+        const pace = t - this.#before, steady = this.#stirred === this.#before && !apart;
+        this.#before = t;
+        if (this.#stale && steady && (this.#mode !== 'none' || this.#walker!.active) && pace < 1000) this.#pace += (Math.min(pace, 250) - this.#pace) * 0.1;
+        if (apart) Object.assign(this.#cost, {rest: 3, worst: 0});
+        // not while a house is being opened: that is slow everywhere
+        else if (this.#stale && steady && this.#mode !== 'none' && this.#pace > SLOW) this.editor.ease(true);
+        const slow = this.#pace > 34;
+        const corners = s.quality === 'low' || (slow && this.#stale) ? 'none' : s.quality === 'high' ? 'deep' : 'soft';
+        const o: PictureOptions = {corners, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark, weight: 1, turn: 0};
+        const still = !this.#stale && t - this.#stirred > REST;
+        if (this.editor.eased && this.#stale && !this.#coarse) this.#scale(true);
+        else if (this.#coarse && still) {
+            this.#scale(false);
+            // it was only for a while: other programs were busy
+            if (Math.max(this.#pace, this.#cost.usual) < 22) this.editor.ease(false);
+            this.#stale = true;
+        }
+        if (this.#stale) this.#stirred = t;
+        // refining has light of its own; begun between two steps of a drag it would cost more than the drag
+        const resting = t - this.#stirred > REST;
+        if (this.#stale) {
+            this.#stale = false;
+            this.#marks = true;
+            if (this.#refined) {
+                stage.live();
+                windows.live();
+            }
+            this.#refined = 0;
+            picture.add(stage.scene, cam, o);
+        } else if (this.#refined === 0 && this.#placeLamps(false)) {
+            // the camera has come to rest somewhere else: other lamps are near now
+            picture.add(stage.scene, cam, o);
+        } else if (resting && this.#refined < REFINE[s.quality]) {
+            if (this.#refined === 0 && s.quality === 'high') this.#contact.make(stage.renderer, house.standing(this.#standsOn()));
+            const i = this.#refined++, {width, height} = picture.size;
+            stage.refine(i, s.quality === 'high' ? (this.#walker!.active ? 0.15 : SKY_SHARE) : 0);
+            windows.refine(i);
+            cam.setViewOffset(width, height, halton(i, 2) - 0.5, halton(i, 3) - 0.5, width, height);
+            picture.add(stage.scene, cam, {...o, weight: 1 / (HEAD + i + 1), turn: (i * 0.618034) % 1});
+            cam.clearViewOffset();
+        }
+        if (this.#marks) {
+            this.#marks = false;
+            const st = this.editor.store, walks = this.#walker!.active, sel = walks ? [] : st.selection.flatMap(r => house.meshesOf(r));
+            const hov = !walks && st.hover && !st.isSelected(st.hover.kind, st.hover.id) ? house.meshesOf(st.hover) : [];
+            picture.mark(stage.scene, cam, sel, hov, st.hover?.kind === 'roof');
+        }
+        picture.show(this.#colors.selected, this.#colors.hovered);
+        this.#overlay();
+        if (busy || (apart && this.#drawnDoc !== this.editor.store.doc) || (resting && this.#refined < REFINE[s.quality])) this.invalidate();
+        else if (!resting) {
+            clearTimeout(this.#restTimer);
+            this.#restTimer = setTimeout(() => this.invalidate(), REST + 20);
+        }
+        this.#took.draw += (performance.now() - began - this.#took.draw) * 0.3;
+    }
+    /** At the lawn where the house will stand, or at the house that was opened; never while somebody is building. */
+    #firstLook(): void {
+        const st = this.editor.store;
+        if (st.doc.id !== this.#docId) {
+            this.#docId = st.doc.id;
+            this.#untouched = true;
+            this.#framed = '';
+            this.#housed = false;
+        }
+        if (!this.#untouched || st.busy) return;
+        // a house that grows by commands or on the plan stays in the picture; what is drawn here does not move the ground under the pointer
+        if (st.canUndo && this.#framed && (this.editor.lastPointer?.view === '3d' || !Object.keys(st.doc.rooms).length)) return;
+        const whole = this.#whole(), {min, max} = new Box3().setFromPoints([...whole]);
+        const key = [...min, ...max, this.rig.camera.aspect].map(v => v.toFixed(2)).join();
+        if (key === this.#framed) return;
+        const grown = st.canUndo && !!this.#framed, first = grown && !this.#housed;
+        this.#framed = key;
+        this.#housed = Object.keys(st.doc.rooms).length > 0;
+        if (grown && !first && this.rig.sees(whole)) return;
+        // an empty lawn with some sky above it is an invitation, a green rectangle is not
+        const {pose, focus} = this.rig.frame(whole, -0.55, !this.editor.model.parts.length ? -0.15 : this.editor.settings.levels === 'exploded' ? FANNED : -0.62, this.#margin());
+        this.rig.fly(pose, focus, grown ? 450 : 0);
+    }
+    /** the storey one looks into */
+    #standsOn(): Id {
+        return (this.#walker!.active && this.#walker!.levelId) || this.editor.store.levelId;
+    }
+    /** The walker on the plan was moved or turned. */
+    #steer = (to: {p?: Pt; yaw?: number}): void => {
+        if (!this.#walker!.active) return;
+        if (to.p) this.#walker!.place(to.p);
+        if (to.yaw !== undefined) this.#walker!.face(to.yaw);
+        this.invalidate();
+    };
+    #placeLamps(changed: boolean): boolean {
+        const h = this.#house!, {settings} = this.editor, lamps = this.#lamps!;
+        const at = this.rig.position.clone();
+        // from outside the windows on this side count, else what is looked at
+        if (settings.levels !== 'all' || settings.camera === 'walk') at.addScaledVector(this.rig.forward(), this.rig.focus);
+        const before = [...lamps.windows].join();
+        const other = lamps.place(at, id => h.lift(id), id => h.shows(id), changed, () => h.panes());
+        if ([...lamps.windows].join() !== before) h.relight();
+        return other;
+    }
+    #overlay(): void {
+        const el = this.renderRoot.querySelector<SVGSVGElement>('svg.overlay')!;
+        const walk = this.#walker!.active, ring = walk && this.#mode === 'none' ? this.#ring : null;
+        const shapes: OverlayShape[] = ring ? [0.2, 0.035].map(r => ({
+            type: 'line', closed: true, style: 'accent', elevation: ring.y + 0.01 - this.#base(),
+            points: Array.from({length: 24}, (_, i) => ({x: ring.x + r * Math.cos(i * Math.PI / 12), y: ring.z + r * Math.sin(i * Math.PI / 12)})),
+        })) : walk ? [] : (this.editor.tool?.overlay?.() ?? []).filter(s => s.view !== '2d');
+        const turn = this.editor.store.doc.site.north - this.rig.yaw / DEG;
+        this.renderRoot.querySelector('.rose')?.setAttribute('transform', `rotate(${turn.toFixed(1)})`);
+        for (const x of this.renderRoot.querySelectorAll<SVGElement>('.upright')) x.setAttribute('transform', `rotate(${(-turn - Number(x.dataset.turn)).toFixed(1)} 0 -21)`);
+        const pr = new Projector(this.rig.camera, this.#width, this.#height, this.#base());
+        const {content, targets, chips} = drawOverlay(shapes, pr, this.#hot, this.#touch, {
+            pointer: this.#near, subject: shapes.length ? this.editor.tool?.subject?.() ?? null : null, before: this.#chips,
+        });
+        this.#targets = targets;
+        this.#chips = chips;
+        render(svg`${content}`, el as unknown as HTMLElement);
+    }
+}
+customElements.define('sh-view3d', HouseView);
+declare global { interface HTMLElementTagNameMap { 'sh-view3d': HouseView } }
