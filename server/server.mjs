@@ -108,7 +108,8 @@ function ask(req, res, search) {
     for (const h of ['content-type', 'content-length', 'anthropic-version', 'anthropic-beta', 'accept']) if (req.headers[h]) headers[h] = req.headers[h];
     const up = way.request(new URL(`/v1/messages${search}`, upstream), {method: 'POST', headers, timeout: SILENCE}, answer => {
         if (res.headersSent) return void answer.destroy();
-        const back = {'cache-control': 'no-store'};
+        // so that the page can tell a trouble of Anthropic's from one on the way there
+        const back = {'cache-control': 'no-store', 'x-sourhouse-from': 'anthropic'};
         for (const [k, v] of Object.entries(answer.headers)) if (BACK.test(k)) back[k] = v;
         res.writeHead(answer.statusCode, back);
         res.flushHeaders();

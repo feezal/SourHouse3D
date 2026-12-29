@@ -9,6 +9,7 @@ import type {HouseModel, Part} from '../build/types.ts';
 import {isOwn, type OwnPicture} from '../catalog/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
+import {isOpenAbove} from '../geom/rooms.ts';
 import {roofCover} from '../geom/roof.ts';
 import {stairHoleOf} from '../geom/stairs.ts';
 import {dist, rad} from '../geom/vec.ts';
@@ -193,7 +194,7 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
             if (r.hidden) continue;
             const ceiling = of('room', r.id).filter(p => p.role === 'ceiling' && p.ref.part !== 'lid'), sloped = ceiling.some(p => p.mesh.normals.some((v, i) => i % 3 === 1 && v > -0.999));
             if (sloped) slopes.push(...ceiling);
-            const flat = r.auto && !r.openCeiling && !sloped;
+            const flat = r.auto && !isOpenAbove(doc, r) && !sloped;
             rooms.push(el('room', {
                 id: r.id, level: level.id, name: r.name, areaVisible: true, floorColor: argb(r.floor), ceilingColor: argb(r.ceiling), ceilingVisible: flat, ceilingFlat: true,
             }, [...properties(r), ...(await contents.texture('floorTexture', r.floor, floorTexture[floorKind(r.floor)])), ...(flat ? await contents.texture('ceilingTexture', r.ceiling) : []),

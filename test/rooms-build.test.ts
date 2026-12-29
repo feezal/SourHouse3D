@@ -4,7 +4,11 @@ import {HouseBuilder} from '../src/build/house.ts';
 import {roomParts, slabParts} from '../src/build/rooms.ts';
 import {roomFacts} from '../src/geom/rooms.ts';
 import {planeAt, roofCover} from '../src/geom/roof.ts';
-import {houses} from '../dev/houses.ts';
+import {describe as tell} from '../src/assistant/describe.ts';
+import {Refs} from '../src/assistant/refs.ts';
+import {isOpenAbove} from '../src/geom/rooms.ts';
+import type {HomeDoc} from '../src/model/types.ts';
+import {houses, HouseMaker} from '../dev/houses.ts';
 
 function meshArea(m: MeshData, flatOnly?: boolean): number {
     let a = 0;
@@ -123,5 +127,73 @@ describe('rooms in 3D', () => {
         const under = parts.find(p => p.key === 'slab:up')!;
         expect(under.finish.material).toBe('concrete');
         expect(meshArea(under.mesh)).toBeCloseTo(24 - 2, 6);
+    });
+});
+
+describe('a room that is switched open', () => {
+    const RED = {material: 'paint', color: '#cc3322'};
+    const open = (doc: HomeDoc): HomeDoc => {
+        for (const r of Object.values(doc.rooms)) Object.assign(r, {openCeiling: true, ceiling: RED});
+        return doc;
+    };
+    const ceilings = (doc: HomeDoc, levelId: string) => new HouseBuilder().build(doc).parts.filter(p => p.role === 'ceiling' && p.ref.part === 'ceiling' && p.levelId === levelId);
+    const heights = (m: MeshData) => [...new Set(Array.from(m.positions).filter((_, i) => i % 3 === 1).map(y => Math.round(y * 1000) / 1000))].toSorted((a, b) => a - b);
+    const total = (doc: HomeDoc, levelId: string) => Object.values(doc.rooms).filter(r => r.levelId === levelId).reduce((s, r) => s + roomFacts(doc, r.id)!.area, 0);
+
+    it('shows the slab of the storey above in its own finish, not raw concrete', () => {
+        const doc = open(houses['gable']!()), low = doc.levels[0]!, list = ceilings(doc, low.id);
+        expect(list.length).toBe(3);
+        for (const c of list) {
+            expect(c.finish).toEqual(RED);
+            expect(heights(c.mesh)).toEqual([2.5]);
+            expect(facing(c.mesh)).toBe(-1);
+        }
+        expect(list.reduce((s, c) => s + meshArea(c.mesh), 0)).toBeCloseTo(total(doc, low.id), 3);
+        expect(Object.values(doc.rooms).filter(r => isOpenAbove(doc, r)).every(r => r.levelId === doc.levels[1]!.id)).toBe(true);
+    });
+    it('stays open to the roof on the storey under it', () => {
+        const doc = open(houses['gable']!()), up = doc.levels[1]!;
+        for (const c of ceilings(doc, up.id)) expect(meshArea(c.mesh, true)).toBeCloseTo(0, 6);
+        const text = tell(doc, new Refs(), up.id).split('## Storey');
+        expect(text[1]).not.toContain('open to the roof');
+        expect(text[2]).toContain('open to the roof');
+    });
+    it('keeps the height it has: up to the slab, where that lies higher or lower than the ceiling would', () => {
+        for (const dy of [0.4, -0.3]) {
+            const doc = open(houses['flat']!());
+            doc.levels[1]!.elevation += dy;
+            for (const c of ceilings(doc, doc.levels[0]!.id)) expect(heights(c.mesh)).toEqual([Math.round((2.5 + dy) * 1000) / 1000]);
+        }
+    });
+    it('has no ceiling where a stair goes up, nor where nothing lies above', () => {
+        const m = new HouseMaker(), up = m.level('Oben');
+        m.loop(m.ground, [[0, 0], [10, 0], [10, 6], [0, 6]]);
+        m.loop(up, [[0, 0], [6, 0], [6, 6], [0, 6]]);
+        const doc = open(m.done()), low = doc.levels[0]!, room = Object.values(doc.rooms).find(r => r.levelId === low.id)!;
+        expect(isOpenAbove(doc, room)).toBe(true);
+        const [c] = ceilings(doc, low.id), xs = c!.mesh.positions.filter((_, i) => i % 3 === 0);
+        expect(Math.max(...xs)).toBeCloseTo(6.1825, 3);
+        // the part beside it is not covered from above either: what is left of the lid lies on the walls
+        const lid = new HouseBuilder().build(doc).parts.find(p => p.key === `lid:${low.id}`);
+        expect(lid ? meshArea(lid.mesh) : 0).toBeLessThan(6);
+        const parts = roomParts(room, {level: low, cover: null, holes: [], holesAbove: [], over: [{z: 2.5, outlines: [[{x: 0, y: 0}, {x: 6, y: 0}, {x: 6, y: 6}, {x: 0, y: 6}]], holes: [[{x: 1, y: 1}, {x: 2, y: 1}, {x: 2, y: 3}, {x: 1, y: 3}]]}]});
+        expect(meshArea(parts.find(p => p.role === 'ceiling')!.mesh)).toBeCloseTo((6 - 0.1825) * (6 - 0.365) - 2, 3);
+    });
+    it('has the floor of a room drawn by hand above it as its ceiling too', () => {
+        const m = new HouseMaker(), up = m.level('Oben');
+        m.loop(m.ground, [[0, 0], [6, 0], [6, 4], [0, 4]]);
+        const doc = open(m.done());
+        doc.rooms['deck'] = {id: 'deck', levelId: up, name: 'Terrasse', auto: false, polygon: [{x: -1, y: -1}, {x: 7, y: -1}, {x: 7, y: 5}, {x: -1, y: 5}], floor: RED, ceiling: RED};
+        const parts = new HouseBuilder().build(doc).parts, [c] = ceilings(doc, doc.levels[0]!.id);
+        expect(heights(c!.mesh)).toEqual([2.5]);
+        // two faces in one plane would flicker
+        const slab = parts.find(p => p.key === 'room:deck:slab')!.mesh,
+            low = Math.min(...Array.from(slab.positions).filter((_, i) => i % 3 === 1));
+        expect(low).toBeGreaterThan(2.502);
+    });
+    it('closes a normal room below a slab that hangs lower than its ceiling', () => {
+        const doc = houses['flat']!();
+        doc.levels[1]!.elevation -= 0.3;
+        for (const c of ceilings(doc, doc.levels[0]!.id)) expect(heights(c.mesh)).toEqual([2.2]);
     });
 });

@@ -57,7 +57,7 @@ test('a new key goes to the server and never into the browser; what is no key is
     const page = await desktop(browser, ''), panel = page.locator('sh-assistant-panel');
     await panel.locator('#key').fill('oops');
     await panel.locator('#store-key').click();
-    await expect(panel.locator('.fault')).toBeVisible();
+    await expect(panel.locator('.fault')).toContainText('beginnt mit „sk-ant-“');
     await panel.locator('#key').fill(KEY);
     await panel.locator('#key').press('Enter');
     await expect(panel.locator('#key-there')).toBeVisible();

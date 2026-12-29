@@ -90,9 +90,13 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
   and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
+- **Another house is only ever read** (`assistant/others.ts`, behind the interface `Library`, which `io/library.ts` fills from `Sync.survey` and `Sync.peek`): these two ask the
+  database and the server and write nothing down, not even in the list of houses; `have`, `open` and `sync` are not for this. Its short names carry the house in front (`H1:w3`) and
+  are refused by every operation but `copy_from`, which goes through the clipboard's commands (`model/commands/between.ts`). Of names, ids and texts in houses nothing reaches the
+  model but through `said` and `id` in `describe.ts`: somebody else may have written them. In 3D there is one house at a time, so of another one there is only the plan.
 - **The browser's database is where one works, the server has the copy all devices share** (`io/sync.ts`, rules in its head comment; `server/projects.mjs`).
-  A save names the revision it was made from. New states are taken over only while the session is `quiet`; that clears undo, the state before stays as a
-  version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
+  A save names the revision it was made from. New states are taken over only while the session is `quiet`, with `store.follow`: storey, view, camera and selection stay
+  as they are, undo is cleared, the state before stays as a version. The server reads houses with the program's own `readHome`, bundled by `scripts/server-bundle.mjs`. A change of the format therefore goes to
   the server together with the page. What a browser had before it met the server is brought along without counting as worked on, so no device changes its house unasked.
 - **A house's name belongs to the person.** Two devices may each have had a "Home"; both stay, and no name is changed for anybody. What tells them apart (the device it
   was begun on, the person, the day) is derived (`io/names.ts`, `Sync.tag`, `Sync.label`) and stands beside the name wherever a house is named. When this device meets a
@@ -104,9 +108,14 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   lives in localStorage only. If the page finds the optional server beside itself (`io/server.ts`), the key lies there instead, no browser ever gets
   it, and the same requests go through it. Everything must go on working without a server. The conversation is append-only and its instructions never change, or nothing would be cached and the thinking in it would be
   refused; what changes (storey on the screen, selection, "the person has changed something") goes with the newest message.
-- **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation",
+- **The conversation outlives the page** (`assistant/keep.ts`): history, photos and the unsent draft lie in an IndexedDB of their own until "new conversation"
+  (which can be taken back until something new is said),
   because a phone throws pages away as soon as the camera or another app needs the memory. The history is replayed exactly as it was; the key is never in it.
   An answer that broke off can be resumed.
+  What the page holds is what counts, the database only follows: a phone ends the connection to it in the background (`io/connection.ts` opens it again, also for the
+  houses). What cannot be written stays in memory, goes to the server from there and is tried again; one bad photo holds nothing else up; the panel says so while something is kept nowhere.
+- **No words are dropped because others take their place.** Every state of a conversation names those it was made from (`stamp`, `trail`). An older state on the server gives way
+  to the one here; where both sides really went on, the server's counts and the one here is set aside for a month and can be had back.
 - **A phone gets the assistant first** (`ui/app-shell.ts`, `ui/phone.ts`; the `PHONE` media query): chat, 3D and plan are three tabs of the same application,
   not a second one. The height follows the visual viewport, because Safari lays its keyboard over the page.
   Everything on it is 40 px or more (`ui/base.ts`, checked by `e2e/phone.e2e.ts`), and where a finger points the hints say so in a finger's words (`ui/touch-hints.ts`):

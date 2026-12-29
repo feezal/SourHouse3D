@@ -7,6 +7,7 @@ import {operationText, systemText} from '../src/assistant/knowledge.ts';
 import {ProviderError, type Call, type Content, type Dump, type Hearing, type Provider, type Result, type Turn} from '../src/assistant/provider.ts';
 import {allItemTypes} from '../src/catalog/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
+import {findServer} from '../src/io/server.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
 
@@ -50,6 +51,26 @@ function shelf() {
 }
 
 describe('the conversation', () => {
+    it('can be had back after it was ended, also out of the middle of an answer, until something new is said', async () => {
+        const s = setup(() => turn('done'), (_, signal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted')))), hear => { hear.text('Neu.'); return turn('done'); }), {keeper, all} = shelf();
+        const chat = new Chat(s.editor, s.provider, async () => null, keeper), house = s.store.doc.id;
+        await chat.send('Eins');
+        const going = chat.send('Zwei');
+        await vi.waitFor(() => expect(s.log).toHaveLength(2));
+        chat.reset();
+        expect([chat.entries.length, chat.canBringBack]).toEqual([0, true]);
+        await chat.bringBack();
+        await going;
+        expect(chat.entries.map(e => (e.who === 'me' ? e.text : e.end))).toEqual(['Eins', 'done', 'Zwei', 'stopped']);
+        expect([chat.canBringBack, chat.busy]).toEqual([false, false]);
+        await vi.waitFor(() => expect(all.get(house)?.said).toHaveLength(2));
+        chat.reset();
+        await vi.waitFor(() => expect(all.has(house)).toBe(false));
+        await chat.send('Drei');
+        expect(chat.canBringBack).toBe(false);
+        await chat.bringBack();
+        expect(chat.entries.map(e => (e.who === 'me' ? e.text : e.end))).toEqual(['Drei', 'done']);
+    });
     it('builds in steps, and all of an answer can be taken back at once', async () => {
         const s = setup(() => turn('tools', build('a', 'Haus bauen', HOUSE)), () => turn('tools', build('b', 'Sofa stellen', {op: 'item', type: 'sofa-3', at: [3, 3], back_to: 'left'}, {op: 'fly'})),
             hear => { hear.text('Fertig'); hear.text('.'); return turn('done'); });
@@ -273,6 +294,34 @@ describe('the way to Claude', () => {
         } finally {
             vi.useRealTimers();
             vi.unstubAllGlobals();
+        }
+    });
+    it('says whose trouble it is: Anthropic\'s own, or that of the server on the way there', async () => {
+        const json = (type: string, message = 'm') => JSON.stringify({type: 'error', error: {type, message}}), theirs = {'x-sourhouse-from': 'anthropic'};
+        let next: () => Response;
+        vi.stubGlobal('location', {protocol: 'https:'});
+        vi.stubGlobal('document', {baseURI: 'https://house.example/'});
+        vi.stubGlobal('window', undefined);
+        vi.stubGlobal('fetch', async (url: unknown) => (String(url).endsWith('/status')
+            ? new Response(JSON.stringify({service: 'sourhouse', login: false, user: null, projects: true, key: true}), {headers: {'content-type': 'application/json'}}) : next()));
+        try {
+            await findServer(true);
+            const session = anthropic(() => ({key: '', model: 'claude-opus-5-6', effort: 'low', here: false})).open({system: 's', tools: []});
+            session.say([{kind: 'text', text: 'x'}]);
+            const why = async (status: number, body: string, headers: Record<string, string> = {}): Promise<string> => {
+                next = () => new Response(body, {status, headers: {'content-type': status === 200 ? 'text/event-stream' : 'application/json', 'x-should-retry': 'false', ...headers}});
+                return session.turn({text: () => undefined, note: () => undefined, call: () => undefined, again: () => undefined}, new AbortController().signal).then(() => 'answered', (e: ProviderError) => e.why);
+            };
+            // the web server before ours, and ours
+            for (const status of [500, 502, 503, 504]) expect(await why(status, '<html>Bad Gateway</html>', {'content-type': 'text/html'}), `${status}`).toBe('server');
+            expect(await why(502, json('api_error', 'the server cannot reach Anthropic'))).toBe('offline');
+            // passed on
+            for (const status of [500, 503, 529]) expect(await why(status, json('api_error'), theirs), `${status}`).toBe('busy');
+            expect(await why(529, json('overloaded_error'))).toBe('busy');
+            expect(await why(200, `event: error\ndata: ${json('overloaded_error')}\n\n`, theirs)).toBe('busy');
+        } finally {
+            vi.unstubAllGlobals();
+            await findServer(true);
         }
     });
 });

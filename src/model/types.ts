@@ -138,7 +138,7 @@ export interface Room extends EntityBase, OnLevel {
     auto: boolean;
     floor: Finish;
     ceiling: Finish;
-    /** no ceiling: open to the roof (or to the storey above) */
+    /** no ceiling: open to the roof. Under another storey its slab is the ceiling, in this room's finish (geom/rooms.ts `isOpenAbove`) */
     openCeiling?: boolean;
     /** counts as living area; undefined = when it lies within the outer walls */
     livingArea?: boolean;

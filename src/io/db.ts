@@ -1,9 +1,10 @@
 // The browser's database: projects with their current document, dated versions, the bytes of assets.
 // Everything that belongs together is written in ONE transaction, so a crash leaves either the old state or the new one.
-import {openDB, type DBSchema, type IDBPDatabase} from 'idb';
+import type {DBSchema, IDBPDatabase} from 'idb';
 import {newId} from '../model/doc.ts';
 import type {Step} from '../model/store.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
+import {connection} from './connection.ts';
 import {size, surplusVersions} from './versions.ts';
 
 export interface ProjectInfo {
@@ -34,43 +35,13 @@ interface Schema extends DBSchema {
     handles: {key: Id; value: HandleRow};
 }
 
-/** A database that does not answer (a browser that is stuck, another window that blocks it) is as good as none: nobody may wait for ever. */
-export class NoAnswer extends Error {}
-export const PATIENCE = 12_000;
-export function patient<T>(work: Promise<T>, ms = PATIENCE): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([work, new Promise<never>((_, no) => (timer = setTimeout(() => no(new NoAnswer('the database does not answer')), ms)))])
-        .finally(() => clearTimeout(timer));
-}
-
-let opening: Promise<IDBPDatabase<Schema>> | null = null;
-/** it did not answer: until then nobody waits for it again, or the start would add up one wait after the other */
-let deadUntil = 0;
-export function db(): Promise<IDBPDatabase<Schema>> {
-    if (Date.now() < deadUntil) return Promise.reject(new NoAnswer('the database does not answer'));
-    opening ??= patient(openDB<Schema>('sourhouse', 1, {
-        upgrade(d) {
-            d.createObjectStore('projects', {keyPath: 'id'});
-            d.createObjectStore('docs', {keyPath: 'id'});
-            d.createObjectStore('versions', {keyPath: ['projectId', 'time']});
-            d.createObjectStore('assets', {keyPath: 'id'});
-            d.createObjectStore('handles', {keyPath: 'projectId'});
-        },
-        // a newer version of the app in another window wants to upgrade: let it; the next access opens again
-        blocking(_now, _next, e) {
-            (e.target as IDBDatabase).close();
-            opening = null;
-        },
-        terminated() {
-            opening = null;
-        },
-    }), 6000).catch((e: unknown) => {
-        opening = null;
-        if (e instanceof NoAnswer) deadUntil = Date.now() + 9000;
-        throw e;
-    });
-    return opening;
-}
+export const db = connection<Schema>('sourhouse', 1, d => {
+    d.createObjectStore('projects', {keyPath: 'id'});
+    d.createObjectStore('docs', {keyPath: 'id'});
+    d.createObjectStore('versions', {keyPath: ['projectId', 'time']});
+    d.createObjectStore('assets', {keyPath: 'id'});
+    d.createObjectStore('handles', {keyPath: 'projectId'});
+});
 
 export const all = (projectId: Id): IDBKeyRange => IDBKeyRange.bound([projectId, 0], [projectId, Infinity]);
 
@@ -93,8 +64,9 @@ export interface SaveJob {
 export type SaveResult = {ok: true; rev: number} | {ok: false; info: ProjectInfo};
 
 /** Writes only when nobody else has written since `base`. */
-export async function saveProject({id, doc, base, stamp, keep, steps, step}: SaveJob): Promise<SaveResult> {
-    const tx = (await db()).transaction(['projects', 'docs', 'versions'], 'readwrite', {durability: 'strict'});
+export const saveProject = (job: SaveJob): Promise<SaveResult> => db.sure(d => save(d, job));
+async function save(d: IDBPDatabase<Schema>, {id, doc, base, stamp, keep, steps, step}: SaveJob): Promise<SaveResult> {
+    const tx = d.transaction(['projects', 'docs', 'versions'], 'readwrite', {durability: 'strict'});
     const projects = tx.objectStore('projects'), docs = tx.objectStore('docs'), versions = tx.objectStore('versions');
     try {
         const info = await projects.get(id), now = Date.now();
@@ -133,18 +105,19 @@ export async function saveProject({id, doc, base, stamp, keep, steps, step}: Sav
 
 /** Everything of it is on the server. */
 export const sent = (p: ProjectInfo): boolean => p.server?.stamp === p.stamp;
-export async function markSent(id: Id, server: {rev: number; stamp: string}): Promise<void> {
-    const tx = (await db()).transaction('projects', 'readwrite'), info = await tx.store.get(id);
+export const markSent = (id: Id, server: {rev: number; stamp: string}): Promise<void> => db.sure(async d => {
+    const tx = d.transaction('projects', 'readwrite'), info = await tx.store.get(id);
     if (info) await tx.store.put({...info, server});
     await tx.done;
-}
+});
 export interface FromServer { doc: HomeDoc; rev: number; stamp: string; at: number; created: number }
 /**
  * The state of the server takes the place of the one here, which stays as a version. Only when nothing here is unknown to the server;
  * with `copy` what is here goes on under that id first (both have changed), in the same transaction: nothing is ever in no place.
  */
-export async function takeOver(id: Id, from: FromServer, copy?: {id: Id; name?: string}): Promise<boolean> {
-    const tx = (await db()).transaction(['projects', 'docs', 'versions'], 'readwrite', {durability: 'strict'});
+export const takeOver = (id: Id, from: FromServer, copy?: {id: Id; name?: string}): Promise<boolean> => db.sure(d => replace(d, id, from, copy));
+async function replace(d: IDBPDatabase<Schema>, id: Id, from: FromServer, copy?: {id: Id; name?: string}): Promise<boolean> {
+    const tx = d.transaction(['projects', 'docs', 'versions'], 'readwrite', {durability: 'strict'});
     const projects = tx.objectStore('projects'), docs = tx.objectStore('docs'), versions = tx.objectStore('versions');
     try {
         const info = await projects.get(id), row = await docs.get(id), now = Date.now();

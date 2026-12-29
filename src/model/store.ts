@@ -48,6 +48,7 @@ export class Store {
     #open: Step | null = null;
     #listeners = new Set<(e: StoreEvent) => void>();
     #reconcilers: Reconciler[] = [];
+    #following = false;
 
     constructor(doc: HomeDoc) {
         this.#doc = doc;
@@ -85,6 +86,10 @@ export class Store {
     /** The last steps, the youngest at the end, also the one being made: to be kept with the document. */
     steps(n: number): readonly Step[] {
         return (this.#open && this.#open.doc !== this.#doc ? [...this.#undo, this.#open] : this.#undo).slice(-n);
+    }
+    /** Inside `follow`: what is told now was done somewhere else, and says nothing about what somebody wants to see here. */
+    get following(): boolean {
+        return this.#following;
     }
     /** inside begin()…commit() */
     get busy(): boolean {
@@ -206,14 +211,32 @@ export class Store {
         this.#emit('history');
     }
 
-    /** Another document (new, opened). The history starts over, or goes on with the steps that were kept with it. */
-    load(doc: HomeDoc, steps: readonly Step[] = []): void {
+    #replace(doc: HomeDoc, steps: readonly Step[]): void {
         this.#open = null;
         this.#undo = [...steps];
         this.#redo = [];
         this.#doc = produce(doc, draft => {
             for (const fn of this.#reconcilers) fn(draft as HomeDoc, doc);
         });
+    }
+    /**
+     * The same house as somebody else has changed it, on another device or in another window: storey and selection stay, as far as they still
+     * exist. The history starts over, because its steps would take back what the others have done.
+     */
+    follow(doc: HomeDoc): void {
+        this.#following = true;
+        try {
+            this.#replace(doc, []);
+            this.#prune();
+            this.#emit('doc');
+            this.#emit('history');
+        } finally {
+            this.#following = false;
+        }
+    }
+    /** Another document (new, opened). The history starts over, or goes on with the steps that were kept with it. */
+    load(doc: HomeDoc, steps: readonly Step[] = []): void {
+        this.#replace(doc, steps);
         this.#levelId = Store.#startLevel(this.#doc);
         this.#selection = [];
         this.#hover = null;

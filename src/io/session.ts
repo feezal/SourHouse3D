@@ -11,7 +11,8 @@ import '../model/strings.ts';
 import type {Step} from '../model/store.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
 import {keepAssets, loadAssets} from './assets.ts';
-import {deleteProject, listProjects, listVersions, loadProject, loadVersion, patient, projectInfo, saveProject, STEPS, takeOver, thinVersions, type FromServer} from './db.ts';
+import {patient} from './connection.ts';
+import {deleteProject, listProjects, listVersions, loadProject, loadVersion, projectInfo, saveProject, STEPS, takeOver, thinVersions, type FromServer} from './db.ts';
 import {HomeError, readHome, readSteps} from './validate.ts';
 
 export type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
@@ -145,15 +146,19 @@ export class Session {
         });
     }
 
-    #adopt(id: Id, base: number | null, doc?: HomeDoc, steps: readonly Step[] = []): void {
+    #adopt(id: Id, base: number | null, doc: HomeDoc, steps: readonly Step[] = []): void {
         this.#adopting = true;
-        this.#fresh = null;
-        if (doc) this.editor.store.load(doc, steps);
-        this.cameFrom = null;
+        this.editor.store.load(doc, steps);
         this.#id = id;
-        const level = doc && this.#levels()[id];
+        const level = this.#levels()[id];
         if (level) this.editor.store.setLevel(level);
         this.#adopting = false;
+        this.#settled(base);
+    }
+    /** What the store has now is what is stored. */
+    #settled(base: number | null): void {
+        this.#fresh = null;
+        this.cameFrom = null;
         this.#base = base;
         this.#clean = this.editor.store.doc;
         this.#stamped = null;
@@ -459,12 +464,13 @@ export class Session {
         const p = await loadProject(id).catch(() => null);
         if (!p || id !== this.#id || this.dirty) return;
         try {
-            const {doc} = readHome(p.doc), level = this.editor.store.levelId, selection = this.editor.store.selection;
+            const {doc} = readHome(p.doc);
             await loadAssets(Object.keys(doc.assets));
             if (id !== this.#id || this.dirty) return;
-            this.#adopt(id, p.info.rev, doc);
-            this.editor.store.setLevel(level);
-            this.editor.store.select(selection);
+            // somebody has just taken hold of something here: it is not pulled out of the hand
+            if (this.editor.store.busy) return void setTimeout(() => void this.#look(), 500);
+            this.editor.store.follow(doc);
+            this.#settled(p.info.rev);
         } catch (e) {
             console.error('following', e);
         }

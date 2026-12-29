@@ -96,8 +96,8 @@ export class Sync {
         return this.on ? [...this.#remotes.values()].filter(r => !gone.some(g => g.id === r.id)) : [];
     }
     /** Everything there is, here or on the server, the last changed first. */
-    houses(list: readonly ProjectInfo[] = this.#here): House[] {
-        const {remotes} = this, there = new Map(remotes.map(r => [r.id, r])), user = knownServer()?.user?.name ?? '', kind = this.on ? kindOfDevice() : '';
+    houses(list: readonly ProjectInfo[] = this.#here, remotes = this.remotes): House[] {
+        const there = new Map(remotes.map(r => [r.id, r])), user = knownServer()?.user?.name ?? '', kind = this.on ? kindOfDevice() : '';
         const here = list.map((p): House => {
             const r = there.get(p.id), mine = !r || !sent(p);
             return {id: p.id, name: p.name, saved: p.saved, created: r?.created ?? p.created, key: `${p.id} ${p.rev}`, by: mine ? user : r.by.name, kind: mine ? kind : r.kind,
@@ -372,8 +372,8 @@ export class Sync {
         if (!again) this.#editor.notify(t(`io.refused.${why}`, {name: info.name}), 'error');
     }
 
-    async #fetch(id: Id, rev?: number): Promise<{doc: HomeDoc; project: Remote} | null> {
-        const r = await call(`projects/${id}${rev === undefined ? '' : `/states/${rev}`}`, {}, 120_000);
+    async #fetch(id: Id, rev?: number, patience = 120_000): Promise<{doc: HomeDoc; project: Remote} | null> {
+        const r = await call(`projects/${id}${rev === undefined ? '' : `/states/${rev}`}`, {}, patience);
         if (r.status === 404) return null;
         if (!r.ok) throw new Error(`reading: ${r.status}`);
         const {doc, project} = await r.json() as {doc: unknown; project: Remote};
@@ -388,11 +388,18 @@ export class Sync {
         return {doc: got.doc, rev, stamp, at, created, by};
     }
     async #bytes(doc: HomeDoc): Promise<void> {
-        for (const a of await loadAssets(Object.keys(doc.assets))) {
-            const r = await call(`assets/${a}`, {}, 600_000);
+        await this.bring(Object.keys(doc.assets));
+    }
+    /** Models and pictures come into this browser; no house changes by it. Gives back those that cannot be had. */
+    async bring(ids: readonly Id[]): Promise<Id[]> {
+        const gone: Id[] = [];
+        for (const a of await loadAssets(ids)) {
+            const r = this.on ? await call(`assets/${a}`, {}, 600_000) : null;
             // the server may not have them either: then their places stay empty, and the house says so when it is opened
-            if (r.ok) await putBytes(a, new Uint8Array(await r.arrayBuffer()));
+            if (r?.ok) await putBytes(a, new Uint8Array(await r.arrayBuffer()));
+            else gone.push(a);
         }
+        return gone;
     }
     /** open, and more than an untouched lawn */
     #isOpen(id: Id): boolean {
@@ -552,5 +559,54 @@ export class Sync {
         const got = await this.#fetch(id, rev);
         if (got && bytes) await this.#bytes(got.doc);
         return got?.doc ?? null;
+    }
+
+    // ---- for somebody who only reads (the assistant, in another house than the open one). Nothing is fetched into the list, sent, taken over or
+    // noted down by these, so nobody's house and nobody's place in it changes, and no news about the open house is swallowed
+
+    /** The houses there are at this moment, without the deleted ones. `offline`: as last heard of; `out`: without those only the server has. */
+    async survey(): Promise<{houses: House[]; state: 'all' | 'offline' | 'out'}> {
+        const list = await listProjects(), known = knownServer();
+        // a page that was loaded without a connection has not found its server
+        let state: 'all' | 'offline' | 'out' = known === undefined && this.#meeting() ? 'offline' : known?.login && !known.user ? 'out' : 'all', {remotes} = this;
+        if (this.on) {
+            try {
+                const r = await call('projects', {}, 10_000);
+                if (!r.ok) throw new Unreachable(`${r.status}`);
+                const gone = this.#gone();
+                remotes = (await r.json() as {projects: Remote[]}).projects.filter(p => !gone.some(g => g.id === p.id));
+            } catch (e) {
+                if (!(e instanceof Unreachable)) throw e;
+                state = this.on ? 'offline' : 'out';
+                if (!this.on) remotes = [];
+            }
+        }
+        const there = new Map(remotes.map(r => [r.id, r]));
+        const mine = list.filter(p => !(sent(p) && there.get(p.id)?.deleted)).map(p => {
+            const r = there.get(p.id);
+            // renamed on another device, and not taken over here yet
+            return r && sent(p) && r.rev > (p.server?.rev ?? 0) ? {...p, name: r.name, saved: r.saved} : p;
+        });
+        return {houses: this.houses(mine, remotes), state};
+    }
+    /**
+     * The newest state of a house that can be had now, as a document of its own. What was changed here and is not sent yet is the newest for whoever sits here.
+     * `old`: the server could not be asked, so there may be a newer one. Throws `HomeError` when it cannot be read; null: it is nowhere to be had.
+     */
+    async peek(id: Id): Promise<{doc: HomeDoc; stamp: string; old: boolean} | null> {
+        const p = await loadProject(id);
+        let old = false;
+        if (this.on && !(p && !sent(p.info))) {
+            try {
+                const got = await this.#fetch(id, undefined, p ? 10_000 : 60_000);
+                if (got?.project.deleted) return null;
+                if (got) return {doc: got.doc, stamp: got.project.stamp, old};
+            } catch (e) {
+                if (e instanceof HomeError) throw e;
+                if (!(e instanceof Unreachable)) console.error('reading', id, e);
+                old = true;
+            }
+        } else old = !this.on && (p?.info.server !== undefined);
+        return p && {doc: readHome(p.doc).doc, stamp: p.info.stamp, old};
     }
 }

@@ -6,6 +6,7 @@
 //   reshape   moveWallLine, wallLineRange, moveCorner, setWallLength, setRoomSize, setDistance, setThickness, setOpeningType
 //   roof      setRoofKind, roofKindOf, setKneeInside, setRidge, setPitch
 //   anything  remove, duplicate, copyEntities / pasteEntities, translate, mirror, turn, centreOf, align, distribute, besideStep
+//   between   takeOver, partsOn, clearParts, wallsCollide: from another house
 //   underlay  addUnderlay, calibrate, straighten, movePicture, removeUnderlay
 //   pictures  hangPicture, takeDownPicture, adjustPicture
 //   measure   measuresOf, wallLength, faceSpan, itemClearance
@@ -21,6 +22,7 @@ export * from './house.ts';
 export * from './edit.ts';
 export * from './align.ts';
 export * from './beside.ts';
+export * from './between.ts';
 export * from './covers.ts';
 export * from './measures.ts';
 export * from './off.ts';

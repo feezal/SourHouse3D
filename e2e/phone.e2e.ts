@@ -1,4 +1,5 @@
 import {expect, test, type Page, type Route} from '@playwright/test';
+import {faulty} from './keep-faults.ts';
 
 // An iPhone 15 Pro Max, as far as Chromium can play one. The model is played by this file.
 test.use({viewport: {width: 430, height: 932}, deviceScaleFactor: 3, hasTouch: true, isMobile: true});
@@ -118,6 +119,7 @@ test('keeps the photo, the words and the conversation when the browser throws th
     expect(sent[2]!.slice(0, 3)).toEqual(sent[1]);
     expect(JSON.stringify(sent[2]!.at(-1))).not.toContain('has changed the house');
     expect(await walls(page)).toBeGreaterThan(0);
+    await panel.locator('#setup').tap();
     await panel.locator('#new').tap();
     await page.waitForTimeout(500);
     const left = await page.evaluate(() => new Promise<number[]>((ok, no) => {
@@ -323,5 +325,31 @@ test('every house has its conversation, and the one from before there were sever
     await expect(said).toHaveText('Erstes Haus.');
     await page.reload();
     await expect(said).toHaveText('Erstes Haus.');
+    expect(errors).toEqual([]);
+});
+
+test('says so when the conversation is kept nowhere, and stops saying it when it is', async ({page}) => {
+    await faulty(page);
+    await model(page, [[ROOM], [{text: 'Fertig.'}]]);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel');
+    await page.evaluate(() => { window.faults.mode = 'all'; });
+    await panel.locator('textarea').fill('Bau das');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.it .text')).toHaveText('Fertig.', {timeout: 40_000});
+    await expect(panel.locator('.unkept')).toContainText('Das Gespräch ist noch nicht gespeichert. Lass die Seite bitte offen');
+    expect((await panel.locator('#keep-now').boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    await shot(page, 'unkept');
+    await page.evaluate(() => window.sourhouse.editor.set({theme: 'dark'}));
+    await page.waitForTimeout(300);
+    await shot(page, 'unkept-dark');
+    await page.evaluate(() => {
+        window.faults.mode = 'none';
+        window.faults.away(true);
+        window.faults.away(false);
+    });
+    await expect(panel.locator('.unkept')).toHaveCount(0);
+    await expect.poll(() => page.locator('sh-top-bar #save-state').getAttribute('class')).toContain('saved');
+    await page.reload();
+    await expect(panel.locator('.it .text')).toHaveText('Fertig.');
     expect(errors).toEqual([]);
 });

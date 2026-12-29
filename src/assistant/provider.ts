@@ -29,7 +29,11 @@ export interface Hearing {
     again(): void;
 }
 
-export type Trouble = 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'login' | 'large' | 'model' | 'other';
+/**
+ * Where the way was blocked: `nonet`: this device has no network; `server`: the person's own server does not answer; `line`: a line that broke, and nobody
+ * knows where; `offline`: the vendor cannot be reached. `busy` is the vendor's own trouble.
+ */
+export type Trouble = 'key' | 'credit' | 'rate' | 'busy' | 'offline' | 'nonet' | 'server' | 'line' | 'login' | 'large' | 'model' | 'other';
 export class ProviderError extends Error {
     readonly why: Trouble;
     constructor(why: Trouble, message: string) {

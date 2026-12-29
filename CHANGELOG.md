@@ -13,7 +13,8 @@ The first version with a number. A development version: the file format may stil
 - **Your own pictures on the wall:** a photo in the frame, as a poster or on canvas, chosen, dropped, pasted or taken with the phone. It stays on your devices and in your files.
 - **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
   a picture or a PDF can be traced.
-- **Assistant:** builds from words, photos and plans, with an Anthropic API key of your own.
+- **Assistant:** builds from words, photos and plans, with an Anthropic API key of your own. It can look things up in another of your houses and take a storey or
+  single things over from it ("the attic as in that house"); that other house is never changed.
 - **Optional server:** keeps the key, the houses and the conversations for all devices, with a login over OpenID Connect. It now delivers the page too, so no
   web server is needed to try it.
 - **Installation** as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.

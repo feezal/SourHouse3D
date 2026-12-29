@@ -9,7 +9,7 @@ It is made for smart-home people. A finished house can go to the 3D house elemen
 blinds and doors come to life. Everything runs in your browser; it needs no server and no account.
 
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of
-your own, and it is off until you enter one. What then leaves your browser: [Privacy](#privacy).
+your own, and it is off until you enter one. It can look things up in another of your houses and copy from it. What then leaves your browser: [Privacy](#privacy).
 
 On a phone the assistant comes first: take photos right in the chat, and switch to the 3D view or the plan at the bottom.
 
@@ -100,6 +100,8 @@ With the [optional server](server/README.md) and its login they are there too, w
 - Without the assistant nothing leaves the browser. The page loads nothing from other servers, there are no statistics and no telemetry.
 - **With the assistant** each message goes to Anthropic (`api.anthropic.com`), under your key and [their terms](https://www.anthropic.com/legal): your words, the
   photos and plans you attach (made smaller, without their metadata), a description of the house, pictures of it, and the conversation so far.
+- When you mention another of your houses ("the attic as in that house"), the assistant may look it up: the names of your houses and who changed them when, a description of that house and
+  a picture of its plan then go to Anthropic too. Of houses that do not come up nothing but the name is sent. The other house is only read, never changed.
 - The key lies in your browser, or on your own server, which never gives it out again and passes the requests on to Anthropic only.
 - Every house has its own conversation. It and its photos are kept in your browser until you start a new one, and, if your server keeps the houses, there too.
 

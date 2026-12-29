@@ -7,7 +7,7 @@ import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, dormerPitch, roofWindowFrame} from '../geom/roof.ts';
-import {countsAsLiving, roomFacts, storeyArea} from '../geom/rooms.ts';
+import {countsAsLiving, floorsOver, isBelowStorey, roomFacts, storeyArea} from '../geom/rooms.ts';
 import {add, area, leftOf, mul, pointInPolygon, roundPt} from '../geom/vec.ts';
 import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
@@ -448,7 +448,7 @@ export class Inspector extends ShElement {
                 ${this.#finish('ceiling', t('ui.insp.ceiling'), r.ceiling, (d, f) => void (get(d).ceiling = f), 'ceiling')}
             </section>
             <section>
-                ${this.#toggle(t('ui.insp.openCeiling'), r.openCeiling === true, (d, on) => void (get(d).openCeiling = on), 'openCeiling')}
+                ${isBelowStorey(r, floorsOver(doc, r.levelId)) ? nothing : this.#toggle(t('ui.insp.openCeiling'), r.openCeiling === true, (d, on) => void (get(d).openCeiling = on), 'openCeiling')}
                 ${this.#toggle(t('ui.insp.livingArea'), countsAsLiving(doc, r), (d, on) => void (get(d).livingArea = on), 'livingArea')}
             </section>`;
     }

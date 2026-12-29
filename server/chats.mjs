@@ -85,7 +85,8 @@ export function makeChats({home, now, held = HELD, line, find, tell, room, there
     const get = (user, id, have) => line(id, async () => {
         find(user, id, 'read');
         const c = known(id), text = have === c.rev || !c.rev || c.empty ? 'null' : (await unzip(await readFile(file(id, c.rev)))).toString('utf8');
-        return `{"rev":${c.rev},"running":${JSON.stringify(running(id))},"chat":${text}}`;
+        // who wrote it last, so that a page can say who has ended it
+        return `{"rev":${c.rev},"running":${JSON.stringify(running(id))},${c.by ? `"by":${JSON.stringify(c.by.name)},` : ''}"chat":${text}}`;
     });
     async function hold(user, id, req) {
         const {token, base, kind} = await data(req, 1000);

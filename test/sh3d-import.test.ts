@@ -10,6 +10,7 @@ import {parseMtl, parseObj} from '../src/io/sh3d-import/obj.ts';
 import {pathPolygons} from '../src/io/sh3d-import/path.ts';
 import {importModel, readAsset, unitOf} from '../src/io/sh3d-import/read-asset.ts';
 import {joinWalls} from '../src/io/sh3d-import/structure.ts';
+import {HouseBuilder} from '../src/build/house.ts';
 import {stairHoles} from '../src/build/stairs.ts';
 import {registerItemType, unregisterItemType} from '../src/catalog/index.ts';
 import {isRailingModel, railingFromModel} from '../src/model/commands/index.ts';
@@ -229,6 +230,31 @@ describe('readers', () => {
         expect(assets[0]!.asset).toMatchObject({name: 'Lampe', size: [0.4, 0.2, 0.5]});
         expect(assets[0]!.meta).toMatchObject({category: 'lighting', lights: [{x: 0.25, y: 0.5, z: 0.5, color: '#ffeedd'}]});
         expect(Object.keys(unzipSync(assets[0]!.bytes)).toSorted()).toEqual(['sourhouse.json', 'table.mtl', 'table.obj']);
+    });
+});
+
+describe('a home whose ceilings were switched off to look in from above', async () => {
+    // two storeys of one room each and a shed beside them, the walls of the shed under nothing
+    const loop = (level: string, x: number, w: number) => [[x, 0, x + w, 0], [x + w, 0, x + w, 400], [x + w, 400, x, 400], [x, 400, x, 0]]
+        .map(([a, b, c, d], i) => `<wall id='${level}-${x}-${i}' level='${level}' xStart='${a}' yStart='${b}' xEnd='${c}' yEnd='${d}' height='250' thickness='20'/>`).join('');
+    const room = (id: string, level: string, x: number, w: number) => `<room id='${id}' level='${level}' name='${id}' ceilingVisible='false'>${
+        [[x + 10, 10], [x + w - 10, 10], [x + w - 10, 390], [x + 10, 390]].map(([a, b]) => `<point x='${a}' y='${b}'/>`).join('')}</room>`;
+    const xml = `<?xml version='1.0'?><home version='7200' name='x' wallHeight='250.0'>
+<level id='l0' name='Unten' elevation='0' floorThickness='12' height='250' elevationIndex='0'/><level id='l1' name='Oben' elevation='262' floorThickness='12' height='250' elevationIndex='0'/>
+${loop('l0', 0, 500)}${loop('l0', 900, 300)}${loop('l0', 1500, 500)}<wall id='alone' level='l1' xStart='1500' yStart='0' xEnd='2000' yEnd='0' height='250' thickness='20'/>${room('hall', 'l0', 1500, 500)}${room('gallery', 'l1', 1500, 500)}${loop('l1', 0, 500)}${room('low', 'l0', 0, 500)}${room('shed', 'l0', 900, 300)}${room('attic', 'l1', 0, 500)}</home>`;
+    const {doc} = await importHome(sh3d(xml), {fileName: 'x.sh3d'});
+
+    it('is open only where no storey lies above', () => {
+        expect(doc.rooms['low']!.openCeiling).toBeUndefined();
+        // the walls above it enclose nothing, but there is a floor
+        expect(doc.rooms['hall']!.openCeiling).toBeUndefined();
+        expect(doc.rooms['shed']!.openCeiling).toBe(true);
+        expect(doc.rooms['attic']!.openCeiling).toBe(true);
+    });
+    it('keeps the height up to a floor that lies higher than the storey says', async () => {
+        const {doc: high} = await importHome(sh3d(xml.replace("floorThickness='12' height='250'", "floorThickness='12' height='230'")), {fileName: 'x.sh3d'});
+        const c = new HouseBuilder().build(high).parts.find(p => p.key === 'room:low:ceiling')!;
+        expect(Math.min(...Array.from(c.mesh.positions).filter((_, i) => i % 3 === 1))).toBeCloseTo(2.5, 4);
     });
 });
 

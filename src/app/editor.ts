@@ -119,9 +119,9 @@ export class Editor {
         this.#settings = {...DEFAULT_SETTINGS, ...settings};
         store.subscribe(e => {
             if (e === 'doc') this.emit('model');
-            // picking a storey says that one wants to see it; storeys that come and go during a drag say nothing
-            if (e === 'level' && !store.busy) this.lookInto();
-            if (e === 'selection') this.#follow(this.#shownBySelection());
+            // picking a storey says that one wants to see it; storeys that come and go during a drag, or on another device, say nothing
+            if (e === 'level' && !store.busy && !store.following) this.lookInto();
+            if (e === 'selection' && !store.following) this.#follow(this.#shownBySelection());
             if (e === 'doc' || e === 'selection' || e === 'level') this.emit('overlay');
         });
     }

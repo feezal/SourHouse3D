@@ -126,12 +126,13 @@ test('says what Anthropic says when it refuses, and what is wrong when nobody is
     await put(b, KEY);
     for (const status of [401, 429, 529]) {
         const r = await ask(b);
-        expect([r.status, r.headers.get('retry-after')]).toEqual([status, '7']);
+        expect([r.status, r.headers.get('retry-after'), r.headers.get('x-sourhouse-from')]).toEqual([status, '7', 'anthropic']);
         expect(await r.json()).toMatchObject({type: 'error'});
     }
     m.stop();
     const r = await ask(b);
     expect(r.status).toBe(502);
+    expect(r.headers.get('x-sourhouse-from')).toBeNull();
     expect(await r.text()).toContain('cannot reach');
     expect(b.log()).not.toContain('for-tests-only');
 });

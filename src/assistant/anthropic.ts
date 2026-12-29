@@ -2,7 +2,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type {Content, Dump, Hearing, Provider, Result, Session, ToolSpec, Turn} from './provider.ts';
 import {ProviderError} from './provider.ts';
-import {findServer, OURS, signedOut} from '../io/server.ts';
+import {answers, findServer, OURS, signedOut} from '../io/server.ts';
 import type {AssistantSettings} from './settings.ts';
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
@@ -71,7 +71,7 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                             if (signal.aborted) throw new DOMException('stopped', 'AbortError');
                             // an abort that is not the person's: the line was dead
                             const dead = e instanceof Claude.APIUserAbortError;
-                            if ((e instanceof Claude.APIError && !dead) || tried >= AGAIN) throw explained(Claude, e);
+                            if ((e instanceof Claude.APIError && !dead) || tried >= AGAIN) throw await explained(Claude, e, Boolean(server?.key));
                             hear.again();
                         }
                     }
@@ -146,9 +146,12 @@ async function once(client: Anthropic, body: Stream, history: Beta[], hear: Hear
     return {calls, stop: stop === 'tool_use' && calls.length ? 'tools' : stop === 'max_tokens' || calls.length ? 'cut' : 'done', usage};
 }
 
-function explained(Claude: typeof Anthropic, e: unknown): ProviderError {
+/** `through`: the way goes over the person's own server */
+async function explained(Claude: typeof Anthropic, e: unknown, through: boolean): Promise<ProviderError> {
     const text = e instanceof Error ? e.message : String(e);
-    if (e instanceof Claude.APIConnectionError || e instanceof Claude.APIUserAbortError || e instanceof TypeError) return new ProviderError('offline', text);
+    if (e instanceof Claude.APIConnectionError || e instanceof Claude.APIUserAbortError || e instanceof TypeError) {
+        return new ProviderError(navigator.onLine === false ? 'nonet' : !through ? 'offline' : await answers() ? 'line' : 'server', text);
+    }
     if (e instanceof Claude.AuthenticationError && text.includes('login_required')) {
         signedOut();
         return new ProviderError('login', text);
@@ -158,9 +161,12 @@ function explained(Claude: typeof Anthropic, e: unknown): ProviderError {
     if (e instanceof Claude.NotFoundError) return new ProviderError('model', text);
     if (e instanceof Claude.APIError) {
         if (/credit balance|billing/i.test(text)) return new ProviderError('credit', text);
+        // also in the middle of an answer, where there is no status any more
+        if (e.status === 529 || e.type === 'overloaded_error') return new ProviderError('busy', text);
         if (e.status === 502 && text.includes('cannot reach')) return new ProviderError('offline', text);
         if (e.status === 413) return new ProviderError('large', text);
-        if (e.status !== undefined && e.status >= 500) return new ProviderError('busy', text);
+        // the server marks what it only passes on; without the mark it is its own trouble, or that of the web server before it
+        if (e.status !== undefined && e.status >= 500) return new ProviderError(through && !e.headers?.has('x-sourhouse-from') && !e.headers?.has('request-id') ? 'server' : 'busy', text);
     }
     return new ProviderError('other', text);
 }

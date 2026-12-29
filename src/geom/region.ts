@@ -139,11 +139,11 @@ function below(d: Plane, box: Box): Pt[] | 'all' | 'none' {
 
 /**
  * An area on the plan cut by what is above it. With `raise` each part under a roof plane has that plane and the rest has
- * `base`; without, the roof only counts where it is lower than `base`.
+ * `base`; without, the roof only counts where it is lower than `base`. `only`: just what lies in one of these outlines.
  */
-export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base: Plane, raise: boolean, minus: Rings = []): Piece[] {
-    const not = minus.map(m => [m]);
-    const n = not.length;
+export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base: Plane, raise: boolean, minus: Rings = [], only: Rings = []): Piece[] {
+    const not = [...minus, ...only].map(m => [m]);
+    const n = not.length, holes = minus.length;
     const box: Box = {minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity};
     for (const r of rings) for (const p of r) {
         if (p.x < box.minX) box.minX = p.x;
@@ -153,12 +153,14 @@ export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base
     }
     const pieces: Piece[] = [];
     // everything a roof takes, for the rest: pairs of (cell, half plane or -1) in `groups`
-    // group 0 is the area, then come the holes, then what the roofs take
+    // group 0 is the area, then come the holes and the outlines it has to lie in, then what the roofs take
     const groups: Rings[] = [rings, ...not];
     const clear = (i: boolean[]): boolean => {
         if (!i[0]) return false;
-        for (let k = 1; k <= n; k++) if (i[k]) return false;
-        return true;
+        for (let k = 1; k <= holes; k++) if (i[k]) return false;
+        if (n === holes) return true;
+        for (let k = holes + 1; k <= n; k++) if (i[k]) return true;
+        return false;
     };
     const taken: number[] = [];
     for (const c of cover?.cells ?? []) {

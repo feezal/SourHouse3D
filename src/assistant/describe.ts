@@ -1,12 +1,12 @@
 // The house in words and numbers, for a model that cannot see it.
 import {allItemTypes, itemType} from '../catalog/index.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
-import {area, boundsOf, dist} from '../geom/vec.ts';
-import {roomFacts} from '../geom/rooms.ts';
+import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
+import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
-import type {Finish, HomeDoc, Id, Pt} from '../model/types.ts';
+import type {Finish, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -16,13 +16,32 @@ const off = (e: {hidden?: boolean} | undefined): string => (e?.hidden ? ', deact
 export const n = (v: number): string => String(Math.round(v * 10000) / 10000);
 export const at = (p: Pt): string => `(${n(p.x)},${n(p.y)})`;
 
+/** What should be an id of ours, but may be anything in a file somebody else has made: a few letters, never a sentence. */
+export const id = (v: unknown): string => String(v).replace(/[^\w:.#+-]+/g, '_').slice(0, 60);
+const params = (p: Record<string, number | string | boolean> | undefined): string[] => Object.entries(p ?? {}).map(([k, v]) => `${id(k)}=${id(v)}`);
+
 export function finishText(f: Finish | undefined): string {
     if (!f) return 'default';
-    const p = Object.entries(f.params ?? {}).map(([k, v]) => `${k}=${String(v)}`);
-    return [f.material, f.color, ...p, f.rotation ? `laid at ${n(f.rotation)}°` : ''].filter(Boolean).join(' ');
+    return [id(f.material), f.color, ...params(f.params), f.rotation ? `laid at ${n(f.rotation)}°` : ''].filter(Boolean).join(' ');
 }
 /** Names come from the person or from files: one line, no quotes that could end the text around them. */
 export const said = (s: string): string => `"${s.replace(/[\s"<>]+/g, ' ').trim().slice(0, 80)}"`;
+
+/** The point on the plan over a place on a slope: so far along its eave, so far in from it. */
+function onSlope(r: Roof, edge: number, along: number, inwards: number): Pt {
+    const a = r.footprint[edge]!, u = norm(sub(r.footprint[(edge + 1) % r.footprint.length]!, a));
+    return add(add(a, mul(u, along)), mul(leftOf(u), signedArea(r.footprint) > 0 ? -inwards : inwards));
+}
+/** Everything that makes its form, so that the same roof can be made from it. */
+function roofText(r: Roof, refs: Refs): string {
+    const ridge = ridgeOf(r), b = boundsOf(r.footprint)!, box = r.footprint.length === 4 && Math.abs(area(r.footprint) - (b.maxX - b.minX) * (b.maxY - b.minY)) < 1e-3;
+    const pitches = [...new Set(r.edges.filter(e => e.type !== 'gable').map(e => n(e.pitch)))], kind = roofKindOf(r);
+    // one word and one pitch say it all as long as no side is a case of its own
+    const sides = kind && pitches.length < 2 ? '' : `, sides from the first point on: ${r.edges.map(e => (e.type === 'gable' ? 'gable' : `${id(e.type)} ${n(e.pitch)}°`)).join(', ')}`;
+    return `Roof ${refs.name('roof', r.id)} ${kind ?? 'mixed'} over ${box && !sides ? `${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : r.footprint.map(at).join(' ')}, eave ${n(r.eave)} above this floor`
+        + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${sides}`
+        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}`;
+}
 
 function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     const out: string[] = [], walls = plainWalls(doc, levelId);
@@ -34,37 +53,42 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         for (const o of Object.values(doc.openings)) {
             if (o.wallId !== w.id) continue;
             const s = sashesOf(o);
-            out.push(`  - ${refs.name('opening', o.id)} ${o.type} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${o.frameColor ? `, frame ${o.frameColor}` : ''}${o.leafColor ? `, leaf ${o.leafColor}` : ''}${o.shutter ? `, shutter ${o.shutter.kind}` : ''}`);
+            out.push(`  - ${refs.name('opening', o.id)} ${id(o.type)} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${o.frameColor ? `, frame ${o.frameColor}` : ''}${o.leafColor ? `, leaf ${o.leafColor}` : ''}${o.shutter ? `, shutter ${o.shutter.kind}` : ''}`);
         }
     }
     const rooms = onLevel(doc.rooms, levelId);
     if (rooms.length) out.push('Rooms (clear inner outline):');
     for (const r of rooms) {
         const f = roomFacts(doc, r.id);
-        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${n(Math.round((f?.area ?? area(r.polygon)) * 10) / 10)} m² ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${r.auto ? '' : '; drawn by hand'}`);
+        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${n(Math.round((f?.area ?? area(r.polygon)) * 10) / 10)} m² ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${isOpenAbove(doc, r) ? ', open to the roof' : ''}${r.auto ? '' : '; drawn by hand'}`);
     }
     const stairs = onLevel(doc.stairs, levelId);
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
-        const b = boundsOf(stairLayoutOf(doc, s).outline), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
-        out.push(`- ${refs.name('stair', s.id)} ${s.preset}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
+        const {outline: shape, facts} = stairLayoutOf(doc, s), b = boundsOf(shape), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
+        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
     for (const i of items) {
-        const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${k}: ${finishText(f)}`).join('; ');
-        const par = Object.entries(i.params ?? {}).map(([k, v]) => `${k}=${String(v)}`).join(' ');
+        const fin = Object.entries(i.finishes ?? {}).map(([k, f]) => `${id(k)}: ${finishText(f)}`).join('; ');
+        const par = params(i.params).join(' ');
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${i.type}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${id(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
-        const ridge = ridgeOf(r), b = boundsOf(r.footprint)!;
-        out.push(`Roof ${refs.name('roof', r.id)} ${roofKindOf(r) ?? 'mixed'} over ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}, eave ${n(r.eave)} above this floor${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${[...new Set(r.edges.filter(e => e.type !== 'gable').map(e => n(e.pitch)))].join('/')}°, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}`);
-        for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) out.push(`  - ${refs.name('dormer', x.id)} dormer ${x.kind}, ${n(x.width)} wide, on edge ${x.edge} at ${n(x.along)}`);
-        for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) out.push(`  - ${refs.name('roofWindow', x.id)} roof window ${n(x.width)}×${n(x.height)}, on edge ${x.edge} at ${n(x.along)}, sill ${n(x.sill)}`);
+        out.push(roofText(r, refs));
+        for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) {
+            const w = x.window;
+            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${w ? `, window ${n(w.width)}×${n(w.height)}, ${w.sashes} sashes` : ''}`);
+        }
+        for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) {
+            const up = (x.sill - r.eave) / Math.tan(rad(Math.max(1, r.edges[x.edge]?.pitch ?? 45)));
+            out.push(`  - ${refs.name('roofWindow', x.id)} roof window at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill)}`);
+        }
     }
-    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${z.kind} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}${off(z)}`);
-    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${b.style}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
+    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}${off(z)}`);
+    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
     return out.length ? out : ['Nothing on this storey yet.'];
 }
 
@@ -74,15 +98,38 @@ export function facing(rotation: number): string {
     return names[Math.round(r * 10) / 10] ?? `${n(Math.round(r * 10) / 10)}°`;
 }
 
-export function describe(doc: HomeDoc, refs: Refs, current: Id, only?: Id): string {
-    const out = [`House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}.`];
+const storeyHead = (doc: HomeDoc, l: HomeDoc['levels'][number], refs: Refs, current?: Id): string =>
+    `## Storey ${refs.name('level', l.id)} ${said(l.name)}: floor at ${n(l.elevation)}, clear height ${n(l.height)}, floor ${n(l.slab)} thick${l.id === current ? ' (the one on the screen)' : ''}`;
+const houseHead = (doc: HomeDoc): string => `House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}.`;
+
+/** `current`: the storey on the screen, undefined for a house that is not open. */
+export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): string {
+    const out = [houseHead(doc)];
     for (const l of doc.levels) {
-        const head = `## Storey ${refs.name('level', l.id)} ${said(l.name)}: floor at ${n(l.elevation)}, clear height ${n(l.height)}${l.id === current ? ' (the one on the screen)' : ''}`;
+        const head = storeyHead(doc, l, refs, current);
         if (only && l.id !== only) out.push(`${head} — ${plainWalls(doc, l.id).length} walls, ${onLevel(doc.items, l.id).length} things, not listed`);
         else out.push(head, ...levelText(doc, l.id, refs));
     }
-    const own = allItemTypes().filter(t => t.id.startsWith('asset:'));
+    const own = current === undefined ? [] : allItemTypes().filter(t => t.id.startsWith('asset:'));
     if (own.length) out.push('## Imported models in this project (usable as item types)', ...own.slice(0, 80).map(t => `${t.id} ${said(t.name.en)} ${n(t.size.w)}×${n(t.size.d)}×${n(t.size.h)}`));
+    return out.join('\n');
+}
+
+/** The house in a few lines: what there is on each storey, how large, and its roofs. For a first look, before one storey is read in full. */
+export function outline(doc: HomeDoc, refs: Refs): string {
+    const out = [houseHead(doc)];
+    for (const l of doc.levels) {
+        const walls = plainWalls(doc, l.id), rooms = onLevel(doc.rooms, l.id), b = boundsOf(walls.flatMap(w => [w.a, w.b]));
+        const thick = [...new Set(walls.map(w => n(w.thickness)))], count = <T>(list: readonly T[], one: string, many: string) => (list.length ? [`${list.length} ${list.length === 1 ? one : many}`] : []);
+        const openings = Object.values(doc.openings).filter(o => doc.walls[o.wallId]?.levelId === l.id);
+        out.push(storeyHead(doc, l, refs), [
+            ...(b ? [`wall axes within ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}`, `walls ${thick.map(t => `${walls.filter(w => n(w.thickness) === t).length} of ${t}`).join(', ')}`] : ['no walls']),
+            ...count(openings, 'door or window', 'doors and windows'),
+            ...(rooms.length ? [`rooms ${rooms.slice(0, 40).map(r => `${said(r.name)} ${n(Math.round((roomFacts(doc, r.id)?.area ?? area(r.polygon)) * 10) / 10)} m²`).join(', ')}`] : []),
+            ...count(onLevel(doc.stairs, l.id), 'stair', 'stairs'), ...count(onLevel(doc.items, l.id), 'thing', 'things'), ...count(onLevel(doc.zones, l.id), 'ground area', 'ground areas'), ...count(onLevel(doc.barriers, l.id), 'fence or railing', 'fences and railings'),
+        ].join('; '));
+        for (const r of onLevel(doc.roofs, l.id)) out.push(roofText(r, refs));
+    }
     return out.join('\n');
 }
 

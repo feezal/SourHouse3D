@@ -3,7 +3,7 @@ import type {Finish, Level, Pt, Room} from '../model/types.ts';
 import {DEFAULTS, levelAbove} from '../model/doc.ts';
 import {faceAxes, MeshBuilder, norm3, type V3} from '../geom/mesh.ts';
 import {centroid, pointInPolygon, signedArea} from '../geom/vec.ts';
-import {drawnRooms, levelRooms, levelThresholds, thresholdStrip} from '../geom/rooms.ts';
+import {drawnRooms, floorsOver, isBelowStorey, levelRooms, levelThresholds, thresholdStrip} from '../geom/rooms.ts';
 import {roomsFound} from './walls.ts';
 import {planeAt, roofCover, type RoofCover} from '../geom/roof.ts';
 import {region, under, type Rings, type Triangles} from '../geom/region.ts';
@@ -63,6 +63,8 @@ export interface RoomSetting {
     /** holes in this level's floor, and in the floor of the level above */
     holes: Rings;
     holesAbove: Rings;
+    /** floors of storeys above that are the ceiling here, the lowest first: outlines, underside, holes */
+    over?: readonly {outlines: Rings; z: number; holes: Rings}[];
     /** hand-drawn rooms on the same level: inside a room between walls they are its floor there (the kitchen's tiles in an open plan) */
     drawn?: Rings;
     /** where the floor goes on in doors, up to under the leaf */
@@ -87,16 +89,22 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
 
     if (!room.auto) {
         const slab = new MeshBuilder();
-        for (const r of rings) band(slab, r, e - s.level.slab, e, r !== room.polygon);
-        lay(slab, without(rings, s.holes), () => e - s.level.slab, [0, -1, 0]);
+        // like a storey's slab: what is below may have its ceiling in just this plane
+        const low = e - s.level.slab + GAP;
+        for (const r of rings) band(slab, r, low, e, r !== room.polygon);
+        lay(slab, without(rings, s.holes), () => low, [0, -1, 0]);
         part('slab', 'slab', slab, SLAB);
         return parts;
     }
     const ceiling = new MeshBuilder();
-    const flat = {a: 0, b: 0, c: e + s.level.height};
-    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, s.holesAbove)) {
-        // open: no flat ceiling, the room goes up to the roof (or to the storey above)
-        if (!piece.roof && room.openCeiling) continue;
+    const flat = {a: 0, b: 0, c: e + s.level.height}, over = s.over ?? [];
+    // under a storey the ceiling is what its slab shows from below: a room can only be open up to there
+    const pieces = over.flatMap((f, i) => under(rings, s.cover, {a: 0, b: 0, c: f.z}, false, [...f.holes, ...over.slice(0, i).flatMap(x => x.outlines)], f.outlines));
+    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, [...s.holesAbove, ...over.flatMap(f => f.outlines)])) {
+        // open: no flat ceiling, the room goes up to the roof
+        if (piece.roof || !room.openCeiling) pieces.push(piece);
+    }
+    for (const piece of pieces) {
         const lower = piece.roof ? GAP : 0;
         lay(ceiling, piece, p => planeAt(piece.plane, p) - lower, norm3([piece.plane.a, -1, piece.plane.b]));
     }
@@ -193,11 +201,17 @@ export function buildRooms(ctx: BuildContext): void {
                 }
             }
         }
+        const floors = floorsOver(doc, level.id).map(f => ({...f, holes: ctx.floorHoles[f.levelId] ?? NO_HOLES}));
+        // a slab lower than this storey's ceiling hides that ceiling
+        const low = floors.filter(f => f.z < level.elevation + level.height - 1e-4);
+        const open: Rings[] = [];
         for (const room of rooms) {
             if (room.hidden || room.polygon.length < 3) continue;
             const mine = strips.get(room.id), sk = mine ? JSON.stringify(mine) : '';
-            ctx.parts.push(...cache.get(`room:${room.id}`, [room, level, use, hk, hak, room.auto ? dk : '', sk], () =>
-                roomParts(room, {level, cover: use, holes, holesAbove, drawn, ...(mine ? {strips: mine} : {})})));
+            const covered = room.auto && room.openCeiling === true && isBelowStorey(room, floors), over = !room.auto ? [] : room.openCeiling ? floors : low;
+            if (room.openCeiling && !covered) open.push([room.polygon, ...(room.holes ?? [])]);
+            ctx.parts.push(...cache.get(`room:${room.id}`, [room, level, use, hk, hak, room.auto ? dk : '', sk, covered, ...over.flatMap(f => [JSON.stringify(f.outlines), f.z, f.holes.length ? JSON.stringify(f.holes) : ''])], () =>
+                roomParts(covered ? {...room, openCeiling: false} : room, {level, cover: use, holes, holesAbove, over, drawn, ...(mine ? {strips: mine} : {})})));
         }
         const first = rooms.find(r => r.auto);
         if (!first) return;
@@ -214,7 +228,7 @@ export function buildRooms(ctx: BuildContext): void {
             slabParts(level, found.exteriors, holes, index === 0, first.id, lining)));
 
         const upper = above && !above.hidden ? levelRooms(doc, above.id).exteriors : NO_HOLES;
-        const terraces = above ? drawnRooms(doc, above.id) : NO_HOLES, open = rooms.filter(r => r.openCeiling).map(r => [r.polygon, ...(r.holes ?? [])]);
+        const terraces = above ? drawnRooms(doc, above.id) : NO_HOLES;
         const outer = [...found.outer].find(([, o]) => o.left || o.right), w = outer && doc.walls[outer[0]];
         const edge = (outer?.[1].left ? w?.finishLeft : w?.finishRight) ?? DEFAULTS.wallOutside, top = above ? above.elevation : level.elevation + level.height + DEFAULTS.slab;
         const uk = terraces.length || open.length ? JSON.stringify([terraces, open]) : '';

@@ -1,11 +1,11 @@
 // The whole import: the bytes of a .sh3d in, a document with its assets and a report out. No DOM: it runs in a worker and in Node.
 import {zipSync} from 'fflate';
 import type {CatalogCategory} from '../../catalog/types.ts';
-import {roomsOfGraph, type FoundRoom} from '../../geom/rooms.ts';
-import {centroid, deg, pointInPolygon, r4} from '../../geom/vec.ts';
+import {floorsOver, isBelowStorey, roomsOfGraph, type FoundRoom} from '../../geom/rooms.ts';
+import {area, centroid, deg, pointInPolygon, r4} from '../../geom/vec.ts';
 import {wallGraph} from '../../geom/walls.ts';
 import {hasMaterial} from '../../materials/index.ts';
-import {DEFAULTS, emptyHome} from '../../model/doc.ts';
+import {DEFAULTS, emptyHome, levelOf} from '../../model/doc.ts';
 import type {Asset, Finish, HomeDoc, Id, Item, Level, Opening, Room, Wall} from '../../model/types.ts';
 import {contentId} from '../content-id.ts';
 import {readHome} from '../validate.ts';
@@ -219,6 +219,17 @@ export async function importHome(bytes: Uint8Array, o: ImportOptions = {}): Prom
             };
             doc.rooms[room.id] = room;
         }
+    }
+
+    // the ceiling is often switched off only to look in from above: a room is open where no storey lies over it
+    for (const r of Object.values(doc.rooms)) {
+        if (!r.openCeiling) continue;
+        // a floor there also reaches past walls that enclose nothing; what lies under its walls is not in its outline
+        const own = levelOf(doc, r.levelId)!, drawn = home.rooms.filter(x => x.floorVisible && shown(x.level) && levels.get(x.level)!.elevation > own.elevation + 1).map(x => x.points.map(([x, y]) => ({x: x / 100, y: y / 100})));
+        const floors = floorsOver(doc, r.levelId);
+        // walls may go up past the storey's height to a floor that lies higher: open, the room reaches up to it as it did there
+        if (floors[0] && floors[0].z > own.elevation + own.height + 0.01 && isBelowStorey(r, floors)) continue;
+        if (isBelowStorey(r, [...floors, {outlines: drawn}], Math.max(0.1, area(r.polygon) * 0.1))) delete r.openCeiling;
     }
 
     // --- doors, windows, furniture ---

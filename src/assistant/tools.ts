@@ -1,12 +1,14 @@
-// The four things the model can do: read the house, change it, look at it, look closer at a photo.
+// What the model can do: read the house, change it, look at it, look closer at a photo; and look things up in the person's other houses.
 import type {Editor} from '../app/editor.ts';
 import {nearestOnSegment, pointInPolygon, rad} from '../geom/vec.ts';
-import {plainWalls} from '../model/commands/index.ts';
+import {mainLevel} from '../io/plan-picture.ts';
 import {levelOf} from '../model/doc.ts';
+import {assetsOf, plainWalls} from '../model/commands/index.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {planSvg} from '../plan2d/export.ts';
-import {describe} from './describe.ts';
-import {Bench, carryOut, OPERATIONS} from './operations.ts';
+import {describe, outline, said as quoted} from './describe.ts';
+import {Bench, carryOut, OPERATIONS, type Source} from './operations.ts';
+import {listHouses, openOther, OtherProblem, preface, title, type About, type Library} from './others.ts';
 import {base64, cropPhoto, pictureOfSvg, type Photo} from './photos.ts';
 import type {Content, ToolSpec} from './provider.ts';
 import {Problem, type Refs} from './refs.ts';
@@ -24,12 +26,18 @@ export interface Workplace {
     photograph: Photograph;
     /** false: another house has been opened meanwhile */
     still: () => boolean;
+    /** the person's other houses, only to read; null where there are none to be had */
+    library: Library | null;
+    /** the person has stopped it: nobody waits for a slow line any more */
+    signal?: AbortSignal;
 }
 export interface Done {
     content: Content[];
     failed: boolean;
     /** what the person sees of it */
     picture?: string;
+    /** what was looked at in another house, for the person to see */
+    about?: About;
     /** some operations were not possible */
     partly?: boolean;
     /** the document this made, if it made one */
@@ -42,8 +50,12 @@ const share = (what: string): Schema => num(what, 0, 1);
 
 export const TOOLS: ToolSpec[] = [
     {
-        name: 'read_house', description: 'The house as it is now, in words and numbers, with the short names of everything in it. Everything, or one storey. Needed when the person has changed something since, or to look something up.',
-        input: obj({level: str('only this storey')}),
+        name: 'read_house', description: 'The house as it is now, in words and numbers, with the short names of everything in it. Everything, or one storey. Needed when the person has changed something since, or to look something up. With `house` another house of the person, which can only be read: first its outline, then the storeys you need with `level`.',
+        input: obj({level: str('only this storey; "all": every storey in full'), house: str('another house of the person: its name, or its short name (H1) from list_houses. Leave it out for the open house')}),
+    },
+    {
+        name: 'list_houses', description: 'The names of all houses of the person, with when, by whom and on what device each was changed. Only when they refer to another house and its name is not clear, or ask what houses there are.',
+        input: obj({}),
     },
     {
         name: 'change_house', description: 'Carries out a list of operations, one after the other, as one step the person can undo. What is not possible is left out and reported; the others are done. The operations and their fields are in your instructions.',
@@ -53,9 +65,9 @@ export const TOOLS: ToolSpec[] = [
         }, ['summary', 'operations']),
     },
     {
-        name: 'look', description: 'A picture of the house as it is now. "plan": the drawing of one storey. "house": the whole house from outside, from one side of the plan, a little from above. "eye": what a person sees from a point, in a room or outside; use it to compare with a photo.',
+        name: 'look', description: 'A picture of the house as it is now. "plan": the drawing of one storey. "house": the whole house from outside, from one side of the plan, a little from above. "eye": what a person sees from a point, in a room or outside; use it to compare with a photo. Of another house only the plan.',
         input: obj({
-            view: oneOf(['plan', 'house', 'eye']), level: str('plan and eye: the storey; default: the one on the screen'), side: oneOf(SIDES, 'house: the side of the plan one looks from; default bottom-left'),
+            view: oneOf(['plan', 'house', 'eye']), house: str('view plan: another house of the person, as in read_house'), level: str('plan and eye: the storey; default: the one on the screen'), side: oneOf(SIDES, 'house: the side of the plan one looks from; default bottom-left'),
             at: {...POINT, description: 'eye: where one stands, [x, y]'}, towards: {...POINT, description: 'eye: what one looks at, [x, y]'}, eye_height: num('eye: default 1.6', 0.1, 30),
             tilt: num('eye: degrees up (+) or down (−); default −6', -80, 60), angle: num('eye: how wide the view is in degrees; a phone photo has about 65, its wide lens 100', 20, 110),
         }, ['view']),
@@ -77,7 +89,10 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
     const a = input as Record<string, unknown>;
     try {
         switch (name) {
-            case 'read_house': return {content: said(readHouse(at, a['level'] as string | undefined)), failed: false};
+            case 'read_house': return await read(at, a);
+            case 'list_houses':
+                if (!at.library) throw new Problem('other houses cannot be read here');
+                return {content: said(await soon(at, listHouses(at.library, at.refs))), failed: false, about: {what: 'list'}};
             case 'change_house': return await change(at, a['summary'] as string, a['operations'] as unknown[]);
             case 'look': return await look(at, a);
             default: {
@@ -89,8 +104,55 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
         }
     } catch (e) {
         if (!(e instanceof Problem)) throw e;
+        if (e instanceof OtherProblem) return {content: said(e.message), failed: e.bad, about: e.about};
         return {content: said(e.message), failed: true};
     }
+}
+
+/** What has to come over a line first; stopping does not wait for it. */
+async function soon<T>(at: Workplace, work: Promise<T>): Promise<T> {
+    const {signal} = at;
+    if (!signal) return work;
+    let stop: () => void = () => undefined;
+    try {
+        return await Promise.race([work, new Promise<never>((_, no) => {
+            stop = () => no(new Problem('not done: the person has stopped you'));
+            if (signal.aborted) stop();
+            signal.addEventListener('abort', stop);
+        })]);
+    } finally {
+        signal.removeEventListener('abort', stop);
+    }
+}
+const another = (a: Record<string, unknown>): string | null => (typeof a['house'] === 'string' && a['house'].trim() ? a['house'] : null);
+
+async function read(at: Workplace, a: Record<string, unknown>): Promise<Done> {
+    const house = another(a), level = a['level'] as string | undefined, all = level?.toLowerCase() === 'all';
+    const got = house === null ? null : await soon(at, openOther(at.library, at.refs, house));
+    if (!got || !('doc' in got)) return {content: said(`${got ? 'That is the open house itself.\n' : ''}${readHouse(at, all ? undefined : level)}`), failed: false};
+    const {doc, other, card} = got, only = level === undefined || all ? undefined : other.refs.level(doc, level);
+    const text = only || all ? describe(doc, other.refs, undefined, only) : `${outline(doc, other.refs)}\nThis is the outline. Read a storey in full with level.`;
+    return {content: said(`${preface(got)}\n${text}`), failed: false, about: {what: 'read', name: title(card), ...(only ? {storey: levelOf(doc, only)!.name} : {})}};
+}
+/** The houses a list of operations copies from, read before the first one is carried out: what cannot be had is said by the operation that wants it. */
+async function sources(at: Workplace, operations: readonly unknown[]): Promise<Map<string, Source | Problem>> {
+    const out = new Map<string, Source | Problem>();
+    for (const raw of operations) {
+        const a = raw as {op?: unknown; house?: unknown} | null;
+        if (a?.op !== 'copy_from' || typeof a.house !== 'string' || out.has(a.house)) continue;
+        try {
+            const got = await soon(at, openOther(at.library, at.refs, a.house));
+            if (!('doc' in got)) throw new Problem('that is the open house itself; copy_from takes from another one');
+            const models = assetsOf(got.doc, Object.keys(got.doc.items)).map(m => m.id);
+            // without a line they are missing, and the walls come all the same
+            const missing = models.length ? await soon(at, at.library!.bring(models).catch(() => models)) : [];
+            out.set(a.house, {other: got.other, doc: got.doc, missing});
+        } catch (e) {
+            if (!(e instanceof Problem)) throw e;
+            out.set(a.house, e);
+        }
+    }
+    return out;
 }
 
 export const readHouse = (at: Workplace, level?: string): string => {
@@ -99,31 +161,49 @@ export const readHouse = (at: Workplace, level?: string): string => {
 };
 
 async function change(at: Workplace, summary: string, operations: unknown[]): Promise<Done> {
-    const {editor} = at, {store} = editor;
+    const {editor} = at, {store} = editor, others = await sources(at, operations);
     // the person is pulling at something: their hand goes first
     for (let i = 0; i < 200 && store.busy; i++) await new Promise(go => setTimeout(go, 100));
     if (!at.still()) throw new Problem('not done: the person has opened another house');
     if (store.busy) throw new Problem('the person is working on the house at this moment; try again');
     const before = store.doc, empty = !Object.keys(before.walls).length && !Object.keys(before.items).length;
     const start = levelOf(before, at.levelId) ? at.levelId : store.levelId;
-    const bench = new Bench(before, start, at.refs, (d, r) => store.derive(d, r)), r = carryOut(bench, operations);
-    if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed > 0};
+    const bench = new Bench(before, start, at.refs, (d, r) => store.derive(d, r), house => {
+        const s = others.get(house);
+        if (s && !(s instanceof Problem)) return s;
+        throw s ?? new Problem(`there is no house ${quoted(house)}`);
+    }), r = carryOut(bench, operations);
+    const from = [...others.values()].find(s => !(s instanceof Problem)) as Source | undefined, asked = [...others.values()].find(s => s instanceof OtherProblem) as OtherProblem | undefined;
+    const about: {about?: About} = from ? {about: {what: 'copied', name: from.other.name}} : asked ? {about: asked.about} : {};
+    if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed > 0, ...(from ? {} : about)};
     // the house tool of an empty lawn has nothing to wait for any more
     if (empty && editor.tool?.id === 'house') editor.setTool('select');
     store.adopt(summary.trim().slice(0, 80) || 'Assistant', bench.doc);
     const [only] = bench.touched;
     if (bench.touched.size === 1 && only !== store.levelId && levelOf(store.doc, only!)) store.setLevel(only!);
     if (empty) editor.lookAt({to: 'fit'});
-    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed > 0, made: store.doc};
+    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed > 0, made: store.doc, ...about};
 }
 
 const inWall = (doc: HomeDoc, levelId: Id, p: Pt): boolean => plainWalls(doc, levelId).some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.05);
 
+const planOf = (doc: HomeDoc, levelId: Id): Promise<string> => pictureOfSvg(planSvg(doc, levelId, {dimensions: false, margin: 4, garden: false, roof: false}));
+
 async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
+    const house = another(a), got = house === null ? null : await soon(at, openOther(at.library, at.refs, house));
+    if (got && 'doc' in got) {
+        // in 3D there is one house at a time: a second scene beside it is more than a phone has room for
+        if (a['view'] !== 'plan') throw new Problem('of another house there is only view "plan"; its form is in read_house: storeys, roof, pitch');
+        const {doc, other, card} = got, id = a['level'] === undefined ? mainLevel(doc) : other.refs.level(doc, a['level'] as string), data = await planOf(doc, id);
+        return {
+            content: [{kind: 'picture', data}, ...said(`${preface(got)}\nPlan of ${other.refs.name('level', id)}.`)], failed: false, picture: `data:image/jpeg;base64,${data}`,
+            about: {what: 'plan', name: title(card), storey: levelOf(doc, id)!.name},
+        };
+    }
     const {store} = at.editor, {doc} = store, fallback = levelOf(doc, at.levelId) ? at.levelId : store.levelId;
     const levelId = a['level'] === undefined ? fallback : at.refs.level(doc, a['level'] as string), level = levelOf(doc, levelId)!;
     const show = (data: string, text?: string): Done => ({content: [{kind: 'picture', data}, ...(text ? said(text) : [])], failed: false, picture: `data:image/jpeg;base64,${data}`});
-    if (a['view'] === 'plan') return show(await pictureOfSvg(planSvg(doc, levelId, {dimensions: false, margin: 4, garden: false, roof: false})), `Plan of ${at.refs.name('level', levelId)}.`);
+    if (a['view'] === 'plan') return show(await planOf(doc, levelId), `Plan of ${at.refs.name('level', levelId)}.`);
     let blob: Blob | null, note = '';
     if (a['view'] === 'house') {
         // from the bottom one looks up the plan; the angle grows clockwise

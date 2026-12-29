@@ -6,7 +6,7 @@ import {base64} from './photos.ts';
 import type {Kept} from './keep.ts';
 
 /** `as`: '' for plain base64, the start of a data URL, or `file:` and its type */
-interface Taken { $blob: Id; as: string }
+interface Taken { $blob: Id; as: string; /** it could not be sent to the server: its name, for whoever has it */ lost?: Id }
 type Bytes = Uint8Array<ArrayBuffer>;
 const LONG = 4000, URL_START = /^data:[\w/+.-]+;base64,/, BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const isTaken = (v: unknown): v is Taken => typeof v === 'object' && v !== null && typeof (v as Taken).$blob === 'string' && typeof (v as Taken).as === 'string';
@@ -70,7 +70,8 @@ export class Packer {
                 return {$blob: id, as} satisfies Taken;
             }
             if (v instanceof Blob) {
-                const as = `file:${v.type}`, b = new Uint8Array(await v.arrayBuffer());
+                // an iPhone may let go of the bytes of a file when it ends the connection to the database they lie in: the rest goes without them
+                const as = `file:${v.type}`, b = new Uint8Array(await v.arrayBuffer().catch(() => new ArrayBuffer(0)));
                 if (!b.length) return {$blob: '', as} satisfies Taken;
                 const id = contentId(b);
                 this.#known.set(as + id, v);
@@ -94,10 +95,11 @@ export class Packer {
     async unpack(from: unknown, fetch: (id: Id) => Promise<Bytes | null>): Promise<Kept> {
         const back = async (v: unknown): Promise<unknown> => {
             if (isTaken(v)) {
-                const known = this.#known.get(v.as + v.$blob);
+                const known = this.#known.get(v.as + (v.lost ?? v.$blob));
                 if (known !== undefined) return known;
                 const b = v.$blob ? await fetch(v.$blob) : new Uint8Array();
-                if (!b) throw new Error('a picture of the conversation is not there');
+                // without it, rather than not at all
+                if (!b) return v.as.startsWith('file:') ? new Blob([], {type: v.as.slice(5)}) : '';
                 const it = v.as.startsWith('file:') ? new Blob([b], {type: v.as.slice(5)}) : v.as + await base64(new Blob([b]));
                 if (v.$blob) this.#known.set(v.as + v.$blob, it);
                 return it;
@@ -110,6 +112,9 @@ export class Packer {
             if (typeof v !== 'object' || v === null) return v;
             const out: Record<string, unknown> = {};
             for (const [k, y] of Object.entries(v)) out[k] = await back(y);
+            // a model does not take a picture without its bytes
+            const source = out['source'] as {type?: string; data?: unknown} | undefined;
+            if (source?.type === 'base64' && source.data === '') return {type: 'text', text: '(This picture was lost.)'};
             return out;
         };
         const {head, said, photos} = from as Kept, list = async (all: unknown[]): Promise<unknown[]> => {

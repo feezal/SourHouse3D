@@ -123,6 +123,8 @@ export class HouseView extends LitElement {
     #housed = false;
     #framed = '';
     #docId = '';
+    /** the house was changed on another device, or in another window, since it was opened */
+    #elsewhere = false;
     #levelElevation = 0;
     #lightStale = true;
     #mode: Mode = 'none';
@@ -461,6 +463,7 @@ export class HouseView extends LitElement {
         if (e === 'selection') this.#house!.applyVisibility();
         if (e === 'doc') {
             this.#lightStale = true;
+            if (this.editor.store.following) this.#elsewhere = true;
             // what was in the hand is let go
             if (!this.editor.store.busy) this.#house!.applyVisibility();
         }
@@ -1101,14 +1104,16 @@ export class HouseView extends LitElement {
             this.#untouched = true;
             this.#framed = '';
             this.#housed = false;
+            this.#elsewhere = false;
         }
+        const changed = st.canUndo || this.#elsewhere;
         if (!this.#untouched || st.busy) return;
         // a house that grows by commands or on the plan stays in the picture; what is drawn here does not move the ground under the pointer
-        if (st.canUndo && this.#framed && (this.editor.lastPointer?.view === '3d' || !Object.keys(st.doc.rooms).length)) return;
+        if (changed && this.#framed && (this.editor.lastPointer?.view === '3d' || !Object.keys(st.doc.rooms).length)) return;
         const whole = this.#whole(), {min, max} = new Box3().setFromPoints([...whole]);
         const key = [...min, ...max, this.rig.camera.aspect].map(v => v.toFixed(2)).join();
         if (key === this.#framed) return;
-        const grown = st.canUndo && !!this.#framed, first = grown && !this.#housed;
+        const grown = changed && !!this.#framed, first = grown && !this.#housed;
         this.#framed = key;
         this.#housed = Object.keys(st.doc.rooms).length > 0;
         if (grown && !first && this.rig.sees(whole)) return;

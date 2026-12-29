@@ -457,6 +457,27 @@ export function thresholdStrip(o: Opening, wall: Wall, side: 1 | -1, meet: numbe
 export const drawnRooms = (doc: HomeDoc, levelId: Id): Pt[][] =>
     Object.values(doc.rooms).filter(r => r.levelId === levelId && !r.auto && !r.hidden && r.polygon.length >= 3).map(r => r.polygon);
 
+/** The floor of a storey above, as what is overhead here. */
+export interface FloorOver { levelId: Id; outlines: Pt[][]; /** the underside of its slab, absolute */ z: number }
+
+/** The floors that lie over a storey, the lowest first. What is hidden is not there; what begins below head height is a platform or stands beside it. */
+export function floorsOver(doc: HomeDoc, levelId: Id): FloorOver[] {
+    const level = doc.levels.find(l => l.id === levelId);
+    if (!level) return [];
+    return doc.levels
+        .filter(l => !l.hidden && l.elevation - l.slab > level.elevation + 1)
+        .map(l => ({levelId: l.id, outlines: [...levelRooms(doc, l.id).exteriors, ...drawnRooms(doc, l.id)], z: l.elevation - Math.max(l.slab, 0.004)}))
+        .filter(f => f.outlines.length > 0)
+        .toSorted((a, b) => a.z - b.z);
+}
+/** Does a floor lie over all of the room? A strip where the storey above has thinner walls does not count (`rest`, m²). */
+export function isBelowStorey(room: Pick<Room, 'polygon' | 'holes'>, floors: readonly Pick<FloorOver, 'outlines'>[], rest = 0.1): boolean {
+    const over = floors.flatMap(f => f.outlines.map(o => [o]));
+    return over.length > 0 && trianglesArea(region([[room.polygon, ...(room.holes ?? [])], ...over], i => i[0]! && !i.includes(true, 1))) < rest;
+}
+/** Is the room really open upwards? The switch says so, but under another storey there is that storey's floor. */
+export const isOpenAbove = (doc: HomeDoc, room: Room): boolean => room.openCeiling === true && !isBelowStorey(room, floorsOver(doc, room.levelId));
+
 const placeOf = new WeakMap<Room, {rooms: LevelRooms; indoors: boolean}>();
 /**
  * Is the room part of the storey's floor? Those between walls are; one drawn by hand is when most of it lies within the outer walls

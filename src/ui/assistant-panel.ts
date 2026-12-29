@@ -1,10 +1,10 @@
 // The assistant beside the house: what was said, what it does, a field to write in, and the few things to set.
 import {css, html, nothing, type TemplateResult} from 'lit';
 import type {PropertyValues} from 'lit';
-import {language, t} from '../i18n/index.ts';
+import {fmtWhen, language, t} from '../i18n/index.ts';
 import type {Answer, Chat, Mine, Piece} from '../assistant/chat.ts';
 import {ACCEPT, MAX_FILES, PhotoError, readPhoto} from '../assistant/photos.ts';
-import {findServer, knownServer, letIn, onServer, removeKey, storeKey, type Server} from '../io/server.ts';
+import {findServer, knownServer, letIn, onServer, removeKey, storeKey, Unreachable, type Server} from '../io/server.ts';
 import {session} from '../io/index.ts';
 import {signIn} from './sign-in.ts';
 import {EFFORTS, MODELS, readSettings, writeSettings, type AssistantSettings, type ModelId} from '../assistant/settings.ts';
@@ -74,6 +74,13 @@ export class AssistantPanel extends ShElement {
         .take, .go { align-self: flex-start; font-size: var(--sh-font-md); height: var(--sh-control-md); }
         .intro { margin: auto 0; display: flex; flex-direction: column; gap: var(--sh-space-3); }
         .intro p { margin: 0; }
+        .past { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sh-space-2); padding: var(--sh-space-3); border-radius: var(--sh-radius-md); background: var(--sh-primary-soft); }
+        .kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sh-space-2); margin-bottom: var(--sh-space-2); padding: var(--sh-space-2) var(--sh-space-3); border-radius: var(--sh-radius-md);
+            background: var(--sh-primary-soft); font-size: var(--sh-font-md); line-height: 1.4; }
+        .kept p { margin: 0; flex: 1 1 100%; }
+        .kept .btn { height: var(--sh-control-md); font-size: var(--sh-font-md); }
+        :host([phone]) .kept .btn { height: var(--sh-touch); }
+        .past small { color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .tries { display: flex; flex-direction: column; gap: var(--sh-space-1); }
         .tries .btn { justify-content: flex-start; height: var(--sh-control-lg); font-size: var(--sh-font-lg); }
         .tries sh-icon { color: var(--sh-text-muted); }
@@ -182,19 +189,22 @@ export class AssistantPanel extends ShElement {
         this.server = await findServer(anew);
         if (first && !this.#ready) this.setup = true;
     }
-    async #atServer(work: () => Promise<Server | null>): Promise<void> {
+    /** what the refusal is about */
+    #refused = 'ai.key.failed';
+    async #atServer(work: () => Promise<Server | null>, key = ''): Promise<void> {
         this.keying = 'busy';
         try {
             this.server = await work();
             this.keying = '';
             // one copy is enough, and here it could be read
             if (this.server?.key) this.#set({key: ''});
-        } catch {
+        } catch (e) {
+            this.#refused = e instanceof Unreachable ? 'ai.key.failed.away' : key && !key.startsWith('sk-ant-') ? 'ai.key.failed.shape' : 'ai.key.failed';
             this.keying = 'failed';
         }
     }
     #store(key: string): void {
-        if (key && this.keying !== 'busy') void this.#atServer(() => storeKey(key));
+        if (key && this.keying !== 'busy') void this.#atServer(() => storeKey(key), key);
     }
     override disconnectedCallback(): void {
         super.disconnectedCallback();
@@ -325,12 +335,15 @@ export class AssistantPanel extends ShElement {
     #piece(p: Piece) {
         if (p.kind === 'text') return html`<div class="text">${prose(p.text)}</div>`;
         if (p.kind === 'note') return html`<div class="note">${p.text}</div>`;
-        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'change_house', 'look', 'zoom_photo'].includes(p.tool);
+        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'list_houses', 'change_house', 'look', 'zoom_photo'].includes(p.tool);
+        // what was looked at in another house stands there by name: nobody shall wonder what was read
+        const {about} = p, other = about ? t(`ai.other.${about.what}${about.storey ? '.storey' : ''}`, {name: about.name ?? '', storey: about.storey ?? ''}) : '';
         const large = this.large === p.id;
         return html`<div class="step ${p.state}">
             <span class="mark">${going ? html`<span class="spin"></span>` : html`<sh-icon name=${p.state === 'failed' ? 'close' : p.state === 'partly' ? 'info' : 'check'} size="16"></sh-icon>`}</span>
-            <div><span class=${p.tool === 'change_house' ? 'built' : ''}>${p.summary || (known ? t(`ai.step.${p.tool}`) : p.tool)}</span>
-                ${p.state === 'partly' || p.state === 'failed' ? html`<small>${t(`ai.step.${p.state}`)}</small>` : nothing}
+            <div><span class=${p.tool === 'change_house' ? 'built' : ''}>${p.summary || other || (known ? t(`ai.step.${p.tool}`) : p.tool)}</span>
+                ${p.summary && other ? html`<small class="other">${other}</small>` : nothing}
+                ${p.state === 'partly' || (p.state === 'failed' && !['none', 'away', 'gone'].includes(about?.what ?? '')) ? html`<small>${t(`ai.step.${p.state}`)}</small>` : nothing}
                 ${p.picture ? html`<button class="shot ${large ? 'large' : ''}" aria-label=${t('ai.step.picture')} aria-expanded=${large} @click=${() => (this.large = large ? null : p.id)}><img src=${p.picture} alt=""></button>` : nothing}
             </div></div>`;
     }
@@ -340,6 +353,7 @@ export class AssistantPanel extends ShElement {
             ${a.pieces.map(p => this.#piece(p))}
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
             ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`)}</div>` : nothing}
+            ${a.end === 'full' && !this.chat.elsewhere ? html`<button class="btn outline take" @click=${this.#anew}>${t('ai.new')}</button>` : nothing}
             ${a.end === 'key' || a.end === 'model' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
             ${a.end === 'login' && !letIn(this.server) ? html`<button class="btn primary go" id="sign-again" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button>` : goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true, detail: this.chat.canUndo(a) ? a.steps : 0}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
@@ -367,7 +381,7 @@ export class AssistantPanel extends ShElement {
     #serverKey(server: Server) {
         if (!letIn(server)) return html`<div class="move"><p>${t('ai.key.sign')}</p><div class="pair"><button class="btn primary" id="sign" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button></div></div>`;
         const mine = this.settings.key, busy = this.keying === 'busy', typed = () => this.renderRoot.querySelector<HTMLInputElement>('#key')?.value.trim() ?? '';
-        const fault = this.keying === 'failed' ? html`<div class="fault" role="alert">${t('ai.key.failed')}</div>` : nothing;
+        const fault = this.keying === 'failed' ? html`<div class="fault" role="alert">${t(this.#refused)}</div>` : nothing;
         if (server.key && this.keying !== 'other' && this.keying !== 'failed') return html`<div><span class="label">${t('ai.setup.key')}</span>
             <p id="key-there">${t('ai.key.there', {ends: server.ends})}</p>
             ${server.by ? html`<p class="sure" id="key-by">${t('ai.key.by', {by: server.by, at: new Date(server.at).toLocaleDateString(language(), {dateStyle: 'medium'})})}</p>` : nothing}
@@ -390,11 +404,12 @@ export class AssistantPanel extends ShElement {
         return html`<div class="move"><p>${t('ai.key.move')}</p>
             <div class="pair"><button class="btn primary" id="move-key" ?disabled=${this.keying === 'busy'} @click=${() => this.#store(this.settings.key)}>${t('ai.key.store')}</button>
                 ${this.setup ? nothing : html`<button class="btn" id="keep-here" @click=${() => this.#set({here: true})}>${t('ai.key.later')}</button>`}</div>
-            ${this.keying === 'failed' && !this.setup ? html`<div class="fault" role="alert">${t('ai.key.failed')}</div>` : nothing}</div>`;
+            ${this.keying === 'failed' && !this.setup ? html`<div class="fault" role="alert">${t(this.#refused)}</div>` : nothing}</div>`;
     }
     #setup() {
         const s = this.settings;
         return html`<div class="setup scroll">
+            ${this.phone && this.chat.entries.length && !this.chat.elsewhere ? html`<div>${this.#new()}<p class="sure">${t(this.#shared ? 'ai.new.tip.all' : 'ai.new.tip')}</p></div>` : nothing}
             <p>${t('ai.setup.why')}</p>
             ${this.server ? this.#serverKey(this.server) : this.#ownKey()}
             <div role="radiogroup" aria-label=${t('ai.setup.model')}><span class="label">${t('ai.setup.model')}</span>
@@ -405,7 +420,7 @@ export class AssistantPanel extends ShElement {
                 ${this.chat.entries.length ? html`<p class="muted" style="margin-top: var(--sh-space-2)">${t('ai.setup.next')}</p>` : nothing}</div>
             <button class="btn primary" id="start" ?disabled=${!this.#ready} @click=${() => this.#leaveSetup()}>${t(this.chat.entries.length ? 'ai.back' : 'ai.setup.start')}</button>
             <div class="private"><span class="label">${t('ai.setup.private')}</span>
-                ${(this.server && !(s.key && !this.server.key) ? ['sent.server', this.server.login ? 'key.login' : 'key.server', this.server.projects ? 'there' : 'here', 'kept'] : ['sent', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
+                ${(this.server && !(s.key && !this.server.key) ? ['sent.server', 'others', this.server.login ? 'key.login' : 'key.server', this.server.projects ? 'there' : 'here', 'kept'] : ['sent', 'others', 'key', 'here', 'kept']).map(x => html`<p>${t(`ai.setup.private.${x}`)}</p>`)}</div>
         </div>`;
     }
     #leaveSetup(): void {
@@ -413,19 +428,51 @@ export class AssistantPanel extends ShElement {
         if (!this.phone) void this.updateComplete.then(() => this.focusField());
     }
 
+    get #shared(): boolean {
+        return Boolean(this.server?.projects);
+    }
+    #anew = () => {
+        this.chat.reset();
+        this.setup = !this.#ready;
+    };
+    /** On a phone it stands in the settings: in the header it would be a thumb's width beside two others. */
+    #new() {
+        return this.chat.entries.length && !this.chat.elsewhere ? html`<button class="btn outline" id="new" data-tip=${t(this.#shared ? 'ai.new.tip.all' : 'ai.new.tip')} data-tip-side="end" @click=${this.#anew}>${t('ai.new')}</button>` : nothing;
+    }
+    /** what became of the conversation that was here */
+    #past() {
+        const {chat} = this, by = chat.endedBy;
+        if (chat.canBringBack) return html`<div class="past" role="status"><p>${t(this.#shared ? 'ai.ended.all' : 'ai.ended')}</p>
+            <button class="btn outline" id="bring-back" @click=${() => { this.#follow = true; void chat.bringBack(); }}><sh-icon name="undo" size="16"></sh-icon>${t('ai.ended.back')}</button>
+            <small>${t('ai.ended.until')}</small></div>`;
+        return by === null ? nothing : html`<div class="past" role="status"><p>${by && by !== this.server?.user?.name ? t('ai.gone.by', {by}) : t('ai.gone')}</p></div>`;
+    }
+
+    /** what is not kept yet, and what was set aside */
+    #kept() {
+        const {chat} = this, still = chat.busy || chat.elsewhere !== null;
+        return html`${chat.unkept ? html`<div class="kept unkept" role="status"><p>${t(`ai.unkept.${chat.unkept}`)}</p>
+            <button class="btn outline" id="keep-now" @click=${() => void chat.keepNow()}>${t('ai.unkept.now')}</button></div>` : nothing}
+            ${chat.aside ? html`<div class="kept aside" role="status"><p>${t('ai.aside', {at: fmtWhen(chat.aside.at)})}</p>
+            <button class="btn outline" id="swap" data-tip=${t('ai.aside.tip')} ?disabled=${still} @click=${() => { this.#follow = true; void chat.swap(); }}>${t('ai.aside.back')}</button>
+            <button class="btn" id="forget" @click=${() => void chat.forgetAside()}>${t('ai.aside.drop')}</button></div>` : nothing}`;
+    }
+
     #talk() {
         const {chat} = this, {photos, text} = chat.draft;
         return html`
             <div class="talk scroll" aria-live="polite" @scroll=${(e: Event) => { const x = e.target as HTMLElement; this.#follow = x.scrollHeight - x.scrollTop - x.clientHeight < 40; }}>
                 ${chat.entries.length ? chat.entries.map(e => (e.who === 'me' ? this.#mine(e) : this.#answer(e))) : html`<div class="intro">
+                    ${this.#past()}
                     <p>${t('ai.empty')}</p>
                     <div class="tries">${TRIES.map(x => html`<button class="btn outline" data-try=${x.id} @click=${() => this.#try(x.id, x.photos)}>
                         <sh-icon name=${x.photos ? 'photo' : 'edit'} size="16"></sh-icon>${t(`ai.try.${x.id}`)}</button>`)}</div>
-                    <p class="note">${t('ai.empty.once')}</p></div>`}
+                    <p class="note">${t(!this.server?.projects ? 'ai.empty.once' : this.server.login ? 'ai.empty.there.login' : 'ai.empty.there')}</p></div>`}
             </div>
             <footer>
                 ${letIn(this.server) && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${chat.elsewhere ? html`<div class="elsewhere" role="status"><span class="spin"></span>${t('ai.elsewhere', {who: [chat.elsewhere.by, chat.elsewhere.kind].filter(Boolean).join(', ')})}</div>` : nothing}
+                ${this.#kept()}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
                 <div class="box">
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
@@ -448,11 +495,10 @@ export class AssistantPanel extends ShElement {
 
     override render() {
         if (!this.chat) return nothing;
-        const {chat} = this;
         return html`<div style="display: contents" @dragenter=${this.#drag} @dragover=${this.#drag} @dragleave=${this.#drag} @drop=${this.#drag}>
             <header>${this.phone ? html`<sh-open-house .editor=${this.editor}></sh-open-house><span style="flex: 1"></span>` : html`<h2>${t('ai.name')}</h2>`}
                 ${this.phone && this.editor.actions.get('file.share')?.enabled?.() ? html`<button class="btn" id="pass" aria-label=${t('file.share')} @click=${() => this.editor.run('file.share')}><sh-icon name="share"></sh-icon></button>` : nothing}
-                ${chat.entries.length && !chat.elsewhere ? html`<button class="btn" id="new" data-tip=${t('ai.new')} aria-label=${t('ai.new')} @click=${() => { chat.reset(); this.setup = !this.#ready; }}><sh-icon name="plus"></sh-icon></button>` : nothing}
+                ${this.phone ? nothing : this.#new()}
                 <button class="btn" id="setup" data-tip=${t(this.setup && this.#ready ? 'ai.back' : 'ai.settings')} aria-label=${t('ai.settings')} aria-pressed=${this.setup} @click=${() => (this.setup ? (this.setup = false) : this.#openSetup())}><sh-icon name="gear"></sh-icon></button>
                 ${this.phone ? nothing : html`<button class="btn" id="close" data-tip=${t('ui.close')} data-tip-side="end" aria-label=${t('ui.close')} @click=${() => this.dispatchEvent(new CustomEvent('sh-assistant', {bubbles: true, composed: true}))}><sh-icon name="close"></sh-icon></button>`}</header>
             ${this.setup ? this.#setup() : this.#talk()}

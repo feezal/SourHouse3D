@@ -5,6 +5,7 @@ import {itemType} from '../catalog/index.ts';
 import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
 import type {HouseModel, Motion, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
+import {isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {add, area, dot, mul, rad, sub} from '../geom/vec.ts';
 import {finishLook, finishParams} from '../materials/index.ts';
@@ -296,7 +297,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         };
         for (const r of Object.values(doc.rooms)) {
             if (r.levelId !== level.id || r.hidden) continue;
-            nodes.push(room(r.id, r.name, r, level.elevation, r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !r.openCeiling, outdoor: !r.auto, ...props(r)}));
+            nodes.push(room(r.id, r.name, r, level.elevation, r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !isOpenAbove(doc, r), outdoor: !r.auto, ...props(r)}));
         }
         for (const z of Object.values(doc.zones)) {
             if (z.levelId !== level.id || z.hidden || !z.name) continue;

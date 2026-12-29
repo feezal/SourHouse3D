@@ -80,13 +80,18 @@ export async function call(path: string, init: RequestInit = {}, patience = 30_0
     return r;
 }
 
+/** Is it there just now? */
+export const answers = (): Promise<boolean> => call('status', {}, 5000).then(r => r.ok, () => false);
+
 async function request(path: string, init: RequestInit = {}): Promise<Server | null> {
-    const r = await fetch(`${base()}/${path}`, {...init, headers: {...OURS, ...init.headers as Record<string, string>}, cache: 'no-store'});
+    const r = await fetch(`${base()}/${path}`, {...init, headers: {...OURS, ...init.headers as Record<string, string>}, cache: 'no-store'})
+        .catch((e: unknown) => { throw new Unreachable(e instanceof Error ? e.message : String(e)); });
     if (r.status === 401) signedOut();
     // a web server without it says 404, or answers everything with the page
     const said = r.ok && r.headers.get('content-type')?.includes('json') ? await r.json() as Partial<Server> & {service?: unknown} : null;
     if (said?.service !== 'sourhouse') {
-        if (init.method || r.status >= 500) throw new Error(`the server said ${r.status}`);
+        if (r.status >= 500) throw new Unreachable(`${r.status}`);
+        if (init.method) throw new Error(`the server said ${r.status}`);
         return null;
     }
     const {login, user, projects, key, ends = '', by = '', at = 0} = said;

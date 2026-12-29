@@ -70,7 +70,8 @@ async function original(file: File, bmp: ImageBitmap | HTMLImageElement, heic: b
 /** A part of the original, as large as it is there. Shares of the picture, 0…1. */
 export async function cropPhoto(photo: Photo, x: number, y: number, w: number, h: number): Promise<string> {
     if (photo.kind !== 'picture') throw new Problem('that is a PDF, there is no closer look at it');
-    const bmp = await createImageBitmap(photo.original, {imageOrientation: 'from-image'});
+    // the original may not have survived a reload, the picture made from it has
+    const bmp = await createImageBitmap(photo.original, {imageOrientation: 'from-image'}).catch(async () => createImageBitmap(await (await fetch(`data:image/jpeg;base64,${photo.data}`)).blob()));
     try {
         const sx = Math.min(x, 0.99) * bmp.width, sy = Math.min(y, 0.99) * bmp.height, sw = Math.min(w * bmp.width, bmp.width - sx), sh = Math.min(h * bmp.height, bmp.height - sy);
         // a small piece is made bigger, or it is looked at as small as it is

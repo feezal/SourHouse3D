@@ -17,18 +17,21 @@ import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayout
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, roundPt, signedArea, sub} from '../geom/vec.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, axisLength, canBeOff, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, plainWalls, remove, removeLevel,
-    setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, partsOn, PARTS, plainWalls, remove, removeLevel,
+    setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, takeOver, wallsCollide, type Part,
 } from '../model/commands/index.ts';
-import {DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
+import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
+import type {Barrier, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
 import {at, facing, finishText, n, said} from './describe.ts';
-import {Problem, type Refs} from './refs.ts';
+import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
 type Args = Record<string, unknown>;
 export type Derive = (base: HomeDoc, recipe: Recipe) => HomeDoc;
+
+/** Another house to copy from, as it was read for this list of operations. `missing`: models and pictures whose bytes cannot be had */
+export interface Source { other: Other; doc: HomeDoc; missing: readonly Id[] }
 
 /** The document while a list of operations is carried out. */
 export class Bench {
@@ -40,7 +43,10 @@ export class Bench {
     notes: string[] = [];
     /** the storeys that were worked on, for the view to go there */
     readonly touched = new Set<Id>();
-    constructor(doc: HomeDoc, levelId: Id, refs: Refs, derive: Derive) {
+    /** the other house of this name; throws a Problem when there is none */
+    readonly source: (house: string) => Source;
+    constructor(doc: HomeDoc, levelId: Id, refs: Refs, derive: Derive, source: (house: string) => Source = () => { throw new Problem('other houses cannot be read here'); }) {
+        this.source = source;
         this.doc = doc;
         this.levelId = levelId;
         this.refs = refs;
@@ -736,6 +742,17 @@ export const OPERATIONS: Record<string, Operation> = {
             return `${b.refs.name(r.kind, r.id)} has gaps of at most ${n(a['gap'] as number)}`;
         },
     },
+    copy_from: {
+        about: 'Copies from another house of the person into the open one, exactly as it is there: a storey or parts of it (`from`), or single things by their short names (`things`). Walls bring their doors, windows, room names and floors, a roof its dormers and roof windows. '
+            + 'It goes to the same place on the plan, or moved. Into the storey `to`, or into a new one beside it (`new_storey`), which gets the name, clear height and floor thickness from there.',
+        fields: {
+            house: str('H1 or its name'), from: str('the storey there: short name or name'), parts: list(oneOf(PARTS), 'only these; default: all of them', 1, PARTS.length), things: list(str(), 'instead of from: H1:st1, H1:i4, …', 1, 300),
+            to: str('storey of the open house; default: the one on the screen'), new_storey: oneOf(['above', 'below'], 'make a new storey next to `to`'), name: str('of the new storey'),
+            replace: bool('first take away what is of the same kinds on the storey it goes to'), heights: bool('the storey `to` also gets the clear height from there'), move: list(num(), '[x, y] in metres: put it down so far beside its place there', 2, 2),
+        },
+        need: ['house'],
+        run: (b, a) => copyFrom(b, a),
+    },
     paint: {
         about: 'Finish of a stair, roof, ground area or fence that is there. (Things: set_item finishes. Rooms: set_room. Outside: facade.)',
         fields: {target: str(), surface: oneOf(['treads', 'risers', 'structure', 'covering', 'lining', 'cheeks'], 'of a stair, roof or dormer'), finish: FINISH}, need: ['target', 'finish'],
@@ -800,6 +817,64 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
 };
+
+function copyFrom(b: Bench, a: Args): string {
+    const {other, doc: there, missing} = b.source(a['house'] as string), {refs: names} = other, move = has(a, 'move') ? p2(a['move']) : {x: 0, y: 0};
+    if (has(a, 'from') === has(a, 'things')) throw new Problem('say either `from` (a storey there) or `things` (short names of single things there)');
+    const parts = (has(a, 'parts') ? [...new Set(a['parts'] as Part[])] : has(a, 'from') ? [...PARTS] : []), from = has(a, 'from') ? names.level(there, a['from'] as string) : null;
+    let refs: EntityRef[];
+    if (from) refs = partsOn(there, from, parts);
+    else {
+        if (has(a, 'parts') || has(a, 'heights') || has(a, 'new_storey') || has(a, 'replace')) throw new Problem('parts, heights, new_storey and replace go with `from`, not with `things`');
+        refs = (a['things'] as string[]).map((s): EntityRef => {
+            const r = names.find(there, s);
+            if (r.kind === 'level') throw new Problem(`${s} is a storey: use \`from\``);
+            if (r.kind === 'room') throw new Problem(`${s} is a room; rooms come with their walls`);
+            if (r.kind === 'opening' || r.kind === 'dormer' || r.kind === 'roofWindow') throw new Problem(`${s} sits in a ${r.kind === 'opening' ? 'wall' : 'roof'} there and comes with it; to have it alone use ${r.kind === 'opening' ? 'opening' : r.kind === 'dormer' ? 'dormer' : 'roof_window'} with its measures`);
+            return r;
+        });
+    }
+    if (!refs.length) throw new Problem(`there is none of that on ${from ? names.name('level', from) : 'it'}`);
+    const to = has(a, 'to') ? b.refs.level(b.doc, a['to'] as string) : b.levelId, side = a['new_storey'] as 'above' | 'below' | undefined, model = from ? levelOf(there, from)! : null;
+    const roofs = refs.filter(r => r.kind === 'roof').length;
+    if (!side && a['replace'] !== true && wallsCollide(b.doc, to, there, refs, move)) throw new Problem(`there are walls in the same place on ${b.refs.name('level', to)} already. Use replace: true to put these there instead, move, new_storey, or parts without walls`);
+    const under: Id[] = [];
+    // what that house has nothing of is no reason to clear it here: a storey without a garden does not take this one's away
+    const cleared = from && !side && a['replace'] === true ? parts.filter(p => partsOn(there, from, [p]).length) : [], gone = partsOn(b.doc, to, cleared).filter(r => r.kind !== 'room').length;
+    let target = to, stay = 0, now = new Map<Id, Id>();
+    b.change(d => {
+        if (side) {
+            const was = Object.values(d.roofs).map(r => ({id: r.id, levelId: r.levelId}));
+            target = addLevel(d, side, {of: to, name: (a['name'] as string | undefined) ?? model!.name, height: model!.height, slab: model!.slab, copyWalls: false});
+            // a new storey takes the roof below it up; this one brings its own, so that of the garage stays on the garage and the one in its place has to go
+            if (roofs) for (const {id, levelId} of was) if (d.roofs[id]!.levelId !== levelId) {
+                d.roofs[id]!.levelId = levelId;
+                const c = add(centroid(d.roofs[id]!.footprint), mul(move, -1));
+                if (!refs.some(r => r.kind === 'roof' && pointInPolygon(c, there.roofs[r.id]!.footprint))) continue;
+                if (a['replace'] === true) dropRoof(d, id);
+                else under.push(id);
+            }
+        } else if (a['heights'] === true) setLevelHeight(d, to, model!.height);
+        if (cleared.length) stay = clearParts(d, target, cleared);
+    });
+    // apart from the clearing: the rooms that were there are gone when the new ones are found
+    b.change(d => { now = takeOver(d, there, refs, target, move); });
+    b.touched.add(target);
+    const l = levelOf(b.doc, target)!;
+    if (gone - stay > 0) b.note(`${gone - stay} things of these kinds were taken away there first: ${cleared.join(', ')}`);
+    if (stay) b.note(`${stay} locked things of the storey stayed`);
+    if (model && !side && Math.abs(model.height - l.height) > 1e-4) b.note(`the clear height is ${n(l.height)} here and ${n(model.height)} there; heights: true takes it over`);
+    if (roofs && onLevel(b.doc.roofs, target).length > roofs) b.note('there was a roof on this storey already and now there are two; replace: true takes the old one away');
+    if (under.length) b.note(`the old roof ${under.map(id => b.refs.name('roof', id)).join(', ')} is still there under the new storey; replace: true would have taken it away`);
+    const lost = assetsOf(there, refs.flatMap(r => (r.kind === 'item' ? [r.id] : []))).filter(x => missing.includes(x.id));
+    if (lost.length) b.note(`${lost.length} imported models or pictures cannot be had just now; their places are there and stay empty. Tell the person`);
+    const renamed = [...now].flatMap(([old, id]) => {
+        const kind = entityKind(there, old);
+        return kind && Object.hasOwn(b.doc[COLLECTION[kind]], id) ? [`${names.name(kind, old)}→${b.refs.name(kind, id)}`] : [];
+    });
+    return `${renamed.length} things copied into ${b.refs.name('level', target)} ${said(l.name)}, floor at ${n(l.elevation)}, clear height ${n(l.height)}: ${renamed.slice(0, 250).join(', ')}${renamed.length > 250 ? ', … (read_house names the rest)' : ''}`;
+}
+const entityKind = (doc: HomeDoc, id: Id): EntityKind | undefined => (Object.keys(COLLECTION) as EntityKind[]).find(k => Object.hasOwn(doc[COLLECTION[k]], id));
 
 function roomsText(b: Bench, levelId: Id): string {
     const rooms = onLevel(b.doc.rooms, levelId);

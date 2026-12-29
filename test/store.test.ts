@@ -76,3 +76,27 @@ test('a number that is none never gets into the document, and is said aloud', ()
     expect(said).toHaveBeenCalledTimes(3);
     said.mockRestore();
 });
+
+test('the same house as another device has changed it: one goes on looking at it as before', () => {
+    const doc = structuredClone(emptyHome('a')) as HomeDoc, up = {...doc.levels[0]!, id: 'up', elevation: 2.8};
+    doc.levels.push(up);
+    for (const id of ['w1', 'w2']) doc.walls[id] = {id, levelId: 'up', a: {x: 0, y: 0}, b: {x: 4, y: 0}, thickness: 0.2, height: null, left: {material: 'paint'}, right: {material: 'paint'}} as never;
+    const editor = new Editor(new Store(doc)), {store} = editor;
+    store.setLevel('up');
+    store.update('x', d => void (d.name = 'b'));
+    store.select([{kind: 'wall', id: 'w1'}, {kind: 'wall', id: 'w2'}]);
+    editor.showWhole();
+    const told: string[] = [];
+    store.subscribe(e => told.push(e));
+    store.follow({...doc, name: 'c', walls: {w2: doc.walls['w2']!}});
+    expect([store.doc.name, store.levelId, store.selection, editor.settings.levels, editor.settings.showRoof]).toEqual(['c', 'up', [{kind: 'wall', id: 'w2'}], 'all', true]);
+    expect(told).not.toContain('level');
+    expect([store.canUndo, store.following]).toEqual([false, false]);
+    // the storey itself is gone: another one, but still the whole house
+    store.follow({...doc, levels: [doc.levels[0]!], walls: {}});
+    expect([store.levelId, store.selection, editor.settings.levels]).toEqual([doc.levels[0]!.id, [], 'all']);
+    // picked by hand it opens the house as ever
+    store.follow(doc);
+    store.setLevel('up');
+    expect(editor.settings.levels).toBe('current');
+});

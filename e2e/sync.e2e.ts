@@ -294,3 +294,61 @@ test('an earlier state from another device can be had back', async ({browser}) =
     await expect.poll(() => walls(b)).toEqual({w1: 4});
     await expect.poll(() => walls(a)).toEqual({w1: 4});
 });
+test('changed on another device: the whole house, the storey, the camera, the selection and an open field stay', async ({browser}) => {
+    const a = await device(browser);
+    await a.locator('sh-welcome #demo').click();
+    await expect.poll(async () => Object.keys(await walls(a)).length).toBeGreaterThan(3);
+    await a.evaluate(() => window.sourhouse.editor.store.update('t', d => void (d.name = 'Testhaus')));
+    await saved(a);
+    const b = await device(browser, 'Anna', true);
+    await expect.poll(() => name(b)).toBe('Testhaus');
+    /** as another device does it, and until it is here */
+    const remote = async (thickness: number) => {
+        const id = await b.evaluate(t => {
+            const {store} = window.sourhouse.editor, id = Object.keys(store.doc.walls)[0]!;
+            store.update('t', d => void (d.walls[id]!.thickness = t));
+            return id;
+        }, thickness);
+        await expect.poll(() => a.evaluate(id => window.sourhouse.editor.store.doc.walls[id]!.thickness, id)).toBe(thickness);
+        await a.waitForTimeout(600);
+    };
+    const seen = () => a.evaluate(() => {
+        const {store, settings} = window.sourhouse.editor, {position: p, yaw, pitch} = (document.querySelector('sh-app')!.shadowRoot!.querySelector('sh-view3d') as unknown as {rig: {position: {x: number; y: number; z: number}; yaw: number; pitch: number}}).rig;
+        return {levels: settings.levels, roof: settings.showRoof, level: store.levelId, selection: store.selection, camera: [p.x, p.y, p.z, yaw, pitch].map(v => v.toFixed(3))};
+    });
+    const whole = a.locator('sh-level-bar [aria-label="Ganzes Haus mit Dach"]');
+    await a.evaluate(() => { const {store} = window.sourhouse.editor; store.setLevel(store.doc.levels.at(-1)!.id); });
+    await whole.click();
+    await expect(whole).toHaveAttribute('aria-pressed', 'true');
+    // turned by hand
+    const box = (await a.locator('sh-view3d').boundingBox())!, at = {x: box.x + box.width * 0.3, y: box.y + box.height * 0.15};
+    await a.waitForTimeout(900);
+    const unturned = (await seen()).camera;
+    await a.mouse.move(at.x, at.y);
+    await a.mouse.down();
+    await a.mouse.move(at.x + 120, at.y + 40, {steps: 6});
+    await a.mouse.up();
+    await a.waitForTimeout(900);
+    const before = await seen();
+    expect(before.camera).not.toEqual(unturned);
+    expect(before).toMatchObject({levels: 'all', roof: true});
+    await remote(0.41);
+    expect(await seen()).toEqual(before);
+    await expect(whole).toHaveAttribute('aria-pressed', 'true');
+    await shot(a, 'stays');
+    // one storey, something selected, and a number half typed
+    await a.evaluate(() => {
+        const {store} = window.sourhouse.editor, wall = Object.values(store.doc.walls).at(-1)!;
+        store.setLevel(wall.levelId);
+        store.select([{kind: 'wall', id: wall.id}]);
+    });
+    const field = a.locator('sh-inspector sh-number input').first();
+    await field.fill('1,2');
+    await a.waitForTimeout(600);
+    const then = await seen();
+    expect(then).toMatchObject({levels: 'current', selection: [{kind: 'wall'}]});
+    await remote(0.42);
+    expect(await seen()).toEqual(then);
+    await expect(field).toHaveValue('1,2');
+    await expect(field).toBeFocused();
+});

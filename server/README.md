@@ -63,7 +63,8 @@ From a checkout it needs `npm run build` once in the main folder, which writes `
 
 The conversation with the assistant lies with its house, with its photos, and any device can go on with it. Everybody who sees the house sees it. Only one
 device at a time lets the model answer; one that has gone away blocks the others for 45 seconds at most. A new conversation removes the old one at once and its
-photos after about two days; a deleted house takes its conversation along. Project files contain nothing of it. `backup.mjs` copies it too.
+photos after about two days; until something new is said, the device that did it can bring the old one back.
+A deleted house takes its conversation along. Project files contain nothing of it. `backup.mjs` copies it too.
 
 ## Behind a web server
 
