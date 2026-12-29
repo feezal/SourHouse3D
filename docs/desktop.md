@@ -10,6 +10,7 @@ The same program as in the browser, in a window of its own, for Windows, macOS a
 - **Opening a file whose house is here already** goes on with that house, also when it is further than the file. If somebody has changed the file meanwhile, it comes as a house of its own, and yours stays.
 - **On closing** you are asked only if the house has a file and that file is behind. Whatever you answer, the house itself is kept.
 - A double click, "open with", a file dropped onto the window and *File → Recent files* do the same. A second start hands its file to the window that is open.
+- **A `.sourmodel` file is furniture**, not a house: a double click shows what is in it and offers to install it ([models](models/README.md)). It does not appear among the recent files.
 - **`.sh3d` stays with Sweet Home 3D.** SourHouse3D offers itself under "open with" (Windows, macOS) and in its own menu, and reads a copy; the file is never written.
 
 ## The assistant's key
@@ -22,7 +23,7 @@ A Linux without a keyring has no safe place for it. The application says so and 
 ## A server of your own
 
 *File → Your own server …* connects the application to a [server of yours](self-hosting.md). Signing in happens in a separate window on the pages of your provider; its title shows whose page it is. Then the
-houses, conversations and the assistant's key are those of the server, the same as in a browser there. The houses that were in the application are added.
+houses, conversations, installed models and the assistant's key are those of the server, the same as in a browser there. The houses and models that were in the application are added.
 
 - Without a connection you go on building; it is sent when the server is back.
 - *Disconnect* leaves a copy of all houses here and changes nothing on the server.
@@ -83,7 +84,7 @@ How it holds together:
 - What Electron can do and this program does not need is turned off in the binary (`electronFuses`). So the packed application cannot be driven by Playwright's Electron support; `desktop/test/packed.e2e.ts` uses Chromium's own door.
 
 **Icon.** All icons are made from one file, `desktop/build/icon.png` (1024 × 1024, transparent, the motif on its tile without room around it). Replace it and run `node desktop/scripts/icons.mjs`; packing does that by itself.
-It writes the sizes and formats of all three systems to `desktop/made/`, and the icon of a `.sourhouse` file, a sheet of paper with the motif on it.
+It writes the sizes and formats of all three systems to `desktop/made/`, and the icons of the files: a sheet of paper with the motif on it for `.sourhouse`, one with a chair for `.sourmodel`.
 
 **Windows files made on Linux.** electron-builder needs Wine for the installer. In Debian 12 with `wine`, `wine32:i386` and `xvfb` it works; `xvfb-run node desktop/scripts/pack.mjs --win`. macOS can only be packed on a Mac.
 

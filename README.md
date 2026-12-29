@@ -19,6 +19,9 @@ No account, no cloud: without the assistant nothing leaves your computer. [What 
 
 **This is a development version.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)
 
+**Tried so far: Linux only.** The files for macOS and Windows are built from the same program, but nobody has started them on a real Mac or Windows computer yet. If you do, please
+[say how it went](https://github.com/feezal/SourHouse3D/issues).
+
 ## Install it
 
 Download the file for your computer from the [releases page](https://github.com/feezal/SourHouse3D/releases):
@@ -82,10 +85,18 @@ What may surprise you:
 
 ![The same house from outside, with its roof and the garden](docs/images/example-house.jpg)
 
+### Furniture from others, from an AI or from Blender
+
+The catalogue is not the end of it. Furniture also comes as a file (`.sourmodel`): double-click it or drop it onto the window, look at the pictures, the author and the licence, and install it for all your houses. Such a file holds data only, no program.
+
+You can have any AI build a piece: the program has the instructions to copy into the chat, and takes the answer as pasted text. Or make it in Blender or another 3D program and drop the GLB file.
+What you have made you can pass on the same way. [How it works](docs/models/README.md)
+
 | | Reads | Writes |
 | --- | --- | --- |
 | SourHouse3D's own file | ✓ | ✓ |
 | Sweet Home 3D (`.sh3d`) | ✓ | ✓ |
+| Furniture packages (`.sourmodel`) | ✓ | ✓ |
 | Furniture (`.sh3f`, OBJ, GLB) | ✓ | |
 | House for feezal (GLB, [its format](docs/feezal-format.md)) | | ✓ |
 | 3D model (GLB) | | ✓ |

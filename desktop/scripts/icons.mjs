@@ -2,7 +2,7 @@
 // included and no room around it. Replace it and run
 //   node scripts/icons.mjs
 // (scripts/pack.mjs does it by itself). That writes made/icon.png (512), icons/<size>x<size>.png for Linux, icon.ico, icon.icns, and
-// house.ico and house.icns, a sheet of paper with the motif on it for a .sourhouse file.
+// house.ico and house.icns, a sheet of paper with the motif on it for a .sourhouse file, and models.ico and models.icns, one with a chair for a .sourmodel.
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -50,6 +50,10 @@ const motif = ({size, data}, k, mx = 0.5, my = 0.5) => (x, y) => {
 const SHEET = [
     flat([[0.16, 0.03], [0.63, 0.03], [0.84, 0.24], [0.84, 0.97], [0.16, 0.97]], [154, 165, 154]), flat([[0.175, 0.045], [0.624, 0.045], [0.825, 0.246], [0.825, 0.955], [0.175, 0.955]], [255, 255, 255]), flat([[0.63, 0.03], [0.84, 0.24], [0.63, 0.24]], [200, 210, 196]),
 ];
+/** a chair from the side */
+const CHAIR = [
+    [[0.33, 0.36], [0.39, 0.36], [0.39, 0.82], [0.33, 0.82]], [[0.33, 0.58], [0.67, 0.58], [0.67, 0.65], [0.33, 0.65]], [[0.61, 0.6], [0.67, 0.6], [0.67, 0.82], [0.61, 0.82]],
+].map(p => flat(p, [84, 98, 70]));
 
 /** Layers of colours over each other, on 1 × 1, as RGBA. Each point is looked at so often that no point of the motif is missed. */
 export function draw(layers, size) {
@@ -132,6 +136,9 @@ export function makeIcons(folder, source = join(import.meta.dirname, '../build/i
     writeFileSync(join(folder, 'icon.icns'), icns(all([motif(it, 824 / 1024)], macs)));
     writeFileSync(join(folder, 'house.ico'), ico(all(sheet, small)));
     writeFileSync(join(folder, 'house.icns'), icns(all(sheet, macs)));
+    const models = [...SHEET, ...CHAIR];
+    writeFileSync(join(folder, 'models.ico'), ico(all(models, small)));
+    writeFileSync(join(folder, 'models.icns'), icns(all(models, macs)));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) makeIcons(join(import.meta.dirname, '../made'));

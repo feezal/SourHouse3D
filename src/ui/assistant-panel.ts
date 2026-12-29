@@ -468,9 +468,9 @@ export class AssistantPanel extends ShElement {
         };
         const field = (id: string, usd: number, take: (usd: number) => void) => html`<input id=${id} inputmode="decimal" autocomplete="off" placeholder=${t('ai.limit.none')} .value=${shown(usd)} @change=${(e: Event) => taken(e, take)}>`;
         return html`<div class="limits"><span class="label">${t('ai.limit')}</span>
-            ${server?.key && !all ? nothing : html`<label for="limit-month">${t('ai.limit.month')}</label>
-                ${field('limit-month', month, usd => (all ? void storeLimit(usd).then(x => { this.server = x; }, () => (this.unset = 'failed')) : this.#set({month: usd})))}
-                <p class="sure">${t(all ? 'ai.limit.month.all' : 'ai.limit.month.here', {sum: this.#money(all ? all.usd : spentHere())})}</p>`}
+            <label for="limit-month">${t('ai.limit.month')}</label>
+            ${field('limit-month', month, usd => (all ? void storeLimit(usd).then(x => { this.server = x; }, () => (this.unset = 'failed')) : this.#set({month: usd})))}
+            <p class="sure">${t(all ? 'ai.limit.month.all' : 'ai.limit.month.here', {sum: this.#money(all ? all.usd : spentHere())})}</p>
             <label for="limit-ask">${t('ai.limit.ask')}</label>${field('limit-ask', s.ask, ask => this.#set({ask}))}
             <p class="sure">${t('ai.limit.ask.more')}</p>
             ${this.unset ? html`<div class="fault" role="alert">${t(`ai.limit.${this.unset}`)}</div>` : nothing}

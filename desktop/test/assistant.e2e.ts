@@ -44,6 +44,15 @@ test('the key goes to the system, not to the page, and the question straight to 
     // it is a program that asks, not a page of somebody's
     expect(m.asked[0]!.headers['origin']).toBeUndefined();
     expect(m.asked[0]!.headers['cookie']).toBeUndefined();
+    // here nobody else counts what the key costs: the application does, and stops at the limit
+    await a.page.evaluate(() => {
+        const s = JSON.parse(localStorage.getItem('sh.assistant.spent')!) as {month: string; usd: number};
+        if (!(s.usd > 0)) throw new Error('nothing was counted');
+        localStorage.setItem('sh.assistant.spent', JSON.stringify({...s, usd: 3}));
+        localStorage.setItem('sh.assistant', JSON.stringify({...JSON.parse(localStorage.getItem('sh.assistant') ?? '{}') as object, month: 2}));
+    });
+    await expect((await say(a, 'Noch etwas')).locator('[role=alert]')).toBeVisible();
+    expect(m.asked).toHaveLength(1);
     expect(await kept(a)).not.toContain('sk-ant');
     expect(await a.page.evaluate(() => fetch('/api/status').then(r => r.text()))).not.toContain('sk-ant');
     await a.close();
@@ -97,6 +106,10 @@ test('with a server of one\'s own: signed in in a window of its own, the houses 
     await expect.poll(there).toContain('Aus der App');
     const panel = await put(a);
     await expect(panel.locator('#key-by')).toContainText('Ben');
+    // the limit is the server's, for everybody who uses its key
+    await panel.locator('#limit-month').fill('4,5');
+    await panel.locator('#limit-month').blur();
+    await expect.poll(() => a.page.evaluate(() => fetch('/api/status', {headers: {'x-sourhouse': '1'}}).then(r => r.json()))).toMatchObject({spent: {limit: 4.5}});
     await expect((await say(a, 'Hallo')).locator('.it .text')).toHaveText('Hallo vom Server');
     expect(s.asked[0]!.headers['x-api-key']).toBe(KEY);
     expect(existsSync(join(a.profile, 'assistant-key.json'))).toBe(false);

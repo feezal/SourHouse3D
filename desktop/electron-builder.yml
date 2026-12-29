@@ -47,6 +47,14 @@ fileAssociations:
     icon: house
     role: Editor
     rank: Owner
+  - ext: sourmodel
+    name: SourHouse3D.Models
+    description: SourHouse3D models
+    mimeType: application/x-sourmodel
+    icon: models
+    # it is read and installed, never written into
+    role: Viewer
+    rank: Owner
 
 # No name has a space: GitHub makes a dot of it, and whoever looks for the file by its name does not find it.
 mac:

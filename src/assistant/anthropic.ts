@@ -82,8 +82,8 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
                     const line = new Line(), server = await findServer(), {model} = head;
-                    // with the key on the server the server counts, for everybody who uses it
-                    const own = !server?.key;
+                    // with the key on the server the server counts, for everybody who uses it; an older one and the desktop application do not
+                    const own = !server?.key || !server.spent;
                     if (own && reachedHere()) throw new ProviderError('limit', '');
                     // the server puts its own key in the place of this one
                     const client = new Claude({...(server?.key ? {apiKey: 'on-the-server', baseURL: server.base, defaultHeaders: OURS} : {apiKey: settings().key}), dangerouslyAllowBrowser: true, fetch: line.fetch});

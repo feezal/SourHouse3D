@@ -8,8 +8,10 @@ import {fileURLToPath} from 'node:url';
 import {readJson, writeJson} from './store.mjs';
 
 export const HOUSE = '.sourhouse';
-/** what a double click, "open with" and a second start may hand over */
-const HANDED = [HOUSE, '.sh3d'];
+/** what is a house; only these are among the recent files */
+const HOUSES = [HOUSE, '.sh3d'];
+/** What a double click, "open with" and a second start may hand over. A package of models is looked at and then installed: nothing one goes on with or saves into. */
+const HANDED = [...HOUSES, '.sourmodel'];
 /** as src/io/project-file.ts: more is an accident or an attack */
 const LARGEST = 1024 * 1024 * 1024;
 const REMEMBERED = 300, RECENT = 10;
@@ -78,7 +80,9 @@ export class Files {
     get recent() {
         return this.#recent.filter(p => existsSync(p));
     }
+    /** Something was opened or saved; a house stands among the recent ones from now on. */
     used(path) {
+        if (!HOUSES.includes(extname(path).toLowerCase())) return;
         this.#recent = [path, ...this.#recent.filter(p => p !== path)].slice(0, RECENT);
         this.#keep();
         this.changed();

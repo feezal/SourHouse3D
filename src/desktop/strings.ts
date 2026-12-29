@@ -68,6 +68,8 @@ export const speakAsApp = (): void => register({
     'picture.clipboard.no': {de: 'Die Zwischenablage lässt sich gerade nicht lesen.', en: 'The clipboard cannot be read just now.'},
     'picture.no.heic': {de: '„{name}“: HEIC lässt sich hier nicht lesen. Speichere das Foto als JPEG.', en: '“{name}”: HEIC cannot be read here. Save the photo as JPEG.'},
     'ai.photo.heic': {de: '{name}: HEIC lässt sich hier nicht lesen. Bitte als JPEG speichern.', en: '{name}: HEIC cannot be read here. Please save it as JPEG.'},
+    'ai.limit.month.here': {de: 'Diesen Monat bisher etwa {sum}\u00a0$ aus dieser App. Die Grenze gilt nur hier.', en: 'About ${sum} so far this month from this app. The limit is for this app only.'},
+    'ai.limit.ask.more': {de: 'Hat eine Antwort so viel gekostet, hält der Assistent an und fragt, ob er weitermachen soll. Das gilt in dieser App.', en: 'When an answer has cost that much, the assistant stops and asks whether to go on. This holds for this app.'},
     'ai.empty.once': {de: 'Das Gespräch bleibt in dieser App, bis du ein neues anfängst.', en: 'The conversation stays in this app until you start a new one.'},
     'ai.setup.private.here': {
         de: 'Das Gespräch und die Fotos bleiben in der App auf diesem Computer, auch wenn du sie beendest. „Neues Gespräch“ löscht sie; zurückholen kannst du sie, bis du etwas Neues schreibst oder die App beendest. Jedes Haus hat sein eigenes Gespräch.',

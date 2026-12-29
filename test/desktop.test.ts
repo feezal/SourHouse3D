@@ -32,6 +32,8 @@ describe('files', () => {
         const a = at('Haus am See.sourhouse'), b = at('alt.SH3D');
         at('x.txt');
         expect(filesOf(['--flag=1', 'Haus am See.sourhouse', pathToFileURL(b).href, 'x.txt', 'fehlt.sourhouse', 'file://%', box], box)).toEqual([a, b]);
+        const models = at('Regale.sourmodel');
+        expect(filesOf(['Regale.sourmodel'], box)).toEqual([models]);
         expect(withEnding('/a/Haus')).toEqual({path: '/a/Haus.sourhouse', added: true});
         expect(withEnding('/a/Haus.SourHouse')).toEqual({path: '/a/Haus.SourHouse', added: false});
     });
@@ -44,6 +46,7 @@ describe('files', () => {
         expect(readFileSync(a, 'utf8')).toBe('neu');
         await expect(f.read(a)).rejects.toThrow('nobody');
         await expect(f.write(f.grant(old).id, new Uint8Array(1))).rejects.toThrow('only houses');
+        await expect(f.write(f.grant(at('m.sourmodel')).id, new Uint8Array(1))).rejects.toThrow('only houses');
         await expect(f.write(id, 'text')).rejects.toThrow('nothing to write');
         // after a restart the number still means the file
         expect(new TextDecoder().decode((await new Files(folder).read(id)).bytes)).toBe('neu');
@@ -66,6 +69,8 @@ describe('files', () => {
     it('lists the recent ones, the newest first, each once, and none that is gone', () => {
         const f = new Files(join(box, 'f3')), [a, b, c] = ['r1', 'r2', 'r3'].map(n => at(`${n}.sourhouse`)) as [string, string, string];
         for (const x of [a, b, c, a]) f.used(x);
+        // a package of models is installed, not gone on with
+        f.used(at('r4.sourmodel'));
         rmSync(c);
         expect(f.recent).toEqual([a, b]);
         writeFileSync(join(box, 'files.json'), '{"known":{"x":"../../etc/passwd"},"recent":[7]}');
@@ -119,11 +124,20 @@ describe('the assistant and the own server', () => {
         expect((await api(page('/sets'))).status).toBe(200);
         expect((await api(page('/sets', {method: 'PUT', body: '{}'}))).status).toBe(404);
         expect((await api(page('/sets/x'))).status).toBe(404);
+        // the limit of what the key may cost there
+        expect((await api(page('/limit', {method: 'PUT', body: '{"month":5}'}))).status).toBe(200);
         // installed models are passed on, with what they replace
         expect((await api(page('/models/shelf', {method: 'PUT', body: '{}', headers: {'x-replaces': 'abc'}}))).status).toBe(200);
         expect((toServer.mock.calls.at(-1) as unknown as [string, {headers: Record<string, string>}])[1].headers['x-replaces']).toBe('abc');
         toServer.mockRejectedValueOnce(new Error('gone'));
         expect((await api(page('/projects'))).status).toBe(502);
+    });
+    it('forgets no question the server answers', async () => {
+        const api = makeApi({keys: {}, server: 'https://example.org/', toServer: () => Promise.resolve(new Response('{}'))});
+        const known = [...read('server/server.mjs').matchAll(/what === '(GET|PUT|POST|DELETE) (\/[^']+)'/g)].map(m => [m[1]!, m[2]!] as const);
+        expect(known.length).toBeGreaterThan(5);
+        // signing in happens in a window of its own, and whether the server lives is not the page's question
+        for (const [method, path] of known) if (!['/health', '/login', '/callback'].includes(path)) expect([path, (await api(page(path, {method, ...(method === 'GET' ? {} : {body: '{}'})}))).status]).toEqual([path, 200]);
     });
     it('keeps the key locked, plain or not at all, as decided', async () => {
         const folder = join(box, 'keys'), file = join(folder, 'assistant-key.json'), key = 'sk-ant-0123456789-0123456789-wxyz';

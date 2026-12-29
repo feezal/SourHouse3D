@@ -6,7 +6,7 @@ What changes for those who use SourHouse3D, newest first. How versions are count
 
 The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
 
-- **An application for Windows, macOS and Linux:** the same program in a window of its own, with real files (`.sourhouse`, double click, recent files), the system's menus, and the
+- **An application for Windows, macOS and Linux:** the same program in a window of its own, with real files (`.sourhouse` and `.sourmodel`, double click, recent files), the system's menus, and the
   assistant's key in the system's keyring. It works for itself or connects to your own server. It is not signed yet; the [README](README.md#the-first-start) says how to start it.
 - **Houses:** walls, storeys, cellar, rooms with their living area, doors and windows, stairs, and real roofs (gable, hip, half-hip, pyramid, shed, mansard, flat)
   with dormers, roof windows and solar panels. Sloped ceilings follow by themselves. Downpipes are drawn when they are switched on at the roof, and only

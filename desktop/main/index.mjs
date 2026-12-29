@@ -85,7 +85,7 @@ async function pickOpen(endings) {
     const {canceled, filePaths} = await dialog.showOpenDialog(window, {defaultPath: place(), properties: ['openFile'], filters: [{name: t('open.kind'), extensions: known}, {name: t('house.kind'), extensions: [HOUSE.slice(1)]}]});
     if (canceled || !filePaths[0]) return null;
     keep({last: join(filePaths[0], '..')});
-    if (filesOf(filePaths, '/').length) files.used(filePaths[0]);
+    files.used(filePaths[0]);
     return files.grant(filePaths[0]);
 }
 async function pickSave(name) {

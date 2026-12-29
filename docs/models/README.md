@@ -4,7 +4,8 @@ Besides its own catalogue SourHouse3D takes furniture that others made: a person
 
 ## Install
 
-- Drop the file onto the window, or *File > Install and share models … > Choose a file …* (German: *Datei > Modelle installieren und teilen … > Datei wählen …*).
+- In the [desktop application](../desktop.md) double-click the file.
+- Or drop it onto the window, or use *File > Install and share models … > Choose a file …* (German: *Datei > Modelle installieren und teilen … > Datei wählen …*).
 - Or paste text: what an AI answered can be pasted there with everything around it, or anywhere in the program with Ctrl+V.
 
 You see pictures, sizes, author, licence and version first, then *Install*. The pieces are in the catalogue of every house afterwards, on this device; with the [optional server](../../server/README.md) on all your devices.

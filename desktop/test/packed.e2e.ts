@@ -7,7 +7,8 @@ import {pathToFileURL} from 'node:url';
 import {chromium, expect, test, type Page} from '@playwright/test';
 import {packProject} from '../../src/io/project-file.ts';
 import {demoHome} from '../../src/model/demo.ts';
-import {FLAGS, folderFor, GRAPHICS} from './kit.ts';
+import {site} from '../../e2e/server-site.ts';
+import {FLAGS, folderFor, GRAPHICS, HERE} from './kit.ts';
 
 const program = process.env['SH_APP'] ?? '';
 test.skip(!program, 'SH_APP names no program');
@@ -44,9 +45,23 @@ test('starts with a file, keeps the house, and takes a file from a second start'
     await end(a.p, a.page);
     const b = await start();
     await expect.poll(() => name(b.page)).toBe('Zwei');
+    // a package of models is shown, taken, and reaches a server of one's own
+    const models = join(folder, 'Regale.sourmodel'), s = await site('http://127.0.0.1:9', false, undefined, {SH_OPEN: 'yes'}), dialog = b.page.locator('sh-models');
+    writeFileSync(models, /^```json shelf\n([\s\S]*?)^```/m.exec(readFileSync(join(HERE, '../docs/models/for-ai.md'), 'utf8'))![1]!);
+    expect(spawnSync(program, [...args, models], {timeout: 40_000}).status).toBe(0);
+    await expect(dialog.locator('.piece')).toContainText('Offenes Regal');
+    await dialog.locator('#install').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await name(b.page)).toBe('Zwei');
+    await b.page.evaluate(() => window.sourhouse.editor.run('file.server'));
+    await b.page.locator('sh-server #address').fill(s.url);
+    await b.page.locator('sh-server #connect').click();
+    await expect.poll(() => b.page.evaluate(() => fetch('/api/models', {headers: {'x-sourhouse': '1'}}).then(r => r.json()).then((x: {models: unknown[]}) => x.models.length)).catch(() => 0)).toBe(1);
+    await expect.poll(() => name(b.page)).toBe('Zwei');
     // no way in from the side: asked to be a Node it is the same program, and hands over to the one that runs
     const node = spawnSync(program, [...args, '-e', 'console.log("a Node")'], {env: {...process.env, ELECTRON_RUN_AS_NODE: '1'}, timeout: 40_000});
     expect(node.status).toBe(0);
     expect(node.stdout.toString()).not.toContain('a Node');
     await end(b.p, b.page);
+    await s.stop();
 });
