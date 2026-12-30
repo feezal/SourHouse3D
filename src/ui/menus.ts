@@ -45,11 +45,11 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     // a found room is the floor one points at: what one wants on the empty floor is here too
     room: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), LOOK, lines('edit.selectAll')],
     drawnRoom: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), lines('edit.duplicate', 'edit.copy'), LOOK, KEEP, DELETE],
-    roof: [{head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
+    roof: [lines('ramp.fromRoof'), {head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
     dormer: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     stair: [lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
-    zone: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
+    zone: [lines('ramp.turn'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
     barrier: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     dimension: [LOOK, DELETE],
     underlay: [lines('underlay.scale', 'underlay.straighten', 'underlay.place'), lines('edit.rename', 'edit.lock', 'view.selection'), lines('underlay.delete')],

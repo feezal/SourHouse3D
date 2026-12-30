@@ -1,4 +1,5 @@
 // The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
+import {RAMP_SIDES} from '../../geom/outside.ts';
 import {itemType, slotsOf} from '../../catalog/index.ts';
 import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
@@ -44,7 +45,7 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
         case 'room': return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
         case 'roof': if (part === 'fascia' && doc.roofs[r.id]) return fasciaCoat(doc.roofs[r.id]!);
             return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
-        case 'zone': return doc.zones[r.id]?.finish ?? null;
+        case 'zone': return (part === 'sides' && doc.zones[r.id]?.slope ? doc.zones[r.id]!.slope!.sides ?? RAMP_SIDES : doc.zones[r.id]?.finish) ?? null;
         case 'barrier': return doc.barriers[r.id]?.finish ?? null;
         case 'item': {
             const i = doc.items[r.id], type = i && itemType(i.type), slots = type && slotsOf(type, i.params), slot = slots?.find(s => s.id === part) ?? slots?.[0];
@@ -97,7 +98,8 @@ export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
         }
         case 'zone': case 'barrier': {
             const x = r.kind === 'zone' ? d.zones[r.id] : d.barriers[r.id];
-            if (x) x.finish = own();
+            if (x && part === 'sides' && 'slope' in x && x.slope) x.slope.sides = own();
+            else if (x) x.finish = own();
             return x !== undefined;
         }
         case 'item': {

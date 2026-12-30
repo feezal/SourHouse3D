@@ -2,10 +2,11 @@
 // a balcony stands exactly on the edge it was drawn on; posts stand on every corner and at even distances between.
 import type {Barrier, Finish} from '../model/types.ts';
 import type {V3} from '../geom/mesh.ts';
-import {MeshBuilder} from '../geom/mesh.ts';
+import {MeshBuilder, norm3} from '../geom/mesh.ts';
+import type {FootPiece} from '../geom/foot-lines.ts';
 import {gapRange, spreadBars, type GapRange} from '../geom/bars.ts';
 import {offsetRing, runsOf, type Run} from '../geom/outside.ts';
-import {deg, leftOf, mul, add, sub, norm, dot, dist} from '../geom/vec.ts';
+import {deg, leftOf, mul, add, sub, norm, dot, dist, nearestOnSegment} from '../geom/vec.ts';
 import {Model} from '../catalog/kit/index.ts';
 import {random, spray, spread} from '../catalog/kit/plants.ts';
 import type {Pt} from '../model/types.ts';
@@ -240,4 +241,32 @@ function hedge(b: Barrier, y: number, h: number, loose: boolean): Part[] {
         }
     }
     return [{key: `barrier:${b.id}:foliage`, ref: {kind: 'barrier', id: b.id, part: 'foliage'}, levelId: b.levelId, role: 'barrier', mesh: m.build(), finish: b.finish ?? FALLBACK.hedge, doubleSided: true}];
+}
+
+/** The same along a foot line that rises and falls: built level, then every point is lifted by as much as the foot below it. */
+export function followingParts(b: Barrier, chains: readonly (readonly FootPiece[])[]): Part[] {
+    const all = new Map<string, {part: Part; mesh: MeshBuilder}>();
+    for (const chain of chains) {
+        if (!chain.length) continue;
+        const first = chain[0]!, round = chains.length === 1 && b.closed === true && dist(first.a, chain.at(-1)!.b) < 1e-6;
+        const near = (x: number, z: number): {lift: number; along: Pt; rise: number} => {
+            let best = {d: Infinity, lift: 0, along: {x: 1, y: 0}, rise: 0};
+            for (const {a, b: c, za, zb} of chain) {
+                const q = nearestOnSegment({x, y: z}, a, c), l = dist(a, c);
+                if (q.d < best.d - 1e-9) best = {d: q.d, lift: za + (zb - za) * q.t, along: norm(sub(c, a)), rise: (zb - za) / l};
+            }
+            return best;
+        };
+        for (const part of barrierParts({...b, points: round ? chain.map(p => p.a) : [first.a, ...chain.map(p => p.b)], closed: round, elevation: 0}, 0)) {
+            let o = all.get(part.key);
+            if (!o) all.set(part.key, o = {part, mesh: new MeshBuilder()});
+            const {positions: p, normals: n, uvs, indices} = part.mesh, base = o.mesh.vertexCount;
+            for (let i = 0; i < p.length / 3; i++) {
+                const [x, y, z] = [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!], ny = n[i * 3 + 1]!, at = near(x, z);
+                o.mesh.vertex([x, y + at.lift, z], norm3([n[i * 3]! - ny * at.rise * at.along.x, ny, n[i * 3 + 2]! - ny * at.rise * at.along.y]), uvs[i * 2]!, uvs[i * 2 + 1]!);
+            }
+            for (let i = 0; i < indices.length; i += 3) o.mesh.triangle(base + indices[i]!, base + indices[i + 1]!, base + indices[i + 2]!);
+        }
+    }
+    return [...all.values()].map(({part, mesh}) => ({...part, mesh: mesh.build()}));
 }

@@ -98,7 +98,41 @@ function twoStoreys(m: HouseMaker): {up: string; walls: Wall[][]} {
     return {up, walls};
 }
 
+/** A house 90 cm over the street, with a garage beside it and another one in its cellar: one drive goes up, one down. `old`: the upper one drawn as a flat roof over steps of soil. */
+function driveHouse(old = false): HomeDoc {
+    const m = new HouseMaker(), {doc} = m, ground = doc.levels[0]!, cellar = 'level-cellar';
+    doc.levels.unshift({id: cellar, name: 'Keller', elevation: -2.75, height: 2.5, slab: 0.25});
+    doc.site.groundElevation = -0.9;
+    ground.name = 'Erdgeschoss';
+    const box: [number, number][] = [[0, 0], [9, 0], [9, 8], [0, 8]];
+    // clockwise: the third side is the one to the street, from right to left
+    const below = m.loop(cellar, box), house = m.loop(ground.id, box), garage: [number, number][] = [[9, 1.5], [13, 1.5], [13, 7.5], [9, 7.5]];
+    m.opening(below[2]!, 'door-garage', 7, {id: 'gate-down', width: 2.5});
+    m.opening(house[2]!, 'door-front', 2.5);
+    m.opening(house[2]!, 'window', 6.6, {width: 1.8});
+    m.wall(ground.id, 9, 1.5, 13, 1.5, 0.24);
+    m.wall(ground.id, 13, 1.5, 13, 7.5, 0.24);
+    m.opening(m.wall(ground.id, 13, 7.5, 9, 7.5, 0.24), 'door-garage', 2, {id: 'gate-up', width: 2.5});
+    m.roof(ground.id, box, 0.1825, 2.5, [slope(38), gable, slope(38), gable]);
+    m.roof(ground.id, garage, 0.12, 2.5, [slope(2), gable, gable, gable], {thickness: 0.2, overhang: 0.1, overhangGable: 0.1, covering: {material: 'gravel'}});
+    const lay = (id: string, x: number, y: number, w: number, d: number, height: number, kind: 'paving' | 'soil', material: string): void => {
+        doc.zones[id] = {id, levelId: ground.id, kind, polygon: [{x, y}, {x: x + w, y}, {x: x + w, y: y + d}, {x, y: y + d}], finish: {material}, height};
+    };
+    lay('street', -8, 20, 34, 5, 0.02, 'paving', 'asphalt');
+    if (old) {
+        const top = 7.62, run = 20 - top, steps = 12;
+        doc.roofs['drive'] = {
+            id: 'drive', levelId: ground.id, footprint: [{x: 9.75, y: top}, {x: 12.25, y: top}, {x: 12.25, y: 20}, {x: 9.75, y: 20}], edges: [gable, gable, slope((Math.atan(0.85 / run) * 180) / Math.PI), gable], eave: -0.9,
+            thickness: 0.05, overhang: 0, overhangGable: 0, covering: {material: 'asphalt', color: '#5a5a5b'}, gutters: false,
+        };
+        for (let i = 0; i < steps; i++) lay(`soil${i}`, 9.75, 20 - ((i + 1) * run) / steps, 2.5, run / steps, ((i + 0.5) / steps) * 0.85, 'soil', 'soil');
+    }
+    return m.done();
+}
+
 export const houses: Record<string, () => HomeDoc> = {
+    drives: () => driveHouse(),
+    'old-drive': () => driveHouse(true),
     /** two storeys, a hip roof on top of the upper one */
     hip() {
         const m = new HouseMaker(), {up} = twoStoreys(m);

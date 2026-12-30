@@ -10,12 +10,14 @@ import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {lampsOf, lightName} from '../io/entities.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
+import {ZONE_DEFAULTS} from '../geom/outside.ts';
+import {isSloped, riseOf} from '../geom/slope.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel} from '../model/doc.ts';
-import type {Coat, HomeDoc, Note, Id, Pt, Roof, Room} from '../model/types.ts';
+import type {Coat, HomeDoc, Note, Id, Pt, Roof, Room, Zone, ZoneSlope} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -126,11 +128,13 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
             out.push(`  - ${refs.name('roofWindow', x.id)} roof window at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill)}${x.frameColor ? `, frame ${finishText(x.frameColor)}` : ''}`);
         }
     }
-    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${finishText(z.finish)}${off(z)}`);
+    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${isSloped(z) ? slopeText(z) : Math.abs(z.height - (ZONE_DEFAULTS[z.kind]?.height ?? 0)) > 0.005 ? ` height ${n(z.height)}` : ''} ${finishText(z.finish)}${off(z)}`);
     for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
     return out.length ? out : ['Nothing on this storey yet.'];
 }
 
+/** A ramp in as few words as it takes. */
+export const slopeText = (z: Zone & {slope: ZoneSlope}): string => `, ramp from ${n(z.height)} up to ${n(z.slope.high)} towards ${facing(z.slope.rotation + 180)}, ${n(riseOf(z).percent)} %${z.slope.cross ? `, cross fall ${n(z.slope.cross)} %` : ''}`;
 /** Where a front with this rotation looks on the plan. */
 export function facing(rotation: number): string {
     const r = ((rotation % 360) + 360) % 360, names = {0: 'bottom', 90: 'left', 180: 'top', 270: 'right'} as Record<number, string>;

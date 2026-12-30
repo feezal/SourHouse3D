@@ -14,6 +14,8 @@ import type {GridKind} from '../catalog/grid.ts';
 import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
 import {ceilingAt, onRoof} from '../geom/on-roof.ts';
+import {onRamp} from '../geom/foot-lines.ts';
+import {isSloped, putHeights} from '../geom/slope.ts';
 import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/openings.ts';
 import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
@@ -25,6 +27,7 @@ import {replaced} from '../tools/replace.ts';
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, rotate, roundPt, signedArea, sub} from '../geom/vec.ts';
 import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
+import {directionOf, likelySlope} from '../model/commands/slopes.ts';
 import {
     addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, resizeItem, ridersOf,
     modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setBase, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
@@ -34,8 +37,8 @@ import type {OfferSet} from '../materials/offers.ts';
 import {coatOf, openingSet} from '../model/coats.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
-import {areaText, at, facing, finishText, modelNamed, n, plugsText, said, surfacesText, typeName} from './describe.ts';
+import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
+import {areaText, at, facing, finishText, modelNamed, n, plugsText, said, slopeText, surfacesText, typeName} from './describe.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
@@ -90,6 +93,8 @@ const AS = str();
 const BARS = num('widest clear gap between two bars, rails or pickets, at most 0.12 where children are', BAR_GAP.min, BAR_GAP.max);
 const SHUTTER = oneOf(['none', 'roller', 'venetian', 'awning']);
 
+/** The side of an outline that points most nearly this way, as a direction to rise in: a drive is rarely quite square to the paper. */
+const upTo = (points: readonly Pt[], dir: Pt): number => directionOf(points.map((p, i) => norm(sub(points[(i + 1) % points.length]!, p))).flatMap(u => [u, {x: -u.x, y: -u.y}, leftOf(u), mul(leftOf(u), -1)]).reduce((a, u) => (dot(u, dir) > dot(a, dir) + 1e-6 ? u : a)));
 const p2 = (v: unknown): Pt => roundPt({x: (v as number[])[0]!, y: (v as number[])[1]!});
 const has = (a: Args, k: string): boolean => a[k] !== undefined;
 const color = (v: unknown, what = 'color'): string => {
@@ -808,13 +813,18 @@ export const OPERATIONS: Record<string, Operation> = {
     },
     ground: {
         about: 'An area outside: lawn, terrace, path, bed, water. Later ones lie on top.',
-        fields: {kind: oneOf(Object.keys(ZONE_DEFAULTS)), points: list(POINT, '', 3, 80), finish: FINISH, height: num('of its surface', -3, 5), name: str(), as: AS}, need: ['kind', 'points'],
+        fields: {kind: oneOf(Object.keys(ZONE_DEFAULTS)), points: list(POINT, '', 3, 80), finish: FINISH, height: num('of its surface', -3, 5), high: num('ramp: height of its upper end, `height` is the lower', -3, 5), up: oneOf(SIDES), name: str(), as: AS}, need: ['kind', 'points'],
         run(b, a) {
             const kind = a['kind'] as ZoneKind, id = newId('zone'), levelId = groundLevel(b.doc)?.id ?? b.levelId, f = finishOr(a, 'finish');
             b.change(d => {
                 d.zones[id] = {id, levelId, kind, polygon: (a['points'] as unknown[]).map(p2), ...structuredClone(ZONE_DEFAULTS[kind]), ...(f ? {finish: f} : {}), ...(has(a, 'height') ? {height: a['height'] as number} : {}), ...(has(a, 'name') ? {name: a['name'] as string} : {})};
+                const z = d.zones[id]!;
+                if (!has(a, 'high') || kind === 'water' || kind === 'pool') return;
+                z.slope = {rotation: has(a, 'up') ? upTo(z.polygon, DIR[a['up'] as Side]) : likelySlope(d, levelId, z.polygon), high: 0};
+                putHeights(z as typeof z & {slope: NonNullable<Zone['slope']>}, (a['height'] as number | undefined) ?? 0, a['high'] as number);
             });
-            return `${called(b, a, 'zone', id)} ${kind}`;
+            const z = b.doc.zones[id]!;
+            return `${called(b, a, 'zone', id)} ${kind}${isSloped(z) ? slopeText(z) : ''}`;
         },
     },
     fence: {
@@ -827,7 +837,7 @@ export const OPERATIONS: Record<string, Operation> = {
             if (has(a, 'bar_gap') && !barsOf({kind, style})) throw new Problem(`a ${kind} of the style ${style} has no bars`);
             const levelId = ground ? groundLevel(b.doc)?.id ?? b.levelId : levelIn(b, a), floor = levelOf(b.doc, levelId)!.elevation;
             b.change(d => {
-                d.barriers[id] = {id, levelId, kind, points: (a['points'] as unknown[]).map(p2), ...(a['closed'] ? {closed: true} : {}), height: (a['height'] as number | undefined) ?? own.height, elevation: ground ? r4(d.site.groundElevation - floor) : 0, style, ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), finish: f ?? {...own.finish}};
+                d.barriers[id] = {id, levelId, kind, points: (a['points'] as unknown[]).map(p2), ...(a['closed'] ? {closed: true} : {}), height: (a['height'] as number | undefined) ?? own.height, elevation: ground ? r4(d.site.groundElevation - floor) : 0, ...(onRamp(d, levelId, {points: (a['points'] as unknown[]).map(p2), closed: a['closed'] === true}) ? {follows: true} : {}), style, ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), finish: f ?? {...own.finish}};
             });
             return `${called(b, a, 'barrier', id)} ${kind}`;
         },

@@ -89,11 +89,11 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     zones: {
         need: {levelId: str, kind: str, polygon: list(point, 3), finish, height: num},
-        may: {border: shape({width: nonNeg, height: num, finish})},
+        may: {border: shape({width: nonNeg, height: num, finish}), slope: shape({rotation: num, high: num}, {cross: num, sides: finish})},
     },
     barriers: {
         need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass'), points: list(point, 2), height: pos, elevation: num},
-        may: {closed: bool, finish, style: str, barGap: pos},
+        may: {closed: bool, finish, style: str, barGap: pos, follows: bool},
     },
     dimensions: {need: {levelId: str, a: point, b: point, offset: num}},
     underlays: {

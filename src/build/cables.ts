@@ -4,12 +4,13 @@ import {itemType, resolveParams} from '../catalog/index.ts';
 import {CABLE_R} from '../catalog/sets/charger.ts';
 import {GRIP, asPlugged, portOf, plugsOf, type Plug} from '../catalog/charging.ts';
 import {Model, plain} from '../catalog/kit/index.ts';
+import {leaning, leanOf} from '../geom/lean.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
 import {rad} from '../geom/vec.ts';
 import {levelOf} from '../model/doc.ts';
 import type {Finish, HomeDoc, Item} from '../model/types.ts';
 import type {BuildContext} from './house.ts';
-import {itemParts} from './items.ts';
+import {itemParts, leant} from './items.ts';
 import type {Part} from './types.ts';
 
 const DARK: Finish = {material: 'plastic', color: '#17181a', params: {gloss: 'matt'}};
@@ -34,10 +35,11 @@ export function pluggedParts(doc: HomeDoc, box: Item, plug: Plug): Part[] {
     if (!level || !car || !port || !plug.line || plug.trouble) return [];
     const dark = box.finishes?.['dark'] ?? itemType(box.type)?.slots.find(s => s.id === 'dark')?.finish ?? plain('rubber');
     const paint = car.finishes?.[port.slot] ?? itemType(car.type)!.slots.find(s => s.id === port.slot)?.finish ?? dark;
+    const lean = leanOf(doc, car), tilt = leaning(lean);
     const part = (name: string, mesh: MeshData, finish: Finish): Part =>
         ({key: `item:${box.id}:plug${plug.point}:${name}`, ref: {kind: 'item', id: box.id, part: 'dark'}, levelId: box.levelId, role: 'item', mesh, finish, cable: plug.point});
     return [part('cable', cable(plug.line), dark), ...atCar(port.at, port.out).parts().map(p => ({
-        ...part(p.slot, p.mesh, p.finish ?? (p.slot === 'flap' ? paint : dark)),
+        ...part(p.slot, lean ? leant(p.mesh, tilt) : p.mesh, p.finish ?? (p.slot === 'flap' ? paint : dark)),
         node: {position: [car.x, level.elevation + car.elevation, car.y] as V3, rotationY: -rad(car.rotation), ...(car.mirrored ? {mirrored: true} : {})},
     }))];
 }

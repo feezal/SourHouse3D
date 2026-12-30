@@ -198,11 +198,11 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
     }),
     recipe('zone', (d, x, l) => {
         const kind = x.one(Object.keys(ZONE_DEFAULTS) as ZoneKind[]), id = newId('zone');
-        d.zones[id] = {id, levelId: l, kind, polygon: ring(x), ...structuredClone(ZONE_DEFAULTS[kind])};
+        d.zones[id] = {id, levelId: l, kind, polygon: ring(x), ...structuredClone(ZONE_DEFAULTS[kind]), ...(x.yes(0.4) ? {height: x.num(-3, 2), slope: {rotation: x.one(angles), high: x.num(-3, 3), ...(x.yes(0.3) ? {cross: x.num(-10, 10)} : {})}} : {})};
     }),
     recipe('barrier', (d, x, l) => {
         const kind = x.one(Object.keys(BARRIER_DEFAULTS) as Barrier['kind'][]), id = newId('barrier');
-        d.barriers[id] = {id, levelId: l, kind, points: ring(x), elevation: 0, ...structuredClone(BARRIER_DEFAULTS[kind]), ...(x.yes(0.4) ? {closed: true} : {})};
+        d.barriers[id] = {id, levelId: l, kind, points: ring(x), elevation: 0, ...structuredClone(BARRIER_DEFAULTS[kind]), ...(x.yes(0.4) ? {closed: true} : {}), ...(x.yes(0.4) ? {follows: true} : {})};
     }),
     recipe('terrace', (d, x, l) => {
         const id = newId('room');
@@ -272,7 +272,7 @@ export const STARTS: readonly Start[] = ['empty', 'demo', 'block', 'turned'];
 export function openStore(doc: HomeDoc): Store {
     const s = new Store(emptyHome());
     // as in app/boot.ts
-    for (const r of [reconcileRooms, c.holdKnees, followRoofs]) s.addReconciler(r);
+    for (const r of [reconcileRooms, c.holdKnees, followRoofs, c.followSlopes]) s.addReconciler(r);
     s.load(doc);
     return s;
 }

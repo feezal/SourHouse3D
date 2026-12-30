@@ -7,6 +7,7 @@ import {itemType} from '../catalog/index.ts';
 import {inRegion, segmentInRegion} from '../geom/clip.ts';
 import {awningSize, openingPlace} from '../geom/openings.ts';
 import {rimOf, zoneRings, zoneSettings} from '../geom/outside.ts';
+import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
 import {type RoofBody, planeAt, roofBodies, roofCover, solveRoof} from '../geom/roof.ts';
 import {drawnRooms, isIndoors, levelRooms} from '../geom/rooms.ts';
 import {lightShafts} from '../geom/shafts.ts';
@@ -75,7 +76,7 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
     const shafts = lightShafts(doc);
     const zones = doc.levels.flatMap(l => [...zoneSettings(doc, l.id)].map(([id, s]) => {
         const zone = doc.zones[id]!;
-        return {ring: zoneRings(zone).outer, onGround: s.ground !== null, sunk: zone.height < 0 || zone.kind === 'water' || zone.kind === 'pool', z: (s.ground ?? s.levelElevation) + Math.max(0, zone.height, rimOf(zone)?.height ?? 0)};
+        return {ring: zoneRings(zone).outer, at: isSloped(zone) ? (p: Pt) => heightOn(slopePlane(zone, s.ground ?? s.levelElevation), p) : null, onGround: s.ground !== null, sunk: zone.height < 0 || zone.kind === 'water' || zone.kind === 'pool', z: (s.ground ?? s.levelElevation) + Math.max(0, zone.height, rimOf(zone)?.height ?? 0)};
     }));
     // furniture is pushed aside, but a pergola, a carport or a glass roof over the terrace stays; a tree grows past
     const roofed = Object.values(doc.items).flatMap(i => {
@@ -92,7 +93,11 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
             let z = ground, on: Id | null = null;
             for (const zone of zones) {
                 if (!pointInPolygon(p, zone.ring)) continue;
-                if (zone.sunk) { if (zone.onGround) return null; } else if (zone.onGround) z = Math.max(z, zone.z);
+                const slope = zone.at?.(p);
+                if (slope !== undefined) {
+                    if (zone.onGround && slope < ground - 0.05) return null;
+                    if (zone.onGround) z = Math.max(z, slope);
+                } else if (zone.sunk) { if (zone.onGround) return null; } else if (zone.onGround) z = Math.max(z, zone.z);
             }
             // beside a roof it must clear the edge and the gutter there
             const near = [p, ...[-1, 1].flatMap(s => [ROOM, -0.2].map(v => add(p, add(mul(e.dir, 0.2 * s), mul(e.inwards, v)))))];

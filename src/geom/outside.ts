@@ -1,8 +1,10 @@
 // Outside: which part of the ground belongs to which zone, how high it lies there, and where the ground is dug away.
 import type {Barrier, Finish, HomeDoc, Id, Level, Pt, Zone, ZoneKind} from '../model/types.ts';
 import {region, type Rings, type Triangles} from './region.ts';
+import type {Plane} from './roof.ts';
 import {levelRooms} from './rooms.ts';
 import {lightShafts, shaftHole} from './shafts.ts';
+import {heightOn, isSloped, slopePlane} from './slope.ts';
 import {area, boundsOf, centroid, cross, dist, dot, leftOf, mul, norm, pointInPolygon, signedArea, sub, add, type Bounds} from './vec.ts';
 
 /** What a new zone starts with. */
@@ -17,6 +19,8 @@ export const ZONE_DEFAULTS: Record<ZoneKind, {finish: Finish; height: number; bo
     water: {finish: {material: 'water', color: '#3f6a62'}, height: -0.06, border: {width: 0.35, height: 0.03, finish: {material: 'gravel', color: '#96948f', params: {size: 0.06}}}},
     pool: {finish: {material: 'water', color: '#4fb0c4'}, height: -0.1, border: {width: 0.35, height: 0.03, finish: {material: 'paving-slabs', color: '#cfc9bd', params: {width: 0.35, height: 0.6, bond: 'straight'}}}},
 };
+/** The upright sides of a ramp, as long as nobody chose something else. */
+export const RAMP_SIDES: Finish = {material: 'concrete'};
 /** What a new fence, hedge or railing starts with. */
 export const BARRIER_DEFAULTS: Record<Barrier['kind'], {finish: Finish; height: number; style: string}> = {
     fence: {finish: {material: 'wood', params: {species: 'larch'}}, height: 1.2, style: 'pickets'},
@@ -78,8 +82,10 @@ export interface ZoneShape {
     base: number;
     /** lies on the ground outside, so it can be dug in */
     ground: boolean;
-    /** elevation of its surface */
+    /** elevation of its surface; of a sloped one in the middle between its ends */
     top: number;
+    /** elevations over the plan, when it is sloped */
+    plane: Plane | null;
     /** what is left of it beside the house and the zones on top of it */
     surface: Triangles;
     rim: Triangles | null;
@@ -89,13 +95,18 @@ const overlap = (a: Bounds, b: Bounds): boolean => a.minX < b.maxX && b.minX < a
 const minus = (keep: Rings, holes: readonly Rings[], cut: Rings): Triangles =>
     region([keep, ...holes, ...cut.map(c => [c])], i => i[0]! && !i.some((x, k) => k > 0 && x));
 
-export interface ZoneSetting { exteriors: Rings; levelElevation: number; ground: number | null; above: readonly Zone[]; pits?: Rings }
+export interface ZoneSetting { exteriors: Rings; levelElevation: number; ground: number | null; above: readonly Zone[]; pits?: Rings;
+    /** only where a sloped area is concerned: what lies next to it, the storeys below, and how far down the walls of this one go */
+    beside?: readonly Zone[]; cellar?: Rings; footing?: number }
 
 /** What a zone lies on, and how high its surface is. */
-export function zoneHeight(z: Zone, s: Pick<ZoneSetting, 'exteriors' | 'ground' | 'levelElevation'>): Pick<ZoneShape, 'base' | 'ground' | 'top'> {
+export function zoneHeight(z: Zone, s: Pick<ZoneSetting, 'exteriors' | 'ground' | 'levelElevation'>): Pick<ZoneShape, 'base' | 'ground' | 'top' | 'plane'> {
     const ground = s.ground !== null && !mostlyInside(z.polygon, s.exteriors), base = ground ? s.ground! : s.levelElevation;
-    return {base, ground, top: base + (z.height < 0 && ground ? z.height : Math.max(LIFT, z.height))};
+    if (isSloped(z)) return {base, ground, top: base + (z.height + z.slope.high) / 2, plane: slopePlane(z, base)};
+    return {base, ground, plane: null, top: base + (z.height < 0 && ground ? z.height : Math.max(LIFT, z.height))};
 }
+/** The elevation of its surface at a place. */
+export const surfaceOf = (s: Pick<ZoneShape, 'top' | 'plane'>, p: Pt): number => (s.plane ? heightOn(s.plane, p) : s.top);
 /** One zone among the others: `above` = the zones of its level that come later. */
 export function zoneShape(z: Zone, s: ZoneSetting): ZoneShape {
     const {outer, inner} = zoneRings(z), inside = mostlyInside(z.polygon, s.exteriors), box = boundsOf(outer)!;
@@ -115,15 +126,29 @@ export function zoneSettings(doc: HomeDoc, levelId: Id): Map<Id, ZoneSetting> {
     if (!level || !zones.length) return out;
     const exteriors = levelRooms(doc, levelId).exteriors, ground = groundLevel(doc)?.id === levelId ? doc.site.groundElevation : null;
     const boxes = zones.map(z => boundsOf(zoneRings(z).outer)!), pits = ground === null ? [] : lightShafts(doc).map(shaftHole);
+    const slopes = zones.map(z => isSloped(z)), reach = boxes.map(b => ({minX: b.minX - 0.02, minY: b.minY - 0.02, maxX: b.maxX + 0.02, maxY: b.maxY + 0.02}));
+    const cellar = ground !== null && slopes.includes(true) ? doc.levels.filter(l => l.elevation < level.elevation).flatMap(l => levelRooms(doc, l.id).exteriors) : [];
     zones.forEach((z, i) => {
         const dug = pits.filter(r => overlap(boundsOf(r)!, boxes[i]!));
+        const near = ground === null || !(slopes[i] || z.height < 0) ? [] : zones.filter((_, k) => k !== i && (slopes[i] || slopes[k]) && overlap(reach[i]!, reach[k]!));
+        const house = ground !== null && (slopes[i] || near.length > 0);
         out.set(z.id, {
             exteriors, ground, levelElevation: level.elevation, above: zones.filter((_, k) => k > i && overlap(boxes[i]!, boxes[k]!)), ...(dug.length ? {pits: dug} : {}),
+            ...(near.length ? {beside: near} : {}), ...(house ? {cellar: cellar.filter(r => overlap(boundsOf(r)!, reach[i]!)), footing: Math.min(ground, level.elevation - level.slab)} : {}),
         });
     });
     return out;
 }
 
+function lowerPart(z: Zone, height: number): Pt[][] {
+    const q = slopePlane(z as Parameters<typeof slopePlane>[0]), {outer} = zoneRings(z), steep = Math.hypot(q.a, q.b), lie = outer.map(p => heightOn(q, p));
+    if (Math.min(...lie) >= height) return [];
+    if (steep < 1e-9 || Math.max(...lie) <= height) return [outer];
+    // everything on the lower side of the line on which it is so high
+    const c = centroid(outer), n = {x: q.a / steep, y: q.b / steep}, on = add(c, mul(n, (height - heightOn(q, c)) / steep)), far = 4 * outer.reduce((m, p) => Math.max(m, dist(p, on)), 1), side = leftOf(n);
+    const half = [add(on, mul(side, far)), add(on, mul(side, -far)), add(on, add(mul(side, -far), mul(n, -far))), add(on, add(mul(side, far), mul(n, -far)))];
+    return outlineRings(region([[outer], [half]], i => i[0]! && i[1]!));
+}
 /** Where the lawn has to go: over ponds, pools, sunken zones and light shafts. The edge lies under the rim, or on the edge of the zone. */
 export function groundHoles(doc: HomeDoc): Pt[][] {
     const level = groundLevel(doc);
@@ -131,10 +156,28 @@ export function groundHoles(doc: HomeDoc): Pt[][] {
     if (!level) return out;
     for (const [id, s] of zoneSettings(doc, level.id)) {
         const z = doc.zones[id]!;
+        if (isSloped(z)) {
+            // only where it is lower than the lawn, or so little higher that the two would flicker
+            if (!mostlyInside(z.polygon, s.exteriors)) out.push(...lowerPart(z, 2 * LIFT));
+            continue;
+        }
         if (z.height >= 0 && !isWater(z)) continue;
         if (!mostlyInside(z.polygon, s.exteriors)) out.push(z.polygon);
     }
     return out;
+}
+
+function topmost(doc: HomeDoc, levelId: Id, p: Pt): {zone: Zone; set: ZoneSetting} | null {
+    let out: {zone: Zone; set: ZoneSetting} | null = null;
+    for (const [id, set] of zoneSettings(doc, levelId)) if (pointInPolygon(p, zoneRings(doc.zones[id]!).outer)) out = {zone: doc.zones[id]!, set};
+    return out;
+}
+/** The sloped area that is on top at a place, and its surface over the floor of the level. */
+export function slopeAt(doc: HomeDoc, levelId: Id, p: Pt): {zone: Zone; plane: Plane} | null {
+    const level = doc.levels.find(l => l.id === levelId);
+    if (!level || !Object.values(doc.zones).some(z => z.levelId === levelId && isSloped(z))) return null;
+    const {zone, set} = topmost(doc, levelId, p) ?? {}, at = zone && set ? zoneHeight(zone, set).plane : null;
+    return zone && at ? {zone, plane: {...at, c: at.c - level.elevation}} : null;
 }
 
 /**
@@ -145,12 +188,11 @@ export function groundHoles(doc: HomeDoc): Pt[][] {
 export function standingHeight(doc: HomeDoc, levelId: Id, p: Pt): number {
     const level = doc.levels.find(l => l.id === levelId);
     if (!level) return 0;
-    let zone: Zone | undefined, set: ZoneSetting | undefined;
-    for (const [id, s] of zoneSettings(doc, levelId)) if (pointInPolygon(p, zoneRings(doc.zones[id]!).outer)) { zone = doc.zones[id]; set = s; }
-    const inside = inHouse(p, levelRooms(doc, levelId).exteriors)
+    const {zone, set} = topmost(doc, levelId, p) ?? {}, inside = inHouse(p, levelRooms(doc, levelId).exteriors)
         || Object.values(doc.rooms).some(r => r.levelId === levelId && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
     if (zone && set && (!inside || set.ground === null || mostlyInside(zone.polygon, set.exteriors))) {
         const base = set.ground !== null && !mostlyInside(zone.polygon, set.exteriors) ? set.ground - level.elevation : 0;
+        if (isSloped(zone)) return base + heightOn(slopePlane(zone), p);
         return base + (isWater(zone) ? zone.height : Math.max(zone.height < 0 && set.ground !== null ? zone.height : LIFT, zone.height));
     }
     if (inside) return 0;

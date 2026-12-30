@@ -2,7 +2,7 @@
 import {followRoofs} from '../catalog/on-roofs.ts';
 import {onBikes} from '../catalog/sets/two-wheelers.ts';
 import {onCars} from '../catalog/sets/vehicles.ts';
-import {dropUnseenPictures, holdKnees} from '../model/commands/index.ts';
+import {dropUnseenPictures, followSlopes, holdKnees} from '../model/commands/index.ts';
 import {reconcileRooms} from '../geom/rooms.ts';
 import {registerTools} from '../tools/index.ts';
 import {registerModelActions} from '../model/actions.ts';
@@ -17,6 +17,7 @@ export async function boot(editor: Editor): Promise<void> {
     editor.store.addReconciler(reconcileRooms);
     editor.store.addReconciler(holdKnees);
     editor.store.addReconciler(followRoofs);
+    editor.store.addReconciler(followSlopes);
     editor.store.addReconciler(dropUnseenPictures);
     editor.store.addReconciler(carryModels);
     registerModelActions(editor);

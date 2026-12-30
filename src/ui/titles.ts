@@ -1,4 +1,5 @@
 // What a thing is called, wherever it is named: at the head of the inspector and of its menu.
+import {isSloped} from '../geom/slope.ts';
 import {itemType} from '../catalog/index.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {outerSide, plainWalls} from '../model/commands/index.ts';
@@ -16,7 +17,7 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
             const type = itemType(doc.items[ref.id]!.type);
             return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? t(`ui.cat.${type.category}`) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(type.name) : t('ui.insp.kind.item'))};
         }
-        case 'zone': return {icon: 'outside', kind: t('ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)};
+        case 'zone': { const ramp = isSloped(doc.zones[ref.id]!); return {icon: ramp ? 'ramp' : 'outside', kind: t(ramp ? 'ui.insp.kind.ramp' : 'ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)}; }
         case 'barrier': return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
         case 'wall': {
             const w = doc.walls[ref.id]!, walls = plainWalls(doc, w.levelId);

@@ -1,9 +1,11 @@
 // The roof on the plan: eaves and verges, ridges, hips and valleys, where the water runs and how steep it is.
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {dormerFrame, faceLines, roofSurfaces, roofWindowFrame, type RoofLineKind, type SurfaceFace} from '../geom/roof.ts';
-import {add, area, boundsOf, deg, leftOf, mul, pointInPolygon, sub, dot} from '../geom/vec.ts';
+import {riseOf, slopeEnds, slopeFrame} from '../geom/slope.ts';
+import {add, area, boundsOf, deg, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, sub} from '../geom/vec.ts';
+import {language} from '../i18n/index.ts';
 import {levelOf, onLevel} from '../model/doc.ts';
-import type {Dormer, Finish, HomeDoc, Id, Pt, RoofWindow} from '../model/types.ts';
+import type {Dormer, Finish, HomeDoc, Id, Pt, RoofWindow, Zone, ZoneSlope} from '../model/types.ts';
 import {path, seg} from './svg.ts';
 
 const CLASS: Record<RoofLineKind, string> = {eave: 'roof-edge', verge: 'roof-edge', ridge: 'roof-ridge', hip: 'roof-line', valley: 'roof-valley', break: 'roof-line', step: 'roof-line'};
@@ -78,6 +80,14 @@ function slopeOn(f: SurfaceFace): {arrow: string; pitch: {p: Pt; text: string}} 
     if (!c) return null;
     const a = add(c, mul(down, -0.4)), b = add(c, mul(down, 0.4)), k = mul(side, 0.08), h = add(b, mul(down, -0.16));
     return {arrow: seg(a, b) + path([add(h, k), b, sub(h, k)], false), pitch: {p: add(a, mul(down, -0.18)), text: `${Math.round(deg(Math.atan(g)) * 10) / 10}°`}};
+}
+
+/** A ramp: the arrow points UP it, as on every plan of a building, and says the rise. */
+export function rampOn(z: Zone & {slope: ZoneSlope}): {arrow: string; p: Pt; text: string} | null {
+    const f = slopeFrame(z), {percent} = riseOf(z), {low, high} = slopeEnds(z), way = dist(low, high);
+    if (f.length < 0.8 || Math.abs(percent) < 0.05) return null;
+    const u = norm(sub(high, low)), l = Math.min(3, way * 0.45), a = add(lerp(low, high, 0.5), mul(u, -l / 2)), b = add(a, mul(u, l)), k = Math.min(0.16, l * 0.2), h = add(b, mul(u, -k)), side = mul(leftOf(u), k * 0.6);
+    return {arrow: seg(a, b) + path([add(h, side), b, sub(h, side)], false), p: add(a, mul(u, -0.22)), text: `${(Math.round(percent * 10) / 10).toLocaleString(language())} %`};
 }
 
 export interface GroundDrawing { id: Id; d: string; finish: Finish; arrows: string; pitches: {p: Pt; text: string}[] }

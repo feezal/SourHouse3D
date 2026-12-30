@@ -16,7 +16,7 @@ import type {OverlayShape} from './types.ts';
 export type Word =
     | 'corner' | 'middle' | 'wall' | 'face' | 'close' | 'below' | 'edge' | 'point'
     | 'square' | 'parallel' | 'straight' | 'diagonal' | 'step'
-    | 'level' | 'extension' | 'equal' | 'gap' | 'centred' | 'flush' | 'touch' | 'window' | 'storey' | 'headroom' | 'roof' | 'seat' | 'docked' | 'aimed' | 'axis' | 'fills' | 'noceiling';
+    | 'level' | 'extension' | 'equal' | 'gap' | 'centred' | 'flush' | 'touch' | 'window' | 'storey' | 'headroom' | 'roof' | 'seat' | 'docked' | 'aimed' | 'axis' | 'fills' | 'noceiling' | 'sill' | 'area' | 'ground';
 
 export interface SnapPoint { p: Pt; word: Word; key: string; rank?: number }
 export interface SnapSegment {

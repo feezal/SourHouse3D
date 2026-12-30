@@ -327,9 +327,21 @@ export interface Zone extends EntityBase, OnLevel {
     kind: ZoneKind;
     polygon: Pt[];
     finish: Finish;
-    /** of its surface above the level's floor or the ground */
+    /** of its surface above the level's floor or the ground; of a sloped one at its lower end */
     height: number;
     border?: {width: number; height: number; finish: Finish};
+    /** a drive, a ramp: the surface is an even plane that rises from `height` (geom/slope.ts). Water lies level all the same. */
+    slope?: ZoneSlope;
+}
+export interface ZoneSlope {
+    /** the way up, in degrees like a stair's: 0 = to the top of the plan, clockwise */
+    rotation: number;
+    /** height at the upper end, measured like `Zone.height` */
+    high: number;
+    /** cross fall in per cent; positive: it falls to the right of somebody who goes up. The heights hold in the middle. */
+    cross?: number;
+    /** its upright sides, and the walls beside it where it goes down into the ground; undefined = concrete */
+    sides?: Finish;
 }
 
 /** Along a line: fence, hedge, railing, garden wall. */
@@ -344,6 +356,8 @@ export interface Barrier extends EntityBase, OnLevel {
     style?: string;
     /** the widest clear gap between two bars, horizontal rails or pickets, which are spread evenly; undefined = what is usual (build/barriers.ts) */
     barGap?: number;
+    /** it rises with the ramp it runs along: its foot stays on the surface, its upright pieces stay upright */
+    follows?: boolean;
 }
 
 export interface Dimension extends EntityBase, OnLevel {

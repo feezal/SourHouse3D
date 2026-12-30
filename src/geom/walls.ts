@@ -4,6 +4,7 @@
 // coincide, where an end lies in another wall's body (T joint) or where two axes cross. Around a node the walls leave as
 // "spokes", sorted clockwise; between two neighbouring spokes lies a wedge, and the corner of that wedge — where the two
 // faces that look into it meet — is at once the mitre point of the two walls and the corner of the room in the wedge.
+import {current, isDraft} from 'immer';
 import type {HomeDoc, Id, Pt, Wall} from '../model/types.ts';
 import {add, cross, dist, dot, EPS_JOIN, leftOf, lineIntersect, mul, norm, pointInPolygon, signedArea, sub} from './vec.ts';
 import {hangs} from './hanging.ts';
@@ -470,7 +471,9 @@ const lastGraph = new Map<Id, {walls: readonly Wall[]; graph: WallGraph}>();
  * outline whose wall is the same object and that comes out the same IS the same object as before — so whoever builds
  * from it can tell by identity that nothing moved. `nodes` is the same array as long as no wall of the level moves.
  */
-export function graphOfLevel(levelId: Id, walls: readonly Wall[]): WallGraph {
+export function graphOfLevel(levelId: Id, asked: readonly Wall[]): WallGraph {
+    // a command may ask in the middle of its step: a draft is gone after it, so only what it stands for is remembered
+    const walls = asked.some(isDraft) ? asked.map(w => (isDraft(w) ? current(w) : w)) : asked;
     const last = lastGraph.get(levelId);
     let g: WallGraph;
     if (last && last.walls.length === walls.length && walls.every((w, i) => sameShape(w, last.walls[i]!))) {
@@ -496,6 +499,8 @@ export function graphOfLevel(levelId: Id, walls: readonly Wall[]): WallGraph {
 const graphs = new WeakMap<Record<Id, Wall>, Map<Id, WallGraph>>();
 /** The joints of a level of the document (hidden walls included). */
 export function levelGraph(doc: HomeDoc, levelId: Id): WallGraph {
+    // inside a step the walls may still change under the same record
+    if (isDraft(doc.walls)) return graphOfLevel(levelId, Object.values(doc.walls).filter(w => w.levelId === levelId));
     let levels = graphs.get(doc.walls);
     if (!levels) graphs.set(doc.walls, (levels = new Map()));
     let g = levels.get(levelId);

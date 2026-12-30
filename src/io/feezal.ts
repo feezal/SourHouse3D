@@ -10,7 +10,7 @@ import type {HouseModel, Motion, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
-import {runsOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
+import {runsOf, surfaceOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, rotate, sub} from '../geom/vec.ts';
@@ -422,8 +422,8 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         for (const z of Object.values(doc.zones)) {
             if (z.levelId !== level.id || z.hidden || !z.name) continue;
             const s = lie.get(z.id);
-            // where its surface is drawn: on the ground, which lies lower than the storey's floor
-            nodes.push(room(z.id, z.name, z, s ? zoneHeight(z, s).top : level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
+            // where its surface is drawn: on the ground, which lies lower than the storey's floor; of a ramp, at the point that stands for it
+            nodes.push(room(z.id, z.name, z, s ? surfaceOf(zoneHeight(z, s), innerPoint(z)) : level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
         }
 
         const walls = own.filter(p => p.ref.kind === 'wall');

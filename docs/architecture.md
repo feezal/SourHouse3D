@@ -62,9 +62,19 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
-- **A roof nobody can be under is ground** (`geom/ground-roofs.ts`, the rule in its head comment). There is no sloped surface yet, so a drive or ramp is drawn as a flat roof that begins at the ground. Such a one
+- **A roof nobody can be under is ground** (`geom/ground-roofs.ts`, the rule in its head comment). Drives and ramps used to be drawn as a flat roof that begins at the ground, and Sweet Home 3D has nothing else for them. Such a one
   is found, never stored: `RoofBody.ground`, and its parts have the role `zone` (`isGround`). It stays when roofs give way, neither covers nor cuts anything, is a surface on the plan and an outdoor piece in the exports.
   In the inspector and for the tools it is still a roof. Whoever treats roofs in a special way asks `groundRoofs(doc)`.
+  `roofAsRamp` says what it would become as a sloped area and which steps of soil under it that makes superfluous; only the user turns it into one.
+- **A sloped area is one even plane** (`Zone.slope`, `geom/slope.ts`): a direction, the height at its lower end (`Zone.height`, so whoever does not know slopes still finds a height there), the height at its
+  upper end, and a cross fall in the same plane. Its length and its rise are never stored: they follow from the outline, and typing a rise stretches the outline between the two heights, away from the end at the
+  house. Everything that asks how high an area lies goes through `surfaceOf`, `slopeAt` or `standingHeight`. The upright faces beside it (`geom/banks.ts`) are found edge by edge: its own sides down to the
+  ground, the walls of the cut where it is lower than the ground, neither beside a sunken area nor before the wall of a cellar. The lawn is cut away only where the plane is not clearly over it.
+  **Terrain is not a zone:** a ground that falls away has many heights and no direction. It will be a height of the site that `ZoneSetting.ground` and `besideEnd` ask for at a place instead of the one
+  number they get today; a slope then still means the plane somebody drew, with heights measured from the site's zero.
+- **What stands on a ramp:** its height is the surface under its middle, and the reconciler `followSlopes` keeps it there when the ramp changes. What has wheels (category `vehicles`) leans with the plane. That is
+  derived: `build/items.ts` puts it into the meshes, so the 3D view and the exports need not know of it. A fence or railing with `follows` is built level and then lifted along its foot line (`geom/foot-lines.ts`),
+  so its posts stay upright; without the flag, as in every older file, it stays level.
 - **Downpipes** (`Roof.downpipes`, off when nothing is stored) are looked for, not placed: `build/downpipes.ts` answers for a point of an eave which way a pipe goes
   down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of

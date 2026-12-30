@@ -3,6 +3,7 @@
 import {hangs} from '../geom/hanging.ts';
 import {outlineEdges, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {lightShafts} from '../geom/shafts.ts';
+import {isSloped} from '../geom/slope.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {countsAsLiving, roomFacts} from '../geom/rooms.ts';
 import {add, area as polyArea, dist, lerp, nearestOnSegment, pointInPolygon, rotate} from '../geom/vec.ts';
@@ -19,7 +20,7 @@ import {placeLabels} from './labels.ts';
 import {GROUND} from './palette.ts';
 import {contentBounds} from './plan-bounds.ts';
 import {layingOf, type Laying} from './patterns.ts';
-import {dormerRect, groundPlan, quietRoofs, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
+import {dormerRect, groundPlan, quietRoofs, rampOn, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
 import {barrierSvg, isOverhead, itemSvg, openingSvg, stairSvg} from './symbols.ts';
 
 /** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. */
@@ -121,8 +122,9 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         }
         const border = z.border ? `<path class="zone-border" style="stroke-width:${z.border.width}px" d="${path(z.polygon)}"/>` : '';
         // as long as it is made of what its kind is made of; a bed under bark or a path of clinker looks like that
-        const look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
-        put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color) + border);
+        const ramp = isSloped(z) ? rampOn(z) : null, look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
+        put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color) + border + (ramp ? p('thin', ramp.arrow) : ''));
+        if (ramp) texts.push({key: `ramp:${z.id}`, p: ramp.p, space: 1.4, lines: [{cls: 'note', text: ramp.text}]});
     }
 
     if (garden) for (const r of groundPlan(doc, levelId)) {

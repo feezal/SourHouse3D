@@ -8,6 +8,8 @@ import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/sta
 import {itemType} from '../../catalog/index.ts';
 import type {Axis} from '../../catalog/grid.ts';
 import {beamOf} from '../../catalog/projection.ts';
+import {isSloped, putHeights, riseOf, slopeEnds, slopeFrame} from '../../geom/slope.ts';
+import {setSlopeLength, setSlopeRise, zoneBase} from './slopes.ts';
 import {DEFAULTS, floorToFloor, levelOf} from '../doc.ts';
 import type {EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
 import {
@@ -32,7 +34,7 @@ export interface Measure {
     /** the height of b when the measure stands upright (then a = b on the plan) */
     elevationB?: number;
     value: number;
-    unit: 'm' | '°' | '';
+    unit: 'm' | '°' | '%' | '';
     /** the plan shows upright ones and angles in the bar at the thing, not as a line */
     kind: 'level' | 'upright' | 'angle' | 'count';
     /** to a neighbour, not a size of its own: drawn lighter */
@@ -831,7 +833,27 @@ function zoneMeasures(doc: HomeDoc, id: Id): Measure[] {
         if (next) x.polygon = next;
     }));
     const c = centroid(z.polygon);
-    return [...out, upright('height', 'measure.height', c, 0, z.height, (d, v) => void (d.zones[id]!.height = r4(v)))];
+    if (!isSloped(z)) return [...out, upright('height', 'measure.height', c, 0, z.height, (d, v) => void (d.zones[id]!.height = r4(v)))];
+    const f = slopeFrame(z), ends = slopeEnds(z), base = zoneBase(doc, z) - (levelOf(doc, z.levelId)?.elevation ?? 0), rise = riseOf(z), middle = lerp(ends.low, ends.high, 0.5), up = base + (f.low + f.high) / 2;
+    // typed the wrong way round it turns round: the lower end is always the lower one
+    const put = (d: HomeDoc, low: number | null, high: number | null): void => {
+        const x = d.zones[id]!;
+        if (isSloped(x)) putHeights(x, low ?? x.height, high ?? x.slope.high);
+    };
+    return [
+        ...out,
+        upright('height', 'measure.ramp.low', ends.low, base, base + z.height, (d, v) => put(d, v, null), z.height),
+        upright('high', 'measure.ramp.high', ends.high, base, base + z.slope.high, (d, v) => put(d, null, v), z.slope.high),
+        level('run', 'measure.ramp.length', ends.low, ends.high, 0, (d, v) => setSlopeLength(d, id, size(v, 0.05)), {value: f.length, elevation: base + f.low}),
+        {...angle('rise', middle, rise.percent, up, (d, v) => setSlopeRise(d, id, v / 100), 'measure.ramp.rise'), unit: '%'},
+        angle('pitch', middle, rise.degrees, up, (d, v) => setSlopeRise(d, id, Math.tan(rad(Math.min(80, Math.max(0, v))))), 'measure.ramp.degrees'),
+        {...angle('cross', middle, f.cross, up, (d, v) => {
+            const s = d.zones[id]!.slope;
+            if (!s) return;
+            if (Math.abs(v) < 0.005) delete s.cross;
+            else s.cross = r4(Math.min(50, Math.max(-50, v)));
+        }, 'measure.ramp.cross'), unit: '%'},
+    ];
 }
 
 function barrierMeasures(doc: HomeDoc, id: Id): Measure[] {

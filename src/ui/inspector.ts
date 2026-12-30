@@ -13,6 +13,7 @@ import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
 import {roomFacts, storeyArea} from '../geom/rooms.ts';
+import {zoneArea} from '../geom/slope.ts';
 import {add, area, leftOf, mul, pointInPolygon, roundPt} from '../geom/vec.ts';
 import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
@@ -21,7 +22,7 @@ import type {Action} from '../app/editor.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofAsRamp, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -115,6 +116,7 @@ export class Inspector extends ShElement {
         .chips button:hover { background: var(--sh-hover); }
         .chips button[aria-pressed='true'] { background: var(--sh-primary-soft); border-color: transparent; color: var(--sh-primary-text); }
         .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sh-space-1); }
+        .pair.long { grid-template-columns: 1fr; }
         .pair .btn { padding: 0 var(--sh-space-2); min-width: 0; }
         .rooms { display: flex; flex-direction: column; }
         .room { display: flex; justify-content: space-between; gap: var(--sh-space-2); height: var(--sh-control-md); align-items: center; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-md); text-align: left; }
@@ -265,13 +267,15 @@ export class Inspector extends ShElement {
     #measure(ref: EntityRef, m: Measure, all: readonly Measure[], decimals: number, name?: string): TemplateResult {
         // the measure is looked up again in the draft: its `set` belongs to the document it was read from
         return this.#num(name ?? this.#measureLabel(ref, m, all), m.value, m.unit, (d, v) => measuresOf(d, ref).find(x => x.id === m.id)?.set(d, v),
-            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || ['sill', 'base', 'base-b'].includes(m.id) ? undefined : 0.01, decimals} : {}),
+            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || ['sill', 'base', 'base-b'].includes(m.id) || (ref.kind === 'zone' && (m.id === 'height' || m.id === 'high')) ? undefined : 0.01, decimals} : {}),
                 // the views light the chip of the measure the pointer is on
                 hover: {...ref, part: `measure:${m.id}`},
                 // a measure that does not fit is taken as far as it goes: say so, briefly
                 after: typed => {
                     if (offerNear(this.editor, ref, m.id, typed)) return;
                     const now = measuresOf(this.editor.store.doc, ref).find(x => x.id === m.id)?.value;
+                    // a lower end typed above the upper one became the upper one
+                    if (ref.kind === 'zone' && measuresOf(this.editor.store.doc, ref).some(x => (x.id === 'height' || x.id === 'high') && Math.abs(x.value - typed) < 5e-4)) return;
                     if (now !== undefined && Math.abs(now - typed) > 5e-4) {
                         this.editor.notify(t('ui.insp.clamped', {value: `${formatValue(now, m.unit, getPrefs().unit, language())} ${unitLabel(m.unit, getPrefs().unit)}`.trim()}));
                     }
@@ -522,7 +526,7 @@ export class Inspector extends ShElement {
     #roof(r: Roof, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.roofs[r.id]!;
         const kinds = (['slope', 'gable', 'halfhip'] as const).map(x => [x, t(`ui.insp.edge.${x}`)] as const);
-        const kind = roofKindOf(r), row = this.#rows(ref);
+        const kind = roofKindOf(r), row = this.#rows(ref), ramp = r.locked || this.editor.store.busy ? null : roofAsRamp(this.editor.store.doc, r.id);
         // the sides by the compass, as the plan's north arrow shows them; two that look the same way get a number
         const fp = r.footprint, turn = fp.reduce((s, q, i) => s + q.x * fp[(i + 1) % fp.length]!.y - fp[(i + 1) % fp.length]!.x * q.y, 0) > 0 ? 1 : -1;
         const north = this.editor.store.doc.site.north;
@@ -537,6 +541,8 @@ export class Inspector extends ShElement {
             return {short: t(`ui.compass.${c}.short`) + (twice ? n : ''), name: t(`ui.compass.${c}`) + (twice ? ` ${n}` : '')};
         });
         return html`
+            ${ramp ? html`<section data-section="ramp"><div class="hint" data-hint="to-ramp"><i class="dot"></i>${t(`ui.insp.toRamp.${ramp.soil.length ? (ramp.soil.length > 1 ? 'many' : 'one') : 'none'}`, {n: ramp.soil.length})}</div>
+                <button class="btn outline" data-field="to-ramp" @click=${() => this.editor.run('ramp.fromRoof')}><sh-icon name="ramp" size="16"></sh-icon>${t('ramp.fromRoof')}</button></section>` : nothing}
             <section data-section="form"><div class="forms" role="radiogroup" aria-label=${t('ui.group.roofs')}>
                 ${ROOFS.map(k => html`<button role="radio" data-roof=${k} aria-checked=${kind === k} title=${t(`ui.kind.roof-${k}`)} aria-label=${t(`ui.kind.roof-${k}`)}
                     @click=${() => this.#apply(t(`ui.kind.roof-${k}`), d => setRoofKind(d, r.id, k))}><sh-icon name="roof-${k}" size="28"></sh-icon></button>`)}
@@ -805,7 +811,8 @@ export class Inspector extends ShElement {
         const p = z.polygon, side = (i: number) => ({x: p[(i + 1) % 4]!.x - p[i]!.x, y: p[(i + 1) % 4]!.y - p[i]!.y});
         const rect = p.length === 4 && [0, 1, 2, 3].every(i => Math.abs(side(i).x * side((i + 1) % 4).x + side(i).y * side((i + 1) % 4).y) < 1e-3);
         return html`
-            <section><div class="fact"><span>${t('ui.insp.area')}</span><span class="num" data-field="area">${fmtArea(area(z.polygon))}</span></div></section>
+            <section><div class="fact"><span>${t('ui.insp.area')}</span><span class="num" data-field="area">${fmtArea(zoneArea(z))}</span></div>${this.#rows(ref)('slope')}
+                ${z.slope ? html`<div class="pair long">${(['ramp.turn', 'ramp.across'] as const).map(x => html`<button class="btn outline" data-field=${x} ?disabled=${z.locked === true} @click=${() => this.editor.run(x)}>${t(x)}</button>`)}</div>` : nothing}</section>
             ${this.#measures(ref, [], {
                 edges: true,
                 // a rectangle has a width and a depth, once; any other outline its sides by number
@@ -816,7 +823,7 @@ export class Inspector extends ShElement {
                 },
             })}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${this.#rows(ref)('finish', {name: t(z.kind === 'meadow' || z.kind === 'soil' ? 'ui.insp.surface' : `ui.kind.${z.kind}`)})}
+                ${this.#rows(ref)('finish', {name: t(z.kind === 'meadow' || z.kind === 'soil' ? 'ui.insp.surface' : `ui.kind.${z.kind}`)})}${this.#rows(ref)('sides')}
             </section>`;
     }
 

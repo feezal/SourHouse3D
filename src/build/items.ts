@@ -1,6 +1,7 @@
 // furniture, lamps, plants from the catalogue
 import {levelOf} from '../model/doc.ts';
 import {rad, rotate} from '../geom/vec.ts';
+import {leaning, leanOf} from '../geom/lean.ts';
 import {itemType, resolveParams, slotsOf} from '../catalog/index.ts';
 import {hungIn} from '../catalog/hang.ts';
 import {asPlugged, plugsOf} from '../catalog/charging.ts';
@@ -9,7 +10,7 @@ import {finishLook} from '../materials/index.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import type {BuildContext} from './house.ts';
 import type {Motion, Part} from './types.ts';
-import type {V3} from '../geom/mesh.ts';
+import {MeshBuilder, type V3} from '../geom/mesh.ts';
 import type {Finish, Item, Level} from '../model/types.ts';
 
 /** Turns and sideways ways go the other way in a mirrored piece; what changes the mesh itself is mirrored with it. */
@@ -65,6 +66,12 @@ function dressedParts(item: Item, type: ItemType, level: Level, params: Params, 
         ...(m.motion ? {motion: mirrored(m.motion, item.mirrored ? -1 : 1)} : {}),
     }));
 }
+/** A mesh of something that leans. */
+export function leant(m: Part['mesh'], tilt: (p: V3) => V3): Part['mesh'] {
+    const b = new MeshBuilder();
+    b.append(m, tilt, tilt);
+    return b.build();
+}
 
 export function buildItems(ctx: BuildContext): void {
     const {doc, cache} = ctx, plugs = plugsOf(doc);
@@ -84,14 +91,17 @@ export function buildItems(ctx: BuildContext): void {
         // equal pieces share their meshes, so the 3D view keeps and draws them once
         const form = cache.get(`form:${item.type}|${item.w}|${item.d}|${item.h}|${paramsKey}|${own}${hung ? JSON.stringify(hung) : ''}`, [type], () =>
             type.build(size, params, hung).map(p => (item.finishes?.[p.slot] && !isOwn(p.picture?.image) ? {...p, picture: undefined} : p)).map((p, i) => formPart(type, p, i)));
-        const built = cache.get(`item-mesh:${item.id}`, [form], () => form.map(p => ownPart(item, p)));
+        const lean = type.category === 'vehicles' ? leanOf(doc, item) : null, tilt = leaning(lean);
+        // on a slope a piece has meshes of its own: they lean, whoever draws or exports them needs not know
+        const built = cache.get(`item-mesh:${item.id}`, [form, lean ? `${lean.x} ${lean.z}` : ''], () =>
+            (lean ? form.map(p => ({...p, mesh: leant(p.mesh, tilt), ...(p.node ? {node: {...p.node, position: tilt(p.node.position)}} : {}), ...(p.bulbs ? {bulbs: p.bulbs.map(tilt)} : {})})) : form).map(p => ownPart(item, p)));
         // what lies on the roof goes with it when one looks into the rooms
         const roofed = Boolean(type.onRoof && restsOnRoof(doc, item));
         ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () => dressedParts(item, type, level, params, built, roofed)));
         for (const l of type.light?.(size, params) ?? []) {
             ctx.lights.push({
                 ref: {kind: 'item', id: item.id}, levelId: item.levelId, kind: l.kind,
-                position: at(l.position),
+                position: at(tilt(l.position ?? [0, 0, 0])),
                 color: item.light?.color ?? l.color, power: (item.light?.power ?? 1) * l.power, on: item.light?.on ?? false, ...(l.diameter ? {diameter: l.diameter} : {}),
             });
         }

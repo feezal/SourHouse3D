@@ -4,6 +4,7 @@ import type {HomeDoc, Id, Item, Level, Pt} from '../model/types.ts';
 import type {V3} from '../geom/mesh.ts';
 import {Floor, gapTo, lay, lengthOf, type Block} from '../geom/cable.ts';
 import {hangs} from '../geom/hanging.ts';
+import {leaning, leanOf} from '../geom/lean.ts';
 import {openingPlace, wallAxisLength} from '../geom/openings.ts';
 import {runsOf, standingHeight} from '../geom/outside.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
@@ -107,7 +108,7 @@ class Garage {
     /** The way of the cable of a point to a car, up to `BEYOND` longer than it is; null: something is between them. */
     way(box: Item, c: Charger, k: number, car: Item, port: Port): Way | null {
         const doc = this.#doc, level = doc.levels.find(l => l.id === box.levelId)!, {exits, drop} = c.points[k]!;
-        const at = place(car, level, port.at), o = rotate({x: (car.mirrored ? -1 : 1) * port.out[0], y: port.out[2]}, car.rotation), flat = norm(o);
+        const at = place(car, level, leaning(leanOf(doc, car))(port.at)), o = rotate({x: (car.mirrored ? -1 : 1) * port.out[0], y: port.out[2]}, car.rotation), flat = norm(o);
         // the cable hangs down beside the car, not under its mirrors
         const off = Math.max(0.27, car.w / 2 - Math.abs(port.at[0]) + 0.11), foot = add({x: at[0], y: at[2]}, mul(flat, off));
         const s = place(box, level, [drop[0], 0, drop[1]]), start = {x: s[0], y: s[2]};

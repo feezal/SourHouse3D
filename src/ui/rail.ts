@@ -112,13 +112,13 @@ export const RAIL: RailTool[] = [
     {id: 'item', icon: 'item', label: 'ui.tool.item', tools: ['item'], panel: 'catalog', action: 'tool.item'},
     {id: 'paint', icon: 'paint', label: 'ui.tool.paint', tools: ['paint'], panel: 'materials', action: 'tool.paint'},
     {
-        id: 'outside', icon: 'outside', label: 'ui.tool.outside', tools: ['zone', 'barrier'], action: 'tool.zone',
+        id: 'outside', icon: 'outside', label: 'ui.tool.outside', tools: ['zone', 'ramp', 'barrier'], action: 'tool.zone',
         groups: [
             {
                 label: 'ui.group.areas',
                 // a terrace is the first thing one lays out; it starts as slabs and is a paved area like any other afterwards
                 kinds: [k('terrace-area', 'zone', {kind: 'paving', name: 'ui.kind.terrace-area'}, {icon: 'deck'}),
-                    ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x}))],
+                    ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x})), k('ramp', 'ramp', undefined, {about: 'ui.kind.ramp.about'})],
             },
             {label: 'ui.group.borders', kinds: ['fence', 'hedge', 'railing', 'glass'].map(x => k(x, 'barrier', {kind: x}))},
             {label: 'ui.group.plants', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'plants'})]},

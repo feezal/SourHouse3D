@@ -44,7 +44,12 @@ The first version with a number. A development version: the file format may stil
   plants are easier to take, and still find the walls. Whoever takes a tool for walls has unlocked it. A setting of the device; panels, undo and the assistant change everything as before.
 - **A menu on right click**, or with the menu key, on everything in the plan and in 3D and in the lists. It only doubles what the panels, the tools and the search
   offer, so nothing depends on a right mouse button.
-- **Drives and ramps** drawn as a flat roof that begins at the ground belong to the garden: they stay when a storey is chosen or the roofs are hidden.
+- **Ramps and drives** are sloped areas of their own ("Ramp, drive" in the garden's tools): start at a garage door and pull to the street, as wide as the door, or drag a rectangle. The ends take the
+  heights of what lies there: the floor of the garage, the street, the ground. Both heights, the length, the rise in per cent and in degrees and a cross fall can be typed; in 3D both ends can be lifted. The
+  sides go straight down to the ground in a finish of their own, and a ramp into the cellar cuts its way through the lawn. Cars and bicycles lean with it, fences and railings drawn along it rise with it, and
+  the plan shows an arrow with the rise. Any dry area can be given a slope ("Sloped").
+- **A drive that was drawn as a flat roof** begins at the ground and belongs to the garden: it stays when a storey is chosen or the roofs are hidden. "Turn into a ramp" makes a sloped area of it and deletes the
+  steps of soil under it; how many, the panel says before.
 - **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
   a picture or a PDF can be traced.
 - **The house in feezal** (6.1.0 or later) has its floors, roofs, shutters and moving parts as drawn: [the format](docs/feezal-format.md).

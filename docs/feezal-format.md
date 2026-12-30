@@ -56,6 +56,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | drive, ramp | `zone: 'paving'` | drawn as a roof that begins at the ground; an outdoor piece like any paved area, sloped, without `roof`, `eave` and `color`, so no storey view hides it |
 | solar panels | `onRoof: true` | they lie on a roof and go with it. In the garden or on a wall they do not have it |
 | stairs | `staircase: true` | one piece with its railing, whatever its shape (turned ends, too); the hole above is in the mesh of the floor |
+| ramp | `zone` | an area with a slope: the same as any area, its mesh is sloped and reaches down to the ground; as a room (when it has a name) `floorElevation` is its height at `centre` |
 | area, fence | `zone`, `barrier` | what it is: `lawn` `meadow` `soil` `flowerbed` `paving` `gravel` `deck` `water` `pool`; `fence` `hedge` `railing` `glass` |
 | light shaft | `catalogId: SourHouse3D#light-shaft` | the pit in front of a cellar window, an outdoor piece with the id `<window>~shaft`; it reaches below the lawn, which is to be cut there |
 | lamp | `lightSources` | one per bulb: a tall paper lamp has three above each other. `power` is that of the strongest, not the sum |

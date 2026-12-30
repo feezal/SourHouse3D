@@ -6,7 +6,7 @@ import {CANDLES} from '../catalog/types.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
-import {isModelStair, modelStair, removeUnderlay, usualLook} from '../model/commands/index.ts';
+import {isModelStair, modelStair, removeUnderlay, roofAsRamp, roofToRamp, turnSlope, usualLook} from '../model/commands/index.ts';
 import {plug} from '../tools/charge.ts';
 import {PHONE} from './base.ts';
 import {convertStairs, openStairs} from './stair-models.ts';
@@ -61,8 +61,35 @@ export function registerObjectActions(editor: Editor): void {
     const plugs = (id: string, on: boolean): Action => ({
         id, label: id, words: 'charger.words', icon: 'plug', group: 'object', enabled: () => boxes(on).length > 0, run: () => plug(editor, boxes(on), on),
     });
+    const ramps = () => store.selection.flatMap(r => (r.kind === 'zone' && store.doc.zones[r.id]?.slope && !store.doc.zones[r.id]!.locked ? [r.id] : []));
+    const turn = (id: string, by: 90 | 180): Action => ({
+        id, label: id, words: 'ramp.words', icon: 'ramp', group: 'object', enabled: () => ramps().length > 0,
+        run: () => {
+            const ids = ramps();
+            store.update(t(id), d => { for (const x of ids) turnSlope(d, x, by); });
+        },
+    });
+    const drawnDrive = () => {
+        const r = store.selection.length === 1 && store.selection[0]!.kind === 'roof' ? store.doc.roofs[store.selection[0]!.id] : undefined;
+        return r && !r.locked && !store.busy ? roofAsRamp(store.doc, r.id) && r.id : null;
+    };
     editor.registerAction(
         plugs('charger.plug', true), plugs('charger.unplug', false),
+        turn('ramp.turn', 180), turn('ramp.across', 90),
+        {
+            id: 'ramp.fromRoof', label: 'ramp.fromRoof', words: 'ramp.fromRoof.words', icon: 'ramp', group: 'object', enabled: () => !!drawnDrive(),
+            run: () => {
+                const id = drawnDrive(), made = id ? roofAsRamp(store.doc, id) : null;
+                if (!id || !made) return;
+                let ids: Id[] = [];
+                store.update(t('ramp.fromRoof'), d => { ids = roofToRamp(d, id); });
+                // it may have changed the storey: a drive lies in the garden
+                const level = store.doc.zones[ids[0] ?? '']?.levelId;
+                if (level && level !== store.levelId) store.setLevel(level);
+                store.select(ids.map(x => ({kind: 'zone', id: x})));
+                editor.notify(made.soil.length ? t('ramp.fromRoof.done', {n: made.soil.length}) : t('ramp.fromRoof.plain'));
+            },
+        },
         flip('flipHinge'), flip('flipSide'),
         candles('tree.candles', 20), candles('tree.candles.off', 0),
         {

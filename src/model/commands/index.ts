@@ -12,6 +12,7 @@
 //   measure   measuresOf, wallLength, faceSpan, itemClearance
 //   chains    setSpan, spanEnds, spanRefs, setDimensionLength, dimensionWalls
 //   surfaces  surfacesOf, facesOfRooms, finishAt, paintSurface, paintAll, sharedFinish, wholeRoom
+//   ramps     setSloped, turnSlope, slopeFor, setSlopeLength, setSlopeRise, roofAsRamp, roofToRamp, followSlopes
 //   hints     hiddenWindows, ridersOf
 //   off       canBeOff, isOff, switchable, setOff
 //   imported  isRailingModel, railingFromModel; isModelStair, modelStair, modelStairs, stairsFromModels, modelsBack
@@ -30,6 +31,7 @@ export * from './measures.ts';
 export * from './off.ts';
 export * from './opening-kind.ts';
 export * from './pictures.ts';
+export * from './slopes.ts';
 export * from './stretch.ts';
 export * from './surfaces.ts';
 export * from './underlay.ts';

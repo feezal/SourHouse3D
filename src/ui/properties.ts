@@ -18,9 +18,10 @@ import {t, tx} from '../i18n/index.ts';
 import {shutterColors} from '../materials/offers.ts';
 import type {OfferSet} from '../materials/offers.ts';
 import type {MaterialUse} from '../materials/types.ts';
-import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, sharedFinish, sideParam} from '../model/commands/index.ts';
+import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, setSloped, sharedFinish, sideParam} from '../model/commands/index.ts';
 import type {SharedFinish} from '../model/commands/index.ts';
 import {openingSet, shutterColor} from '../model/coats.ts';
+import {onLevel} from '../model/doc.ts';
 import type {Dormer, EntityRef, Finish, HomeDoc, OpeningType, Shutter} from '../model/types.ts';
 
 interface Common {
@@ -69,7 +70,7 @@ export const WINDOWS: readonly OpeningType[] = ['window', 'window-fixed', 'windo
 const MEASURES: Partial<Record<EntityRef['kind'], readonly string[]>> = {
     wall: ['thickness', 'height', 'base'], opening: ['width', 'height', 'sill'], item: ['width', 'depth', 'height', 'elevation', 'rotation'], stair: ['width', 'rise'],
     roof: ['pitch', 'knee', 'eave', 'overhang', 'overhang-gable'], dormer: ['width', 'eave', 'setback', 'pitch'], roofWindow: ['width', 'height', 'sill'],
-    zone: ['height'], barrier: ['height'], underlay: ['width'],
+    zone: ['height', 'high', 'rise', 'cross'], barrier: ['height'], underlay: ['width'],
 };
 
 type Value = number | string | boolean;
@@ -194,7 +195,13 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             for (const s of type?.slots ?? []) if (!motif.includes(s.id) && !(type!.lamp?.slots.includes(s.id) && !lit.length)) finish(s.id, '', 'furniture', tx(s.label));
             break;
         }
-        case 'zone': finish('', 'ui.insp.surface', 'outdoor'); break;
+        case 'zone': {
+            const z = doc.zones[id];
+            if (z && z.kind !== 'water' && z.kind !== 'pool') out.push({...field('slope', 'ui.insp.slope'), type: 'toggle', value: z.slope !== undefined, set: (d, on) => setSloped(d, id, on)});
+            finish('', 'ui.insp.surface', 'outdoor');
+            if (z?.slope) finish('sides', 'ui.insp.sides', 'outdoor');
+            break;
+        }
         case 'dormer': {
             const x = doc.dormers[id], win = x?.window;
             if (!x) break;
@@ -232,6 +239,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             }});
             if (styles.length > 1) out.push({...field('style', 'ui.insp.style'), type: 'choice', value: b.style ?? styles[0]!.id, options: styles.map(s => [s.id, tx(s.name)]), set: (d, v) => void (d.barriers[id]!.style = v)});
             if (bars) out.push(barGap(bars === 'pickets' ? 'ui.insp.barGap.pickets' : 'ui.insp.barGap', b.barGap, barrierGaps(b), (d, v) => void (d.barriers[id]!.barGap = v)));
+            if (b.follows || onLevel(doc.zones, b.levelId).some(z => z.slope)) out.push({...field('follows', 'ui.insp.follows'), type: 'toggle', value: b.follows === true, set: (d, on) => { if (on) d.barriers[id]!.follows = true; else delete d.barriers[id]!.follows; }});
             out.push({...field('finish', 'ui.insp.material', 'finishes'), type: 'finish', value: b.finish ?? BARRIER_DEFAULTS[b.kind].finish, use: 'outdoor', surface: {kind: 'barrier', id}});
             break;
         }

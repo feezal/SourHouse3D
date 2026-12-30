@@ -4,6 +4,7 @@ import {itemType} from '../catalog/index.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {gripPlane} from '../geom/on-roof.ts';
 import {planeAt} from '../geom/roof.ts';
+import {heightOn, isSloped, slopeEnds, slopeFrame, slopePlane} from '../geom/slope.ts';
 import {add, boundsOf, dist, dot, lerp, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {language, t} from '../i18n/index.ts';
 import {levelOf, newId} from '../model/doc.ts';
@@ -13,12 +14,13 @@ import {isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
 import {cableShapes, isPlugged, plug, plugHandles} from './charge.ts';
 import {BaseTool, atHeight, movedPx} from './base.ts';
-import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, type Measure} from './commands.ts';
+import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, zoneBase, type Measure} from './commands.ts';
 import {
     carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragVertex, dragWall, floorSeen, outlineOf, pointsOf,
     sizeItem, sizeOpening, type Drag,
 } from './drags.ts';
 import {bendPoint, dragBase, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
+import {dragSlopeEnd} from './ramp.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
 import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
@@ -243,6 +245,7 @@ export class SelectTool extends BaseTool {
                 return one.kind === 'opening' ? sizeOpening(ctx, e, one.id, arg === '+' ? 1 : -1) : sizeItem(ctx, e, one.id, arg[0] as 'w' | 'd', arg[1] === '+' ? 1 : -1);
             case 'vertex': return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
             case 'edge': return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
+            case 'slope': return dragSlopeEnd(ctx, e, one.id, arg as 'low' | 'high');
             case 'base': return dragBase(ctx, e, one.id, arg as 'a' | 'b' | 'both');
             case 'bend': return dragBend(ctx, e, one.id);
             case 'top': return dragStairEnd(ctx, e, one.id);
@@ -384,6 +387,11 @@ export class SelectTool extends BaseTool {
         if (r.kind === 'item' || r.kind === 'stair') return all.filter(m => m.id !== 'rotation' && !((m.id === 'elevation' || m.distance) && Math.abs(m.value) < 1e-3));
         // a door begins at the floor: that is no number
         if (r.kind === 'opening') return all.filter(m => m.id !== 'sill' || m.value > 1e-3);
+        if (r.kind === 'zone') {
+            // its length stands at its side already, and one number for the rise is enough
+            const run = all.find(m => m.id === 'run')?.value ?? 0, twice = all.some(m => m.id.startsWith('edge-') && Math.abs(m.value - run) < 5e-4);
+            return all.filter(m => m.id !== 'pitch' && !(m.id === 'run' && twice) && !(m.id === 'cross' && !m.value));
+        }
         if (r.kind !== 'roof') return all;
         const lengths = all.filter(m => m.id.startsWith('edge-')), nr = (m: Measure) => Number(m.id.slice(5));
         // both sides of a rectangle have one length
@@ -597,7 +605,21 @@ export class SelectTool extends BaseTool {
                 break;
             }
             case 'dormer': case 'roofWindow': return onRoofHandles(doc, {kind: r.kind, id: r.id});
-            case 'zone': case 'barrier': this.#outline(r as OutlinedRef, handle);
+            case 'zone': {
+                const z = doc.zones[r.id]!;
+                this.#outline(r as OutlinedRef, handle);
+                if (!isSloped(z)) break;
+                // they lie on the slope, and its two ends can be lifted
+                const plane = slopePlane(z, zoneBase(doc, z) - (levelOf(doc, z.levelId)?.elevation ?? 0)), ends = slopeEnds(z);
+                for (const s of out) if (s.type === 'handle') s.elevation = heightOn(plane, s.p);
+                for (const end of ['low', 'high'] as const) {
+                    // beside the middle, where the handle of the side is
+                    const f = slopeFrame(z), p = add(ends[end], mul(f.right, f.half * 0.4));
+                    out.push({type: 'handle', id: `slope:${end}`, p, shape: 'height', style: 'accent', view: '3d', elevation: heightOn(plane, p), title: t('drag.slope')});
+                }
+                break;
+            }
+            case 'barrier': this.#outline(r as OutlinedRef, handle);
         }
         return out;
     }
@@ -670,7 +692,7 @@ function eavePoint(roof: Roof): Pt {
     return lerp(roof.footprint[i]!, roof.footprint[(i + 1) % n]!, 0.75);
 }
 
-const shown = (m: Measure): string => m.unit === 'm' ? `${showMeasure(m.value, 'm', language())} m` : `${Math.round(m.value * 10) / 10}${m.unit}`;
+const shown = (m: Measure): string => m.unit === 'm' ? `${showMeasure(m.value, 'm', language())} m` : `${(Math.round(m.value * 10) / 10).toLocaleString(language())}${m.unit === '%' ? ' ' : ''}${m.unit}`;
 
 /** The numbers one builds with come first; see `rank` of the overlay's dimension. */
 function ranks(one: EntityRef, all: readonly Measure[]): (m: Measure) => 0 | 1 | 2 {
@@ -679,6 +701,7 @@ function ranks(one: EntityRef, all: readonly Measure[]): (m: Measure) => 0 | 1 |
     const far = new Set(one.kind === 'item' || one.kind === 'stair' ? [['dist-left', 'dist-right'], ['dist-back', 'dist-front']].map(([a, b]) => value(a!) <= value(b!) ? b! : a!) : []);
     return m => {
         if (one.kind === 'roof') return m.kind === 'angle' ? 0 : 1;
+        if (m.id === 'rise') return 0;
         if (one.kind === 'zone' || one.kind === 'barrier') return m.id === 'height' && Math.abs(m.value) < 0.005 ? 2 : 1;
         if (m.id === 'dist-screen') return 0;
         if (m.kind === 'count') return 2;

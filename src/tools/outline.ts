@@ -1,5 +1,6 @@
 // Outlines: a rectangle when dragged, any shape when clicked corner by corner. Terraces, lawns, roofs — and open lines: fences, hedges.
 import {hasMaterial} from '../materials/index.ts';
+import {onRamp} from '../geom/foot-lines.ts';
 import {region} from '../geom/region.ts';
 import {BARRIER_DEFAULTS, groundLevel, outlineRings, runsOf, standingHeight, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {roofPreset, type RoofKind} from '../geom/roof.ts';
@@ -302,13 +303,15 @@ export class BarrierTool extends OutlineTool {
         const {doc} = this.editor.store;
         // looked at beside every stretch: what runs along the edge of a terrace has the ground on one side
         const under = runsOf({points, closed}).flatMap(r => [0.05, -0.05].map(k => standingHeight(doc, levelId, add(mul(add(r.a, r.b), 0.5), mul(leftOf(r.u), k)))));
+        // beside a ramp or over it, it rises with it
+        const rises = onRamp(doc, levelId, {points, closed});
         // fences and hedges stand on the ground, railings on the terrace
         const low = kind === 'fence' || kind === 'hedge';
         // a railing drawn on an upper storey is for a balcony, also when that is not there yet
         const elevation = !under.length || (!low && groundLevel(doc)?.id !== levelId) ? 0 : (low ? Math.min : Math.max)(...under);
         return d => {
             const {finish, style} = structuredClone(BARRIER_DEFAULTS[kind]);
-            d.barriers[id] = {id, levelId, kind, finish, style, points: points.map(p => ({...p})), height, elevation: Math.round(elevation * 1e4) / 1e4, ...(closed ? {closed} : {})};
+            d.barriers[id] = {id, levelId, kind, finish, style, points: points.map(p => ({...p})), height, elevation: Math.round(elevation * 1e4) / 1e4, ...(closed ? {closed} : {}), ...(rises ? {follows: true} : {})};
         };
     }
     protected override fields(): HudField[] {

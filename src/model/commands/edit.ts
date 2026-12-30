@@ -210,9 +210,15 @@ function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void 
                 if (e.holes) e.holes = e.holes.map(poly);
                 break;
             }
-            case 'zone':
-                if (draft.zones[id]) draft.zones[id].polygon = poly(draft.zones[id].polygon);
+            case 'zone': {
+                const e = draft.zones[id];
+                if (!e) break;
+                e.polygon = poly(e.polygon);
+                // it still rises to the same side of its outline
+                if (e.slope) angle(e.slope);
+                if (e.slope?.cross && c.mirrored) e.slope.cross = -e.slope.cross;
                 break;
+            }
             case 'roof':
                 if (draft.roofs[id]) draft.roofs[id].footprint = poly(draft.roofs[id].footprint);
                 break;

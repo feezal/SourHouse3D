@@ -3,6 +3,7 @@
 import type {Editor} from '../app/editor.ts';
 import {itemType, resolveParams} from '../catalog/index.ts';
 import {gridOf, gridSteps, type Shaped} from '../catalog/grid.ts';
+import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {add, boundsOf, cross, dist, dot, leftOf, lerp, mul, nearestOnSegment, norm, r4, rotate, roundPt, same, sub} from '../geom/vec.ts';
@@ -12,7 +13,7 @@ import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import type {EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
-import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, type Scope} from './commands.ts';
+import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
 import {dormerLimit} from '../geom/roof.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
@@ -609,7 +610,9 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
 
 type Outlined = 'zone' | 'room' | 'roof' | 'barrier';
 /** how high above everything's zero an outline is grabbed: a roof at its eaves, all else on the floor */
-const heightOf = (ctx: Context, r: {kind: Outlined; id: Id}): number => {
+const heightOf = (ctx: Context, r: {kind: Outlined; id: Id}, p?: Pt): number => {
+    const zone = r.kind === 'zone' ? ctx.doc.zones[r.id] : undefined;
+    if (zone && p && isSloped(zone)) return zoneBase(ctx.doc, zone) + heightOn(slopePlane(zone), p);
     const roof = r.kind === 'roof' ? ctx.doc.roofs[r.id] : undefined;
     return roof ? (levelOf(ctx.doc, roof.levelId)?.elevation ?? 0) + roof.eave : ctx.floor;
 };
@@ -622,7 +625,7 @@ const write = (d: HomeDoc, r: {kind: Outlined; id: Id}, points: Pt[]): void => {
 
 /** A corner of an outline. */
 export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: number): Drag {
-    const pts = pointsOf(ctx.doc, ref), scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {})}), height = heightOf(ctx, ref);
+    const pts = pointsOf(ctx.doc, ref), scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {})}), height = heightOf(ctx, ref, pts[index]);
     const n = pts.length, closed = ref.kind !== 'barrier' || (ctx.doc.barriers[ref.id]?.closed ?? false);
     const before = pts[index - 1] ?? (closed ? pts[n - 1] : undefined), after = pts[index + 1] ?? (closed ? pts[0] : undefined);
     const extra = pts.flatMap((p, i) => i === index ? [] : [{p, word: 'point' as const, key: `v${i}`}]);
@@ -651,7 +654,7 @@ export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: n
 /** A side of an outline moves square to itself, the neighbours stretch. */
 export function dragEdge(ctx: Context, start: PlanPointer, ref: {kind: Outlined; id: Id}, index: number): Drag {
     const pts = pointsOf(ctx.doc, ref), a = pts[index]!, b = pts[(index + 1) % pts.length]!;
-    const n = leftOf(norm(sub(b, a))), way = travel(start, heightOf(ctx, ref)), mid = lerp(a, b, 0.5);
+    const n = leftOf(norm(sub(b, a))), mid = lerp(a, b, 0.5), way = travel(start, heightOf(ctx, ref, mid));
     const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {})});
     const marks: Mark[] = [];
     for (const s of scene.segments) {

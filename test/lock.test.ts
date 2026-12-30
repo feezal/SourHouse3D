@@ -93,7 +93,7 @@ describe('locking and unlocking', () => {
             expect(e.tool?.id, id).toBe(id);
             expect(e.locked, id).toBe(true);
         }
-        for (const id of ['house', 'wall', 'room', 'opening', 'stair', 'roof', 'dormer', 'roofwindow', 'zone', 'barrier', 'split']) {
+        for (const id of ['house', 'wall', 'room', 'opening', 'stair', 'roof', 'dormer', 'roofwindow', 'zone', 'ramp', 'barrier', 'split']) {
             e.setLocked(true);
             e.setTool(id);
             expect(e.tool?.id, id).toBe(id);
