@@ -1,5 +1,5 @@
 // Puts the parts together before the shell is shown: reconcilers, tools, actions, the stored project.
-import {followRoofs} from '../catalog/on-roofs.ts';
+import {followRoofs, standInRoofs} from '../catalog/on-roofs.ts';
 import {onBikes} from '../catalog/sets/two-wheelers.ts';
 import {onCars} from '../catalog/sets/vehicles.ts';
 import {dropUnseenPictures, followSlopes, holdKnees} from '../model/commands/index.ts';
@@ -17,6 +17,7 @@ export async function boot(editor: Editor): Promise<void> {
     editor.store.addReconciler(reconcileRooms);
     editor.store.addReconciler(holdKnees);
     editor.store.addReconciler(followRoofs);
+    editor.store.addReconciler(standInRoofs);
     editor.store.addReconciler(followSlopes);
     editor.store.addReconciler(dropUnseenPictures);
     editor.store.addReconciler(carryModels);

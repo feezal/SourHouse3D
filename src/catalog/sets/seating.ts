@@ -25,6 +25,7 @@ const armsParam: ParamSpec = {
 };
 const pulledParam: ParamSpec = {id: 'bed', label: {de: 'Als Bett ausgezogen', en: 'Pulled out as a bed'}, type: 'boolean', default: false};
 const cm = (v: number): number => Math.round(v * 100);
+const RAD = Math.PI / 180;
 /** width × depth × height, as the shops write it */
 export const sofaSize = (w: number, d: number, h: number, params?: Params): NonNullable<ItemType['sizes']>[number] =>
     ({label: `${cm(w)} × ${cm(d)} × ${cm(h)}`, size: {w, d, h}, ...(params ? {params} : {})});
@@ -259,7 +260,7 @@ function easyChair({w, d, h}: ItemSize): Model {
 const chairSymbol = (round: number) => ({w, d}: ItemSize) => new Plan().body(rectPath(0, 0.01, w * 0.94, d - 0.02, round))
     .line(linePath([-w * 0.45, -d / 2 + 0.07], [w * 0.45, -d / 2 + 0.07])).paths;
 
-/** Turned legs, an upholstered seat and a bent top rail, as the Danes have made them since the fifties. */
+/** Turned legs, an upholstered seat and a bent top rail that embraces the back. */
 function woodChair({w, d, h}: ItemSize): Model {
     const m = new Model(), frame = m.slot('frame'), sy = 0.45, bx = w / 2 - 0.045, fx = w / 2 - 0.02;
     const [zf, zb] = [d / 2 - 0.035, -d / 2 + 0.085];
@@ -278,24 +279,39 @@ function woodChair({w, d, h}: ItemSize): Model {
     return m;
 }
 
-/** A plastic shell on wooden legs. */
+/**
+ * A plastic shell that is folded more than moulded: a seat with low rims, a short bend with a slot across it, and a back as wide at its
+ * top as the seat. It is screwed to two steel flats, and these lie across a frame of square wood.
+ */
 function shellChair({w, d, h}: ItemSize): Model {
-    const m = new Model(), sy = 0.44;
-    // the middle line of the shell from its front edge to the top of the back: z, y, and its width there
-    const line = spline<number[]>([
-        [d / 2 - 0.005, sy - 0.03, 0.4], [d / 2 - 0.05, sy, 0.44], [0.02, sy - 0.018, 0.46], [-d / 2 + 0.17, sy, 0.47],
-        [-d / 2 + 0.085, sy + 0.1, 0.475], [-d / 2 + 0.05, sy + 0.24, 0.45], [-d / 2 + 0.018, h - 0.04, 0.36], [-d / 2 + 0.012, h - 0.004, 0.24],
-    ], 3);
-    m.slot('shell').surface(14, line.length - 1, (u, v) => {
-        const [z, y, width] = line[Math.round(v * (line.length - 1))] as [number, number, number];
-        const s = 2 * u - 1, back = Math.max(0, Math.min(1, (y - sy) / 0.2)), curl = Math.abs(s) ** 3;
-        // the sides come up along the seat and forward along the back
-        return [s * width / 0.475 * w / 2, y + curl * (1 - back) * 0.055 * Math.min(1, v * 4), z + curl * back * 0.075];
-    }, {thickness: 0.007});
-    const under = m.slot('metal').box([0, sy - 0.045, 0.01], [0.26, 0.018, 0.24], {r: 0.004});
-    for (const x of [-1, 1]) {
-        for (const z of [-1, 1]) m.slot('legs').leg([x * 0.12, sy - 0.03, z * 0.11 + 0.01], [x * (w / 2 - 0.02), 0, z * (d / 2 - 0.035)], 0.016, 0.01);
-        under.tube([[x * 0.16, 0.27, -0.14], [-x * 0.16, 0.27, 0.15]], 0.004);
+    const m = new Model(), sy = 0.44, t = 0.007, lean = Math.tan(11 * RAD), zt = -d / 2 + 0.016, corner = 0.05, PER = 3;
+    const back = (y: number): number => zt + (h - y) * lean, zb = back(sy), bars: P2[] = [[d / 2 - 0.155, sy - 0.004], [zb + 0.125, sy - 0.012]];
+    // the middle line from the front edge to where the corners of the back begin, as [z, y]; the slot lies between the two points after the bend
+    const ctl: P2[] = [
+        [d / 2 - 0.004, sy - 0.034], [d / 2 - 0.022, sy - 0.007], [d / 2 - 0.07, sy + 0.003], ...bars, [zb + 0.066, sy - 0.007], [zb + 0.024, sy + 0.02],
+        [back(sy + 0.068) + 0.002, sy + 0.068], [back(sy + 0.112), sy + 0.112], [back((sy + h) / 2 + 0.03), (sy + h) / 2 + 0.03], [back(h - corner), h - corner],
+    ];
+    const rows = spline<P2>(ctl, PER).map(([z, y]): V3 => [z, y, 0]), slot = 7 * PER;
+    // the corners at the top are quarter circles
+    for (let k = 1; k <= 4; k++) {
+        const a = k / 4 * Math.PI / 2, y = h - corner + (corner - 0.003) * Math.sin(a);
+        rows.push([back(y), y, corner * (1 - Math.cos(a))]);
+    }
+    const n = rows.length - 1, nu = 10, wide = w - 0.012;
+    m.slot('shell').surface(nu, n, (u, v) => {
+        const j = Math.round(v * n), [z, y, cut] = rows[j]!, s = 2 * u - 1, up = Math.max(0, Math.min(1, (y - sy - 0.015) / 0.09)), rim = Math.abs(s) ** 4;
+        // the front corners are cut round too; the rims rise beside the seat and come forward beside the back
+        const front = 0.035 * (1 - Math.sqrt(1 - Math.max(0, 1 - j / PER) ** 2));
+        return [s * (wide / 2 - cut - front), y + (1 - up) * (0.005 * s * s + 0.028 * rim * Math.min(1, j / 4)), z + up * (0.012 * s * s + 0.04 * rim)];
+    }, {thickness: t, open: (i, j) => j >= slot && j < slot + PER && i >= 2 && i < nu - 2});
+    // the frame: two rails that fall to the back as the seat does, a leg at each end, the rear ones raked
+    const x = w / 2 - 0.042, [[zf, yf], [zr, yr]] = bars as [P2, P2], under = (z: number): number => yr + (yf - yr) * (z - zr) / (zf - zr) - t - 0.005;
+    const [z0, z1] = [d / 2 - 0.075, -d / 2 + 0.135], legs = m.slot('legs');
+    for (const z of [zf, zr]) m.slot('metal').box([0, under(z), z], [2 * x + 0.026, 0.006, 0.032], {r: 0.0015});
+    for (const s of [-1, 1]) {
+        legs.bar([[s * x, under(z0 + 0.016) - 0.019, z0 + 0.016], [s * x, under(z1 - 0.016) - 0.019, z1 - 0.016]], 0.026, 0.04, {r: 0.003});
+        legs.leg([s * x, under(z0) - 0.008, z0], [s * (x + 0.012), 0, d / 2 - 0.03], 0.013, 0.01, {square: true});
+        legs.leg([s * x, under(z1) - 0.008, z1], [s * (x + 0.012), 0, -d / 2 + 0.024], 0.013, 0.01, {square: true});
     }
     return m;
 }
@@ -316,15 +332,22 @@ function softChair({w, d, h}: ItemSize, p: Params): Model {
     return m;
 }
 
-/** Cantilever chair of bent steel tube. */
+/**
+ * Cantilever chair of one length of steel tube: two skids, up at the front and leaning in, back under the seat, and up again into a bow
+ * that is the grip. Seat and back are pads of their own, laid on the tube.
+ */
 function cantilever({w, d, h}: ItemSize): Model {
-    const m = new Model(), r = 0.0125, x = w / 2 - r, z0 = -d / 2 + r, z1 = d / 2 - r, tilt = 12.5, low = 0.52;
-    const half = (s: number): V3[] => [[s * x, h - 0.012, z0], [s * x, 0.45, z0 + (h - 0.45) * Math.tan(tilt * Math.PI / 180)], [s * x, 0.44, z1], [s * x, r, z1], [s * x, r, z0 + 0.03]];
-    m.slot('legs').tube(roundPath([...half(-1), ...half(1).reverse()], 0.07, 6), r, {sides: 10});
-    const seatBack = z0 + (h - 0.45) * Math.tan(tilt * Math.PI / 180);
-    m.slot('fabric').cushion([0, 0.448, (seatBack + z1) / 2], [w - 0.012, 0.035, z1 - seatBack - 0.06], {r: 0.015, crown: 0.008, bulge: 0.002, div: [4, 1, 4]});
-    m.slot('fabric').cushion([0, low, z0 + (h - low) * Math.tan(tilt * Math.PI / 180) + 0.004], [w + 0.0, (h - low) / Math.cos(tilt * Math.PI / 180) * 0.97, 0.04],
-        {tilt, r: 0.018, crown: 0.004, bulge: 0.004, div: [4, 4, 1]});
+    const m = new Model(), tube = m.slot('legs'), pad = m.slot('fabric'), r = 0.011, sy = 0.485, thick = 0.05, yu = sy - thick + 0.002 - r, tilt = 13;
+    const x0 = w / 2 - r, x1 = w / 2 - 0.05, x2 = x1 - 0.035, z0 = -d / 2 + r, z1 = d / 2 - r, lean = Math.tan(tilt * RAD), at = (y: number): number => z0 + (h - r - y) * lean;
+    // the front legs lean as the back does
+    const half = (s: number): V3[] => [[s * x0, r, z0], [s * x0, r, z1], [s * x1, yu, z1 - (yu - r) * lean], [s * x1, yu, at(yu)], [s * x2, h - r, z0]];
+    tube.tube(roundPath([...half(-1), ...half(1).reverse()], 0.06, 6), r, {sides: 10});
+    for (const z of [z1 - (yu - r) * lean - 0.08, at(yu) + 0.09]) tube.tube([[-x1, yu, z], [x1, yu, z]], r * 0.9, {sides: 8});
+    const sw = 2 * x1 + 0.07, back = at(yu) + 0.045;
+    pad.cushion([0, yu + r - 0.002, (d / 2 - 0.02 + back) / 2], [sw, thick, d / 2 - 0.02 - back], {r: 0.02, crown: 0.01, bulge: 0.003, div: [4, 1, 4]});
+    // the back pad leaves the bow free above it
+    const ph = Math.min(0.3, (h - sy) * 0.6), low = h - 0.06 - ph, deep = 0.04;
+    pad.cushion([0, low, at(low) + (r + deep / 2 - 0.003) / Math.cos(tilt * RAD)], [sw - 0.03, ph / Math.cos(tilt * RAD), deep], {tilt, r: 0.018, crown: 0.004, bulge: 0.004, div: [4, 4, 1]});
     return m;
 }
 
@@ -425,7 +448,7 @@ export const seating: ItemType[] = [
         symbol: ({w, d}) => new Plan().body(`M${-w / 2} ${d / 2}V0A${w / 2} ${d / 2} 0 0 1 ${w / 2} 0V${d / 2}z`).soft(rectPath(0, 0.045, w - 0.24, d - 0.18, 0.14)).paths,
     },
     {
-        id: 'armchair-wood', name: {de: 'Sessel mit Holzgestell', en: 'Easy chair, wooden frame'}, category: 'living', keywords: ['sessel', 'loungesessel', 'easy chair', 'holz'],
+        id: 'armchair-wood', name: {de: 'Sessel mit Holzgestell', en: 'Easy chair, wooden frame'}, category: 'living', modern: true, keywords: ['sessel', 'loungesessel', 'easy chair', 'holz'],
         size: {w: 0.7, d: 0.8, h: 0.8}, min: {w: 0.6, d: 0.7, h: 0.72}, max: {w: 0.9, d: 0.95, h: 1.05}, mount: 'floor',
         slots: [cover(fabric('#d8d0c2')), {id: 'legs', label: {de: 'Gestell', en: 'Frame'}, finish: wood('walnut')}],
         build: s => easyChair(s).parts(),
@@ -471,7 +494,7 @@ export const seating: ItemType[] = [
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.05)).soft(rectPath(0, 0, w - 0.08, d - 0.08, 0.04)).paths,
     },
     chair({
-        id: 'chair-wood', name: {de: 'Holzstuhl', en: 'Wooden chair'}, keywords: ['esszimmerstuhl', 'küchenstuhl', 'dining'],
+        id: 'chair-wood', name: {de: 'Holzstuhl', en: 'Wooden chair'}, keywords: ['esszimmerstuhl', 'küchenstuhl', 'dining'], modern: true,
         size: {w: 0.5, d: 0.5, h: 0.78}, min: {w: 0.42, d: 0.42, h: 0.7}, max: {w: 0.62, d: 0.6, h: 1},
         slots: [{id: 'frame', label: {de: 'Gestell', en: 'Frame'}, finish: wood()}, {id: 'fabric', label: {de: 'Sitz', en: 'Seat'}, finish: leather('#46301f')}],
         build: s => woodChair(s).parts(), symbol: chairSymbol(0.05),
@@ -479,8 +502,8 @@ export const seating: ItemType[] = [
     chair({
         id: 'chair-shell', name: {de: 'Schalenstuhl', en: 'Shell chair'}, keywords: ['esszimmerstuhl', 'kunststoffstuhl', 'dining'],
         size: {w: 0.48, d: 0.53, h: 0.82}, min: {w: 0.42, d: 0.46, h: 0.74}, max: {w: 0.6, d: 0.62, h: 0.95},
-        slots: [{id: 'shell', label: {de: 'Schale', en: 'Shell'}, finish: plastic('#e9e7e2')}, legSlot(wood('beech')), {id: 'metal', label: {de: 'Verstrebung', en: 'Bracing'}, finish: BLACK}],
-        build: s => shellChair(s).parts(), symbol: chairSymbol(0.12),
+        slots: [{id: 'shell', label: {de: 'Schale', en: 'Shell'}, finish: plastic('#e9e7e2')}, legSlot(wood('beech')), {id: 'metal', label: {de: 'Sitzträger', en: 'Seat supports'}, finish: BLACK}],
+        build: s => shellChair(s).parts(), symbol: chairSymbol(0.05),
     }),
     chair({
         id: 'chair-soft', name: {de: 'Polsterstuhl', en: 'Upholstered chair'}, keywords: ['esszimmerstuhl', 'armlehnstuhl', 'dining', 'polster'],

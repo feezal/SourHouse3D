@@ -6,8 +6,10 @@ import {hangs} from '../geom/hanging.ts';
 import type {Editor} from '../app/editor.ts';
 import {poseOf} from '../build/motion.ts';
 import {isGround, type HouseModel, type Part} from '../build/types.ts';
+import {isShown} from '../catalog/fixed.ts';
 import {itemType, lightsOf} from '../catalog/index.ts';
 import {beamOf} from '../catalog/projection.ts';
+import {dormerWindows, pointedAt, windowPart} from '../geom/dormer-windows.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import type {MeshData} from '../geom/mesh.ts';
 import {openingPlace} from '../geom/openings.ts';
@@ -86,6 +88,8 @@ export class HouseScene {
     #lampsOn: (ref: EntityRef) => {color: string; power: number} | null = () => null;
     #raycaster = new Raycaster();
     #within = false;
+    /** the pieces that are switched off with the furniture: not seen, and nobody bumps into them */
+    #gone: ReadonlySet<Id> = new Set();
     /** the house as it is, for a picture: every storey, the roof on, no wall out of the way */
     whole = false;
     #geometries = new Geometries();
@@ -368,7 +372,8 @@ export class HouseScene {
             };
         });
         const without = indoors ? [] : levelRooms(doc, level.id).exteriors, blocks: Block[] = [], pieces: Block[] = [];
-        if (s.showFurniture) for (const i of Object.values(doc.items)) {
+        for (const i of Object.values(doc.items)) {
+            if (this.#gone.has(i.id)) continue;
             const type = itemType(i.type), z0 = (doc.levels.find(l => l.id === i.levelId)?.elevation ?? floor) + i.elevation;
             // a tree reaches past the storey it stands on; what hangs on a wall goes with it
             if ((i.levelId !== level.id && (z0 > floor || z0 + i.h < floor + 0.3)) || i.hidden || (type?.mount === 'wall' && i.elevation > 0.9) || i.h < 0.06) continue;
@@ -421,6 +426,7 @@ export class HouseScene {
         const e = this.#editor, s = e.settings, doc = e.store.doc;
         const current = doc.levels.find(l => l.id === e.store.levelId);
         const walk = s.camera === 'walk' || this.#within || this.whole, held = this.#held();
+        this.#switch(doc, held);
         doc.levels.forEach((l, i) => {
             const g = this.#levels.get(l.id);
             if (!g) return;
@@ -439,7 +445,7 @@ export class HouseScene {
             }
             else if (role === 'ceiling') on = s.showCeilings || walk;
             else if (ref.kind === 'item') {
-                on = s.showFurniture || walk;
+                on = this.whole || !this.#gone.has(ref.id);
                 const w = x.wallId ? this.#walls.get(x.wallId) : undefined;
                 if (on && w && w.now < Math.min(w.top - 0.02, w.level.elevation + (doc.items[ref.id]?.elevation ?? 0) + 0.1)) on = held.has(ref.id);
             }
@@ -448,6 +454,19 @@ export class HouseScene {
                 this.changed = true;
             }
         }
+    }
+
+    #switch(doc: HomeDoc, held: ReadonlySet<Id>): void {
+        const gone = new Set(this.#editor.settings.showFurniture ? [] : Object.values(doc.items).filter(i => !isShown(i, false, held)).map(i => i.id));
+        if (gone.size === this.#gone.size && [...gone].every(id => this.#gone.has(id))) return;
+        this.#gone = gone;
+        // what stands in the way is another matter now
+        this.#room = {model: null, lists: new Map()};
+        this.relight();
+    }
+    /** Is a piece there, as far as the switch for the furniture goes? */
+    there(id: Id): boolean {
+        return this.whole || !this.#gone.has(id);
     }
 
     /** What one works on is seen whatever its wall does: what is selected, the piece in the hand, the screen a projector looks at. */
@@ -467,7 +486,7 @@ export class HouseScene {
         const e = this.#editor;
         if (e.settings.levels !== 'current' || /roof|dormer/.test(e.tool?.id ?? '')) return false;
         const ground = groundRoofs(e.store.doc);
-        return !e.store.selection.some(r => (r.kind === 'roof' && !ground.has(r.id)) || r.kind === 'dormer' || r.kind === 'roofWindow');
+        return !e.store.selection.some(r => (r.kind === 'roof' && !ground.has(r.id)) || r.kind === 'dormer' || r.kind === 'dormerWindow' || r.kind === 'roofWindow');
     }
     /** A roof on its way in or out is see-through and lets the sun in. */
     #veil(x: Entry, now: number): void {
@@ -596,9 +615,11 @@ export class HouseScene {
             const {role, ref} = e.part;
             if (role !== 'glass' || !(ref.kind === 'opening' || ref.kind === 'roofWindow' || ref.kind === 'dormer')) continue;
             e.box ??= new Box3().setFromArray(e.shape.positions);
-            const box = e.box.clone().applyMatrix4(e.mesh.matrixWorld), f = found.get(ref.id);
+            // each window of a dormer lets in light of its own
+            const key = ref.kind === 'dormer' && windowPart(ref.part ?? '').id ? `${ref.id}:${windowPart(ref.part!).id}` : ref.id;
+            const box = e.box.clone().applyMatrix4(e.mesh.matrixWorld), f = found.get(key);
             if (f) f.box.union(box);
-            else found.set(ref.id, {e, box});
+            else found.set(key, {e, box});
         }
         return [...found].flatMap(([id, {e, box}]): Pane[] => {
             const o = doc.openings[id], wall = o ? doc.walls[o.wallId] : undefined, size = box.getSize(new Vector3());
@@ -607,7 +628,8 @@ export class HouseScene {
             if (normal.lengthSq() < 1e-9) return [];
             normal.normalize();
             const across = Math.abs(normal.x) > Math.abs(normal.z) ? [size.z, size.x] : [size.x, size.z];
-            const shutter = (o ?? doc.roofWindows[id])?.shutter ?? doc.dormers[id]?.window?.shutter;
+            const {ref} = e.part, dormer = ref.kind === 'dormer' ? doc.dormers[ref.id] : undefined, own = windowPart(ref.part ?? '').id;
+            const shutter = dormer ? dormerWindows(dormer).find(w => w.id === own)?.shutter : (o ?? doc.roofWindows[id])?.shutter;
             return [{
                 id, levelId: e.part.levelId, centre: box.getCenter(new Vector3()), normal, open: 1 - (shutter?.closed ?? 0),
                 // an open leaf reaches into the room: the hole in the wall counts
@@ -651,7 +673,7 @@ export class HouseScene {
             const e = h.object.userData.entry as Entry | undefined;
             const normal = h.normal?.clone().transformDirection(h.object.matrixWorld) ?? new Vector3(0, 1, 0);
             if (e) {
-                yield {ref: e.part.ref, point: h.point, normal, part: e.part};
+                yield {ref: pointedAt(e.part.ref), point: h.point, normal, part: e.part};
                 continue;
             }
             const wallId = h.object.userData.wallId as Id | undefined;
@@ -673,6 +695,7 @@ export class HouseScene {
         const things = new Map<string, Entry[]>();
         for (const e of this.#entries.values()) {
             const {role, ref} = e.part, item = ref.kind === 'item';
+            if (item && this.#gone.has(ref.id)) continue;
             if (!item && !['stair', 'wall', 'glass', 'frame', 'railing', 'barrier', 'roof-lining'].includes(role)) continue;
             // its sides are closed anyway (Walker), and its posts stand beside the way onto it
             if (role === 'railing' && ref.kind === 'stair') continue;
@@ -718,12 +741,12 @@ export class HouseScene {
     /** What one can stand on. */
     ground(): Ground {
         if (this.#room.model !== this.#model) this.#room = {model: this.#model, lists: new Map()};
-        return this.#room.ground ??= new Ground(this.#editor.store.doc, this.#model?.parts ?? []);
+        return this.#room.ground ??= new Ground(this.#editor.store.doc, (this.#model?.parts ?? []).filter(p => p.ref.kind !== 'item' || !this.#gone.has(p.ref.id)));
     }
     /** All visible meshes of an entity (and the caps of a cut wall). */
     meshesOf(ref: EntityRef): Mesh[] {
         const out: Mesh[] = [];
-        for (const e of this.#entries.values()) if (e.part.ref.kind === ref.kind && e.part.ref.id === ref.id && e.mesh.visible && e.mesh.parent?.visible) out.push(e.mesh);
+        for (const e of this.#entries.values()) if ((e.part.ref.kind === ref.kind && e.part.ref.id === ref.id || ref.kind === 'dormerWindow' && pointedAt(e.part.ref).id === ref.id) && e.mesh.visible && e.mesh.parent?.visible) out.push(e.mesh);
         const cap = ref.kind === 'wall' ? this.#walls.get(ref.id)?.cap : null;
         if (cap) out.push(cap);
         return out;

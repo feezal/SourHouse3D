@@ -1,6 +1,7 @@
 // The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
 import {RAMP_SIDES} from '../../geom/outside.ts';
 import {itemType, slotsOf} from '../../catalog/index.ts';
+import {builtAs, windowPart} from '../../geom/dormer-windows.ts';
 import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
 import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
@@ -11,7 +12,7 @@ import {finishLook, finishParams, materialDef} from '../../materials/index.ts';
 import type {MaterialUse} from '../../materials/types.ts';
 import {coatOf, dormerFrameCoat, fasciaCoat, openingCoats, openingSet, railingCoat, roofWindowCoat, shutterColor} from '../coats.ts';
 import {DEFAULTS, onLevel} from '../doc.ts';
-import type {EntityKind, EntityRef, Finish, HomeDoc, Id, Room, Wall} from '../types.ts';
+import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Room, Wall} from '../types.ts';
 import {axisAt, axisLength, axisSegments, outerSide, plainWalls} from './lines.ts';
 
 type Side = 'left' | 'right';
@@ -31,10 +32,19 @@ export function outsideOf(doc: HomeDoc, w: Wall): Side | null {
 
 /** what is painted of a dormer's window is all of it */
 const WINDOW_PARTS = ['frame', 'leaf', 'glass', 'handle', 'shutter'];
+/** the boards at the eaves and verges of a dormer */
+const EDGES = ['trim', 'fascia'];
+/** The windows of a dormer a part means: `frame` the one that goes by the dormer's id, `frame:w2` the one of that id, `frame:*` all of them. */
+function windowsMeant(x: Dormer, part: string): DormerWindow[] {
+    const {id} = windowPart(part), all = [...(x.window ? [x.window] : []), ...(x.moreWindows ?? [])];
+    if (id === '*') return all;
+    const one = all.find(w => w.id === id);
+    return one ? [one] : id === undefined ? all.slice(0, 1) : [];
+}
 
 /** What a surface wears now, for the eyedropper. */
-export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
-    const part = r.part ?? '';
+export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
+    const r = builtAs(ref), part = r.part ?? '';
     switch (r.kind) {
         case 'wall': {
             const w = doc.walls[r.id], own = part === 'left' ? w?.finishLeft : part === 'right' ? w?.finishRight : w?.finishTop;
@@ -57,8 +67,10 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
             return (part === 'risers' ? s?.risers : part === 'structure' ? s?.structure : undefined) ?? s?.treads ?? null;
         }
         case 'dormer': {
-            const win = doc.dormers[r.id]?.window;
-            if (win && WINDOW_PARTS.includes(part)) return dormerFrameCoat(win);
+            const x = doc.dormers[r.id], win = x && windowsMeant(x, part)[0], what = windowPart(part).part;
+            if (win && what === 'shutter') return win.shutter ? {material: 'metal-painted', color: shutterColor(win.shutter)} : null;
+            if (win && WINDOW_PARTS.includes(what)) return dormerFrameCoat(win);
+            if (x && EDGES.includes(part)) return fasciaCoat({...doc.roofs[x.roofId], ...(x.fasciaColor ? {fasciaColor: x.fasciaColor} : {})});
             return (part === 'cheeks' ? doc.dormers[r.id]?.cheeks : doc.dormers[r.id]?.covering) ?? null;
         }
         case 'opening': {
@@ -74,8 +86,8 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
 }
 
 /** Puts a finish on one surface. false: there is nothing to paint. */
-export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
-    const part = r.part ?? '', own = (): Finish => structuredClone(f);
+export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
+    const r = builtAs(ref), part = r.part ?? '', own = (): Finish => structuredClone(f);
     switch (r.kind) {
         case 'wall': {
             const w = d.walls[r.id];
@@ -118,10 +130,18 @@ export function paintSurface(d: HomeDoc, r: EntityRef, f: Finish): boolean {
         case 'dormer': {
             const x = d.dormers[r.id];
             if (!x) return false;
-            if (WINDOW_PARTS.includes(part)) {
-                if (!x.window) return false;
-                x.window.frameColor = coatOf(f, 'window');
-            } else if (part === 'inside') {
+            const wins = windowsMeant(x, part), what = windowPart(part).part;
+            if (what === 'shutter') {
+                const all = wins.flatMap(w => w.shutter ?? []);
+                for (const s of all) s.color = finishLook(f).color;
+                return all.length > 0;
+            }
+            if (WINDOW_PARTS.includes(what)) {
+                for (const w of wins) w.frameColor = coatOf(f, 'window');
+                return wins.length > 0;
+            }
+            if (EDGES.includes(part)) x.fasciaColor = coatOf(f, 'fascia');
+            else if (part === 'inside') {
                 // the inside of a dormer is the roof's lining
                 const roof = d.roofs[x.roofId];
                 if (!roof) return false;

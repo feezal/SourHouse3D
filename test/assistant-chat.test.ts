@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {anthropic, kept} from '../src/assistant/anthropic.ts';
-import {Chat, type Answer, type Entry} from '../src/assistant/chat.ts';
+import {Chat, type Answer, type Entry, type Going} from '../src/assistant/chat.ts';
 import type {Draft, Kept, Keeper} from '../src/assistant/keep.ts';
 import {operationText, systemText} from '../src/assistant/knowledge.ts';
 import {recap} from '../src/assistant/recap.ts';
@@ -197,6 +197,36 @@ describe('the conversation', () => {
         expect(s.opened.at(-1)).toMatchObject({head: 'head', said: [{say: expect.anything()}, {answer: expect.anything()}]});
         again.reset();
         await vi.waitFor(() => expect(stored).toBeNull());
+    });
+    it('goes on by itself after the phone has thrown the page away, but not for ever, and not when the person has left it', async () => {
+        const {keeper} = shelf();
+        let broken: ReturnType<Going['read']> = null;
+        const going: Going = {read: () => broken, write: b => void (broken = b)};
+        const dead = () => new Promise<Turn>(() => undefined);
+        const s = setup(() => turn('tools', build('a', 'Haus', HOUSE)), dead, dead, hear => { hear.text('Fertig.'); return turn('done'); });
+        const page = () => new Chat(s.editor, s.provider, async () => null, keeper, null, null, null, () => 0, going);
+        void page().send('Bau');
+        await vi.waitFor(() => expect(s.log).toHaveLength(2));
+        expect(broken).toMatchObject({times: 0});
+        void page().wake();
+        await vi.waitFor(() => expect(broken).toMatchObject({times: 1}));
+        const third = page();
+        await third.wake();
+        expect(third.entries).toHaveLength(2);
+        expect(third.entries.at(-1)).toMatchObject({end: 'done', pieces: [{summary: 'Haus', state: 'done'}, {text: 'Fertig.'}]});
+        expect(broken).toBeNull();
+        // again and again, long ago, or left by the person: then it waits for a tap
+        const again = setup(dead), other = shelf(), make = () => new Chat(again.editor, again.provider, async () => null, other.keeper, null, null, null, () => 0, going);
+        void make().send('Bau');
+        await vi.waitFor(() => expect(other.all.size).toBe(1));
+        const was = broken!;
+        for (const b of [{...was, times: 3}, {...was, at: Date.now() - 3_600_000}, null]) {
+            broken = b;
+            const c = make();
+            await c.wake();
+            expect(c.busy).toBe(false);
+            expect(c.entries.at(-1)).toMatchObject({end: 'lost'});
+        }
     });
     it('does not go on with a conversation about another house', async () => {
         const s = setup(() => turn('done'));
@@ -440,7 +470,7 @@ describe('what goes to the model', () => {
     });
     it('knows every type of the catalogue and says the same every time', () => {
         const text = systemText();
-        for (const t of allItemTypes()) if (!t.id.startsWith('asset:')) expect(text).toContain(`\n${t.id}|`);
+        for (const t of allItemTypes()) if (!t.id.startsWith('asset:')) expect(text, t.id).toMatch(new RegExp(`[:;] ${t.id}[\\^*]? `));
         expect(systemText()).toBe(text);
         expect(operationText()).toContain('at: Point');
         expect(text).not.toContain('undefined');

@@ -1,8 +1,11 @@
 // Ctrl+K: one field for every command, tool, piece of furniture and material, in both languages.
 import {css, html, nothing} from 'lit';
+import {sizesFor} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
+import {findItems, fold} from '../catalog/search.ts';
 import {allMaterials} from '../materials/index.ts';
-import {language, t} from '../i18n/index.ts';
+import {groupOf} from '../catalog/groups.ts';
+import {language, t, tx} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
 import {commands} from './commands.ts';
 import {chooseFinish} from './painting.ts';
@@ -12,7 +15,6 @@ import './icons.ts';
 
 interface Entry { group: string; label: string; hay: string; icon: string; hint?: string; disabled?: boolean; run(): void }
 
-const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
 
 export class Palette extends ShElement {
     static override properties = {query: {state: true}, cursor: {state: true}};
@@ -59,10 +61,6 @@ export class Palette extends ShElement {
         for (const l of doc.levels) for (const x of placesOn(doc, l.id)) {
             out.push({group: 'ui.search.places', label: x.name, hay: `${x.name} ${l.name} ${t('ui.search.places.words')}`, icon: 'cube', hint: l.name, run: () => showPlace(editor, x.id)});
         }
-        for (const x of offeredTypes(doc)) {
-            out.push({group: 'ui.search.items', label: x.name[lang], hay: `${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`, icon: 'item',
-                hint: t(`ui.cat.${x.category}`), run: () => placeItem(editor, x.id)});
-        }
         for (const m of allMaterials()) {
             out.push({group: 'ui.materials', label: m.name[lang], hay: `${m.name.de} ${m.name.en} ${m.keywords?.join(' ') ?? ''} ${m.id}`, icon: 'paint',
                 hint: t(`ui.mat.${m.category}`), run: () => chooseFinish(editor, {material: m.id})});
@@ -78,6 +76,13 @@ export class Palette extends ShElement {
             if (!words.every(w => hay.includes(w))) return null;
             return {e, score: label.startsWith(words[0]!) ? 0 : label.includes(words[0]!) ? 1 : 2};
         }).filter(x => x !== null);
+        // the things of the catalogue are found by the catalogue's own search, so both find the same and in the same order
+        const lang = language(), {editor} = this;
+        for (const h of findItems(offeredTypes(editor.store.doc), {text: this.query}, lang).slice(0, 30)) {
+            const size = h.size === undefined ? undefined : sizesFor(h.type)[h.size];
+            scored.push({score: h.score < 2 ? 0 : h.score < 4 ? 1 : 2, e: {group: 'ui.search.items', label: size ? `${h.type.name[lang]}, ${tx(size.label)}` : h.type.name[lang], hay: '', icon: 'item', hint: tx(groupOf(h.type).name),
+                run: () => placeItem(editor, h.type.id, size && {size: size.size, ...(size.params ? {params: size.params} : {})})}});
+        }
         return scored.sort((a, b) => a.score - b.score).slice(0, 50).map(x => x.e);
     }
     #close(): void {

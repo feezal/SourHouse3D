@@ -6,6 +6,7 @@ import {onAssets} from '../io/assets.ts';
 import {drawn} from '../io/pictures.ts';
 import {freed} from '../io/read-picture.ts';
 import {ownKey} from '../io/own-export.ts';
+import {WEAK} from './weak.ts';
 
 /** Pixels of all pictures together: about 250 MB of a graphics card, or 60 on a phone. */
 const ROOM = {strong: 48e6, weak: 12e6};
@@ -22,7 +23,7 @@ export class OwnPictures {
     #off: () => void;
     #hidden = false;
     #blank: DataTexture | null = null;
-    #weak = typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || ((navigator as {deviceMemory?: number}).deviceMemory ?? 8) <= 4);
+    #weak = WEAK;
 
     constructor(onChange: () => void) {
         this.#onChange = onChange;

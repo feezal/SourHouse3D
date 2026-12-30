@@ -2,7 +2,7 @@
 import {boundsOf, dist, lerp, nearestOnSegment, pointInPolygon, type Bounds} from '../geom/vec.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {onLevel} from '../model/doc.ts';
-import type {HomeDoc, Id, Pt, Room} from '../model/types.ts';
+import type {HomeDoc, Id, Item, Pt, Room} from '../model/types.ts';
 import {itemRect} from './geometry.ts';
 import type {PlanText} from './scene.ts';
 
@@ -31,10 +31,10 @@ function freeAt(p: Pt, room: Pick<Room, 'polygon' | 'holes'>, H: number): {w: nu
     return {w: both(out.l, out.r), h: both(out.u, out.d)};
 }
 
-export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, furniture: boolean, off: boolean, lines: readonly [Pt, Pt][], keep?: ReadonlyMap<string, Pt>): void {
+export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, there: (i: Item) => boolean, off: boolean, lines: readonly [Pt, Pt][], keep?: ReadonlyMap<string, Pt>): void {
     const things: Bounds[] = [];
     // rugs and the like are written on; what hangs is drawn dashed and is in the way all the same
-    if (furniture) for (const i of onLevel(doc.items, levelId)) if ((off || !i.hidden) && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
+    for (const i of onLevel(doc.items, levelId)) if (there(i) && (off || !i.hidden) && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
     for (const s of onLevel(doc.stairs, levelId)) { const b = !s.hidden && boundsOf(stairLayoutOf(doc, s).outline); if (b) things.push(b); }
     // a ridge must not strike a name out
     for (const [a, b] of lines) {

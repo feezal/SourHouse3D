@@ -4,7 +4,7 @@ import type {Editor} from '../app/editor.ts';
 import {t, tx} from '../i18n/index.ts';
 import {sizesFor} from '../catalog/index.ts';
 import type {ItemType} from '../catalog/types.ts';
-import type {EntityKind, EntityRef, HomeDoc} from '../model/types.ts';
+import type {EntityRef, HomeDoc, RefKind} from '../model/types.ts';
 import type {PlanPointer} from '../tools/types.ts';
 import {commands} from './commands.ts';
 import {ICONS} from './icons.ts';
@@ -37,7 +37,7 @@ const LOOK = lines('edit.below', 'view.selection');
 const KEEP = lines('edit.lock', 'edit.hide');
 const DELETE = lines('edit.delete');
 
-export type MenuKey = EntityKind | 'drawnRoom' | 'many' | 'empty' | 'storey';
+export type MenuKey = RefKind | 'drawnRoom' | 'many' | 'empty' | 'storey';
 export const MENUS: Record<MenuKey, readonly Block[]> = {
     item: [lines('stair.convert', 'stair.convertAll', 'tree.candles', 'charger.plug', 'charger.unplug'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror', 'edit.replace'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     wall: [{head: 'ui.menu.add', lines: [['tool.opening', 'ui.tool.opening.short']]}, lines('kind.split', 'view.materials'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
@@ -47,6 +47,8 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     drawnRoom: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), lines('edit.duplicate', 'edit.copy'), LOOK, KEEP, DELETE],
     roof: [lines('ramp.fromRoof'), {head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
     dormer: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    // it has no name, and is locked with its dormer
+    dormerWindow: [lines('edit.duplicate', 'edit.copy'), LOOK, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     stair: [lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     zone: [lines('ramp.turn'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],

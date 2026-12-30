@@ -7,7 +7,7 @@ import {isOwn} from '../catalog/types.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Raster} from '../materials/types.ts';
 import {COLLECTION} from '../model/doc.ts';
-import type {EntityBase, Finish, HomeDoc, Id, Item, Opening} from '../model/types.ts';
+import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Opening} from '../model/types.ts';
 import {itemName, nameOf, openingName} from './entities.ts';
 import {writeGlb, type GlbImage, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append} from './meshes.ts';
@@ -58,7 +58,7 @@ export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode =
         for (const p of model.parts) if (p.levelId === level.id) things.set(`${p.ref.kind}:${p.ref.id}`, [...(things.get(`${p.ref.kind}:${p.ref.id}`) ?? []), p]);
         const children: GlbNode[] = [];
         for (const parts of things.values()) {
-            const {kind, id} = parts[0]!.ref, e = (doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)[id];
+            const {id} = parts[0]!.ref, kind = parts[0]!.ref.kind as EntityKind, e = (doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)[id];
             const by = new Map<number, {b: MeshBuilder; uv: number[]}>();
             for (const p of parts) {
                 const m = await material(p), at = by.get(m) ?? {b: new MeshBuilder(), uv: []}, metres = (await paint(p.finish))?.metres ?? [1, 1];

@@ -1,9 +1,13 @@
 // What the model knows before the first word: how the plan works, what can be done, what there is to build with. The same text for
 // every conversation (it is cached), so nothing about the house or the person stands in here.
-import {builtInTypes} from '../catalog/index.ts';
+import {builtInTypes, sizesFor} from '../catalog/index.ts';
 import {gridText} from '../catalog/grid.ts';
-import {allMaterials} from '../materials/index.ts';
-import {paramText} from './describe.ts';
+import {AREAS, givenHome, groupNamed, groupOf} from '../catalog/groups.ts';
+import {findItems, type Hit} from '../catalog/search.ts';
+import type {ItemType} from '../catalog/types.ts';
+import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
+import type {MaterialDef} from '../materials/types.ts';
+import {paramText, said, surfacesText, typeName} from './describe.ts';
 import {MANY, OPERATIONS, REPEAT} from './operations.ts';
 import type {Schema} from './schema.ts';
 
@@ -32,34 +36,91 @@ function field(name: string, s: Schema, needed: boolean): string {
     return `${name}${needed ? '' : '?'}: ${type}${note}`;
 }
 export const operationText = (): string => Object.entries(OPERATIONS).map(([op, o]) =>
-    `### ${op}\n${o.about}\n${Object.entries(o.fields).map(([k, v]) => field(k, v, o.need.includes(k))).join('; ')}`).join('\n');
+    `### ${op}\n${o.about}\n${Object.entries(o.fields).filter(([k, v]) => !o.like || OPERATIONS[o.like]!.fields[k] !== v).map(([k, v]) => field(k, v, o.need.includes(k))).join('; ')}${o.like ? `; and the fields of ${o.like}` : ''}`).join('\n');
 
 /** the usual value comes first, or in brackets */
 /** of no use to somebody who copies a photo */
 const dull = new Set(['seed']);
 
+/** All a type has to say: what `details` answers with. `drive`: the cars' common parameter has been said already. */
+function typeLine(t: ItemType, drive = false): string {
+    const line = [
+        typeName(t.id), t.name.en, [t.size.w, t.size.d, t.size.h].map(v => Math.round(v * 1000) / 1000).join('×') + (t.mount === 'floor' ? '' : ` ${t.mount}`),
+        t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id) && !(drive && p.id === 'drive') && !(p.type === 'select' && p.options.length < 2)).map(p => (p.type === 'grid' ? gridText(t.grid!, p) : `${paramText(p)}${p.id === 'drive' ? ' (every car)' : ''}`)).join(' '),
+    ];
+    while (!line.at(-1)) line.pop();
+    return line.join('|');
+}
+/** Every built-in type in full, by its category. It is no longer in the instructions (the index is); `details` hands out lines of it. */
 export function catalogueText(): string {
     const groups = new Map<string, string[]>();
     // not what an add-on set brings: this text is the same for everybody
     let drive = false;
     for (const t of builtInTypes()) {
         // all cars have it, and it is said once
-        const cars = t.params?.some(p => p.id === 'drive') ?? false, said = cars && drive;
+        const cars = t.params?.some(p => p.id === 'drive') ?? false;
+        groups.set(t.category, [...(groups.get(t.category) ?? []), typeLine(t, cars && drive)]);
         drive ||= cars;
-        const line = [
-            t.id, t.name.en, [t.size.w, t.size.d, t.size.h].map(v => Math.round(v * 1000) / 1000).join('×') + (t.mount === 'floor' ? '' : ` ${t.mount}`),
-            t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id) && !(said && p.id === 'drive') && !(p.type === 'select' && p.options.length < 2)).map(p => (p.type === 'grid' ? gridText(t.grid!, p) : `${paramText(p)}${p.id === 'drive' ? ' (every car)' : ''}`)).join(' '),
-        ];
-        while (!line.at(-1)) line.pop();
-        groups.set(t.category, [...(groups.get(t.category) ?? []), line.join('|')]);
     }
     return [...groups].map(([g, lines]) => `### ${g}\n${lines.join('\n')}`).join('\n');
 }
-export const materialText = (): string => allMaterials().map(m => {
+const sizeText = (t: ItemType): string => [t.size.w, t.size.d, t.size.h].map(v => Math.round(v * 1000) / 1000).join('×');
+/** whether an id says what the thing is: then its name need not stand beside it */
+function says(id: string, name: string): boolean {
+    const hay = id.replace(/-/g, ' ').toLowerCase();
+    return name.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(Boolean).every(word => hay.includes(word.slice(0, 4)));
+}
+/**
+ * The catalogue as the instructions have it: every built-in type by its group, with its size and the names of its parameters, and nothing a
+ * model needs only while it colours or sets one. The same text for everybody and every time: nothing of the house, of installed models or of add-on sets.
+ */
+export function catalogueIndex(): string {
+    const all = builtInTypes(), entry = (t: ItemType): string => {
+        const params = (t.params ?? []).filter(p => !dull.has(p.id) && !(p.type === 'select' && p.options.length < 2)).map(p => p.id);
+        return `${t.id}${t.mount === 'wall' ? '^' : t.mount === 'ceiling' ? '*' : ''}${says(t.id, t.name.en) ? '' : ` (${t.name.en})`} ${sizeText(t)}${params.length ? ` [${params.join(',')}]` : ''}`;
+    };
+    return AREAS.map(a => `## ${a.id}\n${a.groups.map(g => {
+        const order = (t: ItemType) => { const i = g.ids.indexOf(t.id); return i < 0 ? g.ids.length : i; };
+        return `${g.id}: ${all.filter(t => givenHome(t) === g).toSorted((x, y) => order(x) - order(y)).map(entry).join('; ')}`;
+    }).join('\n')}`).join('\n');
+}
+/** What `details` says of types, materials and groups; an id nobody knows is answered with what comes close. `types`: what can be placed in this house. */
+export function detailsText(ids: readonly string[], types: readonly ItemType[]): string {
+    return ids.map(raw => {
+        const id = raw.trim(), type = types.find(t => t.id === id || typeName(t.id) === id), group = groupNamed(id);
+        if (type) {
+            const sizes = sizesFor(type);
+            return `${typeLine(type)}${sizes.length ? `\n  ready-made sizes: ${sizes.map(s => `${typeof s.label === 'string' ? s.label : s.label.en} = ${sizeOf(s.size)}`).join('; ')}` : ''}${type.id.startsWith('asset:') ? `\n  surfaces: ${surfacesText(type, true)}` : ''}`;
+        }
+        if (hasMaterial(id)) return materialLine(materialDef(id));
+        if (group) return `### ${group.id}\n${types.filter(t => groupOf(t) === group).toSorted((x, y) => (group.ids.indexOf(x.id) + 1 || 1e6) - (group.ids.indexOf(y.id) + 1 || 1e6)).map(t => typeLine(t)).join('\n')}`;
+        const near = findItems(types, {text: id.replace(/[^a-z0-9]+/gi, ' ')}, 'en').slice(0, 8).map(h => typeName(h.type.id));
+        const stuff = allMaterials().filter(m => m.id.includes(id.split('-')[0]!) || m.category === id).map(m => m.id);
+        return `${id}: there is no such type, material or group${near.length ? `; similar types: ${near.join(', ')}` : ''}${stuff.length ? `; similar materials: ${stuff.join(', ')}` : ''}`;
+    }).join('\n');
+}
+const sizeOf = (s: {w: number; d: number; h: number}): string => [s.w, s.d, s.h].map(v => Math.round(v * 1000) / 1000).join('×');
+function materialLine(m: MaterialDef): string {
     const line = [m.id, m.name.en, m.uses.join(','), `${m.color}${m.tintable ? '' : ' fixed'}`, (m.params ?? []).filter(p => !dull.has(p.id)).map(paramText).join(' '), (m.presets ?? []).map(p => p.id).join(',')];
     while (!line.at(-1)) line.pop();
     return line.join('|');
-}).join('\n');
+}
+/** Every material in full; `details` hands out lines of it. */
+export const materialText = (): string => allMaterials().map(materialLine).join('\n');
+/** The materials as the instructions have them: what there is for which use. */
+export function materialIndex(): string {
+    const uses = new Map<string, string[]>();
+    for (const m of allMaterials()) for (const u of m.uses) uses.set(u, [...(uses.get(u) ?? []), `${m.id}${m.tintable ? '' : '!'}`]);
+    return [...uses].map(([u, ids]) => `${u}: ${ids.join(' ')}`).join('\n');
+}
+/** What `find_items` answers: the hits of the catalogue's own search, each with where it is at home and the ready-made size that was asked for. */
+export function foundText(hits: readonly Hit[], most = 40): string {
+    const lines = hits.slice(0, most).map(h => {
+        const size = h.size === undefined ? undefined : sizesFor(h.type)[h.size], g = groupOf(h.type);
+        return `${typeName(h.type.id)}${h.type.mount === 'floor' ? '' : h.type.mount === 'wall' ? '^' : '*'} ${said(h.type.name.en)} ${sizeText(h.type)} ${g.area}/${g.id}${size ? `; comes as ${typeof size.label === 'string' ? size.label : size.label.en}: w ${size.size.w}, d ${size.size.d}, h ${size.size.h}${size.params ? `, params ${JSON.stringify(size.params)}` : ''}` : ''}`;
+    });
+    return `${lines.join('\n')}${hits.length > most ? `\n… and ${hits.length - most} more: narrow it down` : ''}`;
+}
 
 export const systemText = (): string => `You are the assistant in SourHouse3D, a program in which people model their own house: storeys, walls, roof, stairs, doors and windows, furniture, surfaces, garden. You build and change the house with your tools; the person watches it happen in the plan and in 3D. They are often not architects. It is a CAD program: measures the person gives are kept to the millimetre.
 
@@ -102,6 +163,8 @@ A conversation ends some day, the notes stay with the house, and the person read
 - Things on a storey: position is the middle of the thing on the plan. The front looks to the bottom at facing "bottom". \`back_to\` "left" puts its back against the left wall, so it looks to the right. w is along its front, d from back to front.
 - Usual in German houses, when nothing else is known: outer walls 0.365, bearing inner walls 0.24 or 0.175, partitions 0.115, clear height 2.5, roof pitch 38, window 1.2 high with its sill at 0.9.
 - Leave 0.6 to walk, 0.9 in front of doors, 0.7 around a table.
+- Parts of the outside are catalogue things too. chimney and tv-aerial: \`at\` and \`above_roof\` (body of a chimney: clinker, brick, plaster, roof-slate or roof-metal). awning: on the wall with \`back_to\`, w wide, d = how far it reaches out, h = its fall from the case down to the front edge, \`elevation\` = that front edge; without h and elevation a new one starts below a low eave by itself. porch and terrace-roof: back against the wall, h = height at the wall; a side without glass is open (left, right: false; front: open), overLeft/overRight/overFront let the roof stand out over it. Their roof is frosted glass; params roof "solid" makes it a closed panel that nothing shows through (slot cover, give it the colour of the frame), for a roof of sheet metal, sandwich panels or wood. garden-gate: the gate in a fence, never a railing or a door; \`at\` the middle of the gap between the two fence ends (end the fence lines there), \`facing\` to the street, w = the whole gap with its two posts (posts: false when it hangs on the fence's own), h = top of the posts, d = their thickness; params leaves one/two, filling bars/slats/panel, hinge left/right as seen from the front, opens back/front, open = degrees it stands open (0 closed); slots leaf, infill, posts take a metal colour or wood. satellite-dish: on a wall, or params mount "mast" with \`on\` a chimney. Snow guards, gutters and downpipes are fields of the roof.
+- For a shape the catalogue lacks (pier, plinth, slab, step, casing, box) use block or cylinder with finishes {all: …} of any material, never a shelf or other furniture.
 - Later operations in a call can use names given with \`as\` in earlier ones.
 
 # Operations of change_house
@@ -110,11 +173,14 @@ Write less: in ${Object.entries(MANY).map(([op, field]) => `${op} (${field})`).j
 ${operationText()}
 
 # Catalogue
-id|name|width×depth×height, and where it is mounted if not on the floor|slots for finishes|params with their values, the usual one first or in brackets. Sizes can be changed.
-${catalogueText()}
+Everything there is to place, by area and group: id width×depth×height [names of its params]. ^ after an id: it hangs on a wall, *: on the ceiling; in round brackets what the id does not say. Sizes can be changed.
+Slots for finishes and the values of params are not listed here. finishes: {all: …} works for every type; a finish without \`material\` keeps the slot's own material and only colours it. A wrong slot, param or value is answered with the right ones.
+- \`details\` with the ids of types, materials or a whole group (several at once): slots, params with their values, ready-made sizes, and of a material its own colour, params and presets. Ask it before you set single slots or params you do not know, once for all the things of a task.
+- \`find_items\` looks for things by words, group, place, mounting and size, also among the models only this person has. Everything built in is in the list below: if a thing is not there, it does not exist. Take block or cylinder then, or what comes closest, and say so.
+${catalogueIndex()}
 
 # Materials
 Frames, leaves, handles, railings and trim take what is used for joinery, or a colour alone (frame_color…). A garage door in light oak: leaf {material: "wood", params: {species: "oak-white"}}; golden oak: {material: "wood", color: "#a8692f"}.
-id|name|used for|own colour ("fixed": cannot be coloured)|params|presets
-${materialText()}
+What there is for which use (! after an id: it cannot be coloured). Own colour, params and presets: \`details\`.
+${materialIndex()}
 `;

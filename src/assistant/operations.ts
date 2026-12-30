@@ -7,19 +7,23 @@ import {footOf, hangs} from '../geom/hanging.ts';
 import {overRoof} from '../geom/roofline.ts';
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
+import {findItems} from '../catalog/search.ts';
 import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
 import {plugsOf} from '../catalog/charging.ts';
 import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
 import type {GridKind} from '../catalog/grid.ts';
 import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
-import {ceilingAt, onRoof} from '../geom/on-roof.ts';
+import {ceilingAt, onRoof, standsInRoof} from '../geom/on-roof.ts';
+import {underEave} from '../catalog/eaves.ts';
+import {intoRoof, stemOf} from '../catalog/on-roofs.ts';
 import {onRamp} from '../geom/foot-lines.ts';
 import {isSloped, putHeights} from '../geom/slope.ts';
 import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/openings.ts';
 import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
-import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../geom/roof.ts';
+import {MOST_WINDOWS, dormerWindows} from '../geom/dormer-windows.ts';
+import {dormerDefaults, dormerPitch, roofPreset, roofWindowDefaults, type RoofKind} from '../geom/roof.ts';
 import {region, trianglesArea} from '../geom/region.ts';
 import {isOpenAbove, levelRooms} from '../geom/rooms.ts';
 import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets, stairStrip, stripLeast, stripStair, type StairEnd} from '../geom/stairs.ts';
@@ -29,16 +33,16 @@ import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {directionOf, likelySlope} from '../model/commands/slopes.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, resizeItem, ridersOf,
-    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setBase, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, liftWindows, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, putDormerWindows, remove, removeLevel, resizeItem, ridersOf,
+    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setWindowCount, setBase, stairBehind, usualFoot, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
 import {coatOf, openingSet} from '../model/coats.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
-import {areaText, at, facing, finishText, modelNamed, n, plugsText, said, slopeText, surfacesText, typeName} from './describe.ts';
+import type {Barrier, Coat, Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, RoofFoot, Room, Shutter, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
+import {areaText, at, dormerWindowsText, facing, finishText, modelNamed, n, plugsText, said, slopeText, surfacesText, typeName} from './describe.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
@@ -88,6 +92,8 @@ const PARAMS: Schema = {type: 'object', description: 'only the parameters listed
 const FINISH: Schema = obj({
     material: str('id from the material list'), color: COLOR, preset: str('a preset of the material'), params: PARAMS, rotation: num('laying direction in degrees'),
 }, ['material'], 'a surface');
+/** of a slot of a thing: it has a material of its own, so one may be left out */
+const SLOT_FINISH: Schema = {...FINISH, required: []};
 const LEVEL = str();
 const AS = str();
 const BARS = num('widest clear gap between two bars, rails or pickets, at most 0.12 where children are', BAR_GAP.min, BAR_GAP.max);
@@ -109,8 +115,10 @@ function levelIn(b: Bench, a: Args): Id {
 
 function paramsIn(specs: readonly (ParamSpec | GridParam)[], given: Args, what: string, contents: GridKind['contents'] = []): Record<string, number | string | boolean> {
     const out: Record<string, number | string | boolean> = {};
-    for (const [k, v] of Object.entries(given)) {
+    for (const [k, raw] of Object.entries(given)) {
         const s = specs.find(x => x.id === k);
+        // a choice among sizes is a list of words for us, and a number for who reads 60/120/240
+        const v = s?.type === 'select' && typeof raw === 'number' ? String(raw) : raw;
         if (!s) throw new Problem(`${what} has no parameter "${k}"; it has ${specs.map(x => x.id).join(', ') || 'none'}`);
         if (s.type === 'grid') {
             if (!readGrid(v, contents)) throw new Problem(`${k}: that is no structure. Column widths in mm, then " / " and each row from the top, its height and one cell per column, e.g. "${s.default}"; a cell is - or one of ${contents.map(c => c.id).join(', ')}`);
@@ -198,7 +206,9 @@ function paintRoom(b: Bench, room: Room, f: Finish, side?: Side): void {
 function itemTypeIn(id: string): ItemType {
     const t = itemType(id) ?? modelNamed(id);
     if (!t) {
-        const words = id.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2), near = allItemTypes().filter(x => words.some(w => x.id.includes(w))).slice(0, 12).map(x => typeName(x.id));
+        // each word by itself, by the search of the catalogue: "pillar" leads to the block, "garden-seat" to benches and chairs
+        const words = id.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2), found = words.flatMap(w => findItems(allItemTypes(), {text: w}, 'en').slice(0, 8));
+        const near = [...new Set(found.toSorted((a, b) => a.score - b.score).map(h => typeName(h.type.id)))].slice(0, 12);
         throw new Problem(`there is no "${id}" in the catalogue; ${near.length ? `similar: ${near.join(', ')}` : 'take an id from the list'}`);
     }
     return t;
@@ -253,12 +263,13 @@ function troubles(b: Bench, item: Item): void {
         if ((seat(o) && table(item)) || (seat(item) && table(o))) continue;
         if (!belongs(o, item) && shared(o, item) > 0.12) b.note(`it stands in ${b.refs.name('item', o.id)} ${typeName(o.type)}`);
     }
-    if (type?.mount === 'floor' && !flat(item)) for (const w of plainWalls(doc, item.levelId)) {
+    // a chimney is built in or at a wall, and up in the roof no wall is in its way
+    if (type?.mount === 'floor' && !type.inRoof && !flat(item)) for (const w of plainWalls(doc, item.levelId)) {
         const u = norm(sub(w.b, w.a)), l = mul(leftOf(u), w.thickness / 2 - 0.02);
         const both = intersectConvex(me, positive([add(w.a, l), add(w.b, l), sub(w.b, l), sub(w.a, l)]));
         if (both && area(both) > 0.02) b.note(`it stands in the wall ${b.refs.name('wall', w.id)}`);
     }
-    if (item.elevation < 1.8 && !flat(item)) for (const o of Object.values(doc.openings)) {
+    if (item.elevation < 1.8 && !flat(item) && !type?.shelter) for (const o of Object.values(doc.openings)) {
         const w = doc.walls[o.wallId];
         if (!w || w.levelId !== item.levelId || o.kind === 'window' && !o.type.startsWith('terrace')) continue;
         const pl = openingPlace(o, w), reach = w.thickness / 2 + 0.5, h = pl.width / 2 - 0.03;
@@ -275,19 +286,22 @@ const ITEM: Record<string, Schema> = {
     facing: str('where its front looks when it stands free: top, right, bottom, left, or degrees'),
     gap: num('distance to the wall behind it', 0, 5), on: str('the thing it stands on (a lamp on a table)'),
     elevation: num('height of its bottom above the floor, when it is not the usual one', -5, 20),
+    above_roof: num('chimney, tv-aerial: its top ends so far above the roof at its place. It then begins inside the roof, or at `elevation` (0: it comes up through the storey), and its height follows', 0.05, 12),
     w: num('width, left to right', 0.005, 30), d: num('depth, back to front', 0.005, 30), h: num('height', 0.005, 20),
     mirrored: bool(), params: PARAMS, light: bool('lamps: switched on'), light_name: str('conifers with candles: what the candles, a lamp of their own, are called; default "Licht" and the name of the tree'), name: str(),
-    finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece', additionalProperties: FINISH},
+    finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece; without `material` a slot keeps its own and is only coloured', additionalProperties: SLOT_FINISH},
 };
 function finishesIn(type: ItemType, v: unknown): Record<string, Finish> {
     const out: Record<string, Finish> = {}, given = Object.entries((v ?? {}) as Args), own = (slot: string) => type.slots.some(s => s.id === slot);
     // the whole piece first, so that a surface named beside it keeps what is said for it; panes stay panes
     const solid = type.slots.filter(s => s.finish.material !== 'glass'), every = own('all') ? undefined : given.find(([slot]) => slot === 'all');
-    if (every) for (const s of solid.length ? solid : type.slots) out[s.id] = finishIn(every[1]);
+    // only a colour was said: the slot keeps the material it is made of
+    const withOwn = (slot: string, f: unknown): unknown => ((f as Args | null)?.['material'] === undefined ? {...(f as Args), material: type.slots.find(s => s.id === slot)!.finish.material} : f);
+    if (every) for (const s of solid.length ? solid : type.slots) out[s.id] = finishIn(withOwn(s.id, every[1]));
     for (const [slot, f] of given) {
         if (slot === 'all' && every) continue;
         if (!own(slot)) throw new Problem(`${typeName(type.id)} has no slot "${slot}"; it has ${surfacesText(type, true) || type.slots.map(s => s.id).join(', ')}, or "all"`);
-        out[slot] = finishIn(f);
+        out[slot] = finishIn(withOwn(slot, f));
     }
     return out;
 }
@@ -367,12 +381,31 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     else if (base) out.elevation = r4(base.elevation + base.h * (itemType(base.type)?.surface ?? 1));
     else if (type.mount === 'ceiling' && (moved || has(a, 'h'))) out.elevation = r4(Math.max(0, (ceilingAt(b.doc, out.levelId, out) ?? levelOf(b.doc, out.levelId)!.height) - out.h));
     else if (fresh) out.elevation = type.elevation ?? standingHeight(b.doc, out.levelId, out);
+    if (has(a, 'above_roof') && !type.inRoof) b.note(`above_roof LEFT OUT: ${typeName(type.id)} does not come out of a roof; give elevation`);
+    // a new chimney comes out of the roof over it unless its height is given
+    else if (type.inRoof && (has(a, 'above_roof') || (fresh && !base && !has(a, 'elevation') && !has(a, 'h')))) {
+        const into = intoRoof(b.doc, out, a['above_roof'] as number | undefined, has(a, 'elevation') ? out.elevation : undefined);
+        if (into) Object.assign(out, into);
+        else b.note(`${has(a, 'above_roof') ? 'above_roof LEFT OUT: ' : ''}no roof is over ${at(out)}, it stands on the floor of its storey`);
+    }
+    // under a low eave a new awning begins below it, unless its height is given
+    const low = fresh && !base && !has(a, 'elevation') && !has(a, 'h') ? underEave(b.doc, out) : null;
+    if (low) {
+        Object.assign(out, low);
+        b.note(`the eave is low there: it hangs below it, ${n(out.h)} high with its front edge at ${n(out.elevation)}`);
+    }
     if (type.onRoof && moved) {
         const on = onRoof(b.doc, out, out);
         if (on) Object.assign(out, {levelId: on.levelId, x: r4(on.p.x), y: r4(on.p.y), rotation: on.rotation, d: r4(on.d), h: r4(on.h), elevation: r4(on.elevation)});
         else b.note('there is no roof at that place, it stands on the ground');
     }
     return out;
+}
+/** A chimney: how it stands in its roof, in the words of `above_roof`. */
+function inRoofText(doc: HomeDoc, i: Item): string {
+    if (!itemType(i.type)?.inRoof) return '';
+    const s = standsInRoof(doc, stemOf(i));
+    return s ? `, bottom at ${n(i.elevation)}, comes out of the roof and ends ${n(Math.round((s.top - s.high) * 1000) / 1000)} above it` : `, bottom at ${n(i.elevation)}, does not come out of a roof`;
 }
 /** What stands on a thing keeps its place on it when that is moved, turned or gets another height. */
 function follow(was: Item, now: Item, riders: readonly Item[]): Item[] {
@@ -439,9 +472,18 @@ function putOpening(b: Bench, o: Opening): void {
 // ---- roofs --------------------------------------------------------------------------------------------------------------
 
 const KINDS: readonly RoofKind[] = ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'];
+const FOOT: Record<string, Schema> = {foot_width: num('flared foot: over this width inwards from the eave the slopes bend down to foot_pitch, so a gable curves outwards below; 0 = none', 0, 5), foot_pitch: num('at the eave, flatter than pitch', 1, 80)};
+function footIn(a: Args, was: RoofFoot | undefined, pitch: number, usual: number): RoofFoot | undefined {
+    if (!has(a, 'foot_width') && !has(a, 'foot_pitch')) return was;
+    if (a['foot_width'] === 0) return undefined;
+    const base = was ?? usualFoot(pitch, usual), foot = {width: (a['foot_width'] as number | undefined) ?? base.width, pitch: (a['foot_pitch'] as number | undefined) ?? base.pitch};
+    if (foot.pitch >= pitch) throw new Problem(`foot_pitch has to be flatter than the pitch of ${n(pitch)}°`);
+    return foot;
+}
 const ROOF: Record<string, Schema> = {
     kind: oneOf(KINDS), pitch: num('degrees', 0, 80), ridge: oneOf(['horizontal', 'vertical'], 'direction of the ridge on the plan'), low_side: oneOf(SIDES, 'shed roof: the side of the eave'),
-    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'), thickness: num('', 0.05, 1),
+    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'),
+    snow_guards: oneOf(['none', 'lattice', 'tubes'], 'along the eaves, a little above them, interrupted by dormers; none unless asked for or seen'), thickness: num('', 0.05, 1), ...FOOT,
 };
 /** The footprint edge on a side of the plan; the nearest one to a point if there is one. */
 function edgeOf(footprint: readonly Pt[], side: Side | undefined, p?: Pt): number | null {
@@ -471,13 +513,84 @@ function shapeRoof(b: Bench, id: Id, a: Args): void {
         if (covering) r.covering = covering;
         if (lining) r.lining = lining;
         if (trim) r.fasciaColor = trim;
+        const foot = footIn(a, r.foot && {...r.foot}, Math.max(10, ...r.edges.filter(e => e.type !== 'gable').map(e => e.pitch)), 0.8);
+        if (foot) r.foot = foot;
+        else delete r.foot;
         if (has(a, 'gutters')) r.gutters = a['gutters'] as boolean;
         if (has(a, 'downpipes')) { if (a['downpipes']) r.downpipes = true; else delete r.downpipes; }
+        if (has(a, 'snow_guards')) { if (a['snow_guards'] === 'none') delete r.snowGuards; else r.snowGuards = a['snow_guards'] as 'lattice'; }
     });
     if (a['downpipes'] === true) {
         if (b.doc.roofs[id]!.gutters === false) b.note('downpipes are only there with gutters, and this roof has none');
         else if (!downpipes(b.doc).has(id)) b.note('no downpipe is drawn: no outer wall goes down to the ground or a roof below the eaves of this roof');
     }
+}
+const DORMER_WINDOW = obj({
+    at: num('its middle from the middle of the front, positive to the right seen from outside; without it the windows are spread evenly', -10, 10), width: num('', 0.3, 10), height: num('', 0.3, 6),
+    sill: num('lower edge above the floor; without sill and head it hangs under the eave', 0, 12), head: num('or its upper edge; in a gable it may be above the eave', 0.3, 14), sashes: int('', 1, 6), panes: OPENING['panes']!,
+    frame: FINISH, frame_color: COLOR, shutter: SHUTTER, shutter_color: COLOR, shutter_closed: num('0 up … 1 down', 0, 1),
+});
+const DORMER: Record<string, Schema> = {
+    kind: oneOf(['gable', 'shed', 'flat', 'hip']), width: num('', 0.6, 20), setback: num('front wall behind the outer wall', 0, 10), front_height: num('of its eave above the floor', 0.5, 10), pitch: num('', 0, 70),
+    windows: list(DORMER_WINDOW, 'several windows with plaster between them, each with its own shutter', 0, MOST_WINDOWS), window_count: int('so many alike, spread evenly', 0, MOST_WINDOWS),
+    window_width: num('', 0.2, 10), window_height: num('', 0.2, 4), window_sashes: int('', 1, 6), window_panes: OPENING['panes']!, frame: FINISH, frame_color: COLOR, shutter: SHUTTER,
+    covering: FINISH, cheeks: FINISH, trim: FINISH, trim_color: COLOR, overhang: num('at its eaves', 0, 2), overhang_front: num('', 0, 2), ...FOOT,
+};
+/** What is said of one window; the rest of it stays. */
+function windowIn(was: DormerWindow, a: Args): DormerWindow {
+    const w = {...was}, frame = coatIn(a, 'frame', 'window');
+    for (const k of ['at', 'width', 'height', 'sill'] as const) if (has(a, k)) w[k] = r4(a[k] as number);
+    if (has(a, 'head')) {
+        // both edges said: the height follows
+        if (has(a, 'sill')) {
+            if (has(a, 'height') && Math.abs((a['sill'] as number) + (a['height'] as number) - (a['head'] as number)) > 1e-3) throw new Problem('of sill, height and head only two can be given');
+            w.height = r4((a['head'] as number) - (a['sill'] as number));
+            if (w.height < 0.2) throw new Problem('head has to be above sill');
+        } else w.sill = r4((a['head'] as number) - w.height);
+    }
+    if (has(a, 'sashes')) w.sashes = a['sashes'] as number;
+    if (has(a, 'panes')) {
+        const [x, y] = a['panes'] as [number, number];
+        if (x * y > 1) w.panes = [x, y];
+        else delete w.panes;
+    }
+    if (frame) w.frameColor = frame;
+    if (a['shutter'] === 'none') delete w.shutter;
+    else if (has(a, 'shutter')) w.shutter = {...w.shutter, kind: a['shutter'] as Shutter['kind']};
+    if (has(a, 'shutter_color') || has(a, 'shutter_closed')) {
+        if (!w.shutter) throw new Problem('shutter_color and shutter_closed need a shutter');
+        w.shutter = {...w.shutter, ...(has(a, 'shutter_color') ? {color: color(a['shutter_color'], 'shutter_color')} : {}), ...(has(a, 'shutter_closed') ? {closed: a['shutter_closed'] as number} : {})};
+    }
+    return w;
+}
+/** A dormer with everything that is said of it, new or changed. */
+function shapeDormer(b: Bench, was: Dormer, a: Args): void {
+    const d = structuredClone(was), trim = coatIn(a, 'trim', 'fascia'), covering = finishOr(a, 'covering'), cheeks = finishOr(a, 'cheeks');
+    if (has(a, 'kind')) d.kind = a['kind'] as Dormer['kind'];
+    for (const [k, to] of [['width', 'width'], ['setback', 'setback'], ['front_height', 'eave'], ['pitch', 'pitch'], ['overhang', 'overhang'], ['overhang_front', 'overhangGable']] as const) if (has(a, k)) d[to] = r4(a[k] as number);
+    // windows with a sill of their own go up and down with the front
+    if (has(a, 'front_height')) liftWindows(d, d.eave - was.eave);
+    if (covering) d.covering = covering;
+    if (cheeks) d.cheeks = cheeks;
+    if (trim) d.fasciaColor = trim;
+    const foot = footIn(a, d.foot, d.pitch, r4(Math.round(d.width * 25) / 100));
+    if (foot) d.foot = foot;
+    else delete d.foot;
+    if (foot && d.kind !== 'gable' && d.kind !== 'hip') b.note('only a gable or hip dormer shows a flared foot');
+    const given = a['windows'] as Args[] | undefined;
+    if (given && has(a, 'window_count') && a['window_count'] !== given.length) throw new Problem('window_count and windows say different numbers');
+    if (given || has(a, 'window_count')) setWindowCount(d, given ? given.length : a['window_count'] as number);
+    const all = {
+        ...Object.fromEntries((['width', 'height', 'sashes', 'panes'] as const).flatMap(k => (has(a, `window_${k}`) ? [[k, a[`window_${k}`]]] : []))),
+        ...Object.fromEntries((['frame', 'frame_color', 'shutter'] as const).flatMap(k => (has(a, k) ? [[k, a[k]]] : []))),
+    };
+    putDormerWindows(d, dormerWindows(d).map((w, i) => {
+        const own = given?.[i] ?? {}, plain = {...all};
+        // a colour of its own is not covered by the finish that all get
+        if (has(own, 'frame') || has(own, 'frame_color')) for (const k of ['frame', 'frame_color']) delete plain[k];
+        return windowIn(w, {...plain, ...own});
+    }));
+    b.change(doc => { doc.dormers[d.id] = d; });
 }
 /** The slope a dormer or a roof window goes into: the one over the place. */
 function slopeAt(b: Bench, a: Args): {roofId: Id; edge: number; along: number} {
@@ -495,7 +608,7 @@ function slopeAt(b: Bench, a: Args): {roofId: Id; edge: number; along: number} {
 
 // ---- the operations -----------------------------------------------------------------------------------------------------
 
-interface Operation { about: string; fields: Record<string, Schema>; need: string[]; /** what came of it, for the model */ run(b: Bench, a: Args): string }
+interface Operation { about: string; fields: Record<string, Schema>; need: string[]; /** has the fields of that one too: they are told to the model only there */ like?: string; /** what came of it, for the model */ run(b: Bench, a: Args): string }
 
 const called = (b: Bench, a: Args, kind: Parameters<Refs['name']>[0], id: Id): string => {
     if (has(a, 'as')) b.refs.alias(a['as'] as string, kind, id);
@@ -705,27 +818,31 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     dormer: {
-        about: 'A dormer on the slope over `at`.',
-        fields: {
-            at: POINT, roof: str(), kind: oneOf(['gable', 'shed', 'flat', 'hip']), width: num('', 0.6, 20), setback: num('front wall behind the outer wall', 0, 10), front_height: num('of its eave above the floor', 0.5, 10), pitch: num('', 0, 70),
-            window_width: num('', 0.2, 10), window_height: num('', 0.2, 4), window_sashes: int('', 1, 6), window_panes: OPENING['panes']!, frame: FINISH, frame_color: COLOR, covering: FINISH, cheeks: FINISH, as: AS,
-        },
+        about: 'A dormer on the slope over `at`, with one window under its eave unless `windows` or window_count say otherwise. windows and the window_… fields go together: these hold for all windows that say nothing of their own.',
+        fields: {at: POINT, roof: str(), ...DORMER, as: AS},
         need: ['at'],
         run(b, a) {
             const s = slopeAt(b, a), base = dormerDefaults(b.doc.roofs[s.roofId]!, s.edge, s.along, (a['kind'] ?? 'gable') as 'gable'), id = newId('dormer');
             if (!base) throw new Problem('no dormer fits there');
-            const frame = coatIn(a, 'frame', 'window'), covering = finishOr(a, 'covering'), cheeks = finishOr(a, 'cheeks'), width = (a['width'] as number | undefined) ?? base.width, win = base.window!, panes = a['window_panes'] as [number, number] | undefined;
-            b.change(d => {
-                d.dormers[id] = {
-                    ...base, id, width, setback: (a['setback'] as number | undefined) ?? base.setback, eave: (a['front_height'] as number | undefined) ?? base.eave, pitch: (a['pitch'] as number | undefined) ?? base.pitch,
-                    window: {
-                        width: (a['window_width'] as number | undefined) ?? Math.max(0.3, r4(width - 0.5)), height: (a['window_height'] as number | undefined) ?? win.height,
-                        sashes: (a['window_sashes'] as number | undefined) ?? (width > 2 ? 2 : win.sashes), ...(frame ? {frameColor: frame} : {}), ...(panes ? {panes} : {}),
-                    },
-                    ...(covering ? {covering} : {}), ...(cheeks ? {cheeks} : {}),
-                };
-            });
-            return `${called(b, a, 'dormer', id)} ${n(width)} wide`;
+            const width = (a['width'] as number | undefined) ?? base.width;
+            const window = {...base.window!, width: Math.max(0.3, r4(width - 0.5)), sashes: width > 2 ? 2 : base.window!.sashes};
+            shapeDormer(b, {...base, id, width, window}, a);
+            return `${called(b, a, 'dormer', id)} ${n(width)} wide${dormerWindowsText(b.doc, id)}`;
+        },
+    },
+    set_dormer: {
+        about: 'Changes a dormer that is there; what is left out stays. `windows` is the whole list in the order you read it: {} leaves a window as it is, a shorter list takes the last ones away, [] all.',
+        fields: {dormer: str(), at: {...POINT, description: 'a point over the slope it moves along or to'}, ...DORMER}, need: ['dormer'], like: 'dormer',
+        run(b, a) {
+            const id = b.refs.get(b.doc, 'dormer', a['dormer'] as string), x = b.doc.dormers[id]!;
+            const kind = a['kind'] as Dormer['kind'] | undefined, upright = (k: string) => k === 'gable' || k === 'hip';
+            shapeDormer(b, {
+                ...x, ...(has(a, 'at') ? slopeAt(b, {at: a['at']}) : {}),
+                // a gable's pitch on a lean-to roof would never meet the slope
+                ...(kind && upright(kind) !== upright(x.kind) ? {pitch: dormerPitch(kind, b.doc.roofs[x.roofId]!.edges[x.edge]!.pitch)} : {}),
+            }, a);
+            const now = b.doc.dormers[id]!;
+            return `${b.refs.name('dormer', id)} ${now.kind} ${n(now.width)} wide, front ${n(now.eave)} high${dormerWindowsText(b.doc, id)}`;
         },
     },
     roof_window: {
@@ -795,7 +912,7 @@ export const OPERATIONS: Record<string, Operation> = {
             const it = shapeItem(b, {id, levelId: levelIn(b, a), type: type.id, x: 0, y: 0, elevation: 0, rotation: 0, ...structuredClone(freshOf(type).size), ...(type.fresh ? {params: {...type.fresh.params}} : {})}, a, true);
             const first = !Object.values(b.doc.items).some(i => i.type === type.id), surfaces = first ? surfacesText(type) : '';
             putItem(b, it);
-            return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${surfaces ? `; its surfaces: ${surfaces}` : ''}`;
+            return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[id]!)}${surfaces ? `; its surfaces: ${surfaces}` : ''}`;
         },
     },
     set_item: {
@@ -808,7 +925,7 @@ export const OPERATIONS: Record<string, Operation> = {
             }
             const was = b.doc.items[itemId]!, riders = ridersOf(b.doc, was), it = shapeItem(b, was, a, false);
             putItem(b, it, riders.length ? follow(was, it, riders) : []);
-            return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}`;
+            return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[it.id]!)}`;
         },
     },
     ground: {
@@ -899,13 +1016,13 @@ export const OPERATIONS: Record<string, Operation> = {
         fields: {target: str(), surface: oneOf(['treads', 'risers', 'structure', 'railing', 'covering', 'lining', 'trim', 'cheeks', 'frame'], 'of a stair, roof (trim: verge and eaves boards), dormer or roof window'), finish: FINISH}, need: ['target', 'finish'],
         run(b, a) {
             const r = b.refs.find(b.doc, a['target'] as string), f = finishIn(a['finish']), part = a['surface'] as string | undefined;
-            const fields: Record<string, string[]> = {stair: ['treads', 'risers', 'structure', 'railing'], roof: ['covering', 'lining', 'trim'], dormer: ['covering', 'cheeks', 'frame'], roofWindow: ['frame'], zone: ['finish'], barrier: ['finish']};
+            const fields: Record<string, string[]> = {stair: ['treads', 'risers', 'structure', 'railing'], roof: ['covering', 'lining', 'trim'], dormer: ['covering', 'cheeks', 'trim', 'frame'], roofWindow: ['frame'], zone: ['finish'], barrier: ['finish']};
             const may = fields[r.kind];
             if (!may) throw new Problem(`a ${r.kind} is not painted with this operation`);
             const field = may.length === 1 ? may[0]! : part ?? may[0]!;
             if (!may.includes(field)) throw new Problem(`a ${r.kind} has the surfaces ${may.join(', ')}`);
             b.change(d => {
-                if (!paintSurface(d, {kind: r.kind as EntityKind, id: r.id, part: field === 'trim' ? 'fascia' : field}, f)) throw new Problem(`${a['target'] as string} has no ${field}`);
+                if (!paintSurface(d, {kind: r.kind as EntityKind, id: r.id, part: field === 'trim' ? 'fascia' : field === 'frame' && r.kind === 'dormer' ? 'frame:*' : field}, f)) throw new Problem(`${a['target'] as string} has no ${field}`);
             });
             return `${a['target'] as string} ${finishText(f)}`;
         },
@@ -1134,7 +1251,7 @@ function runParts(b: Bench, op: string, raw: Args, before: HomeDoc, first: Probl
 }
 
 /** The operations that change one thing, and the field that names it: a list of names there means the same for each. */
-export const MANY: Readonly<Record<string, string>> = {set_item: 'item', set_opening: 'opening', set_room: 'room', set_wall: 'wall', paint: 'target'};
+export const MANY: Readonly<Record<string, string>> = {set_item: 'item', set_opening: 'opening', set_room: 'room', set_wall: 'wall', set_dormer: 'dormer', paint: 'target'};
 /** Those that place something at a point, and can do it several times in a row. */
 export const REPEAT: readonly string[] = ['item', 'opening', 'roof_window', 'dormer'];
 const REPEATED = obj({times: int('', 2, 40), step: POINT}, ['times', 'step']);

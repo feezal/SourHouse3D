@@ -339,10 +339,11 @@ test('the garden menu has the terrace and leads to the plants', async ({page}) =
     await page.locator('sh-tool-rail [data-kind=plants]').click();
     const panel = page.locator('sh-catalog-panel');
     await expect(panel).toBeVisible();
-    const chip = panel.locator('[data-category=plants]');
-    await expect(chip).toHaveAttribute('aria-checked', 'true');
-    // the chosen kind is in sight, not beyond the edge of its row
-    await expect.poll(() => chip.evaluate(e => { const c = e.getBoundingClientRect(), r = e.parentElement!.getBoundingClientRect(); return c.left >= r.left && c.right <= r.right; })).toBe(true);
+    // the garden's area, at its trees: their heading is the first thing in the list
+    await expect(panel.locator('.crumb b')).toHaveText('Garten');
+    await expect(panel.locator('[data-jump=trees]')).toHaveAttribute('aria-current', 'true');
+    await expect.poll(() => panel.evaluate(p => { const b = p.shadowRoot!.querySelector('.body')!, s = p.shadowRoot!.querySelector<HTMLElement>('section[data-group=trees]')!; return Math.abs(s.offsetTop - b.scrollTop) < 2; })).toBe(true);
+    await expect(panel.locator('section[data-group=trees] [data-item=tree-birch]')).toBeVisible();
 });
 
 test('the kinds of the door tool are a strip of pictures, also when taken by key', async ({page}) => {
@@ -398,6 +399,7 @@ test('the catalogue takes the inspector\'s place, not the views\'; Esc puts it a
     // at 1440 the panel is as wide as the inspector was: the views do not move
     expect(Math.abs((await plan.boundingBox())!.width - before)).toBeLessThan(2);
     // a piece in hand: the first Esc lays it down, the next one closes the panel
+    await page.locator('sh-catalog-panel [data-area=furniture]').click();
     await page.locator('sh-catalog-panel [data-item]').first().click();
     expect(await ed(page, 'return editor.tool.id')).toBe('item');
     await plan.hover();

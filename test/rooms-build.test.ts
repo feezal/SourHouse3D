@@ -119,6 +119,63 @@ describe('rooms in 3D', () => {
         expect(meshArea(c.mesh, false)).toBeCloseTo(3.76 * (7 - 0.365) / Math.cos(40 * Math.PI / 180), 3);
     });
 
+    it('gives a stair hole sides only where it cuts a slab: none beyond the edge of the house or of a terrace drawn by hand', () => {
+        const level = {id: 'up', elevation: 2.75, slab: 0.25}, lining = {finish: {material: 'paint'}, roomId: 'r-down'};
+        const outline = [{x: 0, y: 0}, {x: 6, y: 0}, {x: 6, y: 4}, {x: 0, y: 4}], terrace = [{x: 6, y: 0}, {x: 9, y: 0}, {x: 9, y: 3}, {x: 6, y: 3}];
+        const sides = (hole: {x: number; y: number}[], drawn = [terrace]) => slabParts(level, [outline], [hole], false, 'r-up', lining, [], drawn).find(p => p.key === 'slab:up:holes');
+        const xs = (m: MeshData) => [...m.positions].filter((_, i) => i % 3 === 0), zs = (m: MeshData) => [...m.positions].filter((_, i) => i % 3 === 2);
+        // in the terrace, all four sides
+        expect(meshArea(sides([{x: 7, y: 1}, {x: 8, y: 1}, {x: 8, y: 2.5}, {x: 7, y: 2.5}])!.mesh)).toBeCloseTo(5 * 0.25, 6);
+        // out over its front edge: the two long sides end there, and nothing hangs in the air before it
+        const over = sides([{x: 7, y: 1}, {x: 8, y: 1}, {x: 8, y: 4.5}, {x: 7, y: 4.5}])!.mesh;
+        expect(meshArea(over)).toBeCloseTo((1 + 2 + 2) * 0.25, 6);
+        expect(Math.max(...zs(over))).toBeCloseTo(3, 6);
+        // half beside the terrace
+        const beside = sides([{x: 8.5, y: 1}, {x: 9.5, y: 1}, {x: 9.5, y: 2.5}, {x: 8.5, y: 2.5}])!.mesh;
+        expect(meshArea(beside)).toBeCloseTo((0.5 + 1.5 + 0.5) * 0.25, 6);
+        expect(Math.max(...xs(beside))).toBeCloseTo(9, 6);
+        // from the house into the terrace: the two slabs are one floor
+        expect(meshArea(sides([{x: 5, y: 1}, {x: 7, y: 1}, {x: 7, y: 2}, {x: 5, y: 2}])!.mesh)).toBeCloseTo(6 * 0.25, 6);
+        // a stair that comes up beside everything cuts nothing
+        expect(sides([{x: 10, y: 1}, {x: 11, y: 1}, {x: 11, y: 2.5}, {x: 10, y: 2.5}])).toBeUndefined();
+        expect(sides([{x: 7, y: 1}, {x: 8, y: 1}, {x: 8, y: 2.5}, {x: 7, y: 2.5}], [])).toBeUndefined();
+    });
+    it('ends the edge of a terrace drawn by hand where a stair hole goes through it', () => {
+        const up = {id: 'up', elevation: 2.75, height: 2.5, slab: 0.25}, polygon = [{x: 6, y: 0}, {x: 9, y: 0}, {x: 9, y: 3}, {x: 6, y: 3}];
+        const terrace = {id: 't', levelId: 'up', name: 'Terrasse', polygon, auto: false, floor: {material: 'tiles-porcelain'}, ceiling: {material: 'paint'}};
+        const edge = (holes: {x: number; y: number}[][]) => meshArea(roomParts(terrace, {level: up, cover: null, holes, holesAbove: []}).find(p => p.key === 'room:t:slab')!.mesh, false);
+        const whole = edge([]);
+        expect(whole).toBeCloseTo(12 * (0.25 - 0.004), 4);
+        expect(edge([[{x: 7, y: 1}, {x: 8, y: 1}, {x: 8, y: 2.5}, {x: 7, y: 2.5}]])).toBeCloseTo(whole, 4);
+        // one metre of the front edge is open, where the stair arrives
+        expect(edge([[{x: 7, y: 1}, {x: 8, y: 1}, {x: 8, y: 4.5}, {x: 7, y: 4.5}]])).toBeCloseTo(11 * (0.25 - 0.004), 4);
+    });
+    it('leaves nothing over a massive stair that comes up at the edge of a terrace with parapets', () => {
+        const m = new HouseMaker(), top = m.level('Oben');
+        m.loop(m.ground, [[0, 0], [8, 0], [8, 6], [0, 6]]);
+        m.loop(top, [[0, 0], [8, 0], [8, 6], [0, 6]]);
+        // parapets that start at the house, around a terrace drawn by hand that ends before the stair does
+        m.wall(top, 8, 0.05, 12, 0.05, 0.1, {height: 0.86});
+        m.wall(top, 11.95, 0.05, 11.95, 3.95, 0.1, {height: 0.86});
+        const doc = structuredClone(m.done()), e = doc.levels[1]!.elevation;
+        doc.rooms['terrace'] = {id: 'terrace', levelId: top, name: 'Terrasse', polygon: [{x: 8.1825, y: 0}, {x: 12, y: 0}, {x: 12, y: 4}, {x: 8.1825, y: 4}], auto: false, floor: {material: 'tiles-porcelain'}, ceiling: {material: 'paint'}};
+        doc.stairs['s'] = {id: 's', levelId: m.ground, x: 11.3, y: 5.4, rotation: 0, preset: 'straight', width: 1, segments: [{type: 'flight', length: 4}], style: 'solid', railing: 'none', treads: {material: 'wood'}};
+        const model = new HouseBuilder().build(doc), hole = model.floorHoles[top]![0]!;
+        expect(Math.max(...hole.map(p => p.y))).toBeGreaterThan(4.5);
+        // over the steps, between the height of a head on the lower floor and the terrace, there is the stair and nothing else
+        const found = new Set<string>();
+        for (const p of model.parts) {
+            const q = p.mesh.positions, at = p.node?.position ?? [0, 0, 0];
+            for (let i = 0; i < p.mesh.indices.length; i += 3) {
+                const c = [0, 1, 2].map(k => [0, 1, 2].reduce((s, j) => s + q[p.mesh.indices[i + j]! * 3 + k]! + at[k]!, 0) / 3);
+                if (c[0]! > 10.81 && c[0]! < 11.79 && c[2]! > 1.41 && c[2]! < 4.86 && c[1]! > e - 0.6 && c[1]! < e + 0.1) found.add(p.ref.kind);
+            }
+        }
+        expect([...found]).toEqual(['stair']);
+        // and beyond the terrace no side of the hole stands in the air
+        const sides = model.parts.find(p => p.key === `slab:${top}:holes`)!;
+        expect(Math.max(...[...sides.mesh.positions].filter((_, i) => i % 3 === 2))).toBeCloseTo(4, 6);
+    });
     it('paints the sides of a stair hole like the ceiling it cuts, and lets them be picked as that ceiling', () => {
         const level = {id: 'up', elevation: 2.75, slab: 0.25};
         const outline = [{x: 0, y: 0}, {x: 6, y: 0}, {x: 6, y: 4}, {x: 0, y: 4}], hole = [{x: 1, y: 1}, {x: 2, y: 1}, {x: 2, y: 3}, {x: 1, y: 3}];
@@ -187,6 +244,15 @@ describe('a room that is switched open', () => {
         expect(lid ? meshArea(lid.mesh) : 0).toBeLessThan(6);
         const parts = roomParts(room, {level: low, cover: null, holes: [], holesAbove: [], over: [{z: 2.5, outlines: [[{x: 0, y: 0}, {x: 6, y: 0}, {x: 6, y: 6}, {x: 0, y: 6}]], holes: [[{x: 1, y: 1}, {x: 2, y: 1}, {x: 2, y: 3}, {x: 1, y: 3}]]}]});
         expect(meshArea(parts.find(p => p.role === 'ceiling')!.mesh)).toBeCloseTo((6 - 0.1825) * (6 - 0.365) - 2, 3);
+    });
+    it('no slab lies over a parapet that starts at the house', () => {
+        const m = new HouseMaker();
+        m.loop(m.ground, [[0, 0], [6, 0], [6, 6], [0, 6]]);
+        const doc = structuredClone(m.done()), low = doc.levels[0]!, like = Object.values(doc.walls)[0]!;
+        doc.walls['parapet'] = {...like, id: 'parapet', a: {x: 0, y: 6}, b: {x: 0, y: 12}, thickness: 0.1, height: 0.9};
+        const lids = new HouseBuilder().build(doc).parts.filter(p => p.key.startsWith(`lid:${low.id}`)), zs = lids.flatMap(p => [...p.mesh.positions].filter((_, i) => i % 3 === 2));
+        expect(zs.length).toBeGreaterThan(0);
+        expect(Math.max(...zs)).toBeLessThan(6.3);
     });
     it('has the floor of a room drawn by hand above it as its ceiling too', () => {
         const m = new HouseMaker(), up = m.level('Oben');

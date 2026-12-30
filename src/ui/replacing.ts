@@ -40,6 +40,7 @@ export function replaceBy(editor: Editor, type: string): boolean {
     const ids = replacing(editor), {store} = editor, name = tx(itemType(type)?.name ?? {de: type, en: type});
     if (!ids) return false;
     rememberItem(type);
+    editor.welcome([{id: '', type}]);
     const changed = replaced(store.doc, ids, type);
     store.update(t('edit.replace.step', {name}), d => { for (const i of changed) d.items[i.id] = i; });
     editor.notify(t(ids.length > 1 ? 'edit.replace.done.many' : 'edit.replace.done', {n: ids.length, name}), 'success', {label: t('ui.undo'), run: () => store.undo()});

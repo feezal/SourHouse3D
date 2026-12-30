@@ -1,8 +1,10 @@
 import {expect, test, type Page} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 import {strToU8} from 'fflate';
 import {TABLE, library, sh3d} from '../test/sh3d-import-home.ts';
 
 const ready = async (page: Page) => {
+    takesFiles(page);
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('sh-app') !== null);
 };

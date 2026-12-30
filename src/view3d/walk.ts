@@ -124,7 +124,7 @@ export class Walker {
         return Object.values(doc.rooms).filter(x => x.levelId === levelId && !x.hidden).toSorted((a, b) => inside(b) - inside(a) || area(b.polygon) - area(a.polygon));
     }
     #stand(room: Room | Zone | undefined, p: Pt, ms: number, near?: Pt): void {
-        const s = this.#editor.store, r = this.#rig, a = room && ('kind' in room ? arrivalOn(s.doc, room) : arrivalIn(s.doc, room, near)), to = this.#settle(a?.p ?? (room ? centroid(room.polygon) : p));
+        const s = this.#editor.store, r = this.#rig, there = (i: {id: Id}): boolean => this.#house.there(i.id), a = room && ('kind' in room ? arrivalOn(s.doc, room, there) : arrivalIn(s.doc, room, near, there)), to = this.#settle(a?.p ?? (room ? centroid(room.polygon) : p));
         this.#eye = eyeAt(s.doc, s.levelId, to, this.#feet.y);
         this.#speed.set(0, 0, 0);
         this.#halt();

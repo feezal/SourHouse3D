@@ -11,6 +11,7 @@ import {openingPlace} from '../geom/openings.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {runsOf, surfaceOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
+import {dormerWindows, windowPart} from '../geom/dormer-windows.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, rotate, sub} from '../geom/vec.ts';
@@ -135,6 +136,23 @@ function airflow(it: Item, floor: number): object {
     if (!a) return {};
     const p = rotate({x: a.at[0] * (it.mirrored ? -1 : 1), y: a.at[2]}, it.rotation);
     return {airflow: {position: mm3([it.x + p.x, floor + it.elevation + a.at[1], it.y + p.y]), ring: a.ring.map(mm), height: mm(a.height)}};
+}
+
+/** A refuse bin: what goes in, how much, the box of its body (which can be shown filling up) and the middle of its lid's upper side. */
+function wasteOf(it: Item, floor: number): object {
+    const type = itemType(it.type), w = type?.waste?.(it, resolveParams(type, it.params));
+    if (!w) return {};
+    const at = (v: V3): V3 => { const p = rotate({x: v[0] * (it.mirrored ? -1 : 1), y: v[2]}, it.rotation); return mm3([it.x + p.x, floor + it.elevation + v[1], it.y + p.y]); };
+    return {waste: {kind: w.kind, litres: w.litres, level: {position: at(w.body.at), size: mm3(w.body.size)}, top: at(w.top), ...(w.bag ? {bag: true} : {})}};
+}
+
+/** A folding-arm awning: how far it is out, the way of its bar, and what a reader needs to stand its arms anew. */
+function awningOf(it: Item, floor: number): object {
+    const type = itemType(it.type), a = type?.awning?.(it, resolveParams(type, it.params));
+    if (!a) return {};
+    const turn = (v: V3): V3 => { const p = rotate({x: v[0] * (it.mirrored ? -1 : 1), y: v[2]}, it.rotation); return [p.x, v[1], p.y]; };
+    const at = (v: V3): V3 => { const q = turn(v); return mm3([it.x + q[0], floor + it.elevation + q[1], it.y + q[2]]); };
+    return {awning: {state: mm(a.state), travel: mm3(turn(a.travel)), arms: a.arms.map(x => ({shoulder: at(x.shoulder), hand: at(x.hand), elbow: mm3(turn(x.elbow)), length: mm(x.length)}))}};
 }
 
 /** A machine with parts that work: what kind, and where something grows on it. */
@@ -276,7 +294,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             return [{name: kind, extras: {kind, ...extras}, primitives: [m.primitive(material)]}];
         };
         const furniture = new Group(print), outdoor = new Group(print), lights = new Group(print), openings = new Group(print);
-        const nodes: GlbNode[] = [], mobile: GlbNode[] = [];
+        const nodes: GlbNode[] = [], mobile: GlbNode[] = [], single: GlbNode[] = [], singleOutside: GlbNode[] = [];
         const piece = (kind: string, id: Id, name: string, type: string, more: object): object =>
             ({kind, id, name, catalogId: `SourHouse3D#${type}`, level: level.id, room: null, ...more});
         const props = (e: {props?: Record<string, string>}): object => (e.props ? {properties: e.props} : {});
@@ -315,7 +333,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const pit = world(of('opening', op.id).filter(isShaft)), box = turnedBox(pit.map(m => m.mesh), 0);
             if (box) outdoor.piece(piece('furniture', `${op.id}~shaft`, t('io.shaft'), 'light-shaft', {position: mm3(box.centre), size: mm3(box.size), angle: 0}), pit);
         }
-        const loose = (kind: 'dormer' | 'roofWindow', e: {id: Id; name?: string; props?: Record<string, string>; hidden?: boolean}, list: Part[], more: object, shutter?: Shutter) => {
+        const loose = (kind: 'dormer' | 'roofWindow', e: {id: Id; name?: string; props?: Record<string, string>; hidden?: boolean}, list: Part[], more: object, shutter?: Shutter, which = '') => {
             const frame = list.filter(p => p.role === 'frame' || p.role === 'glass');
             if (e.hidden || frame.length === 0) return;
             const fp = doc.roofs[(e as {roofId?: Id}).roofId ?? ''], edge = (e as {edge?: number}).edge ?? 0;
@@ -327,10 +345,13 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
                 const mid = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
                 if ((box.centre[0] - mid.x) * -Math.sin(angle) + (box.centre[2] - mid.y) * Math.cos(angle) < 0) angle += Math.PI;
             }
-            opening('window', e.id, nameOf(kind, e), kind, list, {position: box.centre, size: box.size, angle}, {...more, ...props(e)}, shutter);
+            opening('window', which ? `${e.id}~${which}` : e.id, which ? `${nameOf(kind, e)} ${/^w\d+$/.test(which) ? which.slice(1) : which}` : nameOf(kind, e), kind, list, {position: box.centre, size: box.size, angle}, {...more, ...props(e)}, shutter);
         };
         for (const d of Object.values(doc.dormers)) {
-            if (doc.roofs[d.roofId]?.levelId === level.id) loose('dormer', d, of('dormer', d.id).filter(p => ['frame', 'glass', 'leaf', 'shutter', 'board'].includes(p.role)), {}, d.window?.shutter);
+            if (doc.roofs[d.roofId]?.levelId !== level.id) continue;
+            const all = of('dormer', d.id).filter(p => ['frame', 'glass', 'leaf', 'shutter', 'board'].includes(p.role));
+            // one for each window: they are opened and shaded by themselves
+            for (const w of dormerWindows(d)) loose('dormer', d, all.filter(p => windowPart(p.ref.part ?? '').id === w.id), {}, w.shutter, w.id);
         }
         for (const w of Object.values(doc.roofWindows)) {
             const roof = doc.roofs[w.roofId];
@@ -379,14 +400,18 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
                 power: mm(Math.min(1, 0.5 * Math.max(...lamps.map(l => l.power)))),
                 lightSources: lamps.map(l => ({position: mm3(l.position), color: rgb(l.color).map(mm), diameter: mm(l.diameter ?? Math.min(0.15, it.w / 2)), type: l.kind})),
             };
-            const to = whole ? lights : room?.auto ? furniture : outdoor;
+            // a bin is a node of its own: whoever shows when it is collected takes hold of it alone, whatever was merged around it
+            const alone = type.waste && !whole ? new Group(print) : null;
+            const to = alone ?? (whole ? lights : room?.auto ? furniture : outdoor);
             const extras = piece(whole ? 'light' : 'furniture', it.id, itemName(it), it.type, {
                 room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
-                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...charger(doc, it), ...props(it),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...charger(doc, it), ...wasteOf(it, level.elevation), ...awningOf(it, level.elevation), ...props(it),
                 ...(whole ? shining : inner ? {lightSources: shining.lightSources} : {}),
             });
             if (type.charger) mobile.push(...charging(doc, it, list));
-            to.piece(extras, world(list.filter(p => !p.motion && !p.work && p.cable === undefined && !(type.charger && isLed(p)) && !(apart && isLampPart(it, p.ref.part)))));
+            const rolls = (p: Part): boolean => Boolean(alone && type.wheels?.includes(p.ref.part ?? ''));
+            to.piece(extras, world(list.filter(p => !p.motion && !rolls(p) && !p.work && !p.limb && p.cable === undefined && !(type.charger && isLed(p)) && !(apart && isLampPart(it, p.ref.part)))));
+            if (alone) (room?.auto ? single : singleOutside).push(...alone.node(room?.auto ? 'furniture' : 'outdoor').map(n => ({...n, name: `bin:${itemName(it)}`})));
             if (apart) {
                 const own = world(list.filter(p => isLampPart(it, p.ref.part))), box = turnedBox(own.map(m => m.mesh), rad(it.rotation));
                 if (box) lights.piece(piece('light', lampId(it), lightName(it), `${it.type}-${type.lamp!.id}`, {room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(rad(it.rotation)), ...props(it), ...shining}), own);
@@ -396,7 +421,12 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
                 const n = movingNode(`moving:${itemName(it)}:${i + 1}`, {kind: 'moving', piece: it.id, part: g[0]!.ref.part, motion: motionOf(g[0]!), state: g[0]!.state ?? 0, ...(bend ? {morph: true} : {})}, g, bend);
                 mobile.push(bend ? n : posed(n, g));
             }
+            // its wheels do not fill: apart from the body, and without `motion`, as nothing moves them
+            const wheels = list.filter(rolls);
+            if (wheels.length) mobile.push(movingNode(`wheels:${itemName(it)}`, {kind: 'moving', piece: it.id, part: 'wheels'}, wheels));
             // without `motion`: a contact at the door must not move them. As they stand where their ways begin, whatever our own view shows
+            // the halves of folding arms: as they stand, each at its joint, without `motion`: the piece's `awning` says how to turn them
+            for (const g of list.filter(p => p.limb)) mobile.push(movingNode(`arm:${itemName(it)}:${g.limb!.arm + 1}.${g.limb!.half + 1}`, {kind: 'moving', piece: it.id, part: 'arm', arm: g.limb!.arm, half: g.limb!.half}, [g]));
             for (const part of new Set(list.flatMap(p => p.work?.part ?? []))) {
                 const g = list.filter(p => p.work?.part === part);
                 mobile.push(movingNode(`work:${itemName(it)}:${part}`, {kind: 'moving', piece: it.id, part, work: workOf(g[0]!)}, g));
@@ -442,14 +472,14 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             },
             children: list,
         });
-        const outside = garden ? [...outdoor.node('outdoor'), ...nodes.filter(isOutside)].map(n => movedTo(garden.id, n)) : [];
+        const outside = garden ? [...outdoor.node('outdoor'), ...singleOutside, ...nodes.filter(isOutside)].map(n => movedTo(garden.id, n)) : [];
         return [
             node(level.id, level.name, elevationIndex, [
                 ...merged('walls', M.wall, walls, {ids: [...new Set(walls.map(p => p.ref.id))]}),
                 ...merged('floors', M.floor, own.filter(p => p.role === 'floor')),
                 ...merged('slabs', M.slab, own.filter(p => p.role === 'slab')),
                 ...merged('ceilings', M.ceiling, own.filter(p => p.role === 'ceiling')),
-                ...furniture.node('furniture'), ...(garden ? [] : outdoor.node('outdoor')), ...openings.node('openings'), ...lights.node('lights'),
+                ...furniture.node('furniture'), ...single, ...(garden ? [] : [...outdoor.node('outdoor'), ...singleOutside]), ...openings.node('openings'), ...lights.node('lights'),
                 // beside the merged nodes, not in them: feezal cuts pieces out of every mesh below those
                 ...(mobile.length ? [{name: 'moving', extras: {kind: 'furniture'}, children: mobile}] : []), ...(garden ? nodes.filter(n => !isOutside(n)) : nodes),
             ]),

@@ -1,10 +1,20 @@
 // New documents, ids, defaults and small readers.
-import type {EntityKind, Finish, HomeDoc, Id, Level, Wall} from './types.ts';
+import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Level, Wall} from './types.ts';
 
 export const COLLECTION = {
     wall: 'walls', opening: 'openings', room: 'rooms', roof: 'roofs', dormer: 'dormers', roofWindow: 'roofWindows',
     stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', dimension: 'dimensions', underlay: 'underlays',
 } as const satisfies Record<EntityKind, keyof HomeDoc>;
+
+/** The windows in the front of a dormer. */
+export const dormerWindows = (d: Dormer): DormerWindow[] => [...(d.window ? [d.window] : []), ...(d.moreWindows ?? [])];
+/** How one of them is selected. The one without an id of its own is `w1`. */
+export const windowRef = (dormerId: Id, w: Pick<DormerWindow, 'id'>): EntityRef & {kind: 'dormerWindow'} => ({kind: 'dormerWindow', id: `${dormerId}:${w.id ?? 'w1'}`});
+/** The dormer and its window behind the id of such a reference. */
+export function windowInDormer(doc: HomeDoc, id: Id): {dormer: Dormer; window: DormerWindow; index: number} | null {
+    const i = id.lastIndexOf(':'), dormer = doc.dormers[id.slice(0, i)], list = dormer ? dormerWindows(dormer) : [], index = list.findIndex(w => (w.id ?? 'w1') === id.slice(i + 1));
+    return dormer && index >= 0 ? {dormer, window: list[index]!, index} : null;
+}
 
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 export function newId(prefix: string): Id {

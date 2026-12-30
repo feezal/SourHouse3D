@@ -1,7 +1,8 @@
 // Solar panels and their roof: when the roof changes, what lies on it goes along.
 import {current, isDraft} from 'immer';
-import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, onRoof, sizeAt, type OnRoof} from '../geom/on-roof.ts';
+import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, onRoof, roofAround, sizeAt, standsInRoof, type OnRoof} from '../geom/on-roof.ts';
 import {roofSurfaces, type SurfaceFace} from '../geom/roof.ts';
+import {STACK, throughRoof} from '../geom/on-roof.ts';
 import {dot, r4} from '../geom/vec.ts';
 import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
 import {itemType, resolveParams} from './index.ts';
@@ -115,4 +116,49 @@ function resized(doc: HomeDoc, x: Item, was: Item, now: Item): void {
     const along = (side * (now.w - was.w)) / 2, up = f.flat ? 0 : (lies.d - was.d) / 2;
     const p1 = {x: was.x + f.d.x * along + f.n.x * up, y: was.y + f.d.y * along + f.n.y * up};
     put(x, was, on, lieOn(face, p1, size, now.rotation, region), true);
+}
+
+/**
+ * Store reconciler. What comes out of a roof (a chimney) goes on ending as far above it as before when the roof changes or it is moved
+ * along it; a foot inside the roof stays inside it, one further down (the chimney goes through the house) stays where it is. A height
+ * or a size typed in the same step is the person's own and stays.
+ */
+export function standInRoofs(draft: HomeDoc, before: HomeDoc): void {
+    const items: Record<Id, Item> = plain(draft.items), live = {roofs: plain(draft.roofs), dormers: plain(draft.dormers), levels: plain(draft.levels)};
+    const roofs = live.roofs !== before.roofs || live.dormers !== before.dormers || live.levels !== before.levels;
+    if (!roofs && items === before.items) return;
+    let doc: HomeDoc | null = null;
+    for (const id in items) {
+        const now = items[id]!, was = before.items[id];
+        if (!was || (!roofs && now === was) || !itemType(now.type)?.inRoof || now.type !== was.type) continue;
+        if (now.elevation !== was.elevation || now.h !== was.h || now.levelId !== was.levelId) continue;
+        const moved = now.x !== was.x || now.y !== was.y || now.rotation !== was.rotation || now.w !== was.w || now.d !== was.d;
+        if (!roofs && !moved) continue;
+        const from = standsInRoof(before, stemOf(was));
+        if (!from) continue;
+        doc ??= {...before, items, ...live, roofWindows: plain(draft.roofWindows)};
+        const to = roofAround(doc, stemOf(now)), level = doc.levels.find(l => l.id === now.levelId);
+        if (!to || !level) continue;
+        const sunk = from.low - from.bottom, bottom = sunk <= 1 ? to.low - sunk : from.bottom + level.elevation - (before.levels.find(l => l.id === was.levelId)?.elevation ?? level.elevation);
+        const top = to.high + (from.top - from.high), x = draft.items[id]!;
+        if (top - bottom < 0.05) continue;
+        const elevation = r4(bottom - level.elevation), h = r4(top - level.elevation - elevation);
+        if (Math.abs(elevation - x.elevation) > 1e-4) x.elevation = elevation;
+        if (Math.abs(h - x.h) > 1e-4) x.h = h;
+    }
+}
+
+/** What of a thing goes through the roof: all of it (a chimney), or the mast in its middle (an aerial). */
+export function stemOf<T extends Pick<Item, 'type' | 'w' | 'd'>>(i: T): T {
+    const through = itemType(i.type)?.inRoof;
+    return typeof through === 'object' ? {...i, ...through} : i;
+}
+/**
+ * A thing that comes out of roofs, put down where a roof is over it: the storey, height and size with which it ends `above` the roof
+ * (default: as much as a new one of its type is high). `foot`: it begins there, above its own storey's floor, and not inside the roof.
+ * Null: it is no such thing, or no roof is there.
+ */
+export function intoRoof(doc: HomeDoc, i: Item, above?: number, foot?: number): Pick<Item, 'levelId' | 'elevation' | 'h'> | null {
+    const type = itemType(i.type);
+    return type?.inRoof ? throughRoof(doc, stemOf(i), above ?? Math.max(0.1, type.size.h - STACK.below), foot) : null;
 }

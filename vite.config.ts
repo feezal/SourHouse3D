@@ -12,7 +12,7 @@ export default defineConfig(({mode}) => ({
         // the page of the desktop application is the same with src/desktop/ in it: vite build --mode desktop
         __DESKTOP__: JSON.stringify(mode === 'desktop'),
         __VERSION__: JSON.stringify(program.version),
-        // "private" goes with the first release (docs/releasing.md): until then the address leads nowhere
+        // as long as package.json says "private" there is no release, and the address leads nowhere (docs/releasing.md)
         __SOURCE__: JSON.stringify(program.private ? '' : program.repository.url.replace(/^git\+|\.git$/g, '')),
     },
     plugins: [page],
@@ -21,5 +21,5 @@ export default defineConfig(({mode}) => ({
     preview: {host: true, port: 5273, strictPort: false},
     build: {target: 'es2022', chunkSizeWarningLimit: 1600, ...(mode === 'desktop' ? {outDir: 'desktop/page', emptyOutDir: true} : {})},
     // no test is slow alone, but several build the whole catalogue, and on a busy machine that takes four times as long
-    test: {include: ['test/**/*.test.ts'], environment: 'node', testTimeout: 20_000},
+    test: {include: ['test/**/*.test.ts'], environment: 'node', testTimeout: 20_000, setupFiles: ['test/settle.ts']},
 }));

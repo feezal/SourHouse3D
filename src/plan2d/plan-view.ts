@@ -170,7 +170,11 @@ export class PlanView extends LitElement {
                 if (e === 'doc' || e === 'level') this.#mark('scene', 'marks', 'overlay');
                 else if (e === 'selection' || e === 'hover') {
                     this.#mark('marks');
-                    if (e === 'selection') this.#roofsInHand();
+                    if (e === 'selection') {
+                        this.#roofsInHand();
+                        // a piece in hand is drawn although the furniture is switched off
+                        if (!ed.settings.showFurniture) this.#mark('scene');
+                    }
                     // the panel points at one of the selected thing's numbers
                     if (this.#chips.length) this.#mark('overlay');
                 }
@@ -219,7 +223,7 @@ export class PlanView extends LitElement {
     get #roofs(): 'all' | ReadonlySet<Id> {
         const {store, tool} = this.editor, {doc} = store;
         if (tool && ROOFS.has(tool.id)) return 'all';
-        return new Set(store.selection.flatMap(r => (r.kind === 'roof' ? [r.id] : r.kind === 'dormer' ? [doc.dormers[r.id]?.roofId ?? ''] : r.kind === 'roofWindow' ? [doc.roofWindows[r.id]?.roofId ?? ''] : [])));
+        return new Set(store.selection.flatMap(r => (r.kind === 'roof' ? [r.id] : r.kind === 'dormer' || r.kind === 'dormerWindow' ? [doc.dormers[r.kind === 'dormer' ? r.id : r.id.slice(0, r.id.lastIndexOf(':'))]?.roofId ?? ''] : r.kind === 'roofWindow' ? [doc.roofWindows[r.id]?.roofId ?? ''] : [])));
     }
     #roofsDrawn = '';
     #roofsInHand(): void {
@@ -233,7 +237,7 @@ export class PlanView extends LitElement {
         const keep = this.editor.store.busy ? new Map(this.#scene.texts.map(x => [x.key, x.p])) : undefined;
         return {
             furniture: s.showFurniture, roof: s.showRoof, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
-            ...(keep ? {keep} : {}),
+            ...(keep ? {keep} : {}), ...(s.showFurniture ? {} : {held: this.editor.inHand}),
         };
     }
 

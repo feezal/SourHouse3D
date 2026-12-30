@@ -7,11 +7,12 @@ import {hungIn} from '../catalog/hang.ts';
 import {asPlugged, plugsOf} from '../catalog/charging.ts';
 import {isOwn, type ItemPart, type ItemType, type Params} from '../catalog/types.ts';
 import {finishLook} from '../materials/index.ts';
-import {restsOnRoof} from '../geom/on-roof.ts';
+import {restsOnRoof, roofTopAt, standsInRoof, upOnRoof} from '../geom/on-roof.ts';
+import {stemOf} from '../catalog/on-roofs.ts';
 import type {BuildContext} from './house.ts';
 import type {Motion, Part} from './types.ts';
 import {MeshBuilder, type V3} from '../geom/mesh.ts';
-import type {Finish, Item, Level} from '../model/types.ts';
+import type {Finish, HomeDoc, Item, Level} from '../model/types.ts';
 
 /** Turns and sideways ways go the other way in a mirrored piece; what changes the mesh itself is mirrored with it. */
 function mirrored(m: Motion, side: number): Motion {
@@ -48,6 +49,7 @@ const formPart = (type: ItemType, p: ItemPart, i: number): Part => ({
     ...(p.making ? {making: true} : {}),
     ...(p.cable !== undefined ? {cable: p.cable} : {}),
     ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
+    ...(p.limb ? {limb: p.limb, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
 });
 const ownPart = (item: Item, p: Part): Part => ({...p, key: `item:${item.id}:${p.key}`, ref: {...p.ref, id: item.id}, levelId: item.levelId});
 /** where a point of the item is in the world */
@@ -73,6 +75,30 @@ export function leant(m: Part['mesh'], tilt: (p: V3) => V3): Part['mesh'] {
     return b.build();
 }
 
+/**
+ * Sheet metal around what comes out of a roof: it stands up along the thing and lies on the covering around it, following the roof
+ * also over a ridge. Derived from the roof as it is, never stored. In world coordinates.
+ */
+function flashing(doc: HomeDoc, item: Item, finish: Finish): Part[] {
+    const UP = 0.15, OFF = 0.012, APRON = 0.11, LIFT = 0.012, i = stemOf(item), mb = new MeshBuilder();
+    const corner = (a: number, b: number, grow: number): {x: number; y: number} => { const q = rotate({x: a * (i.w / 2 + grow), y: b * (i.d / 2 + grow)}, i.rotation); return {x: i.x + q.x, y: i.y + q.y}; };
+    const ring: [number, number][] = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
+    ring.forEach(([a, b], k) => {
+        const [c, e] = ring[(k + 1) % 4]!, N = Math.max(1, Math.min(8, Math.round((a === c ? i.d : i.w) / 0.12)));
+        const p0 = corner(a, b, OFF), p1 = corner(c, e, OFF), o0 = corner(a, b, OFF + APRON), o1 = corner(c, e, OFF + APRON), out = rotate({x: (a + c) / 2, y: (b + e) / 2}, i.rotation);
+        const at = (u: {x: number; y: number}, v: {x: number; y: number}, t: number) => ({x: u.x + (v.x - u.x) * t, y: u.y + (v.y - u.y) * t});
+        for (let s = 0; s < N; s++) {
+            const [q0, q1, r0, r1] = [at(p0, p1, s / N), at(p0, p1, (s + 1) / N), at(o0, o1, s / N), at(o0, o1, (s + 1) / N)];
+            const [z0, z1] = [roofTopAt(doc, q0)?.z, roofTopAt(doc, q1)?.z];
+            if (z0 === undefined || z1 === undefined) continue;
+            mb.polygon([[q0.x, z0 - 0.03, q0.y], [q1.x, z1 - 0.03, q1.y], [q1.x, z1 + UP, q1.y], [q0.x, z0 + UP, q0.y]], {normal: [out.x, 0, out.y]});
+            const [y0, y1] = [roofTopAt(doc, r0)?.z ?? z0, roofTopAt(doc, r1)?.z ?? z1];
+            mb.polygon([[q0.x, z0 + LIFT, q0.y], [q1.x, z1 + LIFT, q1.y], [r1.x, y1 + LIFT, r1.y], [r0.x, y0 + LIFT, r0.y]], {normal: [0, 1, 0]});
+        }
+    });
+    return mb.empty ? [] : [{key: `item:${item.id}:flashing`, ref: {kind: 'item', id: item.id, part: 'flashing'}, levelId: item.levelId, role: 'roof', mesh: mb.build(), finish}];
+}
+
 export function buildItems(ctx: BuildContext): void {
     const {doc, cache} = ctx, plugs = plugsOf(doc);
     for (const item of Object.values(doc.items)) {
@@ -96,8 +122,11 @@ export function buildItems(ctx: BuildContext): void {
         const built = cache.get(`item-mesh:${item.id}`, [form, lean ? `${lean.x} ${lean.z}` : ''], () =>
             (lean ? form.map(p => ({...p, mesh: leant(p.mesh, tilt), ...(p.node ? {node: {...p.node, position: tilt(p.node.position)}} : {}), ...(p.bulbs ? {bulbs: p.bulbs.map(tilt)} : {})})) : form).map(p => ownPart(item, p)));
         // what lies on the roof goes with it when one looks into the rooms
-        const roofed = Boolean(type.onRoof && restsOnRoof(doc, item));
+        const stack = type.inRoof ? standsInRoof(doc, stemOf(item)) : null;
+        // a chimney that begins in the roof belongs to it; one that comes up through the house stays when the roof is taken off. A mast never does
+        const roofed = Boolean(type.onRoof && restsOnRoof(doc, item)) || (stack ? typeof type.inRoof === 'object' || stack.low - stack.bottom <= 1 : upOnRoof(doc, item));
         ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () => dressedParts(item, type, level, params, built, roofed)));
+        if (stack) ctx.parts.push(...cache.get(`item:${item.id}:flashing`, [item, doc.roofs, doc.dormers, doc.levels], () => flashing(doc, item, item.finishes?.flashing ?? slotsOf(type, params).find(s => s.id === 'flashing')?.finish ?? {material: 'metal', color: '#8f979c'})));
         for (const l of type.light?.(size, params) ?? []) {
             ctx.lights.push({
                 ref: {kind: 'item', id: item.id}, levelId: item.levelId, kind: l.kind,

@@ -122,6 +122,39 @@ test('builds a room from a photo, looks at it, and takes it back', async ({page}
     expect(errors).toEqual([]);
 });
 
+test('looks things up in the catalogue and searches it before it builds, and a slot takes a colour alone', async ({page}) => {
+    const sent = await model(page, [
+        [step('t1', 'details', {ids: ['sofa-3', 'refuse', 'fabric']}), step('t2', 'find_items', {text: 'bett 180'})],
+        [step('t3', 'change_house', {summary: 'Sofa aufstellen', operations: [ROOM[0], {op: 'item', type: 'sofa-3', at: [2.6, 1], back_to: 'top', finishes: {fabric: {color: '#8a4b3c'}}}]})],
+        [{type: 'text', text: 'Das Sofa steht.'}],
+    ]);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel');
+    await panel.locator('textarea').fill('Ein rotes Sofa ins Wohnzimmer');
+    await panel.locator('textarea').press('Enter');
+    await expect(panel.locator('.it .text')).toContainText('Das Sofa steht.', {timeout: 50_000});
+    await expect(panel.locator('.step.done')).toHaveCount(3);
+    await expect(panel.locator('.step').nth(0)).toContainText('Schlägt im Katalog nach');
+    await expect(panel.locator('.step').nth(1)).toContainText('Sucht im Katalog');
+    if (process.env['SH_SHOTS']) await page.screenshot({path: `${process.env['SH_SHOTS']}/catalogue-steps.png`});
+
+    // the instructions name every thing, and leave to `details` what is needed only while one is coloured or set
+    const first = sent[0] as Sent & {tools: {name: string}[]}, system = JSON.stringify(first.system);
+    expect(first.tools.map(x => x.name)).toEqual(expect.arrayContaining(['details', 'find_items', 'change_house']));
+    expect(system).toContain('refuse: bin (Wheelie bin) 0.58×0.73×1.07 [litres,waste,open]');
+    expect(system).not.toContain('frame,head,mattress,duvet,pillow');
+    expect(new Set(sent.map(x => JSON.stringify(x.system))).size).toBe(1);
+    const [details, found] = sent[1]!.messages.at(-1)!.content.map(r => r.content![0]!.text!);
+    expect(details).toContain('sofa-3|Sofa, three-seater|');
+    expect(details).toContain('### refuse\nbin|Wheelie bin|');
+    expect(details).toContain('fabric|');
+    expect(found).toContain('bed-double "Double bed"');
+    expect(found).toContain('comes as 180 × 200');
+    expect(sent[2]!.messages.at(-1)!.content[0]!.content![0]!.text).not.toMatch(/NOT DONE|LEFT OUT/);
+    const sofa = await page.evaluate(() => Object.values(window.sourhouse.editor.store.doc.items)[0]!);
+    expect(sofa.finishes!['fabric']).toMatchObject({material: 'fabric', color: '#8a4b3c'});
+    expect(errors).toEqual([]);
+});
+
 test('looks at the house without moving the person\'s own view, also when only the plan is shown', async ({page}) => {
     // the first picture of the whole example house compiles and paints everything at once: slow where the graphics card is a borrowed one
     test.setTimeout(180_000);
@@ -351,6 +384,8 @@ for (const {name, size, dark} of [{name: 'desk', size: {width: 1360, height: 860
         await expect(panel.locator('.it .text').last()).toHaveText('Weiter.');
         expect(sent[2]!.model).toBe('claude-sonnet-5-6');
         expect(JSON.stringify(sent[2]!.messages)).toContain('n1: Das Bad ist 2,45 m breit');
+        // the notes are text fields too: what is sent is what stands in the field below them
+        expect(JSON.stringify(sent[2]!.messages.at(-1))).toContain('Und weiter');
         expect(errors).toEqual([]);
         await context.close();
     });

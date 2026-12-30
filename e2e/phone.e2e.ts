@@ -1,4 +1,5 @@
 import {expect, test, type Page, type Route} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 import {faulty} from './keep-faults.ts';
 
 // An iPhone 15 Pro Max, as far as Chromium can play one. The model is played by this file.
@@ -38,6 +39,7 @@ async function open(page: Page): Promise<string[]> {
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.addInitScript(() => localStorage.setItem('sh.assistant', JSON.stringify({key: 'sk-ant-test'})));
+    takesFiles(page);
     await page.goto('/');
     await expect(page.locator('sh-assistant-panel textarea')).toBeVisible();
     return errors;
@@ -351,5 +353,70 @@ test('says so when the conversation is kept nowhere, and stops saying it when it
     await expect.poll(() => page.locator('sh-top-bar #save-state').getAttribute('class')).toContain('saved');
     await page.reload();
     await expect(panel.locator('.it .text')).toHaveText('Fertig.');
+    expect(errors).toEqual([]);
+});
+
+for (const [name, size] of [['whole', {width: 430, height: 740}], ['small', {width: 375, height: 600}], ['keyboard', {width: 430, height: 390}], ['small keyboard', {width: 375, height: 330}]] as const) {
+    test(`what sends lies free of the tabs, however much is written and attached (${name})`, async ({page}) => {
+        const full = {width: size.width, height: size.height < 500 ? 740 : size.height};
+        // before the page is there: a page that gets lower while one writes has a keyboard
+        await page.setViewportSize(full);
+        const errors = await open(page), panel = page.locator('sh-assistant-panel');
+        const small = {name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(() => {
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 300});
+            c.getContext('2d')!.fillRect(0, 0, 400, 300);
+            return c.toDataURL().split(',')[1]!;
+        }), 'base64')};
+        await panel.locator('#files').setInputFiles(Array.from({length: 7}, (_, i) => ({...small, name: `a${i}.png`})));
+        await expect(panel.locator('.box .thumb img')).toHaveCount(7, {timeout: 20_000});
+        await panel.locator('textarea').fill('Bitte ändere das Dach und den Balkon. '.repeat(40));
+        // a keyboard that makes the page itself smaller, as some browsers have it
+        await panel.locator('textarea').tap();
+        await page.setViewportSize(size);
+        if (size.height < 500) await expect(page.locator('nav')).toBeHidden();
+        else await expect(page.locator('nav')).toBeVisible();
+        const send = (await panel.locator('#send').boundingBox())!, end = size.height < 500 ? size.height : (await page.locator('nav').boundingBox())!.y;
+        expect(send.y).toBeGreaterThan(0);
+        expect(send.y + send.height).toBeLessThanOrEqual(end);
+        expect((await panel.locator('textarea').boundingBox())!.height).toBeGreaterThanOrEqual(28);
+        await shot(page, `send-${name}`);
+        // the keyboard is gone: the tabs are back
+        await page.setViewportSize(full);
+        await expect(page.locator('nav')).toBeVisible();
+        // no finger reaches another button there
+        await panel.locator('#send').tap({trial: true});
+        expect(errors).toEqual([]);
+    });
+}
+
+test('an answer is stopped by holding, not by touching', async ({page}) => {
+    await model(page, ['wait']);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel'), stop = panel.locator('#stop');
+    await panel.locator('textarea').fill('Bau das Zimmer');
+    await panel.locator('#send').tap();
+    await expect(stop).toBeVisible();
+    await stop.tap();
+    await expect(panel.locator('.fine')).toContainText('Zum Anhalten gedrückt halten');
+    const b = (await stop.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2, cdp = await page.context().newCDPSession(page);
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: at.map(([x, y], id) => ({x, y, id}))});
+    // a hand that takes the phone: it slips, or there is more than one finger
+    await touch('touchStart', [x, y]);
+    await touch('touchMove', [x - 30, y]);
+    await page.waitForTimeout(1100);
+    await touch('touchEnd');
+    await expect(stop).toBeVisible();
+    await touch('touchStart', [x, y]);
+    await touch('touchStart', [x, y], [80, 300]);
+    await page.waitForTimeout(1100);
+    await touch('touchEnd');
+    await expect(stop).toBeVisible();
+    await touch('touchStart', [x, y]);
+    await expect(stop).toHaveAttribute('data-held', '');
+    await page.waitForTimeout(400);
+    await expect(stop).toBeVisible();
+    await shot(page, 'stop-held');
+    await expect(panel.locator('.end')).toContainText('Angehalten', {timeout: 3000});
+    await touch('touchEnd');
+    await expect(panel.locator('#send')).toBeVisible();
     expect(errors).toEqual([]);
 });

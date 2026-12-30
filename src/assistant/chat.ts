@@ -94,6 +94,35 @@ function sum(a: Usage, b: Usage): Usage {
     return {in: a.in + b.in, out: a.out + b.out, read: a.read + b.read, write: a.write + b.write, ...(long === undefined ? {} : {long}), ...(usd === undefined ? {} : {usd})};
 }
 
+/**
+ * What this page is answering, for the case that the phone throws it away in the middle: it takes the memory of a page that needs much, and loads it anew
+ * without a word. Whoever left or reloaded the page themselves has not lost anything unawares; that is told by `pagehide`, which does not come then.
+ */
+export interface Going { read(): Broken | null; write(b: Broken | null): void }
+interface Broken { house: Id; id: number; at: number; /** so many times it has gone on by itself */ times: number }
+/** After so long somebody else may have gone on, or nobody is waiting any more; and a page that is thrown away again and again is left alone. */
+const SOON = 600_000, TIMES = 3;
+const inPage = (): Going => {
+    const KEY = 'sh.answering', going: Going = {
+        read() {
+            try {
+                return JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Broken | null;
+            } catch {
+                return null;
+            }
+        },
+        write(b) {
+            try {
+                if (b) sessionStorage.setItem(KEY, JSON.stringify(b));
+                else sessionStorage.removeItem(KEY);
+            } catch { /* then it waits for a tap, as before */ }
+        },
+    };
+    // kept in memory for the way back it is still going on
+    if (typeof window !== 'undefined') addEventListener('pagehide', e => { if (!e.persisted) going.write(null); });
+    return going;
+};
+
 export class Chat {
     entries: Entry[] = [];
     usage: Usage = NOTHING;
@@ -145,8 +174,11 @@ export class Chat {
     #meeting: Promise<void> | null = null;
     #listeners = new Set<() => void>();
     #off: () => void;
+    readonly #going: Going;
+    #times = 0;
 
-    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null, library: Library | null = null, ask: () => number = () => 0) {
+    constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null, library: Library | null = null, ask: () => number = () => 0, going: Going = inPage()) {
+        this.#going = going;
         this.#library = library;
         this.#ask = ask;
         this.#keeper = keeper;
@@ -254,7 +286,17 @@ export class Chat {
     async wake(): Promise<void> {
         this.#woken = true;
         await this.#moving;
+        const broken = this.#going.read();
         await this.#load();
+        await this.#goOn(broken);
+    }
+    /** The page was thrown away while an answer was given: it goes on, as nobody has stopped it. */
+    async #goOn(b: Broken | null): Promise<void> {
+        const last = this.entries.at(-1);
+        if (!b || b.house !== this.#house || b.times >= TIMES || Date.now() - b.at > SOON || last?.who !== 'it' || last.id !== b.id || last.end !== 'lost') return;
+        this.#times = b.times + 1;
+        await this.resume(last);
+        this.#times = 0;
     }
     async #load(): Promise<void> {
         const house = this.#house, found = await this.#keeper?.load(house, this.#editor.store.doc.id);
@@ -596,6 +638,10 @@ export class Chat {
         let end: End;
         const house = this.#house;
         this.#taken = false;
+        const times = this.#times, here = (): void => this.#going.write({house, id: answer.id, at: Date.now(), times});
+        this.#times = 0;
+        here();
+        const beat = setInterval(here, AGAIN);
         clearInterval(this.#again);
         const again = this.#sharing && setInterval(() => void this.#sharing!.hold(this.#house).then(r => { if (this.#running === run && (r === 'changed' || r === 'running')) this.#yield(); }), AGAIN);
         if (again) this.#again = again;
@@ -612,6 +658,8 @@ export class Chat {
             }
         }
         if (again) clearInterval(again);
+        clearInterval(beat);
+        if (this.#running === run) this.#going.write(null);
         // the house was left, not the answer: it can go on when somebody comes back
         if (end === 'stopped' && (this.#taken || !this.#here)) end = 'lost';
         this.#close(answer, end);

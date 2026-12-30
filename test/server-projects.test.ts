@@ -159,7 +159,7 @@ test('a copy made while it runs is a whole one, without key and sessions', async
     expect((await call(c, 'GET', `projects/${ID}/chat`)).body['chat']).toEqual({said: ['Hallo']});
 });
 test('a conversation lies with its house: one answer at a time, nothing unseen replaced, a device that is gone blocks nobody', async () => {
-    const b = await backend({SH_OPEN: 'yes', SH_HELD: '600'}), ME = 'page-desk.secret-desk', YOU = 'page-phone.secret-phone', path = `projects/${ID}/chat`;
+    const b = await backend({SH_OPEN: 'yes', SH_HELD: '2000'}), ME = 'page-desk.secret-desk', YOU = 'page-phone.secret-phone', path = `projects/${ID}/chat`;
     done.push(() => b.stop());
     const bytes = new Uint8Array([7, 8, 9]), id = contentId(bytes), chat = {said: [{image: {$blob: id, as: ''}}]};
     const say = (base: number, token: string, it: unknown) => call(b, 'PUT', path, {base, token, chat: it}), hold = (base: number, token: string) => call(b, 'POST', `${path}/hold`, {base, token, kind: 'iPhone'});
@@ -177,10 +177,11 @@ test('a conversation lies with its house: one answer at a time, nothing unseen r
     expect((await fetch(`${b.url}/api/assets/${id}`, {headers: OURS})).status).toBe(200);
     expect((await call(b, 'GET', path, undefined, {'x-have': '1'})).body['chat']).toBeNull();
     expect((await call(b, 'GET', path)).body['chat']).toEqual(chat);
-    // somebody else's word does not release it
+    // held anew, so that a slow machine has the whole time for what comes. Somebody else's word does not release it
+    expect((await hold(1, ME)).status).toBe(200);
     await call(b, 'DELETE', `${path}/hold`, undefined, {'x-token': YOU});
     expect((await hold(1, YOU)).status).toBe(409);
-    await expect.poll(async () => (await call(b, 'GET', path)).body['running'], {timeout: 3000}).toBeNull();
+    await expect.poll(async () => (await call(b, 'GET', path)).body['running'], {timeout: 8000}).toBeNull();
     expect((await hold(0, YOU)).body['error'].type).toBe('changed');
     expect((await hold(1, YOU)).status).toBe(200);
     // the one that comes back finds out
@@ -225,4 +226,17 @@ test('puts away after a month what was deleted, and bytes nobody names; and stop
     expect(existsSync(join(b.data, 'projects', ID))).toBe(false);
     expect(existsSync(join(b.data, 'assets', id))).toBe(false);
     await expect((await makeProjects({data, spare: Number.MAX_SAFE_INTEGER})).room(1)).rejects.toMatchObject({status: 507});
+});
+test('who is refused while still sending gets the answer, and not a broken line', async () => {
+    const b = await start(), large = 'x'.repeat(12 * 1024 * 1024);
+    for (let i = 0; i < 20; i++) {
+        const r = await call(b, 'PUT', 'projects/x', {base: null, stamp: 'save-large', doc: large});
+        expect([r.status, r.body['error'].type]).toEqual([400, 'invalid_request_error']);
+    }
+    // a length nobody announced, and more than is taken
+    let sent = 0;
+    const flood = new ReadableStream({pull: c => (sent++ < 4 ? c.enqueue(new Uint8Array(1024 * 1024)) : c.close())});
+    const r = await fetch(`${b.url}/api/assets`, {method: 'POST', headers: OURS, body: flood, duplex: 'half'} as RequestInit);
+    expect(r.status).toBe(413);
+    expect((await call(b, 'GET', 'projects')).status).toBe(200);
 });

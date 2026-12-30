@@ -15,7 +15,7 @@ export function roofLinesOn(doc: HomeDoc, levelId: Id): OwnedLine[] {
     if (!lines) {
         const by = new Map<Id, SurfaceFace[]>();
         for (const f of all) if (f.body.level.id === levelId && !f.body.dormer) by.set(f.body.owner.id, [...(by.get(f.body.owner.id) ?? []), f]);
-        lines = [...by].flatMap(([roofId, faces]) => faceLines(faces.map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge}))).map(({a, b, za, zb, kind}) => ({roofId, a, b, za, zb, kind})));
+        lines = [...by].flatMap(([roofId, faces]) => faceLines(faces.map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge, part: f.face.part}))).map(({a, b, za, zb, kind}) => ({roofId, a, b, za, zb, kind})));
         levels.set(levelId, lines);
     }
     return lines;

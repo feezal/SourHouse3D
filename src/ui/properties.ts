@@ -9,7 +9,10 @@ import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {stairGaps} from '../build/stairs.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
+import {stemOf} from '../catalog/on-roofs.ts';
+import {standsInRoof} from '../geom/on-roof.ts';
 import {BARRIER_DEFAULTS} from '../geom/outside.ts';
+import {MOST_WINDOWS, dormerPlaces, dormerWindows} from '../geom/dormer-windows.ts';
 import {dormerPitch} from '../geom/roof.ts';
 import {countsAsLiving, floorsOver, isBelowStorey} from '../geom/rooms.ts';
 import {needsShaft} from '../geom/shafts.ts';
@@ -18,11 +21,11 @@ import {t, tx} from '../i18n/index.ts';
 import {shutterColors} from '../materials/offers.ts';
 import type {OfferSet} from '../materials/offers.ts';
 import type {MaterialUse} from '../materials/types.ts';
-import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, setSloped, sharedFinish, sideParam} from '../model/commands/index.ts';
+import {finishAt, ownMeasuresOf, resizeItem, setOpeningType, setSloped, setWindowCount, sharedFinish, sideParam, usualFoot} from '../model/commands/index.ts';
 import type {SharedFinish} from '../model/commands/index.ts';
 import {openingSet, shutterColor} from '../model/coats.ts';
 import {onLevel} from '../model/doc.ts';
-import type {Dormer, EntityRef, Finish, HomeDoc, OpeningType, Shutter} from '../model/types.ts';
+import type {Dormer, DormerWindow, EntityRef, Finish, HomeDoc, OpeningType, RoofFoot, Shutter} from '../model/types.ts';
 
 interface Common {
     /** the same property has the same id wherever it occurs; also the `data-field` of its row */
@@ -147,7 +150,11 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 {...field('thickness', 'ui.insp.roofThickness', 'finishes'), type: 'number', value: r.thickness, unit: 'm', min: 0.05, max: 0.8, set: (d, v) => void (d.roofs[id]!.thickness = v)},
                 {...field('gutters', 'ui.insp.gutters', 'finishes'), type: 'toggle', value: r.gutters !== false, set: (d, on) => void (d.roofs[id]!.gutters = on)});
             if (r.gutters !== false) out.push({...field('downpipes', 'ui.insp.downpipes', 'finishes'), type: 'toggle', value: r.downpipes === true, set: (d, on) => { if (on) d.roofs[id]!.downpipes = true; else delete d.roofs[id]!.downpipes; }});
+            out.push({...field('snowGuards', 'ui.insp.snowGuards', 'finishes'), type: 'choice', row: true, value: r.snowGuards ?? 'none', options: names('ui.insp.snowGuards', ['none', 'lattice', 'tubes']),
+                set: (d, v) => { if (v === 'none') delete d.roofs[id]!.snowGuards; else d.roofs[id]!.snowGuards = v as 'lattice'; }});
             coat('fascia', 'ui.insp.fascia', 'fascia');
+            // a mansard has a break of its own, and a flat roof no slope
+            if (!r.mansard && r.flatTop !== 0) out.push(...footRows(r.foot, () => usualFoot(Math.max(...r.edges.filter(e => e.type !== 'gable').map(e => e.pitch), 10), 0.8), d => d.roofs[id]!, 3));
             break;
         }
         case 'stair': {
@@ -175,6 +182,12 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             if (!it) break;
             const get = (d: HomeDoc) => d.items[id]!, params = type ? resolveParams(type, it.params) : {};
             if (!sideParam(it.type) || it.mirrored) out.push({...field('mirrored', 'ui.insp.mirrored', 'measures'), type: 'toggle', value: it.mirrored === true, set: (d, on) => void (get(d).mirrored = on)});
+            // a chimney: how far it ends above the roof is the measure people know; typing it changes its height, the foot stays
+            const stack = type?.inRoof ? standsInRoof(doc, stemOf(it)) : null;
+            if (stack) {
+                const above = Math.round((stack.top - stack.high) * 1e4) / 1e4;
+                out.push({...field('aboveRoof', 'ui.insp.aboveRoof', 'measures'), type: 'number', value: above, unit: 'm', min: 0.05, max: 12, set: (d, v) => void (get(d).h = Math.round((get(d).h + v - above) * 1e4) / 1e4)});
+            }
             const lit = lightsOf(type, it, it.params);
             if (lit.length) out.push({...field('light', 'ui.insp.light', 'measures'), type: 'toggle', value: it.light?.on ?? !type!.device, set: (d, on) => void (get(d).light = {...get(d).light, on})});
             // of other lamps the shade gives the colour; small lights on a tree are bought in one
@@ -203,7 +216,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             break;
         }
         case 'dormer': {
-            const x = doc.dormers[id], win = x?.window;
+            const x = doc.dormers[id];
             if (!x) break;
             const get = (d: HomeDoc) => d.dormers[id]!;
             out.push({...field('kind', 'ui.insp.type'), type: 'choice', value: x.kind, options: names('ui.insp.dormer', ['gable', 'shed', 'flat', 'hip']), set: (d, v) => {
@@ -212,10 +225,15 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 if (!(upright(y.kind) && upright(v))) y.pitch = dormerPitch(v as Dormer['kind'], d.roofs[y.roofId]?.edges[y.edge]?.pitch ?? 38);
                 y.kind = v as Dormer['kind'];
             }});
-            if (win) coat('frame', 'ui.insp.frame', 'window', {anywhere: true});
-            if (win) slats(win.shutter, d => get(d).window ?? {});
-            if (win) out.push({...field('window-width', 'ui.insp.window.width'), type: 'number', value: win.width, unit: 'm', min: 0.3, max: x.width, set: (d, v) => void (get(d).window!.width = v)},
-                {...field('window-height', 'ui.insp.window.height'), type: 'number', value: win.height, unit: 'm', min: 0.3, set: (d, v) => void (get(d).window!.height = v)}, ...panes(win.panes, d => get(d).window!));
+            const wins = dormerWindows(x), places = dormerPlaces(doc, id);
+            out.push({...field('window-count', 'ui.insp.dormer.count'), type: 'number', value: wins.length, unit: '', min: 0, max: MOST_WINDOWS, step: 1, count: true, set: (d, v) => setWindowCount(get(d), v)});
+            const all: EntityRef = {kind: 'dormer', id, part: 'frame:*'}, worn = wins.length ? finishAt(doc, all) : null;
+            if (worn) out.push({...field('frame', wins.length > 1 ? 'ui.insp.dormer.frames' : 'ui.insp.frame', 'finishes'), anywhere: true, type: 'finish', value: worn, use: 'joinery', surface: all, offers: 'window'});
+            wins.forEach((win, i) => out.push(...dormerWindowRows(id, win, i, places[i]?.wish ?? {at: win.at ?? 0, sill: win.sill ?? 0}, x.width)));
+            coat('fascia', 'ui.insp.fascia', 'fascia');
+            out.push({...field('overhang', 'ui.insp.overhang'), type: 'number', value: x.overhang ?? 0.12, unit: 'm', min: 0, max: 2, set: (d, v) => void (get(d).overhang = v)},
+                {...field('overhang-gable', 'ui.insp.overhangGable'), type: 'number', value: x.overhangGable ?? 0.15, unit: 'm', min: 0, max: 2, set: (d, v) => void (get(d).overhangGable = v)});
+            if (x.kind === 'gable' || x.kind === 'hip') out.push(...footRows(x.foot, () => usualFoot(x.pitch, Math.round(x.width * 25) / 100), get, x.width * 0.4));
             break;
         }
         case 'roofWindow': {
@@ -263,6 +281,33 @@ export function setStairEnd(d: HomeDoc, id: string, end: 'bottom' | 'top', to: S
 /** The clear gap between bars: as wide as it is as long as nobody has said how wide it may be, then that. */
 const barGap = (label: string, wanted: number | undefined, real: GapRange | null, set: NumberProperty['set']): NumberProperty =>
     ({...field('bar-gap', label), type: 'number', value: wanted ?? Math.round((real?.[1] ?? 0) * 1e3) / 1e3, unit: 'm', min: BAR_GAP.min, max: BAR_GAP.max, step: 0.01, decimals: 3, set});
+/** The flatter lower end of slopes: on or off, how wide, how steep. */
+function footRows(foot: RoofFoot | undefined, usual: () => RoofFoot, get: (d: HomeDoc) => {foot?: RoofFoot}, most: number): Property[] {
+    const rows: Property[] = [{...field('foot', 'ui.insp.foot'), type: 'toggle', value: foot !== undefined, set: (d, on) => { if (on) get(d).foot = usual(); else delete get(d).foot; }}];
+    if (foot) rows.push({...field('foot-width', 'ui.insp.foot.width'), type: 'number', value: foot.width, unit: 'm', min: 0.05, max: most, set: (d, v) => { const f = get(d).foot; if (f) f.width = v; }},
+        {...field('foot-pitch', 'ui.insp.foot.pitch'), type: 'number', value: foot.pitch, unit: '°', min: 1, max: 80, step: 1, set: (d, v) => { const f = get(d).foot; if (f) f.pitch = v; }});
+    return rows;
+}
+/** One window of a dormer. The first keeps the plain names; the others carry their number, in the ids and in what several dormers are asked together. */
+function dormerWindowRows(id: string, win: DormerWindow, i: number, wish: {at: number; sill: number}, front: number): Property[] {
+    const get = (d: HomeDoc): DormerWindow => dormerWindows(d.dormers[id]!)[i]!, kind = win.shutter?.kind ?? 'none', r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+    const rows: Property[] = [
+        {...field('window-at', 'ui.insp.dormer.at'), type: 'number', value: r4(wish.at), unit: 'm', set: (d, v) => void (get(d).at = v)},
+        {...field('window-width', 'ui.insp.window.width'), type: 'number', value: win.width, unit: 'm', min: 0.3, max: front, set: (d, v) => void (get(d).width = v)},
+        {...field('window-height', 'ui.insp.window.height'), type: 'number', value: win.height, unit: 'm', min: 0.3, set: (d, v) => void (get(d).height = v)},
+        {...field('window-sill', 'ui.insp.dormer.sill'), type: 'number', value: r4(wish.sill), unit: 'm', set: (d, v) => void (get(d).sill = v)},
+        {...field('window-sashes', 'ui.insp.sashes'), type: 'number', value: win.sashes, unit: '', min: 1, max: 6, step: 1, count: true, set: (d, v) => void (get(d).sashes = Math.round(v))},
+        ...panes(win.panes, get),
+        {...field('shutter-kind', 'ui.insp.shutter'), type: 'choice', value: kind, options: names('ui.insp.shutter', ['none', 'roller', 'venetian', 'awning']), set: (d, v) => {
+            if (v === 'none') delete get(d).shutter;
+            else get(d).shutter = {...get(d).shutter, kind: v as 'roller'};
+        }},
+    ];
+    if (win.shutter) rows.push({id: 'shutter', label: t('ui.insp.shutter.closed', {what: t(`ui.insp.shutter.${kind}`)}), group: 'options', type: 'number', value: Math.round((win.shutter.closed ?? 0) * 100), unit: '%', min: 0, max: 100, step: 10,
+        set: (d, v) => { const s = get(d).shutter; if (s) s.closed = v / 100; }},
+    {...field('shutter-color', `ui.insp.shutter.${win.shutter.kind}`, 'finishes'), type: 'color', value: shutterColor(win.shutter), swatches: shutterColors(win.shutter.kind), set: (d, v) => { const s = get(d).shutter; if (s) s.color = v; }});
+    return i === 0 ? rows : rows.map(p => ({...p, id: `${p.id}-${i + 1}`, label: `${t('ui.insp.dormer.window', {n: i + 1})}: ${p.label}`}));
+}
 /** Glazing bars, as the panes they make in each sash. */
 function panes(now: [number, number] | undefined, get: (d: HomeDoc) => {panes?: [number, number]}): Property[] {
     const put = (i: 0 | 1) => (d: HomeDoc, v: number): void => {

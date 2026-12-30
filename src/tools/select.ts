@@ -9,7 +9,7 @@ import {add, boundsOf, dist, dot, lerp, leftOf, mul, norm, pointInPolygon, rotat
 import {language, t} from '../i18n/index.ts';
 import {levelOf, newId} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {EntityKind, EntityRef, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Pt, RefKind, Roof} from '../model/types.ts';
 import {isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
 import {cableShapes, isPlugged, plug, plugHandles} from './charge.ts';
@@ -22,6 +22,9 @@ import {
 import {bendPoint, dragBase, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragSlopeEnd} from './ramp.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
+import {dragFrontWindow, dragFrontWindowEdge, frontWindowBody, frontWindowHandles, frontWindows, sizeFrontWindow} from './front.ts';
+import {dormerFace} from '../geom/dormer-windows.ts';
+import {otherStoreysOpenings} from './opening.ts';
 import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
 import {flipStair, stairStrip} from '../geom/stairs.ts';
@@ -39,8 +42,8 @@ interface Press {
     marquee: boolean;
 }
 type OutlinedRef = {kind: 'zone' | 'room' | 'roof' | 'barrier'; id: Id};
-const MOVABLE = new Set<EntityKind>(['item', 'stair', 'zone', 'barrier', 'dimension', 'underlay', 'roof', 'wall', 'room']);
-const COPYABLE = new Set<EntityKind>(['item', 'stair', 'zone', 'barrier']);
+const MOVABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'dimension', 'underlay', 'roof', 'wall', 'room']);
+const COPYABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier']);
 /** arrow presses closer together than this are one undo step (ms) */
 const NUDGE_REST = 600;
 
@@ -202,6 +205,7 @@ export class SelectTool extends BaseTool {
         if (refs.length < 2) {
             if (ref.kind === 'wall') return dragWall(ctx, e, ref.id);
             if (ref.kind === 'opening') return dragOpening(ctx, e, ref.id);
+            if (ref.kind === 'dormerWindow') return dragFrontWindow(ctx, e, ref.id, otherStoreysOpenings(ctx, this.levelId));
             if (ref.kind === 'dormer' || ref.kind === 'roofWindow') return dragOnRoof(ctx, e, {kind: ref.kind, id: ref.id});
         }
         const things = refs.filter(r => MOVABLE.has(r.kind));
@@ -224,7 +228,7 @@ export class SelectTool extends BaseTool {
     }
     #offBy(handle: string, one: EntityRef, e: PlanPointer): Pt | null {
         // on a roof and in a wall the pulls count from the press by themselves
-        const s = e.view === '3d' && (one.kind === 'dormer' || one.kind === 'roofWindow' || one.kind === 'opening') ? undefined : this.#handles(one).find(x => x.type === 'handle' && x.id === handle);
+        const s = e.view === '3d' && (one.kind === 'dormer' || one.kind === 'dormerWindow' || one.kind === 'roofWindow' || one.kind === 'opening') ? undefined : this.#handles(one).find(x => x.type === 'handle' && x.id === handle);
         if (s?.type !== 'handle' || s.shape === 'height') return null;
         const doc = this.editor.store.doc, own = levelOf(doc, levelIdOf(doc, one) ?? this.levelId)?.elevation ?? 0, here = levelOf(doc, this.levelId)?.elevation ?? 0;
         const by = sub(e.view === '3d' ? atHeight(e, floorSeen(e, here) + own - here + (s.elevation ?? 0)) : e.p, s.p);
@@ -239,8 +243,9 @@ export class SelectTool extends BaseTool {
             case 'end': return dragCorner(ctx, one.id, arg as 'a' | 'b');
             case 'line': return dragWall(ctx, e, arg || one.id);
             case 'front': return dragFront(ctx, e, one.id);
-            case 'sill': case 'head': return dragWindowEdge(ctx, e, one.id, what);
+            case 'sill': case 'head': return one.kind === 'dormerWindow' ? dragFrontWindowEdge(ctx, e, one.id, what) : dragWindowEdge(ctx, e, one.id, what);
             case 'size': if (one.kind === 'stair') return sizeStair(ctx, e, one.id, arg[0] === 'l' ? 'length' : 'width', arg[1] === '+' ? 1 : -1);
+                if (one.kind === 'dormerWindow') return sizeFrontWindow(ctx, e, one.id, arg === '+' ? 1 : -1);
                 if (one.kind === 'dormer' || one.kind === 'roofWindow') return sizeOnRoof(ctx, e, one as {kind: 'dormer' | 'roofWindow'; id: Id}, arg === '+' ? 1 : -1);
                 return one.kind === 'opening' ? sizeOpening(ctx, e, one.id, arg === '+' ? 1 : -1) : sizeItem(ctx, e, one.id, arg[0] as 'w' | 'd', arg[1] === '+' ? 1 : -1);
             case 'vertex': return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
@@ -283,7 +288,7 @@ export class SelectTool extends BaseTool {
             if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier', box, inside) : pts.every(inside))) refs.push({kind, id});
         };
         for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['dimension', doc.dimensions]] as const) {
-            for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
+            for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (kind !== 'item' || this.editor.shows(doc.items[x.id]!)) && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
         }
         for (const o of Object.values(doc.openings)) if (doc.walls[o.wallId]?.levelId === level) consider('opening', o.id);
         // the area under everything is not what somebody meant who caught other things too
@@ -483,7 +488,9 @@ export class SelectTool extends BaseTool {
         const roof = one.kind === 'roof' && hover?.id === one.id && hover.part?.startsWith('edge-') ? doc.roofs[one.id] : undefined, side = Number(hover?.part?.slice(5));
         const a = roof?.footprint[side], b = roof?.footprint[(side + 1) % roof.footprint.length];
         const lit: OverlayShape[] = roof && a && b ? [{type: 'line', points: [a, b], width: 5, style: 'accent', elevation: roof.eave}] : [];
-        return [...lit, ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(one.kind === 'item' ? cableShapes(doc, doc.items[one.id], levelOf(doc, own ?? this.levelId)?.elevation ?? 0) : []), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
+        // the plan draws the windows of a dormer while it is in hand: there they can be taken
+        const face = one.kind === 'dormer' ? dormerFace(doc, one.id) : one.kind === 'dormerWindow' ? dormerFace(doc, one.id.slice(0, one.id.lastIndexOf(':'))) : null;
+        return [...lit, ...(face ? frontWindows(face, 0) : []), ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(one.kind === 'item' ? cableShapes(doc, doc.items[one.id], levelOf(doc, own ?? this.levelId)?.elevation ?? 0) : []), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
             rank: rank(m), ...(m.id === row ? {lit: true} : {}), ...(pair && (m === w || m === h) ? {pair, ...(leans ? {} : {other: opposite(m, across!)})} : {}),
             type: 'dimension' as const, id: `m:${m.id}`, editable: true, a: m.a, b: m.b, style: 'measure' as const,
             offset: m.offset, ...(m.elevation !== undefined ? {elevation: m.elevation} : {}),
@@ -496,8 +503,8 @@ export class SelectTool extends BaseTool {
         // a room is all floor: its numbers may lie on it
         if (!one || one.kind === 'room' || one.kind === 'underlay' || this.#press?.drag) return null;
         const own = levelOf(doc, levelIdOf(doc, one) ?? this.levelId), lift = (own?.elevation ?? 0) - (levelOf(doc, this.levelId)?.elevation ?? 0);
-        if (one.kind === 'dormer' || one.kind === 'roofWindow') {
-            const body = onRoofBody(doc, {kind: one.kind, id: one.id});
+        if (one.kind === 'dormer' || one.kind === 'dormerWindow' || one.kind === 'roofWindow') {
+            const body = one.kind === 'dormerWindow' ? frontWindowBody(doc, one.id) : onRoofBody(doc, {kind: one.kind, id: one.id});
             return body && {...body, elevation: body.elevation + lift};
         }
         let outline = outlineOf(doc, one), elevation = 0, height = 0;
@@ -604,6 +611,7 @@ export class SelectTool extends BaseTool {
                 }
                 break;
             }
+            case 'dormerWindow': return frontWindowHandles(doc, r.id);
             case 'dormer': case 'roofWindow': return onRoofHandles(doc, {kind: r.kind, id: r.id});
             case 'zone': {
                 const z = doc.zones[r.id]!;
@@ -648,7 +656,7 @@ export class SelectTool extends BaseTool {
         const k = s[0]!.kind;
         if (this.editor.held(s[0]!)) return t('tool.select.hint.held.one');
         if (k === 'underlay' && this.#locked(s[0]!)) return t('tool.select.hint.underlay');
-        return t(k === 'wall' || k === 'item' || k === 'opening' ? `tool.select.hint.${k}` : 'tool.select.hint.one');
+        return t(k === 'wall' || k === 'item' || k === 'opening' || k === 'dormerWindow' ? `tool.select.hint.${k}` : 'tool.select.hint.one');
     }
 }
 

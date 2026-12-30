@@ -1,4 +1,5 @@
 import {expect, test, type Page} from '@playwright/test';
+import {stands} from './still-kit.ts';
 
 /** Draws nothing itself: a small house put into the document, the 3D view over the whole window. */
 async function house(page: Page): Promise<string[]> {
@@ -27,7 +28,7 @@ async function house(page: Page): Promise<string[]> {
         v.id = 'v';
         v.style.cssText = 'position:fixed;inset:0;z-index:1000';
     });
-    await page.waitForTimeout(600);
+    await stands(page, 600);
     return errors;
 }
 /** where a world point is on the screen */
@@ -65,16 +66,16 @@ test('turns with the right button around what is under the pointer, zooms to it,
     await page.mouse.move(before.x + 200, before.y, {steps: 6});
     await page.waitForTimeout(100);
     await page.mouse.up({button: 'right'});
-    await page.waitForTimeout(300);
+    await stands(page, 300);
     const after = await at(page, 4, 1, 3);
     expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(60);
     const a0 = await at(page, 0, 0, 0), b0 = await at(page, 8, 0, 6);
     await page.mouse.wheel(0, -300);
-    await page.waitForTimeout(500);
+    await stands(page, 500);
     const a1 = await at(page, 0, 0, 0), b1 = await at(page, 8, 0, 6);
     expect(Math.hypot(a1.x - b1.x, a1.y - b1.y)).toBeGreaterThan(1.2 * Math.hypot(a0.x - b0.x, a0.y - b0.y));
     await page.evaluate(() => window.sourhouse.editor.lookAt({to: 'top'}));
-    await page.waitForTimeout(700);
+    await stands(page, 700);
     // like the plan: x to the right, y down
     const o = await at(page, 0, 0, 0), x = await at(page, 8, 0, 0), y = await at(page, 0, 0, 6);
     expect(x.x).toBeGreaterThan(o.x + 100);
@@ -85,7 +86,7 @@ test('turns with the right button around what is under the pointer, zooms to it,
 test('walks with W and comes back with Esc', async ({page}) => {
     const errors = await house(page);
     await page.evaluate(() => window.sourhouse.editor.set({camera: 'walk'}));
-    await page.waitForTimeout(900);
+    await stands(page, 900);
     const pos = () => page.evaluate(() => {
         const find = (r: ParentNode): HTMLElement | null => {
             for (const e of r.querySelectorAll<HTMLElement>('*')) {
@@ -175,7 +176,7 @@ test('two fingers zoom', async ({page}) => {
     await put('touchStart', 60);
     for (let d = 70; d <= 120; d += 10) await put('touchMove', d);
     await put('touchEnd', 0);
-    await page.waitForTimeout(400);
+    await stands(page, 400);
     expect((await spread()) / before).toBeGreaterThan(1.5);
     expect(errors).toEqual([]);
 });
@@ -187,7 +188,7 @@ test('fanned out, the whole house is in the picture; a number that is pulled at 
         editor.store.select([{kind: 'wall', id: 'w1'}]);
         return editor.store.doc.walls.w1!.a.x;
     });
-    await page.waitForTimeout(500);
+    await stands(page, 500);
     const chip = (await page.locator('sh-view3d g.label.button').first().boundingBox())!, x = chip.x + chip.width / 2, y = chip.y + chip.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -200,13 +201,13 @@ test('fanned out, the whole house is in the picture; a number that is pulled at 
         editor.store.load(m.demoHome());
         editor.set({levels: 'all', showRoof: true});
     });
-    await page.waitForTimeout(800);
+    await stands(page, 800);
     // somebody has turned the house: from now on the camera is theirs
     await page.mouse.move(700, 400);
     await page.mouse.wheel(0, -200);
-    await page.waitForTimeout(500);
+    await stands(page, 500);
     await page.evaluate(() => window.sourhouse.editor.set({levels: 'exploded'}));
-    await page.waitForTimeout(1800);
+    await stands(page, 1800);
     const ridge = await page.evaluate(() => Math.max(...window.sourhouse.editor.model.parts.filter(p => p.ref.kind === 'roof').flatMap(p => {
         let top = 0;
         for (let i = 1; i < p.mesh.positions.length; i += 3) top = Math.max(top, p.mesh.positions[i]!);
@@ -236,7 +237,7 @@ test('on foot: up the stair, and out through the front door', async ({page}) => 
         };
         Object.assign(window, {v: find(document)});
     });
-    await page.waitForTimeout(900);
+    await stands(page, 900);
     const eye = () => page.evaluate(() => (window as unknown as {v: HTMLElementTagNameMap['sh-view3d']}).v.rig.position.toArray());
     const visit = (floor: number, x: number, y: number) => page.evaluate(([floor, x, y]) => {
         const {editor} = window.sourhouse, {doc} = editor.store, level = doc.levels.find(l => Math.abs(l.elevation - floor!) < 0.1)!;
@@ -252,16 +253,16 @@ test('on foot: up the stair, and out through the front door', async ({page}) => 
         await page.keyboard.down('w');
         await expect.poll(async () => { const q = await eye(); return Math.hypot(q[0]! - p[0]!, q[2]! - p[2]!); }, {timeout: 8000, intervals: [30]}).toBeGreaterThan(d - 0.12);
         await page.keyboard.up('w');
-        await page.waitForTimeout(250);
+        await stands(page, 250);
     };
     await visit(0, 5.9, 1.2);
-    await page.waitForTimeout(200);
+    await stands(page, 200);
     for (const [x, y] of [[5.9, 1.6], [5.9, 2.45], [4.4, 2.45], [3.75, 2.6], [3.7, 3.4], [4.3, 3.55], [5.8, 3.55]] as const) await walk(x, y);
     expect((await eye())[1]).toBeCloseTo(2.75 + 1.65, 1);
     expect(await page.evaluate(() => { const s = window.sourhouse.editor.store; return s.doc.levels.find(l => l.id === s.levelId)!.elevation; })).toBeCloseTo(2.75, 2);
 
     await visit(0, 6.1, -0.8);
-    await page.waitForTimeout(200);
+    await stands(page, 200);
     for (const [x, y] of [[6.1, -0.7], [6.1, -4]] as const) await walk(x, y);
     expect((await eye())[2]).toBeLessThan(-3.5);
     expect(await page.evaluate(() => window.sourhouse.editor.store.hover)).toBeNull();
@@ -276,7 +277,7 @@ test('a drag over a piece of furniture turns the house; only a selected piece is
         await page.mouse.down();
         await page.mouse.move(p.x + 90, p.y + 20, {steps: 8});
         await page.mouse.up();
-        await page.waitForTimeout(600);
+        await stands(page, 600);
     };
     const p = await at(page, 4, 1, 3.14), corner = await at(page, 0, 0, 0);
     await drag(p);
@@ -298,7 +299,7 @@ test('a turn begun on the lawn keeps the house in the picture', async ({page}) =
     await house(page);
     for (const button of ['left', 'right'] as const) for (const [fx, fy] of [[0.2, 0.9], [0.9, 0.85], [0.1, 0.3]]) {
         await page.evaluate(() => window.sourhouse.editor.lookAt({to: 'fit'}));
-        await page.waitForTimeout(600);
+        await stands(page, 600);
         const size = page.viewportSize()!, x = fx! * size.width, y = fy! * size.height, before = await middle(page);
         await page.mouse.move(x, y);
         expect(await page.evaluate(() => window.sourhouse.editor.store.hover)).toBeNull();
@@ -309,7 +310,7 @@ test('a turn begun on the lawn keeps the house in the picture', async ({page}) =
         await page.mouse.move(x + 300, y, {steps: 8});
         await page.waitForTimeout(100);
         await page.mouse.up({button});
-        await page.waitForTimeout(200);
+        await stands(page, 200);
         const after = await middle(page);
         expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(0.25 * size.height);
     }
@@ -325,7 +326,7 @@ test('what is selected is seen although its wall gives way', async ({page}) => {
         });
         editor.lookAt({to: 'fit'});
     });
-    await page.waitForTimeout(900);
+    await stands(page, 900);
     // over the lowered south wall, in the middle of the cloth
     const hit = async () => {
         const p = await at(page, 4, 1.4, 5.7);
@@ -363,7 +364,7 @@ test('the whole house stays in the picture when the pane becomes narrower', asyn
         }, 400));
     }, w);
     await page.evaluate(() => window.sourhouse.editor.lookAt({to: 'fit'}));
-    await page.waitForTimeout(600);
+    await stands(page, 600);
     expect(await width('360px')).toBeLessThan(0.95);
     // whoever has chosen a view keeps it
     const p = await page.evaluate(() => innerHeight * 0.9);
@@ -372,7 +373,7 @@ test('the whole house stays in the picture when the pane becomes narrower', asyn
     await page.mouse.move(260, p, {steps: 4});
     await page.waitForTimeout(100);
     await page.mouse.up();
-    await page.waitForTimeout(300);
+    await stands(page, 300);
     expect(await width('150px')).toBeGreaterThan(1);
 });
 

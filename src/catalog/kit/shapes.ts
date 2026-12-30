@@ -422,6 +422,8 @@ export function wrap(line: readonly P2[], o: WrapOpts): MeshData {
 export interface SurfaceOpts {
     /** give it a back side this far behind the front */
     thickness?: number;
+    /** an opening in the sheet: the field i, j of the nu × nv is left out */
+    open?: (i: number, j: number) => boolean;
 }
 
 /** Any bent sheet: f(u, v) for u, v in 0…1; its front looks along ∂u × ∂v. With `thickness` it is a closed shell. */
@@ -439,8 +441,10 @@ export function surface(nu: number, nv: number, f: (u: number, v: number) => V3,
         }
     }
     const w = nv + 1;
+    const there = (i: number, j: number): boolean => i >= 0 && j >= 0 && i < nu && j < nv && !o.open?.(i, j);
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
         const q = i * w + j;
+        if (!there(i, j)) continue;
         front.triangle(q, q + w, q + w + 1);
         front.triangle(q, q + w + 1, q + 1);
     }
@@ -458,9 +462,18 @@ export function surface(nu: number, nv: number, f: (u: number, v: number) => V3,
     for (let j = 0; j < nv; j++) rim.push(nu * w + j);
     for (let i = nu; i > 0; i--) rim.push(i * w + nv);
     for (let j = nv; j > 0; j--) rim.push(j);
+    // with openings every edge that has the sheet on one side only gets a wall
+    const edges: [number, number][] = o.open ? [] : rim.map((a, k) => [a, rim[(k + 1) % rim.length]!]);
+    if (o.open) for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+        const q = i * w + j;
+        if (!there(i, j)) continue;
+        if (!there(i, j - 1)) edges.push([q, q + w]);
+        if (!there(i + 1, j)) edges.push([q + w, q + w + 1]);
+        if (!there(i, j + 1)) edges.push([q + w + 1, q + 1]);
+        if (!there(i - 1, j)) edges.push([q + 1, q]);
+    }
     let l = 0;
-    rim.forEach((a, k) => {
-        const c = rim[(k + 1) % rim.length]!;
+    edges.forEach(([a, c]) => {
         const [a0, c0, a1, c1] = [get(m.positions, a), get(m.positions, c), get(back, a), get(back, c)];
         const n = norm3(cross(sub(a1, a0), sub(c0, a0)));
         const len = dist(a0, c0), q = b.vertexCount;

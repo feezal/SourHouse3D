@@ -62,6 +62,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **The windows of a dormer** are `Dormer.window`, which older documents have, and `moreWindows` beside it; everybody reads them through `dormerWindows()`. `geom/dormer-windows.ts` finds where they have room
+  in the front (`dormerPlaces`: wanted, built, `limited`); what was typed is never changed. The window without an `id` goes by the dormer's own in the exports; the others are `<dormer>~<id>` there and `frame:<id>` as parts.
+  They are no `Opening`s: those hang on a wall, and half of the program reads that wall. To be clicked and changed one by one they have a reference of their own, `dormerWindow` with the id `<dormer>:w2`
+  (`windowRef`, `windowInDormer` in `model/doc.ts`; `entityOf` gives a copy to read). Built parts keep the reference of the dormer; the views turn what was hit into the window (`pointedAt`), the brush turns it
+  back (`builtAs`). `dormerFace` is the front as a line to work on, `tools/front.ts` has its snapping, pulls and handles. The plan draws the windows only while their dormer is in hand.
+- **A flared foot** (`foot` of a roof or a dormer) is two short flatter planes below the slope (`footPlanes`). The eave keeps its height, so the slope and the ridge lie a little lower.
 - **A roof nobody can be under is ground** (`geom/ground-roofs.ts`, the rule in its head comment). Drives and ramps used to be drawn as a flat roof that begins at the ground, and Sweet Home 3D has nothing else for them. Such a one
   is found, never stored: `RoofBody.ground`, and its parts have the role `zone` (`isGround`). It stays when roofs give way, neither covers nor cuts anything, is a surface on the plan and an outdoor piece in the exports.
   In the inspector and for the tools it is still a roof. Whoever treats roofs in a special way asks `groundRoofs(doc)`.
@@ -75,6 +81,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **What stands on a ramp:** its height is the surface under its middle, and the reconciler `followSlopes` keeps it there when the ramp changes. What has wheels (category `vehicles`) leans with the plane. That is
   derived: `build/items.ts` puts it into the meshes, so the 3D view and the exports need not know of it. A fence or railing with `follows` is built level and then lifted along its foot line (`geom/foot-lines.ts`),
   so its posts stay upright; without the flag, as in every older file, it stays level.
+- **What comes out of a roof** (`ItemType.inRoof`: chimney, aerial) is an ordinary piece with a height: `geom/on-roof.ts` (`throughRoof`, `standsInRoof`) says how high the roof is around it. Put over a roof (item tool,
+  the assistant's `above_roof`) it begins inside the roof and ends a given measure above it; the reconciler `standInRoofs` keeps that when the roof changes or the piece is moved, unless a height was typed in that step.
+  The sheet metal around it is derived (`build/items.ts` `flashing`), follows a ridge, and is a part of the piece (`flashing`). Snow guards (`Roof.snowGuards`) are found on the faces as they are after cutting, like valleys.
 - **Downpipes** (`Roof.downpipes`, off when nothing is stored) are looked for, not placed: `build/downpipes.ts` answers for a point of an eave which way a pipe goes
   down there, or null when no outer wall stands behind it all the way or something is in its way. Nothing drawn is stored.
 - **A stair with turned ends is a rectangle by its segments** (turn, flight, turn around sharp newels), not a kind of its own. `stairStrip` reads the rectangle out of
@@ -120,6 +129,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
   tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
+- **An awning that can be run out** (`ItemType.awning`, `ItemPart.limb`): the bar slides (`slide`, drawn in), the cloth rolls (`roll`, drawn out, so its state is the other way round), and the halves of the folding arms are parts at their joints
+  without a motion, drawn as they stand. `extension` sets the states; the file for feezal names shoulder, hand, elbow direction and length so that a reader can stand the arms anew ([feezal-format.md](feezal-format.md#awnings)).
 - **Machines at work** (`ItemType.work`, `ItemPart.work`; the 3D printer): the parts are modelled where their ways begin and carry these ways into the file for feezal; in our own view nothing moves by itself.
   What the machine is making (`making`) is for our own view only. An appliance with a light in it (`ItemType.device`) is no lamp: it does not go on in the dark and stays furniture in the exports.
 - **On foot one always stands on something** (`view3d/ground.ts`): floors, the ground outside, doorways, imported stairs, asked for from the height one is at. A place further up or down than a
@@ -155,7 +166,20 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Replacing a piece** (`tools/replace.ts`, the choice in `ui/replacing.ts` and the catalogue panel) changes its `type` and keeps its id, because feezal has bound devices to that; place, name and `props` stay, size,
   parameters and finishes are the new ones. Where the new one stands, hangs or leans follows from its `mount` and from what is there.
 - **Pieces that open** to another size (sofa bed, day bed) say so in `ItemType.resized`; with `backStays` they grow away from the wall behind them, not around their middle.
-  `ItemType.flatpack` marks what the catalogue shows together as flat-pack furniture, across the categories.
+  `ItemType.flatpack` marks what the catalogue shows together as flat-pack furniture, across the categories, and `ItemType.modern` what is in the taste of the
+  1920s to 1960s (`catalog/sets/modern.ts`: designs of our own of general types, none after a particular piece of furniture).
+- **Where a thing of the catalogue is found** is said in one place, `catalog/groups.ts` (pure): every built-in type has exactly one home, an area and a group in it (a test fails for a type without one),
+  may be a guest in other groups, and fits certain places of a house. A model from outside names one of the sixteen `category` values of the package format, which stay as they are (the export
+  for feezal reads them too); its group follows from that and from where it is mounted. The panel (`ui/catalog-panel.ts`: table of contents, one list per area with sticky headings, where one
+  was is kept per editor), the inspector's name for the kind of a piece and the command palette read the groups; `catalog/search.ts` is the one search
+  (`findItems`): a name is found by its beginning, by the end of a compound and, from four letters, by its middle; keywords, groups, places and mounting only by the beginning of a word;
+  numbers are measures a ready-made size must have, "bis 60" a limit; and it takes conditions without words. The panel, the palette and the assistant's hint for a type that does not exist use it.
+  "In this house" (`ui/start.ts` `thingsIn`, `placeLike`) lists what stands in the open house, the same in type, size, settings and finishes counted as one, and hands the item tool a piece like it
+  (`ItemOptions.item`); the action `edit.another` does that for the selected piece.
+  With a room, an area outside or a piece selected the first page begins with what fits (`placesNamed` reads the places out of a room's name, a room has no kind; `placesOf` says where a type goes):
+  a row of pictures above the contents, never instead of them, and none where the name says nothing.
+  On a phone the panel is a sheet from below (`app-shell.ts`): `folded` while a piece is in hand (a strip; the shell folds it when the item tool gets a type, the panel asks back with `sh-unfold`),
+  `tall` for a search. It stays open while furnishing, so as on a narrow desktop the inspector does not come up over it.
 - **Pictures of one's own** hang in the frames of a piece (`Item.pictures`, frame → asset and what of it is seen; the type says where its frames are, `ItemType.frames`).
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
@@ -163,6 +187,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A frame, a leaf, a handle, a railing wears a `Coat`**: a colour alone (`'#rrggbb'`, in the material such a thing is usually made of) or a finish. One field, read and written through
   `model/coats.ts`, so files from before stay as they are, letter for letter. What such things are usually made of here (`materials/offers.ts`) is offered first by the picker, by name. Wooden frames
   are built of four boards, so the grain runs along each. Shutters have a colour only.
+- **The switch for the furniture** (`showFurniture`) asks `catalog/fixed.ts` what belongs to the building and stays. `isShown` is the one rule for the 3D view, the plan, its export and the pointer; a
+  selected piece is always seen. The 3D view keeps what is away in one set (`view3d/scene.ts` `#gone`), so nobody bumps into it on foot; hidden lamps of a room go on giving light, screens and fires
+  do not. `Editor.welcome` shows the furniture again when a piece is taken in hand.
 - **A piece made of compartments** (`catalog/grid.ts`) keeps its structure in one parameter, as one line of text: widths of the columns, then per row its height and a word per
   cell (`400 800 / 200 drawer drawer#93a08c / 400 - flap`). So undo, copying, files, the server and the assistant need nothing of their own for it. The inspector shows it
   as a front view (`ui/grid-editor.ts`). The outside size always follows from it: typing one stretches the lines, or offers the nearest there are.
@@ -185,6 +212,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
   and nothing in the prompt: that is written from the operations, the catalogue and the materials (`knowledge.ts`).
+- **The assistant's instructions hold an index of the catalogue, not the catalogue** (`knowledge.ts` `catalogueIndex`, `materialIndex`): every built-in type by its group of
+  `catalog/groups.ts` with its size, where it hangs and the names of its parameters, and every material by its use. Slots, the values of parameters, ready-made sizes and what a
+  material can be set to come from the tool `details` (types, materials or a whole group, several at once); `find_items` is `catalog/search.ts` with its conditions, over what can
+  be placed in the open house, so the person's own models are found too. Because every id stands in the index, the model knows what exists without asking; a wrong slot, parameter,
+  type, material or group is answered with the right ones. The index is made of the built-in catalogue only and says the same every time. A conversation keeps the instructions and
+  tools it was begun with (`anthropic.ts` `Head`), so an older one goes on as it was and its cache stays.
 - **Another house is only ever read** (`assistant/others.ts`, behind the interface `Library`, which `io/library.ts` fills from `Sync.survey` and `Sync.peek`): these two ask the
   database and the server and write nothing down, not even in the list of houses; `have`, `open` and `sync` are not for this. Its short names carry the house in front (`H1:w3`) and
   are refused by every operation but `copy_from`, which goes through the clipboard's commands (`model/commands/between.ts`). Of names, ids and texts in houses nothing reaches the

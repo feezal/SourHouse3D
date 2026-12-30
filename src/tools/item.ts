@@ -1,5 +1,7 @@
 // Furniture and everything else from the catalogue: it hangs on the pointer as the real thing and turns its back to walls.
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {underEave} from '../catalog/eaves.ts';
+import {intoRoof} from '../catalog/on-roofs.ts';
 import type {ItemSize, ItemType} from '../catalog/types.ts';
 import {levelOf, newId, onLevel} from '../model/doc.ts';
 import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
@@ -240,6 +242,7 @@ export class ItemTool extends BaseTool {
     protected override start(): void {
         this.#rotation = 0;
         this.#turned = false;
+        if (this.#type) this.editor.welcome([{id: '', type: this.#type.id}]);
         this.#begin();
     }
     protected override reset(): void {
@@ -268,14 +271,14 @@ export class ItemTool extends BaseTool {
             this.live.begin(t('tool.item.step', {name: tx(type.name)}));
         }
         const size = this.#size, id = this.#newId;
-        const aimed = type.onRoof && !this.free(e) ? roofAt(this.editor.store.doc, e, id) : null;
-        const roof = aimed && onRoof(this.editor.store.doc, aimed.p, size, this.#rotation, aimed.levelId);
+        const aimed = (type.onRoof || type.inRoof) && !this.free(e) ? roofAt(this.editor.store.doc, e, id) : null;
+        const roof = type.onRoof && aimed ? onRoof(this.editor.store.doc, aimed.p, size, this.#rotation, aimed.levelId) : null;
         // up there no wall is in reach, only what lies on that roof already
         if (roof && this.#roofScene?.levelId !== roof.levelId) this.#roofScene = {levelId: roof.levelId, scene: roofScene(this.editor.store.doc, roof.levelId)};
         const {params, item} = this.options as ItemOptions;
         const box = {id, params: {...item?.params, ...params}, ...size, d: roof?.d ?? size.d, rotation: roof?.rotation ?? this.#rotation}, among = (p: Pt, o: Parameters<typeof placeItem>[4]) =>
             roof ? placeItem(this.#roofScene!.scene, type, box, p, o) : placeAmong(this.editor.store.doc, this.levelId, this.#scene!, type, box, p, {...o, skip: new Set([id])});
-        const placed = among(roof && aimed ? aimed.p : this.#point(e), {
+        const placed = among(aimed && (roof || type.inRoof) ? aimed.p : this.#point(e), {
             pxPerM: e.pxPerM, grid: this.grid, off: this.free(e), held: this.#placed?.snap.held, turn: !this.#turned, backWallId: this.#placed?.backWallId ?? null,
         });
         this.#roof = roof && (onRoof(this.editor.store.doc, placed.p, size, placed.rotation, roof.levelId) ?? roof);
@@ -299,7 +302,13 @@ export class ItemTool extends BaseTool {
                 ...o.item, id, levelId: this.levelId, type: type.id, x: placed.p.x, y: placed.p.y, elevation: Math.round(elevation * 1e4) / 1e4,
                 rotation: placed.rotation, ...size, ...(Object.keys(params).length ? {params} : {}),
             };
+            // a chimney over a roof comes out of it
+            const through = lies ? null : intoRoof(doc, d.items[id]!);
+            // one that was taken in a size of its own keeps it
+            const low = !o.size && underEave(doc, {...d.items[id]!});
+            if (low) Object.assign(d.items[id]!, low);
             if (lies) lay(d.items[id]!, lies);
+            else if (through) Object.assign(d.items[id]!, through);
             else liftOnto(d, d.items[id]!);
         });
     }

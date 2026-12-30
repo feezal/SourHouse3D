@@ -2,6 +2,7 @@
 //   /catalog.html?set=seating            a set's file name or a category; several with commas
 //   &ids=sofa-3,sofa-2                   only these types
 //   &sizes=1                             also the ready-made sizes
+//   &limits=1                            also the smallest and the largest size
 //   &params={"open":1}                   parameters for all of them
 //   &addon=/x.json                      with an add-on set (docs/addon-sets.md)
 //   &view=back|front|top|side            another view than 3/4 from the front; &yaw=30&pitch=20
@@ -34,6 +35,7 @@ const given = JSON.parse(q.get('params') ?? '{}') as Record<string, number | str
 interface Entry { type: ItemType; size: ItemSize; params: Record<string, number | string | boolean>; label: string }
 const entries: Entry[] = types.flatMap(type => [
     {type, size: type.size, params: resolveParams(type, given), label: type.name.de},
+    ...(q.get('limits') ? [['min', type.min] as const, ['max', type.max] as const].map(([l, s]) => ({type, size: {...type.size, ...s}, params: resolveParams(type, given), label: `${type.name.de} · ${l}`})) : []),
     ...(q.get('sizes') ? (type.sizes ?? []).map(s => ({type, size: s.size, params: resolveParams(type, {...s.params, ...given}), label: `${type.name.de} · ${tx(s.label)}`})) : []),
 ]);
 

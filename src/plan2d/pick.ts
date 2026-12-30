@@ -1,15 +1,16 @@
 // What is under the pointer. Small things win over large ones, a direct hit over a near one.
 import {area, cross, lerp, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
+import {isShown} from '../catalog/fixed.ts';
 import {itemType} from '../catalog/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
-import {onLevel} from '../model/doc.ts';
+import {dormerWindows, onLevel, windowRef} from '../model/doc.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import {dimensionLine} from './dimensions.ts';
 import {itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
-import {dormerRect, quietRoofs, roofWindowRect} from './roofplan.ts';
+import {dormerRect, quietRoofs, roofWindowRect, windowRect} from './roofplan.ts';
 import {isOverhead} from './symbols.ts';
 
 export interface PickOptions {
@@ -21,6 +22,8 @@ export interface PickOptions {
     roofsInHand?: 'all' | ReadonlySet<Id>;
     /** kept when it lies under the pointer too, so that a drag takes what is selected */
     selection: readonly EntityRef[];
+    /** pieces that can be taken although the furniture is switched off: the selected ones, when nothing else is said */
+    held?: ReadonlySet<Id>;
 }
 
 const edgeDistance = (p: Pt, poly: readonly Pt[], closed = true): {d: number; edge: number} => {
@@ -39,7 +42,7 @@ export const pick = (doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRe
 /** Everything there, in the order in which it is taken; what is selected gets no preference. */
 export function pickAll(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions): EntityRef[] {
     const seen = new Set<Id>();
-    return find(doc, levelId, p, {...o, selection: []}, true).filter(r => !seen.has(r.id) && seen.add(r.id));
+    return find(doc, levelId, p, {...o, selection: [], held: o.held ?? new Set(o.selection.map(s => s.id))}, true).filter(r => !seen.has(r.id) && seen.add(r.id));
 }
 
 /** `all`: goes on after the first hit. */
@@ -66,6 +69,10 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id && !x.hidden) test({kind: 'roofWindow', id: x.id}, roofWindowRect(doc, x) ?? [], 0.02);
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id && !x.hidden) {
             const rect = dormerRect(doc, x) ?? [], ref: EntityRef = {kind: 'dormer', id: x.id};
+            // its windows are drawn, and taken, while it is in hand (tools/select.ts)
+            if (o.selection.some(s => s.id === x.id || (s.kind === 'dormerWindow' && s.id.startsWith(`${x.id}:`)))) {
+                for (const w of dormerWindows(x)) test(windowRef(x.id, w), windowRect(doc, windowRef(x.id, w).id, levelId) ?? [], 0.01, o.tolerance / 2);
+            }
             if (edgeDistance(p, rect).d <= o.tolerance) direct.push({ref, size: 0.03});
             // its area counts too: before the room below it, after everything that stands there — unless it is selected
             else if (pointInPolygon(p, rect)) {
@@ -83,7 +90,9 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
         if (r && !r.hidden && nearestOnSegment(p, l.a, l.b).d <= o.tolerance) direct.push({ref: {kind: 'roof', id: r.id, part: `edge:${edgeDistance(p, r.footprint).edge}`}, size: 0.04});
     }
     const inside = onLevel(doc.rooms, levelId).filter(r => r.auto && pointInPolygon(p, r.polygon));
-    if (o.furniture) for (const i of onLevel(doc.items, levelId)) {
+    const held = o.held ?? new Set(o.selection.map(s => s.id));
+    for (const i of onLevel(doc.items, levelId)) {
+        if (!isShown(i, o.furniture, held)) continue;
         // the crown of a tree in the garden reaches over the house: who points into a room means the room
         if (inside.length && itemType(i.type)?.category === 'plants' && !inside.some(r => pointInPolygon(i, r.polygon)) && !o.selection.some(s => s.id === i.id)) continue;
         // what hangs overhead is taken after what stands below it
@@ -102,7 +111,9 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     }
 
     if (direct.length) {
-        const kept = direct.find(h => o.selection.some(s => s.kind === h.ref.kind && s.id === h.ref.id));
+        // a dormer in hand lets go of its windows, which lie in it
+        const inFront = direct.some(h => h.ref.kind === 'dormerWindow');
+        const kept = direct.find(h => o.selection.some(s => s.kind === h.ref.kind && s.id === h.ref.id) && !(inFront && h.ref.kind === 'dormer'));
         if (!all) return [(kept ?? direct.reduce((a, b) => (b.size < a.size ? b : a))).ref];
         out.push(...direct.toSorted((a, b) => a.size - b.size).map(h => h.ref));
     }

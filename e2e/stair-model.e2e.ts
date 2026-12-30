@@ -1,4 +1,5 @@
 import {expect, test, type Page} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 import {stairHome} from '../test/stair-kit.ts';
 
 const doc = (page: Page) => page.evaluate(() => window.sourhouse.editor.store.doc);
@@ -8,6 +9,7 @@ const count = async (page: Page) => {
 };
 const undo = (page: Page) => page.evaluate(() => window.sourhouse.editor.store.undo());
 async function open(page: Page, n = 2): Promise<void> {
+    takesFiles(page);
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('sh-app') !== null);
     page.once('filechooser', c => void c.setFiles({name: 'Haus.sh3d', mimeType: 'application/octet-stream', buffer: Buffer.from(stairHome(n))}));

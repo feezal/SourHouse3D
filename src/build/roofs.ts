@@ -5,9 +5,10 @@ import type {BuildContext} from './house.ts';
 import type {Part, PartRole} from './types.ts';
 import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {V3} from '../geom/mesh.ts';
-import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, cutter, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
+import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
-import {type Region, dissolve, intersectConvex, splitConvex} from '../geom/clip.ts';
+import {type Region, intersectConvex, splitConvex} from '../geom/clip.ts';
+import {between, cuttersOf, dormerFront, windowPlaces, windowSuffix} from '../geom/dormer-windows.ts';
 import {coatColor, fasciaCoat, roofWindowCoat} from '../model/coats.ts';
 import {DEFAULTS} from '../model/doc.ts';
 import {GUTTER, PIPE, type PipePoint, pipeStands} from './downpipes.ts';
@@ -54,7 +55,7 @@ export function roofParts(doc: HomeDoc): Part[] {
             const mb = new MeshBuilder();
             covering(mb, sf);
             const part = body.dormer ? 'roof' : body.cross ? `face:${body.cross.edge}` : sf.face.edge < 0 ? 'face:flat' : `face:${sf.face.edge}`;
-            put(`face:${sf.face.edge}:${sf.face.part}`, part, 'roof', mb, body.roof.covering);
+            put(`face:${sf.face.edge}:${sf.face.part}${sf.face.tier ?? ''}`, part, 'roof', mb, body.roof.covering);
         }
         const lining = new MeshBuilder();
         for (const sf of s.under) {
@@ -89,6 +90,11 @@ export function roofParts(doc: HomeDoc): Part[] {
             }
             put('gutter', 'gutter', 'roof-trim', gutters, ZINC);
         }
+        if (body.roof.snowGuards && !flat && !body.dormer && !body.ground) {
+            const guards = new MeshBuilder();
+            for (const sf of s.top) if (sf.body === body && sf.face.m > 0 && sf.face.part === 'main' && (body.owner.edges[sf.face.edge]?.type ?? 'slope') !== 'gable') snowGuard(guards, sf, body.roof.snowGuards);
+            if (!guards.empty) parts.push({key: `${key}snow`, ref: {...ref, part: 'gutter'}, levelId, role: 'roof-trim', mesh: guards.build(), finish: ZINC, doubleSided: true});
+        }
         if (!flat) {
             const ridge = new MeshBuilder();
             for (const l of roofLines(body.roof, base, 'top')) {
@@ -115,7 +121,7 @@ function valleys(s: RoofSurfaces): Part[] {
     // narrow and hardly above the tiles: it lies in the valley, it is not a board on the roof
     const WIDTH = 0.09, LIFT = 0.004;
     const builders = new Map<RoofBody, MeshBuilder>();
-    const lines = faceLines(s.top.map(sf => ({plane: sf.face.plane, regions: sf.regions})));
+    const lines = faceLines(s.top.map(sf => ({plane: sf.face.plane, regions: sf.regions, edge: sf.face.edge, part: sf.face.part})));
     for (const l of lines) {
         if (l.kind !== 'valley' || !l.faces) continue;
         const F = s.top[l.faces[0]]!, G = s.top[l.faces[1]]!;
@@ -225,6 +231,58 @@ function tube(mb: MeshBuilder, a: V3, b: V3, radius: number): void {
         const a0 = rings[0]![i]!, a1 = rings[0]![i + 1]!, b0 = rings[1]![i]!, b1 = rings[1]![i + 1]!;
         mb.triangle(a0, b1, b0);
         mb.triangle(a0, a1, b1);
+    }
+}
+
+/** how far above the eave a snow guard stands at least, measured up the slope, and how high it is */
+export const SNOW = {up: 0.45, high: 0.2};
+/** The stretches of the line p = d·s + n·t (t fixed) that lie in a region, as [s0, s1]. */
+function across(r: Region, d: Pt, n: Pt, t: number): [number, number][] {
+    const hits: number[] = [];
+    for (const ring of [r.outer, ...r.holes]) ring.forEach((a, i) => {
+        const b = ring[(i + 1) % ring.length]!, ta = a.x * n.x + a.y * n.y - t, tb = b.x * n.x + b.y * n.y - t;
+        if ((ta < 0) === (tb < 0)) return;
+        const k = ta / (ta - tb);
+        hits.push((a.x + (b.x - a.x) * k) * d.x + (a.y + (b.y - a.y) * k) * d.y);
+    });
+    hits.sort((p, q) => p - q);
+    const out: [number, number][] = [];
+    for (let i = 0; i + 1 < hits.length; i += 2) out.push([hits[i]!, hits[i + 1]!]);
+    return out;
+}
+/**
+ * Snow guards on one face: parallel to its eave and a little above it, wherever the face is still there at that height, so a dormer or
+ * another roof interrupts them. A lattice between two rails, or two tubes; both on flat brackets that lie on the covering.
+ */
+function snowGuard(mb: MeshBuilder, sf: SurfaceFace, kind: 'lattice' | 'tubes'): void {
+    const {face} = sf, pl = face.plane, {d, n} = face, slope = Math.hypot(1, face.m);
+    // over the wall, not out on the overhang: there the snow lies, and a dormer that stands on the wall interrupts it
+    const low = Math.min(...face.pieces.flat().map(p => p.x * n.x + p.y * n.y)), wall = sf.body.roof.footprint[face.edge];
+    const t = Math.max(low + SNOW.up / slope, wall ? wall.x * n.x + wall.y * n.y + 0.12 : -Infinity);
+    const N = norm3([-pl.a, 1, -pl.b]), U = norm3([n.x, face.m, n.y]);
+    const at = (s: number, up = 0, back = 0): V3 => { const p = {x: d.x * s + n.x * t, y: d.y * s + n.y * t}; return add3(add3([p.x, planeAt(pl, p) + 0.004, p.y], N, up), U, back); };
+    const quad = (a: V3, b: V3, c: V3, e: V3): void => mb.polygon([a, b, c, e]);
+    for (const region of sf.regions) for (const [from, to] of across(region, d, n, t)) {
+        const s0 = from + 0.1, s1 = to - 0.1;
+        if (s1 - s0 < 0.4) continue;
+        const posts = Math.max(1, Math.ceil((s1 - s0 - 0.2) / 0.9));
+        for (let i = 0; i <= posts; i++) {
+            const s = s0 + 0.1 + ((s1 - s0 - 0.2) * i) / posts, w = 0.016;
+            // a flat bar: on the tiles from further up, then up square to the roof
+            quad(at(s - w, 0.006, 0.28), at(s + w, 0.006, 0.28), at(s + w, 0.006), at(s - w, 0.006));
+            quad(at(s - w, 0.006), at(s + w, 0.006), at(s + w, SNOW.high), at(s - w, SNOW.high));
+            quad(at(s - w, SNOW.high * 0.75), at(s + w, SNOW.high * 0.75), at(s + w, 0.006, 0.16), at(s - w, 0.006, 0.16));
+        }
+        if (kind === 'tubes') {
+            for (const up of [SNOW.high * 0.45, SNOW.high * 0.9]) tube(mb, at(s0, up, -0.02), at(s1, up, -0.02), 0.014);
+            continue;
+        }
+        for (const up of [0.03, SNOW.high]) tube(mb, at(s0, up, -0.012), at(s1, up, -0.012), 0.006);
+        const bars = Math.max(2, Math.round((s1 - s0) / 0.1));
+        for (let i = 0; i <= bars; i++) {
+            const s = s0 + ((s1 - s0) * i) / bars;
+            quad(at(s - 0.004, 0.03, -0.012), at(s + 0.004, 0.03, -0.012), at(s + 0.004, SNOW.high, -0.012), at(s - 0.004, SNOW.high, -0.012));
+        }
     }
 }
 
@@ -406,28 +464,6 @@ function upright(mb: MeshBuilder, region: Region, o: Pt, dir: Pt, inward: Pt, de
     }
 }
 
-/** What stands between a lower and an upper surface along a line: the area where the upper one is above the lower one. */
-function between(a: Pt, b: Pt, low: readonly Cutter[], high: readonly Cutter[]): Region[] {
-    const l = Math.hypot(b.x - a.x, b.y - a.y);
-    const polys: Pt[][] = [];
-    for (const lo of spansUnder(a, b, low)) {
-        for (const hi of spansUnder(a, b, high)) {
-            const t0 = Math.max(lo.t0, hi.t0), t1 = Math.min(lo.t1, hi.t1);
-            if (t1 - t0 < 1e-7) continue;
-            const z = (s: {t0: number; t1: number; z0: number; z1: number}, t: number): number => s.z0 + ((s.z1 - s.z0) * (t - s.t0)) / (s.t1 - s.t0);
-            // a tall box over the stretch, cut from below by the lower line and from above by the upper one
-            let poly: Pt[] | null = [{x: t0 * l, y: -1e3}, {x: t1 * l, y: -1e3}, {x: t1 * l, y: 1e3}, {x: t0 * l, y: 1e3}];
-            const kl = (z(lo, t1) - z(lo, t0)) / ((t1 - t0) * l), kh = (z(hi, t1) - z(hi, t0)) / ((t1 - t0) * l);
-            poly = splitConvex(poly, -kl, 1, z(lo, t0) - kl * t0 * l)[0];
-            poly = poly && splitConvex(poly, -kh, 1, z(hi, t0) - kh * t0 * l)[1];
-            if (poly) polys.push(poly);
-        }
-    }
-    return dissolve(polys);
-}
-
-const cuttersOf = (solved: SolvedRoof): Cutter[] => solved.faces.flatMap(f => f.pieces.map(p => cutter(p, f.plane)));
-
 /** Front wall and cheeks of a dormer, from the big roof's underside up to its own, and the window in front. */
 function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
     const dormer = body.dormer!, base = body.level.elevation;
@@ -441,23 +477,10 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
         const o = inFrom(fr.f0, side ? w - 1e-4 : 1e-4, 0), end = inFrom(o, 0, fr.depth - 1e-4);
         for (const r of between(o, end, main, own)) upright(mb, r, side ? inFrom(fr.f0, w, 0) : fr.f0, fr.n, side ? {x: -fr.d.x, y: -fr.d.y} : fr.d, T, inside);
     }
-    // the front, with the hole for the window
-    const a = inFrom(fr.f0, 0, 1e-4), b = inFrom(fr.f0, w, 1e-4);
-    const front = between(a, b, main, own);
-    let hole: {u0: number; u1: number; z0: number; z1: number} | null = null;
-    const win = dormer.window;
-    if (win && front.length === 1) {
-        // the window sits under the dormer's eave and stays clear of the big roof's tiles
-        const skin = s.hides[s.bodies.findIndex(q => !q.dormer && q.owner === body.owner)] ?? [];
-        const sill = Math.max(...spansUnder(a, b, skin).flatMap(q => [q.z0, q.z1]), ...front[0]!.outer.map(p => p.y).filter(y => y < base + body.roof.eave - 0.3)) + 0.06;
-        const head = base + body.roof.eave - 0.06;
-        const width = Math.min(win.width, w - 2 * T - 0.1), height = Math.min(win.height, head - sill);
-        if (width > 0.2 && height > 0.2) {
-            hole = {u0: w / 2 - width / 2, u1: w / 2 + width / 2, z0: head - height, z1: head};
-            front[0]!.holes.push([{x: hole.u0, y: hole.z0}, {x: hole.u0, y: hole.z1}, {x: hole.u1, y: hole.z1}, {x: hole.u1, y: hole.z0}]);
-        }
-    }
-    for (const r of front) upright(mb, r, fr.f0, fr.d, fr.n, T, inside);
+    // the front, with the holes for the windows
+    const front = dormerFront(body, fr), places = windowPlaces(body, fr, s, front);
+    for (const {hole: h} of places) if (h) front.regions[0]!.holes.push([{x: h.u0, y: h.z0}, {x: h.u0, y: h.z1}, {x: h.u1, y: h.z1}, {x: h.u1, y: h.z0}]);
+    for (const r of front.regions) upright(mb, r, fr.f0, fr.d, fr.n, T, inside);
     if (!mb.empty) {
         parts.push({
             key: `dormer:${dormer.id}:r-walls`, ref: {kind: 'dormer', id: dormer.id, part: 'cheeks'}, levelId: body.level.id, role: 'wall',
@@ -471,18 +494,20 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
             mesh: inside.build(), finish: body.owner.lining ?? DEFAULTS.lining,
         });
     }
-    if (hole && win) {
+    for (const {window: win, hole} of places) {
+        if (!hole) continue;
         // an ordinary window in a wall that stands where the front is; its left side is the inside
         const dir = {x: -fr.n.y, y: fr.n.x};
-        const along = dir.x * fr.d.x + dir.y * fr.d.y > 0;
+        const along = dir.x * fr.d.x + dir.y * fr.d.y > 0, mid = (hole.u0 + hole.u1) / 2;
         const p0 = inFrom(fr.f0, along ? 0 : w, T / 2), p1 = inFrom(fr.f0, along ? w : 0, T / 2);
         const wall: Wall = {id: `${dormer.id}:front`, levelId: body.level.id, a: p0, b: p1, thickness: T};
         const opening: Opening = {
-            id: `${dormer.id}:window`, wallId: wall.id, kind: 'window', type: 'window', pos: w / 2, width: hole.u1 - hole.u0, height: hole.z1 - hole.z0,
+            id: `${dormer.id}:window`, wallId: wall.id, kind: 'window', type: 'window', pos: along ? mid : w - mid, width: hole.u1 - hole.u0, height: hole.z1 - hole.z0,
             sill: hole.z0 - base, sashes: win.sashes, boards: false, ...(win.shutter ? {shutter: win.shutter} : {}), ...(win.frameColor ? {frameColor: win.frameColor} : {}),
             ...(win.panes ? {panes: win.panes} : {}),
         };
-        parts.push(...openingParts(opening, wall, body.level, {kind: 'dormer', id: dormer.id}));
+        const own = openingParts(opening, wall, body.level, {kind: 'dormer', id: dormer.id}), suffix = windowSuffix(win), head = `dormer:${dormer.id}`;
+        parts.push(...(suffix ? own.map(p => ({...p, key: `${head}${suffix}${p.key.slice(head.length)}`, ref: {...p.ref, part: `${p.ref.part}${suffix}`}})) : own));
     }
     return parts;
 }

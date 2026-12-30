@@ -12,6 +12,7 @@ import {EFFORTS, MODELS, readSettings, spentHere, writeSettings, type AssistantS
 import '../assistant/strings.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import {ShElement, controls, dismissable} from './base.ts';
+import {HOLD, holding} from './hold.ts';
 import './icons.ts';
 import './open-house.ts';
 
@@ -34,7 +35,7 @@ function prose(text: string): TemplateResult[] {
 }
 
 export class AssistantPanel extends ShElement {
-    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, server: {state: true}, keying: {state: true}, pop: {state: true}, jotting: {state: true}, unset: {state: true}};
+    static override properties = {chat: {attribute: false}, phone: {type: Boolean, reflect: true}, reading: {state: true}, setup: {state: true}, faults: {state: true}, settings: {state: true}, large: {state: true}, over: {state: true}, stopping: {state: true}, server: {state: true}, keying: {state: true}, pop: {state: true}, jotting: {state: true}, unset: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; width: var(--sh-panel); flex: none; min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         header { display: flex; align-items: center; gap: var(--sh-space-1); padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-2) var(--sh-space-4); border-bottom: 1px solid var(--sh-border); }
@@ -102,10 +103,15 @@ export class AssistantPanel extends ShElement {
         .tries { display: flex; flex-direction: column; gap: var(--sh-space-1); }
         .tries .btn { justify-content: flex-start; height: var(--sh-control-lg); font-size: var(--sh-font-lg); }
         .tries sh-icon { color: var(--sh-text-muted); }
-        footer { padding: var(--sh-space-2) var(--sh-space-3) var(--sh-space-3); }
-        .box { position: relative; border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-lg); background: var(--sh-surface); padding: var(--sh-space-2); display: flex; flex-direction: column; gap: var(--sh-space-2); }
+        /* where there is little height, as over a phone's keyboard, everything in it gives way but the row with the button that sends */
+        footer { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: var(--sh-space-2) var(--sh-space-3) var(--sh-space-3); }
+        footer .above { flex: 0 1 auto; min-height: 0; }
+        footer .bar, footer .fine { flex: none; }
+        footer .thumbs { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+        .box { position: relative; border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-lg); background: var(--sh-surface); padding: var(--sh-space-2); display: flex; flex-direction: column; gap: var(--sh-space-2);
+            flex: 0 3 auto; min-height: 0; }
         .box:focus-within { border-color: var(--sh-primary); }
-        textarea { font: 400 var(--sh-font-lg) / 1.45 var(--sh-font); color: inherit; background: none; border: 0; resize: none; padding: var(--sh-space-1); width: 100%; min-height: 48px; max-height: 180px; field-sizing: content; }
+        textarea { font: 400 var(--sh-font-lg) / 1.45 var(--sh-font); color: inherit; background: none; border: 0; resize: none; padding: var(--sh-space-1); width: 100%; min-height: 48px; max-height: 180px; field-sizing: content; flex: 0 1 auto; box-sizing: border-box; }
         textarea:focus-visible { box-shadow: none; }
         textarea::placeholder { color: var(--sh-text-muted); }
         .bar { display: flex; align-items: center; gap: var(--sh-space-1); }
@@ -129,6 +135,12 @@ export class AssistantPanel extends ShElement {
         .jot textarea:focus { border-color: var(--sh-primary); }
         .setup .limits label { font-weight: 400; margin-top: var(--sh-space-2); }
         .bar .btn.primary { padding: 0; width: var(--sh-control-md); }
+        #stop { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        .fill { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); transform: rotate(-90deg); fill: none; stroke: var(--sh-primary); stroke-width: 3; opacity: 0; pointer-events: none; }
+        .fill circle { stroke-dasharray: 100; stroke-dashoffset: 100; }
+        #stop[data-held] .fill { opacity: 1; }
+        /* it says how long there is still to hold, so it runs where motion is reduced too */
+        #stop[data-held] .fill circle { stroke-dashoffset: 0; transition: stroke-dashoffset var(--hold) linear; }
         .fine { display: flex; justify-content: space-between; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding: var(--sh-space-2) var(--sh-space-1) 0; }
         .fault { color: var(--sh-danger); font-size: var(--sh-font-sm); }
         .drop { position: absolute; inset: var(--sh-space-2); border: 2px dashed var(--sh-primary); border-radius: var(--sh-radius-lg); background: var(--sh-primary-soft); pointer-events: none; z-index: 2; }
@@ -164,7 +176,9 @@ export class AssistantPanel extends ShElement {
         :host([phone]) .note, :host([phone]) .step, :host([phone]) .end, :host([phone]) .take { font-size: var(--sh-font-lg); }
         :host([phone]) .shot img { height: 132px; }
         :host([phone]) .shot.large img { height: auto; }
-        :host([phone]) .thumb { width: 72px; height: 72px; }
+        :host([phone]) .thumb { width: 72px; height: 72px; flex: none; }
+        /* one row to push along, or many photos would take the whole screen */
+        :host([phone]) footer .thumbs { flex: none; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
         :host([phone]) .thumb button { right: 0; top: 0; width: var(--sh-control-lg); height: var(--sh-control-lg); background: none; box-shadow: none; }
         :host([phone]) .thumb button sh-icon { background: var(--sh-surface); border-radius: 50%; padding: 2px; --s: 20px !important; box-shadow: var(--sh-shadow-1); }
         :host([phone]) textarea { min-height: 28px; max-height: 30vh; }
@@ -194,6 +208,18 @@ export class AssistantPanel extends ShElement {
     declare unset: '' | 'wrong' | 'failed';
     declare large: string | null;
     declare over: boolean;
+    /** the stop button: it is being held, or was only tapped and says how it wants to be used */
+    declare stopping: '' | 'held' | 'short';
+    #hinted: ReturnType<typeof setTimeout> | undefined;
+    #hold = holding({
+        tell: on => { this.stopping = on ? 'held' : ''; },
+        done: () => this.chat.stop(),
+        short: () => {
+            this.stopping = 'short';
+            clearTimeout(this.#hinted);
+            this.#hinted = setTimeout(() => { if (this.stopping === 'short') this.stopping = ''; }, 3000);
+        },
+    });
     #off: (() => void) | null = null;
     #offServer: (() => void) | undefined;
     /** stays at the end of the conversation unless somebody has scrolled up */
@@ -213,6 +239,7 @@ export class AssistantPanel extends ShElement {
         this.faults = [];
         this.large = null;
         this.over = false;
+        this.stopping = '';
     }
     protected override willUpdate(changed: PropertyValues): void {
         super.willUpdate(changed);
@@ -299,10 +326,11 @@ export class AssistantPanel extends ShElement {
         if (talk && this.#follow && this.chat.entries.length) talk.scrollTop = talk.scrollHeight;
     }
     focusField(): void {
-        this.renderRoot.querySelector<HTMLElement>('textarea, #key')?.focus();
+        this.renderRoot.querySelector<HTMLElement>('#write, #key')?.focus();
     }
     #field(): HTMLTextAreaElement | null {
-        return this.renderRoot.querySelector('textarea');
+        // by its name: the notes on the house are text fields too, and stand above it
+        return this.renderRoot.querySelector('#write');
     }
 
     // --- photos --------------------------------------------------------------------------------------------------
@@ -490,7 +518,7 @@ export class AssistantPanel extends ShElement {
     #piece(p: Piece) {
         if (p.kind === 'text') return html`<div class="text">${prose(p.text)}</div>`;
         if (p.kind === 'note') return html`<div class="note">${p.text}</div>`;
-        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'list_houses', 'change_house', 'look', 'zoom_photo'].includes(p.tool);
+        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'list_houses', 'change_house', 'look', 'zoom_photo', 'details', 'find_items'].includes(p.tool);
         // what was looked at in another house stands there by name: nobody shall wonder what was read
         const {about} = p, other = about ? t(`ai.other.${about.what}${about.storey ? '.storey' : ''}`, {name: about.name ?? '', storey: about.storey ?? ''}) : '';
         const large = this.large === p.id;
@@ -626,27 +654,29 @@ export class AssistantPanel extends ShElement {
                         <sh-icon name=${x.photos ? 'photo' : 'edit'} size="16"></sh-icon>${t(`ai.try.${x.id}`)}</button>`)}</div>
                     <p class="note">${t(!this.server?.projects ? 'ai.empty.once' : this.server.login ? 'ai.empty.there.login' : 'ai.empty.there')}</p></div>`}
             </div>
-            <footer>
+            <footer><div class="above scroll">
                 ${letIn(this.server) && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${chat.elsewhere ? html`<div class="elsewhere" role="status"><span class="spin"></span>${t('ai.elsewhere', {who: [chat.elsewhere.by, chat.elsewhere.kind].filter(Boolean).join(', ')})}</div>` : nothing}
                 ${this.#kept()}
                 ${this.#pause()}
-                ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}
+                ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}</div>
                 <div class="box">${this.#pop()}
                     ${photos.length || this.reading ? html`<div class="thumbs">${photos.map(p => html`<div class="thumb" title=${p.name}>${p.thumb ? html`<img src=${p.thumb} alt=${p.name}>` : 'PDF'}
                         <button aria-label=${t('ai.detach', {name: p.name})} @click=${() => { chat.draft.photos = chat.draft.photos.filter(x => x !== p); this.#keep(); this.requestUpdate(); }}><sh-icon name="close" size="16"></sh-icon></button></div>`)}
                         ${Array.from({length: this.reading}, () => html`<div class="thumb" role="status" aria-label=${t('ai.reading')}><span class="spin"></span></div>`)}</div>` : nothing}
-                    <textarea rows=${this.phone ? 1 : 2} .value=${text} aria-label=${t('ai.write')} placeholder=${t('ai.write')} @input=${(e: Event) => { chat.draft.text = (e.target as HTMLTextAreaElement).value; clearTimeout(this.#later); this.#later = setTimeout(this.#keep, 400); this.requestUpdate(); }} @paste=${this.#paste}
+                    <textarea id="write" rows=${this.phone ? 1 : 2} .value=${text} aria-label=${t('ai.write')} placeholder=${t('ai.write')} @input=${(e: Event) => { chat.draft.text = (e.target as HTMLTextAreaElement).value; clearTimeout(this.#later); this.#later = setTimeout(this.#keep, 400); this.requestUpdate(); }} @paste=${this.#paste}
                         @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !this.phone) { e.preventDefault(); this.#send(); } }}></textarea>
                     <div class="bar">
                         <div class="ways">${this.phone ? html`<button class="btn text" id="shoot" @click=${() => this.#pick('camera')}><sh-icon name="camera"></sh-icon>${t('ai.camera')}</button>` : nothing}
                         <button class="btn" id="attach" data-tip=${t('ai.attach')} aria-label=${t('ai.attach')} @click=${() => this.#pick()}><sh-icon name="photo"></sh-icon></button>${this.#ready ? this.#model() : nothing}</div>
                         ${this.#ring()}
-                        ${chat.busy ? html`<button class="btn primary" id="stop" data-tip=${t('ai.stop')} data-tip-side="end" aria-label=${t('ai.stop')} @click=${() => chat.stop()}><sh-icon name="stop" size="16"></sh-icon></button>`
+                        ${chat.busy ? html`<button class="btn primary" id="stop" data-tip=${t('ai.stop.hold')} data-tip-side="end" aria-label=${t('ai.stop')} ?data-held=${this.stopping === 'held'} style="--hold: ${HOLD}ms"
+                            @pointerdown=${this.#hold.down} @click=${this.#hold.click} @contextmenu=${(e: Event) => { e.preventDefault(); e.stopPropagation(); }}><sh-icon name="stop" size="16"></sh-icon>
+                            <svg class="fill" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24" pathLength="100"></circle></svg></button>`
                             : html`<button class="btn primary" id="send" data-tip=${t('ai.send')} data-tip-side="end" aria-label=${t('ai.send')} ?disabled=${chat.elsewhere !== null || this.reading > 0 || (!photos.length && !text.trim())} @click=${() => this.#send()}><sh-icon name="send"></sh-icon></button>`}
                     </div>
                 </div>
-                <div class="fine"><span>${t('ai.hint')}</span><span class="num" data-tip=${t('ai.cost.tip')} data-tip-side="end">${this.#cost()}</span></div>
+                <div class="fine"><span role="status">${this.stopping && chat.busy ? html`<b>${t('ai.stop.hold')}</b>` : t('ai.hint')}</span><span class="num" data-tip=${t('ai.cost.tip')} data-tip-side="end">${this.#cost()}</span></div>
                 <input id="files" type="file" multiple accept=${ACCEPT} hidden @change=${(e: Event) => { const i = e.target as HTMLInputElement; void this.#add([...i.files ?? []]); i.value = ''; }}>
                 <input id="camera" type="file" accept="image/jpeg" capture="environment" hidden @change=${(e: Event) => { const i = e.target as HTMLInputElement; void this.#add([...i.files ?? []]); i.value = ''; }}>
             </footer>`;

@@ -1,5 +1,6 @@
 // How far the bars of a railing stand apart, typed in the panel; and an imported railing, whose bars are fixed.
 import {expect, test} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 import {strToU8, zipSync} from 'fflate';
 import {MTL, box} from '../test/sh3d-import-home.ts';
 
@@ -36,6 +37,7 @@ test('the bar gap is typed like every length, says what came of it, and warns qu
 });
 
 test('an imported railing can be turned into one whose bars can be set', async ({page}) => {
+    takesFiles(page);
     await page.goto('/');
     await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app') !== null);
     const xml = `<?xml version='1.0'?><home version='7200' name='x' wallHeight='250.0'><level id='l0' name='Unten' elevation='0' floorThickness='30' height='250' elevationIndex='0'/>

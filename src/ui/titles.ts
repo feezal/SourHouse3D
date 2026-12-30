@@ -1,8 +1,10 @@
 // What a thing is called, wherever it is named: at the head of the inspector and of its menu.
+import {groupOf} from '../catalog/groups.ts';
 import {isSloped} from '../geom/slope.ts';
 import {itemType} from '../catalog/index.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {outerSide, plainWalls} from '../model/commands/index.ts';
+import {dormerWindows, windowInDormer} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
 import type {EntityRef, HomeDoc} from '../model/types.ts';
 
@@ -15,7 +17,7 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
         }
         case 'item': {
             const type = itemType(doc.items[ref.id]!.type);
-            return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? t(`ui.cat.${type.category}`) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(type.name) : t('ui.insp.kind.item'))};
+            return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? tx(groupOf(type).name) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(type.name) : t('ui.insp.kind.item'))};
         }
         case 'zone': { const ramp = isSloped(doc.zones[ref.id]!); return {icon: ramp ? 'ramp' : 'outside', kind: t(ramp ? 'ui.insp.kind.ramp' : 'ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)}; }
         case 'barrier': return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
@@ -25,6 +27,10 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
             const sort = outer ? 'wall-outer' : w.thickness < 0.13 ? 'wall-inner' : w.thickness > 0.2 ? 'wall-24' : 'wall-175';
             const cm = (w.thickness * 100).toLocaleString(language(), {maximumFractionDigits: 1});
             return {icon: 'wall', kind: t('ui.insp.kind.wall'), name: e.name ?? `${t(`ui.kind.${sort}`)} ${cm}`};
+        }
+        case 'dormerWindow': {
+            const x = windowInDormer(doc, ref.id);
+            return {icon: 'window', kind: t('ui.insp.kind.dormerWindow'), name: x && dormerWindows(x.dormer).length > 1 ? t('ui.insp.dormer.window', {n: x.index + 1}) : t('ui.insp.kind.window')};
         }
         default: {
             const icon = {wall: 'wall', room: 'room', roof: 'roof', dormer: 'dormer', roofWindow: 'roofwindow', stair: 'stair', dimension: 'measure', underlay: 'plan'}[ref.kind];

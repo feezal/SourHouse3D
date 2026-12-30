@@ -7,6 +7,7 @@ register({
     'level.upper': {de: 'Obergeschoss', en: 'Upper floor'},
     'level.upper.n': {de: '{n}. Obergeschoss', en: 'Upper floor {n}'},
     'level.attic': {de: 'Dachgeschoss', en: 'Attic'},
+    'model.furniture.back': {de: 'Die Möbel sind wieder eingeblendet.', en: 'The furniture is shown again.'},
     'measure.length': {de: 'Länge', en: 'Length'},
     'measure.length.inside': {de: 'Länge innen', en: 'Inside length'},
     'measure.length.outside': {de: 'Länge außen', en: 'Outside length'},

@@ -98,6 +98,8 @@ register({
     'tool.room.hint': {de: 'Raum aufziehen oder zwei Ecken klicken', en: 'Drag a room or click two corners'},
     'tool.rect.hint2': {de: 'Zahl: Breite · Tab: Tiefe · Enter: fertig · Umschalt: Quadrat · Esc: abbrechen', en: 'Number: width · Tab: depth · Enter: done · Shift: square · Esc: cancel'},
     'tool.opening.step': {de: 'Tür oder Fenster einsetzen', en: 'Place door or window'},
+    'tool.opening.share': {de: 'die Fenster rücken zusammen', en: 'the windows move together'},
+    'tool.opening.dormer': {de: 'in eine Gaube passen nur eckige Fenster', en: 'a dormer only takes rectangular windows'},
     'tool.opening.full': {de: 'passt hier nicht', en: 'does not fit here'},
     'tool.opening.hint': {
         de: 'Klick: einsetzen · Umschalt+Klick: noch eins · D: andere Art · Zahl: Abstand · F: Anschlag · Umschalt+F: Seite',
@@ -162,6 +164,7 @@ register({
     },
     'tool.select.hint.item': {de: 'Ziehen: verschieben · Alt+Ziehen: Kopie · R: drehen · Pfeile: 1 cm · Maß anklicken: eintippen', en: 'Drag: move · Alt+drag: copy · R: turn · arrows: 1 cm · click a measure: type it'},
     'tool.select.hint.opening': {de: 'Ziehen: verschieben · F: Anschlag · Umschalt+F: Seite · Maß anklicken: eintippen', en: 'Drag: move · F: hinge · Shift+F: side · click a measure: type it'},
+    'tool.select.hint.dormerWindow': {de: 'Ziehen: in der Front verschieben · Griffe: Größe · Maß anklicken: eintippen · Entf: löschen', en: 'Drag: move along the front · handles: size · click a measure: type it · Del: delete'},
     'tool.select.hint.underlay': {de: 'Die Vorlage ist gesperrt: einfach darüber zeichnen', en: 'The picture is locked: simply draw over it'},
     'tool.select.hint.held': {de: 'Gebäude gesperrt: Auswählen lassen sich Möbel, Lampen und Pflanzen', en: 'Building locked: furniture, lamps and plants can be selected'},
     'tool.select.hint.held.one': {de: 'Gebäude gesperrt: zum Ziehen entsperren · Maß anklicken: eintippen', en: 'Building locked: unlock it to drag · click a measure: type it'},

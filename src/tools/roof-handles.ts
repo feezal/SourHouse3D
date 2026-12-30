@@ -3,6 +3,7 @@ import {dormerFrame, planeAt, roofWindowFrame, type EdgeFrame, type Plane} from 
 import {add, dist, dot, mul, r4, sub} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {levelOf} from '../model/doc.ts';
+import {widenWindows} from '../model/commands/dormers.ts';
 import type {Dormer, HomeDoc, Id, Pt, RoofWindow} from '../model/types.ts';
 import {atHeight, onPlane, say} from './base.ts';
 import type {Context, Drag} from './drags.ts';
@@ -99,9 +100,8 @@ export function sizeOnRoof(ctx: Context, start: PlanPointer, ref: Ref, side: 1 |
             if (!y) return;
             y.width = r4(width);
             y.along = r4(fixed + side * width / 2);
-            // its window keeps the cheeks it had
-            const own = ctx.doc.dormers[ref.id]?.window;
-            if ('window' in y && y.window && own) y.window.width = r4(Math.max(0.3, own.width + width - x.width));
+            // its windows keep the cheeks and piers they had
+            if ('setback' in y && 'setback' in x) widenWindows(y, x);
         },
         fields: () => [{id: 'width', label: t('hud.width'), value: width, unit: 'm', fixed: typed}],
         set(_id, v) {

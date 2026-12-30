@@ -5,6 +5,7 @@
 //   house     addHouseBlock, setEavesHeight, shapeForHeight, addLevel, removeLevel, setLevelHeight, setFloorToFloor
 //   reshape   moveWallLine, wallLineRange, moveCorner, setWallLength, setRoomSize, setDistance, setThickness, setOpeningType
 //   roof      setRoofKind, roofKindOf, setKneeInside, setRidge, setPitch
+//   dormers   putDormerWindows, setWindowCount, spreadWindows, liftWindows, widenWindows, usualFoot
 //   anything  remove, duplicate, copyEntities / pasteEntities, translate, mirror, turn, centreOf, align, distribute, besideStep
 //   between   takeOver, partsOn, clearParts, wallsCollide: from another house
 //   underlay  addUnderlay, calibrate, straighten, movePicture, removeUnderlay
@@ -22,6 +23,7 @@ export * from './stair-model.ts';
 export * from './reshape.ts';
 export * from './walls.ts';
 export * from './house.ts';
+export * from './dormers.ts';
 export * from './edit.ts';
 export * from './align.ts';
 export * from './beside.ts';

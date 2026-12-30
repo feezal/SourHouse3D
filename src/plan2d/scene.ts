@@ -11,16 +11,17 @@ import {finishLook} from '../materials/index.ts';
 import {fmtArea, language, t} from '../i18n/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
-import type {EntityRef, Finish, HomeDoc, Id, Pt, Room} from '../model/types.ts';
+import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room} from '../model/types.ts';
 import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {plugsOf} from '../catalog/charging.ts';
+import {isShown} from '../catalog/fixed.ts';
 import {n, path, seg} from './svg.ts';
 import {dimensionLine, drawnChains, type PlanDimension} from './dimensions.ts';
 import {placeLabels} from './labels.ts';
 import {GROUND} from './palette.ts';
 import {contentBounds} from './plan-bounds.ts';
 import {layingOf, type Laying} from './patterns.ts';
-import {dormerRect, groundPlan, quietRoofs, rampOn, roofOutline, roofPlan, roofWindowRect} from './roofplan.ts';
+import {dormerRect, groundPlan, quietRoofs, rampOn, roofOutline, roofPlan, roofWindowRect, windowRect} from './roofplan.ts';
 import {barrierSvg, isOverhead, itemSvg, openingSvg, stairSvg} from './symbols.ts';
 
 /** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. */
@@ -38,6 +39,8 @@ const CUT = 1.1;
 
 export interface SceneOptions {
     furniture: boolean;
+    /** pieces that are drawn although the furniture is switched off, besides those that belong to the building */
+    held?: ReadonlySet<Id>;
     roof: boolean;
     /** the roofs that are drawn in full although they stand back otherwise */
     roofsInHand?: 'all' | ReadonlySet<Id>;
@@ -193,17 +196,15 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     // what comes up from below is seen whole, with its last step at this floor
     if (down) for (const s of onLevel(doc.stairs, down.id)) if (!s.hidden && s.cutsFloor !== false) put('stair', `stair-below:${s.id}`, stairSvg(stairLayoutOf(doc, s), null));
 
-    if (o.furniture) {
-        // what is really there lies over what is not
-        const list = onLevel(doc.items, levelId).toSorted((a, b) => Number(b.hidden ?? false) - Number(a.hidden ?? false) || a.elevation + a.h - b.elevation - b.h);
-        for (const i of list) {
-            const q = i.hidden ? itemRect(i) : [];
-            put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, itemSvg(i)));
-        }
+    const there = (i: Item): boolean => isShown(i, o.furniture, o.held);
+    // what is really there lies over what is not
+    for (const i of onLevel(doc.items, levelId).filter(there).toSorted((a, b) => Number(b.hidden ?? false) - Number(a.hidden ?? false) || a.elevation + a.h - b.elevation - b.h)) {
+        const q = i.hidden ? itemRect(i) : [];
+        put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, itemSvg(i)));
     }
 
-    if (o.furniture) for (const [id, plugs] of plugsOf(doc)) {
-        const lines = doc.items[id]!.levelId === levelId ? plugs.filter(x => !x.trouble && x.line).map(x => path(x.line!.map(q => ({x: q[0], y: q[2]})), false)) : [];
+    for (const [id, plugs] of plugsOf(doc)) {
+        const lines = doc.items[id]!.levelId === levelId && there(doc.items[id]!) ? plugs.filter(x => !x.trouble && x.line).map(x => path(x.line!.map(q => ({x: q[0], y: q[2]})), false)) : [];
         if (lines.length) put('item', `cable:${id}`, p('cable', lines.join('')));
     }
 
@@ -238,7 +239,7 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         }
     }
 
-    placeLabels(texts, doc, levelId, o.furniture, o.off ?? false, r?.lines ?? [], o.keep);
+    placeLabels(texts, doc, levelId, there, o.off ?? false, r?.lines ?? [], o.keep);
     return {nodes, texts, dimensions, layings: [...layings.values()]};
 }
 
@@ -261,6 +262,7 @@ export function shapeOf(doc: HomeDoc, levelId: Id, ref: EntityRef): {d: string; 
         case 'barrier': { const b = get(doc.barriers); return b ? {d: path(b.points, b.closed ?? false), open: true} : null; }
         case 'roof': { const r = get(doc.roofs); return r ? {d: path(r.footprint)} : null; }
         case 'dormer': { const x = doc.dormers[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? dormerRect(doc, x) : null; return q ? {d: path(q)} : null; }
+        case 'dormerWindow': { const q = windowRect(doc, ref.id, levelId); return q ? {d: path(q)} : null; }
         case 'roofWindow': { const x = doc.roofWindows[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null; return q ? {d: path(q)} : null; }
         case 'underlay': { const u = get(doc.underlays); return u && !u.hidden ? {d: path(pictureCorners(u)), open: true} : null; }
         case 'dimension': { const x = get(doc.dimensions); return x ? {d: (l => seg(l.a, l.b))(dimensionLine(x)), open: true} : null; }

@@ -410,24 +410,44 @@ const paperColumn: ItemType = {
     },
     light: size => paperLamp(size).bulbs.map(([x, y, z], _, all) => point(x, y, z, 0.5 / all.length, '#ffc76e')),
 };
+/** Where the arc lamp's parts are: its disc and where the rod leaves it, the lower rim of the shade, the shade's height. */
+const arcLampAt = ({w, d, h}: ItemSize): {r: number; disc: number; foot: number; x1: number; y: number; sh: number} => {
+    const r = d / 2, disc = d * 0.45;
+    return {r, disc, foot: -w / 2 + disc * 0.6, x1: w / 2 - r, y: h * 0.72 - r * 0.9 - 0.01, sh: r * 0.8};
+};
 const arcLamp: ItemType = {
     ...standing, id: 'lamp-arc', name: {de: 'Bogenleuchte', en: 'Arc lamp'}, keywords: ['lampe', 'stehlampe', 'bogenlampe', 'sofa', 'arc'],
-    size: {w: 1.5, d: 0.36, h: 2}, min: {w: 0.9, d: 0.25, h: 1.4}, max: {w: 2.4, d: 0.6, h: 2.6}, slots: [shade(metal('steel')), body(metal('steel')), slot('base', 'Sockel', 'Base', {material: 'marble'}), bulb],
-    build({w, d, h}) {
-        const m = new Model(), r = d / 2, x0 = -w / 2 + r * 0.8, x1 = w / 2 - r, sh = r * 0.9, end = h * 0.72, path: [number, number, number][] = [[x0, 0.06, 0]];
-        m.slot('base').box([x0, 0, 0], [r * 1.6, 0.07, d * 0.9], {r: 0.004});
-        // up, and over in half an ellipse
-        for (let i = 0; i <= 20; i++) {
-            const a = Math.PI * (1 - i / 20), mid = (x0 + x1) / 2, foot = i <= 10 ? h * 0.42 : end;
-            path.push([mid + (x1 - x0) / 2 * Math.cos(a), foot + (h - 0.012 - foot) * Math.sin(a), 0]);
+    size: {w: 1.5, d: 0.36, h: 2}, min: {w: 0.9, d: 0.25, h: 1.4}, max: {w: 2.4, d: 0.6, h: 2.6}, slots: [shade(metal('steel')), body(metal('steel')), slot('base', 'Sockel', 'Base', {material: 'marble'}), bulb, cable],
+    build(size) {
+        const m = new Model(), {r, disc, foot, x1, y, sh} = arcLampAt(size), {w, h} = size, rod = 0.013, thick = 0.045, s = m.slot('body');
+        m.slot('base').cylinder([-w / 2 + disc, 0, 0], disc, thick, {seg: 40, edge: 0.008});
+        // a rod that bends the more the further it is from its foot, as one does that carries a weight at its tip
+        const N = 40, raw: P2[] = [[0, 0]];
+        for (let i = 0; i < N; i++) {
+            const a = (7 + 118 * ((i + 0.5) / N) ** 1.7) * Math.PI / 180, [px, py] = raw[i]!;
+            raw.push([px + Math.sin(a), py + Math.cos(a)]);
         }
-        m.slot('body').tube(path, 0.011, {sides: 10});
-        const y = end - sh - 0.01, dome: P2[] = Array.from({length: 9}, (_, i): P2 => [r * Math.cos(Math.PI / 2 * i / 9), sh * Math.sin(Math.PI / 2 * i / 9)]);
-        m.slot('shade').lathe([x1, y, 0], [...dome, [0.012, sh], [0.012, sh - 0.003], ...dome.map(([a, b]): P2 => [a - 0.003, b]).reverse()], {seg: 36, crease: 30});
-        glowing(m).sphere([x1, y + sh * 0.25, 0], 0.035, {seg: 14});
+        const top = Math.max(...raw.map(q => q[1])), [reach, end] = raw[N]!, y0 = thick + 0.03, tip = Math.min(h - rod - 0.04, y + sh + 0.16);
+        const path = raw.map(([px, py], i): V3 => {
+            const over = i > 0 && py < raw[i - 1]![1];
+            return [foot + px / reach * (x1 - foot), over ? tip + (py - end) / (top - end) * (h - rod - tip) : y0 + py / top * (h - rod - y0), 0];
+        });
+        s.tube(path, rod, {sides: 10, scale: v => 1 - 0.55 * v}).cylinder([foot, thick - 0.002, 0], 0.024, 0.07, {seg: 16, edge: 0.003});
+        // the shade hangs from the tip on its cable
+        m.slot('cable').tube([[x1, tip, 0], [x1, y + sh + 0.03, 0]], 0.0025, {sides: 6});
+        s.sphere([x1, tip, 0], rod * 0.62, {seg: 10}).cylinder([x1, y + sh - 0.006, 0], r * 0.24 + 0.006, 0.04, {seg: 20, edge: 0.004});
+        const cone: P2[] = [[r, 0], [r * 0.985, 0.012], [r * 0.24, sh]];
+        m.slot('shade').lathe([x1, y, 0], [...cone, ...cone.map(([a, b]): P2 => [a - 0.003, b]).reverse()], {seg: 36, crease: 30});
+        glowing(m).sphere([x1, y + sh * 0.3, 0], Math.min(0.035, r * 0.22), {seg: 14});
         return m.parts();
     },
-    symbol: ({w, d}) => new Plan().body(rectPath(-w / 2 + d * 0.4, 0, d * 0.8, d * 0.9)).line(linePath([-w / 2 + d * 0.4, 0], [w / 2 - d / 2, 0])).body(ellipsePath(w / 2 - d / 2, 0, d / 2)).paths,
+    symbol(size) {
+        const {r, disc, foot, x1} = arcLampAt(size);
+        // the shade is the lamp's sign, so one sees which end lights
+        const c = r * Math.SQRT1_2;
+        return new Plan().body(ellipsePath(-size.w / 2 + disc, 0, disc)).line(linePath([foot, 0], [x1 - r, 0])).body(ellipsePath(x1, 0, r))
+            .line(linePath([x1 - c, -c], [x1 + c, c]), linePath([x1 + c, -c], [x1 - c, c])).paths;
+    },
     light: ({w, d, h}) => [point(w / 2 - d / 2, h * 0.72 - d * 0.45, 0, 0.8)],
 };
 const uplighter: ItemType = {

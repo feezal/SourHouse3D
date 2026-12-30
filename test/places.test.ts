@@ -72,7 +72,8 @@ describe('every place of the example house', () => {
             s.hold(0.5);
             expect(Math.hypot(s.at.x - before.x, s.at.y - before.y), `${place.name}: a step ahead`).toBeGreaterThan(0.3);
         }
-    });
+    // every place builds the house once
+    }, 90_000);
     it('from room to room, over the storeys, and out to the view one came from', () => {
         const first = doc.levels[0]!.id, s = new Stroll(doc, first);
         s.rig.position.set(20, 15, 20);

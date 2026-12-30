@@ -435,7 +435,7 @@ test('opening the furniture puts down what was in hand', async ({page}) => {
     await tool(page, 'stair');
     await move(page, 5, 4);
     await expect.poll(async () => Object.keys((await doc(page)).stairs).length).toBe(1);
-    await page.locator('sh-tool-rail').getByRole('button', {name: 'Möbel'}).click();
+    await page.locator('sh-tool-rail').getByRole('button', {name: 'Katalog'}).click();
     await expect(page.locator('sh-catalog-panel')).toBeVisible();
     expect(Object.keys((await doc(page)).stairs)).toHaveLength(0);
     await expect(page.locator('sh-plan sh-hud .box')).toHaveCount(0);

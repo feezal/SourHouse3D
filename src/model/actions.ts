@@ -4,10 +4,10 @@ import {t} from '../i18n/index.ts';
 import type {PlanPointer} from '../tools/types.ts';
 import {COLLECTION, levelOf} from './doc.ts';
 import {
-    ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, switchable, turn, turnStair, type Clip,
+    ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, sitsInAnother, switchable, turn, turnStair, type Clip,
 } from './commands/index.ts';
 import {isBuilt} from './lock.ts';
-import type {Store} from './store.ts';
+import {entityOf, type Store} from './store.ts';
 import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Pt} from './types.ts';
 import './strings.ts';
 
@@ -16,7 +16,7 @@ const SELECTABLE: EntityKind[] = ['wall', 'opening', 'roof', 'dormer', 'roofWind
 
 /** The user goes to another storey. What is selected on the old one is let go, or its handles would lie on a plan it is not in; roofs are seen from every storey. */
 export function goToStorey(store: Store, id: Id): void {
-    const stays = store.selection.filter(r => r.kind === 'roof' || r.kind === 'dormer' || r.kind === 'roofWindow' || levelIdOf(store.doc, r) === id);
+    const stays = store.selection.filter(r => r.kind === 'roof' || r.kind === 'dormer' || r.kind === 'dormerWindow' || r.kind === 'roofWindow' || levelIdOf(store.doc, r) === id);
     if (stays.length !== store.selection.length) store.select(stays);
     store.setLevel(id);
 }
@@ -36,10 +36,10 @@ export function registerModelActions(editor: Editor): void {
         if (!refs().some(r => editor.held(r))) return run();
         editor.notify(t('lock.refused'), 'info', {label: t('lock.open'), run: () => editor.setLocked(false)});
     };
-    const entity = (r: EntityRef) => (store.doc[COLLECTION[r.kind]] as unknown as Record<Id, EntityBase>)[r.id];
+    const entity = (r: EntityRef): EntityBase | undefined => entityOf(store.doc, r);
     /** a found room has no life of its own */
     const real = () => refs().filter(r => !(r.kind === 'room' && store.doc.rooms[r.id]?.auto));
-    const movable = () => real().filter(r => r.kind !== 'opening' && r.kind !== 'dormer' && r.kind !== 'roofWindow' && !entity(r)?.locked);
+    const movable = () => real().filter(r => !sitsInAnother(r.kind) && !entity(r)?.locked);
 
     const selectNew = (label: string, make: (d: HomeDoc) => EntityRef[]) => {
         let made: EntityRef[] = [];
@@ -69,7 +69,7 @@ export function registerModelActions(editor: Editor): void {
         const c = clip, levelId = store.levelId, hanging = editor.tool?.id === 'paste' ? (editor.tool as {place?(more: boolean): void}) : null;
         // once more while one hangs on the pointer: that one stays here
         if (hanging) return hanging.place?.(true);
-        const loose = editor.tools.has('paste') && c.entries.some(e => !['opening', 'dormer', 'roofWindow'].includes(e.kind));
+        const loose = editor.tools.has('paste') && c.entries.some(e => !sitsInAnother(e.kind));
         // a place was pointed at: there it is set down
         if (at && loose) {
             editor.setTool('paste', {clip: c, at});
@@ -95,15 +95,17 @@ export function registerModelActions(editor: Editor): void {
         const one = list.length === 1 && list[0]!.kind === 'stair' ? list[0]!.id : null;
         store.update(t('edit.rotate'), d => one ? turnStair(d, one, sign * step) : turn(d, list, sign * step, centreOf(d, list)));
     };
+    /** a window of a dormer is locked with its dormer */
+    const keepable = () => real().filter(r => r.kind !== 'dormerWindow');
     const pieces = (least: number) => {
         const list = piecesOf(store.doc, refs());
         return list.length >= least && list.some(i => !i.locked);
     };
     const lock = () => {
-        const list = real(), on = !list.every(r => entity(r)?.locked);
+        const list = keepable(), on = !list.every(r => entity(r)?.locked);
         store.update(t('edit.lock'), d => {
             for (const r of list) {
-                const e = (d[COLLECTION[r.kind]] as unknown as Record<Id, EntityBase>)[r.id];
+                const e = entityOf(d, r) as EntityBase | undefined;
                 if (!e) continue;
                 if (on) e.locked = true;
                 else delete e.locked;
@@ -161,7 +163,7 @@ export function registerModelActions(editor: Editor): void {
         edit('edit.selectAll', 'select-all', 'Ctrl+A', () => true, () => {
             store.select(SELECTABLE.flatMap(kind =>
                 Object.values(store.doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)
-                    .filter(e => !e.locked && !(editor.locked && isBuilt(store.doc, {kind, id: e.id})) && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
+                    .filter(e => !e.locked && (kind !== 'item' || editor.shows(store.doc.items[e.id]!)) && !(editor.locked && isBuilt(store.doc, {kind, id: e.id})) && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
                     .map(e => ({kind, id: e.id}))));
             // "everything" is this storey, not the house: said before somebody deletes it
             const said = SELECTABLE.flatMap(kind => {
@@ -177,8 +179,8 @@ export function registerModelActions(editor: Editor): void {
         ...ALIGN_EDGES.map(e => edit(`edit.align.${e}`, `align-${e}`, undefined, () => pieces(2), () => store.update(t(`edit.align.${e}`), d => align(d, refs(), e)), {group: 'object'})),
         ...(['x', 'y'] as const).map(a => edit(`edit.distribute.${a}`, `distribute-${a}`, undefined, () => pieces(3),
             () => store.update(t(`edit.distribute.${a}`), d => distribute(d, refs(), a)), {group: 'object'})),
-        edit('edit.lock', 'lock', 'Ctrl+L', () => real().length > 0, lock,
-            {group: 'object', checked: () => some() && real().every(r => entity(r)?.locked)}),
+        edit('edit.lock', 'lock', 'Ctrl+L', () => keepable().length > 0, lock,
+            {group: 'object', checked: () => some() && keepable().length > 0 && keepable().every(r => entity(r)?.locked)}),
         {
             id: 'edit.hide', words: 'edit.hide.words', shortcut: 'Ctrl+H', group: 'object', enabled: () => able().length > 0, checked: allOff, run: onOff,
             // it says what it will do

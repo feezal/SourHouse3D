@@ -2,7 +2,7 @@
 
 What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
 
-## 1.0.0-dev.0 (not released yet)
+## 1.0.0-dev.0 (2026-12-31)
 
 The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
 
@@ -11,16 +11,56 @@ The first version with a number. A development version: the file format may stil
 - **Houses:** walls, storeys, cellar, rooms with their living area, doors and windows, stairs, and real roofs (gable, hip, half-hip, pyramid, shed, mansard, flat)
   with dormers, roof windows and solar panels. Sloped ceilings follow by themselves. Downpipes are drawn when they are switched on at the roof, and only
   outside on a wall that goes down to the ground or to a lower roof.
+  A stair that comes up at the edge of a terrace or beside the house no longer has a strip of slab hanging over it: the sides of its hole and the edge of the terrace end where the floor does.
+- **The outside of a house:** chimney (brick, plaster, slate or sheet metal, with a plate, a hood or open flues; put over a roof it comes out of it, gets sheet metal around it and
+  goes along when the roof changes), awning with striped cloth, folding arms and a straight or scalloped valance, glazed porch and terrace roof of slim profiles, satellite dish and
+  TV aerial, and snow guards as a property of the roof beside gutters and downpipes. For every shape there is no piece for: a plain block and a cylinder, with a finish for each face.
+  The awning goes to feezal in parts that can be moved: bar, cloth and arms, with the numbers to run it in and out.
+  A new awning under a low eave starts below it and falls less, instead of cutting through the roof; a height one has given stays.
+  The roof of a porch or terrace roof can stand out over its frame, to the left, the right and the front.
+  It can also be closed instead of glazed ("Dach: Geschlossen"): a panel nothing shows through, with a finish of its own.
+  A garden gate ("Gartentor") for the gap between two fence ends: one or two leaves of upright bars, horizontal slats or a closed panel, with or without posts and lock, in metal or wood. Its leaves
+  open, on the plan and in 3D, and go to feezal as parts that turn about their hinges.
+  Lounge seats also come on a slim metal frame, with a low table; railings can be closed with solid panels.
+- **Refuse bins:** the wheeled bins of 60 to 360 litres and the containers of 660 to 1100 litres in the measures of the standard, coloured by what goes in (residual waste, paper, organic,
+  packaging, glass; body and lid apart, and any colour of one's own), with a lid that opens; yellow bags, bottle bank, street container, food caddy and recycling box; from the USA the
+  roll-out cart, the round metal can and the front-load dumpster. They are modelled with what one knows them by: the collar and its comb, the lid's skirt and raised field, bar, axle and spoked wheels, ribs, castors with brakes, the folds of a tied bag. The bin store comes in sizes that fit them. The file for feezal says what each bin holds, so that it can show the collection days.
+  Wheels are a part of their own there, so a level painted on the bin leaves them dark.
+- **Dormers with several windows:** up to eight side by side with plaster between them, spread evenly or each at a place of its own, with its own size, sill, frame, bars and shutter; in a gable
+  also above the eaves. What does not fit into the front is built smaller, and the panel says so. **Flared eaves:** the slopes of a gable or hip dormer, or of a whole roof, end flatter
+  below, so the gable curves outwards. Verge boards and overhangs of a dormer can be chosen. The assistant can change a dormer that is there.
+- **A window goes into a dormer as into a wall:** the window tool sets it into the front, in 3D and on the plan, with the same snapping. It is then clicked, slid, pulled at its sides, sill and head, measured,
+  copied and deleted like any other. Where a front is full of evenly spread windows they move together.
 - **Walls that hang from the ceiling:** a wall has a lower edge ("Unterkante") at its height and, if it slopes, another one at its end. "Lower edge along the roof" takes both from the roof beside the wall,
   so the cheek of a bay ends in the line of the sloped ceiling. The room goes on under it, the plan draws it dashed, and one walks through where there is head room.
+- **The assistant on a phone:** a large house needs less than half of the memory it did, so the phone no longer throws the page away while the assistant looks at it; should that
+  happen all the same, the answer goes on by itself. An answer is stopped by holding the button, and the button to send stays clear of the tabs and the keyboard.
+- **Empty rooms with one press:** a button in the 3D view beside sun and walk hides the furniture and shows it again; "Furniture" in the view menu is the same switch. What belongs to the house stays
+  (chimney, awning, porch, aerials, solar panels, garden gate, wall box, blocks), kitchen, bath and lamps go too, and the light of the lamps stays. It works on foot as well, and nobody bumps into
+  what is not there. The plan follows. Whoever takes a new piece of furniture sees it all again.
 - **Measures:** every length can be clicked and typed, in the plan and in 3D, and is kept to 0.1 mm.
+- **The catalogue is a table of contents:** the tool that was called "Furniture" is the "Catalogue", because cars, plants, chimneys and bins are in it too. Instead of one row of tabs that
+  ran out of sight it shows seven areas with their groups at once (Furniture, Kitchen & bath, Light & technology, Decor & house plants, Garden, On the house, Vehicles). A group opens its
+  area as one list whose heading stays in sight, with the groups as marks to jump to. A tile says when a piece comes in ready-made sizes. The last eight pieces are first, the catalogue
+  opens again where it was (on a phone after every piece), and the roof and garden tools lead to their things. `/` goes to the search, the arrow keys from tile to tile.
+- **One search for the catalogue**, in its panel and under `Ctrl+K`: it reads measures ("bed 180" shows every bed that comes in 180, each in that size; "shelf up to 60"), finds things by
+  where they hang or go ("wall", "ceiling", "outside", "bath"), by what their group is called and by other words for them ("waste-paper basket", "telly", "pillar"), and no longer by
+  the middle of some other word. What is found stands under the name of its group.
 - **Furniture, finishes, garden**, all drawn by the program itself; a walk through the house; daylight by the hour.
 - **Modular metal furniture and a desk with a metal frame:** a sideboard, a shelf, a TV bench or a mobile pedestal is one piece. Click a compartment in the front
   view and give it a door, a flap, drawers, glass or a colour of its own; add columns and rows, or leave compartments out for a stepped shelf.
-- **Flat-pack furniture in the common sizes of shops**, together under "Flat-pack" at the end of the catalogue's row of groups: a modular sofa, sofa beds and a day
+- **Flat-pack furniture in the common sizes of shops**, together under "Flat-pack" in the catalogue: a modular sofa, sofa beds and a day
   bed that are pulled out by one switch, a wing chair, a reversible children's bed, a shelf with wire baskets, a toy bench, a picture ledge for pictures of your own,
   a folding table, a nest of tables, a trolley, a clothes rack, toy storage, a folding screen and other small pieces, and many more sizes and looks for beds (with storage below), sofas,
   desks, drawer units, sideboards, shelves, mirrors and boxes.
+- **Furniture in the taste of the 1920s to 1960s**, together under "Modern & mid-century" in the catalogue: cantilever chairs with and without arms, a bent
+  plywood chair, a swivel chair in leather and metal with a low or a high back, a steel tube armchair, a lounge chair with its footstool, a sofa on slim legs, a day-bed,
+  a sideboard with sliding doors, a kidney table, wall shelving on rails, a bed with a wide headboard, and lamps with cone shades and of opal glass. All of them are
+  designs of our own of general types; none follows a particular piece of furniture.
+- **Four older pieces have a form of their own now:** the shell chair (a folded shell with a slot, on a frame of square wood), the cantilever chair (two skids, legs that lean
+  as the back does, a bow as a grip, pads for seat and back), the arc lamp (a rod that bends from a round foot, its shade hanging from the tip) and the one foot in the middle of
+  the round and the oval dining table (a turned column on crossed feet). In houses that have them they stand where they stood, in their size and their finishes, and the lamp
+  lights the same place; only the form is another.
 - **Models from others, or from an AI:** furniture comes as a file (`.sourmodel`), as pasted text or as GLB from Blender, is shown before it is taken, and is then in the
   catalogue of every house. The app has [instructions](docs/models/for-ai.md) to copy into a chat with any AI, `sourhouse3d --check-model` checks a package and draws it,
   and your own models can be passed on with author and licence ([how](docs/models/README.md)). Doors and drawers of a GLB open, by the names of its objects.
@@ -53,9 +93,19 @@ The first version with a number. A development version: the file format may stil
 - **Files:** its own project file, Sweet Home 3D (reads and writes), OBJ and GLB furniture, GLB for feezal and other programs, plans as SVG and PNG;
   a picture or a PDF can be traced.
 - **The house in feezal** (6.1.0 or later) has its floors, roofs, shutters and moving parts as drawn: [the format](docs/feezal-format.md).
+- **What stands in the house, once more:** the catalogue lists the things of the open house ("In this house"), each with its measures, settings and colours, and a click takes another one just
+  like it. The same from a piece itself: "One more" in its panel and in the command search.
+- **The catalogue suggests what fits:** with a room selected, its first page begins with things for that room, read from the room's name ("Wohnen, Essen, Kochen" is a living room, a
+  dining room and a kitchen; a name that says nothing gets no guess). With a piece selected it shows what goes on the wall above it and pieces like it. The contents stay below.
+- **The catalogue on a phone is a sheet from below:** the plan stays in sight above it. A chosen piece folds it to a strip with what is in hand and what was taken last, so the piece is put
+  down with a tap and the next one is a tap away; the arrow makes it large for a long list, and the search does that by itself.
+- **The assistant knows every thing of the catalogue for less:** its instructions list all of them by group with their sizes, and it looks up colours' slots, settings and ready-made sizes only for
+  what it works on, and searches the catalogue the way you do, among your own models too. That is about a third less to read with every request, and the list can grow without the bill
+  growing with it. A colour given for a part of a piece is taken without naming its material again.
 - **Assistant:** builds from words, photos and plans, with an Anthropic API key of your own. It can look things up in another of your houses and take a storey or
   single things over from it ("the attic as in that house"); that other house is never changed.
 - **Optional server:** keeps the key, the houses and the conversations for all devices, with a login over OpenID Connect. It now delivers the page too, so no
   web server is needed to try it.
+  Whoever is refused while a large house is still on its way (signed out meanwhile, say) gets the answer now instead of a broken connection.
 - **On a server of your own:** installation as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.
 - The version stands at the end of the menu at the top right, with the licences of everything that is built in.

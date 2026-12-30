@@ -5,9 +5,9 @@
 import {itemType} from '../catalog/index.ts';
 import {isRailingModel} from './commands/railing-model.ts';
 import {isModelStair} from './commands/stair-model.ts';
-import type {EntityKind, EntityRef, HomeDoc, Item} from './types.ts';
+import type {EntityRef, HomeDoc, Item, RefKind} from './types.ts';
 
-const BUILT: ReadonlySet<EntityKind> = new Set(['wall', 'opening', 'room', 'roof', 'dormer', 'roofWindow', 'stair', 'zone', 'barrier']);
+const BUILT: ReadonlySet<RefKind> = new Set(['wall', 'opening', 'room', 'roof', 'dormer', 'dormerWindow', 'roofWindow', 'stair', 'zone', 'barrier']);
 
 /** Imported houses bring stairs, railings and roofs along as pieces of furniture. */
 const isBuiltItem = (i: Item | undefined): boolean => !!i && (itemType(i.type)?.roof === true || isModelStair(i) || isRailingModel(i));

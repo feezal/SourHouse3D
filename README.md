@@ -79,7 +79,7 @@ What may surprise you:
 - **Put a picture or a PDF of your plan under the drawing**, give it its scale with two clicks, and trace it.
 - **Walk through it** at eye level, up the stairs and out into the garden, at any hour of the day.
 
-`Ctrl+K` finds any command, `?` shows all keys: `H` house · `W` wall · `D` door or window · `T` stair · `O` roof · `I` furniture · `P` paint · `M` measure · `Tab` plan/3D · `Home` show everything.
+`Ctrl+K` finds any command, `?` shows all keys: `H` house · `W` wall · `D` door or window · `T` stair · `O` roof · `I` catalogue · `P` paint · `M` measure · `Tab` plan/3D · `Home` show everything.
 
 ![The same house from outside, with its roof and the garden](docs/images/example-house.jpg)
 

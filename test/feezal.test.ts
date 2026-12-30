@@ -230,3 +230,20 @@ test('what is outside can be a level of its own beside the ground floor', async 
     expect(all(nodes)).toEqual(all(plain));
     expect(rooms(nodes)).toHaveLength(rooms(plain).length);
 });
+
+test('a garden gate goes out with one moving node for each leaf, hinged and standing as far open as it is drawn', async () => {
+    const type = itemType('garden-gate')!, floor = base.levels[0]!.elevation;
+    const read = async (params: Record<string, number | string>, more: object = {}) => {
+        const doc = change(d => { d.items['gate'] = {id: 'gate', levelId: ground, type: type.id, x: 20, y: 12, elevation: 0, rotation: 0, ...type.size, params, ...more}; });
+        return (await nodesOf(doc)).filter(n => n.extras?.['kind'] === 'moving' && n.extras['piece'] === 'gate');
+    };
+    const [leaf, ...others] = await read({open: 55});
+    expect(others).toEqual([]);
+    expect(leaf!.extras).toMatchObject({part: 'leaf', motion: {type: 'hinge', axis: [0, 1, 0], turn: expect.closeTo(110 * Math.PI / 180, 3)}, state: 0.5});
+    // at its hinge, in the slit beside the left post
+    expect(leaf!.translation).toEqual([expect.closeTo(20 - type.size.w / 2 + type.size.d + 0.006, 3), expect.closeTo(floor, 3), expect.closeTo(12, 3)]);
+    expect(2 * Math.atan2(leaf!.rotation![1]!, leaf!.rotation![3]!)).toBeCloseTo(55 * Math.PI / 180, 3);
+    const two = await read({leaves: 'two'}, {w: 3});
+    expect(two.map(n => (n.extras!['motion'] as {turn: number}).turn).toSorted()).toEqual([expect.closeTo(-110 * Math.PI / 180, 3), expect.closeTo(110 * Math.PI / 180, 3)]);
+    expect(two.every(n => n.extras!['state'] === 0 && !n.rotation)).toBe(true);
+});

@@ -1,4 +1,5 @@
 import {expect, test, type Page} from '@playwright/test';
+import {stands} from './still-kit.ts';
 import type {HomeDoc, Item} from '../src/model/types.ts';
 
 // Solar panels in 3D with a real mouse: put on the roof, dragged along it, pulled at a side; then the roof changes below them.
@@ -45,7 +46,7 @@ async function open(page: Page): Promise<void> {
     await page.keyboard.type('9');
     await page.keyboard.press('Enter');
     await page.mouse.up();
-    await page.waitForTimeout(1500);
+    await stands(page, 1500);
     // from the garden, higher than the ridge
     await page.evaluate(() => {
         const {view3d: v, sourhouse} = window as unknown as Win & {view3d: {rig: {stop(): void; apply(): void; position: {set(x: number, y: number, z: number): void}; yaw: number; pitch: number; focus: number; forward(y: number, p: number): {x: number; y: number; z: number}}}};
@@ -62,7 +63,7 @@ async function open(page: Page): Promise<void> {
         v.rig.focus = l;
         v.rig.apply();
     });
-    await page.waitForTimeout(600);
+    await stands(page, 600);
     await tool('item', {type: 'solar-panels'});
 }
 /** a point of the world on the page */
@@ -98,7 +99,7 @@ test('on the roof by mouse: put down, dragged, more modules by pulling, and they
     const first = await panels(page), roof = Object.values((await doc(page)).roofs)[0]!, x0 = Math.min(...roof.footprint.map(q => q.x));
     await lies(page);
     expect(Math.abs(first.x - x0 - 3.5)).toBeLessThan(0.3);
-    await page.waitForTimeout(400);
+    await stands(page, 400);
 
     // its handles are where one sees it: the right one a module and a half further makes one or two more columns
     let h = await handle(page, 1);
@@ -117,7 +118,7 @@ test('on the roof by mouse: put down, dragged, more modules by pulling, and they
     await lies(page);
 
     // grabbed in the middle and pushed along the roof
-    await page.waitForTimeout(400);
+    await stands(page, 400);
     p = await onRoof(page, now.x - x0 + 0.4, 2.3);
     const q = await onRoof(page, now.x - x0 + 1.9, 2.3);
     await page.mouse.move(p.x, p.y, {steps: 3});
@@ -176,7 +177,7 @@ for (const which of ['demo', 'own'] as const) for (const view of ['plan', '3d'] 
         await open(page);
         if (which === 'demo') {
             await page.evaluate(() => (window as unknown as {sourhouse: {editor: {run(id: string): Promise<void>}}}).sourhouse.editor.run('file.demo'));
-            await page.waitForTimeout(1500);
+            await stands(page, 1500);
         }
         const levels = (await doc(page)).levels.map(l => l.id);
         expect(levels.length).toBeGreaterThan(1);
@@ -190,7 +191,7 @@ for (const which of ['demo', 'own'] as const) for (const view of ['plan', '3d'] 
                 e.store.setLevel(l!);
             }, [level, view]);
             await page.evaluate(() => (window as unknown as Win).sourhouse.editor.setTool('item', {type: 'solar-panels'}));
-            await page.waitForTimeout(900);
+            await stands(page, 900);
             const d = await doc(page), main = Object.values(d.roofs).sort((a, b) => Math.max(...b.footprint.map(q => q.x)) - Math.min(...b.footprint.map(q => q.x)) - Math.max(...a.footprint.map(q => q.x)) + Math.min(...a.footprint.map(q => q.x)))[0]!;
             const xs = main.footprint.map(q => q.x), ys = main.footprint.map(q => q.y), x = Math.min(...xs) + 2.6, into = 2.4, y = Math.max(...ys) - into;
             const pitch = main.edges.find(e => e.type === 'slope') as {pitch: number}, base = d.levels.find(l => l.id === main.levelId)!.elevation;
@@ -216,7 +217,7 @@ test('a dormer by mouse: pulled at its side and its height; a roof is taken by i
     await page.mouse.move(p.x, p.y, {steps: 3});
     await page.mouse.down();
     await page.mouse.up();
-    await page.waitForTimeout(400);
+    await stands(page, 400);
     const dormer = async () => Object.values((await doc(page)).dormers)[0]!;
     const first = await dormer();
     const h = await handle(page, 1), a = await onRoof(page, 6, 1.7), b = await onRoof(page, 6.6, 1.7);
@@ -227,7 +228,7 @@ test('a dormer by mouse: pulled at its side and its height; a roof is taken by i
     const wide = await dormer();
     expect(Math.abs(wide.width - first.width - 0.6)).toBeLessThan(0.15);
     expect(wide).toMatchObject({eave: first.eave, setback: first.setback});
-    await page.waitForTimeout(200);
+    await stands(page, 200);
     const up = await page.evaluate(() => {
         const r = (window as unknown as {view3d: HTMLElement}).view3d.shadowRoot!.querySelector('svg.overlay .handle.height')!.getBoundingClientRect();
         return {x: r.x + r.width / 2, y: r.y + r.height / 2};

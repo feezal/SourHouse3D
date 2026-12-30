@@ -11,6 +11,7 @@ import type {MaterialLibrary} from './materials.ts';
 import {treeLine} from './horizon.ts';
 import {SkyLight, type Daylight} from './sky.ts';
 import {sunDirection, sunPosition} from './sun.ts';
+import {WEAK} from './weak.ts';
 
 export class Stage {
     readonly renderer: WebGLRenderer;
@@ -105,7 +106,7 @@ export class Stage {
     }
 
     setQuality(q: Settings['quality']): void {
-        const size = {low: 1024, medium: 2048, high: 4096}[q];
+        const size = Math.min({low: 1024, medium: 2048, high: 4096}[q], WEAK ? 2048 : 4096);
         if (size === this.#shadowSize) return;
         this.#shadowSize = size;
         this.sun.shadow.mapSize.set(size, size);

@@ -191,6 +191,8 @@ export interface Roof extends EntityBase, OnLevel {
     overhangGable: number;
     /** mansard: above `height` over the eave the planes go on with `pitch` */
     mansard?: {height: number; pitch: number};
+    /** the slopes end flatter below, in a soft curve (Aufschiebling) */
+    foot?: RoofFoot;
     /** cut flat at this height above the eave (a flat top on a hip) */
     flatTop?: number;
     covering: Finish;
@@ -201,9 +203,30 @@ export interface Roof extends EntityBase, OnLevel {
     gutters?: boolean;
     /** pipes from the gutters down the walls; undefined = none: nothing is hung on a house unasked */
     downpipes?: boolean;
+    /** snow guards along the eaves, a little above them: a lattice, or two tubes on brackets; undefined = none */
+    snowGuards?: 'lattice' | 'tubes';
 }
 
+/** Where a slope ends flatter than it is above: over `width` inwards from the footprint it bends down to `pitch` at the eave. */
+export interface RoofFoot { width: number; pitch: number }
+
 export type DormerKind = 'gable' | 'shed' | 'flat' | 'hip';
+
+/** A window in the front of a dormer. Built as far as the front has room for it (geom/dormer-windows.ts); what was typed stays. */
+export interface DormerWindow {
+    /** missing: the window that goes by the dormer's own id, in exports too. Every other one has one, unique in its dormer */
+    id?: Id;
+    /** its middle from the middle of the front, positive to the right as seen from outside; undefined = the windows are spread evenly */
+    at?: number;
+    width: number;
+    height: number;
+    /** its lower edge above the level's floor; undefined = it hangs right below the dormer's eave */
+    sill?: number;
+    sashes: number;
+    shutter?: Shutter;
+    frameColor?: Coat;
+    panes?: [number, number];
+}
 
 /** Sits on the plane that rises from a roof edge. */
 export interface Dormer extends EntityBase {
@@ -218,9 +241,19 @@ export interface Dormer extends EntityBase {
     eave: number;
     kind: DormerKind;
     pitch: number;
-    window?: {width: number; height: number; sashes: number; shutter?: Shutter; frameColor?: Coat; panes?: [number, number]};
+    window?: DormerWindow;
+    /** the other windows beside `window`: a list of its own, so that older documents are read as they are. Read and written through geom/dormer-windows.ts */
+    moreWindows?: DormerWindow[];
     covering?: Finish;
     cheeks?: Finish;
+    /** the boards at its eaves and verges; undefined = as the roof's */
+    fasciaColor?: Coat;
+    /** at its eaves; undefined = 0.12 */
+    overhang?: number;
+    /** over the front; undefined = 0.15 */
+    overhangGable?: number;
+    /** gable and hip: its slopes end flatter below, the gable's outline curves outwards */
+    foot?: RoofFoot;
 }
 
 /** A window lying in a roof plane. */
@@ -458,8 +491,16 @@ export interface EntityMap {
 }
 export type EntityKind = keyof EntityMap;
 
+/**
+ * A window in the front of a dormer as it is clicked, moved, copied and deleted like one in a wall. It has no collection: it is kept in its
+ * dormer, and this is only read (model/doc.ts). `id`: the dormer's and the window's own, `<dormer>:w2`; the first one is `<dormer>:w1`.
+ */
+export interface DormerWindowEntity extends EntityBase, Omit<DormerWindow, 'id'> { dormerId: Id }
+/** All that can be pointed at and selected. */
+export interface RefMap extends EntityMap { dormerWindow: DormerWindowEntity }
+export type RefKind = keyof RefMap;
 export interface EntityRef {
-    kind: EntityKind;
+    kind: RefKind;
     id: Id;
     /** the part that was hit: 'left' | 'right' | 'top' of a wall, 'floor' | 'ceiling' of a room, a slot of an item… */
     part?: string;

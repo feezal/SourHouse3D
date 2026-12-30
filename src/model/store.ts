@@ -1,7 +1,7 @@
 // The open document, its history and the selection. Views subscribe; every change goes through `update`.
 import {produce, setAutoFreeze} from 'immer';
-import {COLLECTION} from './doc.ts';
-import type {EntityKind, EntityMap, EntityRef, HomeDoc, Id} from './types.ts';
+import {COLLECTION, windowInDormer} from './doc.ts';
+import type {EntityRef, HomeDoc, Id, RefKind, RefMap} from './types.ts';
 
 setAutoFreeze(true);
 
@@ -291,6 +291,12 @@ export class Store {
     }
 }
 
-export function entityOf<K extends EntityKind>(doc: HomeDoc, ref: {kind: K; id: Id}): EntityMap[K] | undefined {
-    return (doc[COLLECTION[ref.kind]] as Record<Id, EntityMap[K]>)[ref.id];
+/** What a reference means. A window of a dormer is only to be read: it is changed in its dormer. */
+export function entityOf<K extends RefKind>(doc: HomeDoc, ref: {kind: K; id: Id}): RefMap[K] | undefined {
+    const {kind, id}: {kind: RefKind; id: Id} = ref;
+    if (kind !== 'dormerWindow') return (doc[COLLECTION[kind]] as Record<Id, unknown>)[id] as RefMap[K] | undefined;
+    const x = windowInDormer(doc, id);
+    if (!x) return undefined;
+    const {locked, hidden} = x.dormer;
+    return {...x.window, id, dormerId: x.dormer.id, ...(locked ? {locked} : {}), ...(hidden ? {hidden} : {})} as RefMap[K];
 }

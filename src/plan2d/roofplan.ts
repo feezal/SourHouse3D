@@ -4,7 +4,8 @@ import {dormerFrame, faceLines, roofSurfaces, roofWindowFrame, type RoofLineKind
 import {riseOf, slopeEnds, slopeFrame} from '../geom/slope.ts';
 import {add, area, boundsOf, deg, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, sub} from '../geom/vec.ts';
 import {language} from '../i18n/index.ts';
-import {levelOf, onLevel} from '../model/doc.ts';
+import {dormerFace, windowBox} from '../geom/dormer-windows.ts';
+import {levelOf, onLevel, windowInDormer} from '../model/doc.ts';
 import type {Dormer, Finish, HomeDoc, Id, Pt, RoofWindow, Zone, ZoneSlope} from '../model/types.ts';
 import {path, seg} from './svg.ts';
 
@@ -15,6 +16,11 @@ const elevationOf = (doc: HomeDoc, roofId: Id): number => levelOf(doc, doc.roofs
 export function dormerRect(doc: HomeDoc, x: Dormer): Pt[] | null {
     const owner = doc.roofs[x.roofId];
     return (owner && dormerFrame(x, owner, elevationOf(doc, x.roofId))?.roof.footprint) ?? null;
+}
+/** A window of a dormer, in its front. */
+export function windowRect(doc: HomeDoc, id: Id, levelId: Id): Pt[] | null {
+    const x = windowInDormer(doc, id), f = x && dormerFace(doc, x.dormer.id), b = f?.places[x!.index]?.built;
+    return f && b && f.levelId === levelId ? windowBox(f, b) : null;
 }
 export function roofWindowRect(doc: HomeDoc, x: RoofWindow): Pt[] | null {
     const owner = doc.roofs[x.roofId];
@@ -50,7 +56,7 @@ export function roofPlan(doc: HomeDoc, levelId: Id, quiet: ReadonlySet<Id> = NON
     const faces = facesOf(doc, levelId);
     if (!faces.length) return null;
     const by = new Map<string, string>();
-    const linesOf = (list: readonly SurfaceFace[]) => faceLines(list.map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge})));
+    const linesOf = (list: readonly SurfaceFace[]) => faceLines(list.map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge, part: f.face.part})));
     const back = (f: SurfaceFace): boolean => quiet.has(f.body.owner.id);
     const all = [...linesOf(faces.filter(f => !back(f))), ...linesOf(faces.filter(back)).filter(l => l.kind === 'eave' || l.kind === 'verge')];
     for (const l of all) by.set(CLASS[l.kind], (by.get(CLASS[l.kind]) ?? '') + seg(l.a, l.b));
@@ -104,6 +110,6 @@ export function groundPlan(doc: HomeDoc, levelId: Id): GroundDrawing[] {
 
 /** Only the outer edge, for the storey above: a porch roof seen from the window over it. */
 export function roofOutline(doc: HomeDoc, levelId: Id): string {
-    return faceLines(facesOf(doc, levelId).map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge})))
+    return faceLines(facesOf(doc, levelId).map(f => ({plane: f.face.plane, regions: f.regions, edge: f.face.edge, part: f.face.part})))
         .filter(l => l.kind === 'eave' || l.kind === 'verge').map(l => seg(l.a, l.b)).join('');
 }

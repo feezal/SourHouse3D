@@ -8,7 +8,7 @@ import {setLanguage} from '../src/i18n/index.ts';
 import {registerModelActions} from '../src/model/actions.ts';
 import {holdKnees, remove} from '../src/model/commands/index.ts';
 import {isBuilt} from '../src/model/lock.ts';
-import type {EntityKind, EntityRef, HomeDoc} from '../src/model/types.ts';
+import type {EntityRef, HomeDoc, RefKind} from '../src/model/types.ts';
 import {registerTools} from '../src/tools/index.ts';
 import {SelectTool} from '../src/tools/select.ts';
 import type {PlanPointer} from '../src/tools/types.ts';
@@ -145,7 +145,7 @@ describe('the select tool', () => {
         tool.down(point({p: {x: -50, y: -50}, clientX: 0, clientY: 0}));
         tool.move(point({p: {x: 50, y: 50}, clientX: 900, clientY: 900}));
         tool.up(point({p: {x: 50, y: 50}, clientX: 900, clientY: 900}));
-        const kinds = (): EntityKind[] => [...new Set(e.store.selection.map(r => r.kind))].filter(k => k !== 'dimension');
+        const kinds = (): RefKind[] => [...new Set(e.store.selection.map(r => r.kind))].filter(k => k !== 'dimension');
         expect(kinds()).toEqual(['item']);
         e.run('edit.selectAll');
         expect(kinds()).toEqual(['item']);

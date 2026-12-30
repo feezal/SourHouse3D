@@ -1,11 +1,13 @@
 import {readFile} from 'node:fs/promises';
 import {expect, test, type Page} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 
 // Firefox, Safari and every page that is not on https have no file pickers: there saving is a download, opening a file field.
 const open = async (page: Page) => {
     await page.addInitScript(() => {
         for (const k of ['showSaveFilePicker', 'showOpenFilePicker']) delete (window as unknown as Record<string, unknown>)[k];
     });
+    takesFiles(page);
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('sh-app') !== null);
     await page.evaluate(() => {

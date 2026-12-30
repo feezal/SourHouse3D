@@ -99,6 +99,8 @@ export interface ItemPart {
     state?: number;
     /** it moves while the machine works; `part`: what it is ('head', 'bed') whatever its slots are. `motion` is then where a half-finished job has it */
     work?: Working & {part: string};
+    /** half of a folding arm (0: from the shoulder to the elbow, 1: from the elbow to the hand) of the arm `arm`: drawn as it stands, its mesh local to `pivot`, its joint. The exports hand each half on as a node of its own, so a reader can turn it */
+    limb?: {arm: number; half: 0 | 1};
     /** the cable of this charging point (0, 1) as it hangs on the box: the exports have it besides the one in the car */
     cable?: number;
     /** what the machine is making at the moment: for our own pictures only, whoever shows the machine at work draws his own */
@@ -133,6 +135,9 @@ export interface Charger {
     length: number;
 }
 
+export type WasteKind = 'residual' | 'paper' | 'organic' | 'packaging' | 'glass' | 'other';
+export interface Waste { kind: WasteKind; litres: number; body: {at: V3; size: V3}; top: V3; /** bags that are put out for the collection and are not there otherwise */ bag?: true }
+
 export interface ItemType {
     id: string;
     /** its model has not been read yet: building it asks for that, and another type takes its place when it is there */
@@ -143,6 +148,8 @@ export interface ItemType {
     keywords?: string[];
     /** in the common sizes of what one takes home flat-packed: the catalogue shows these together on demand */
     flatpack?: boolean;
+    /** in the taste of the 1920s to 1960s, steel tube to slim wooden legs: the catalogue shows these together on demand too */
+    modern?: boolean;
     size: ItemSize;
     /** only these sizes make sense (standard modules); the inspector offers them as presets */
     sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>}[];
@@ -164,10 +171,14 @@ export interface ItemType {
     snapBack?: boolean;
     /** default elevation (wall-mounted ones, worktop appliances) */
     elevation?: number;
+    /** one walks through it or under it (a porch, an awning): in front of a door it is in nobody's way */
+    shelter?: true;
     /** it is a roof (an imported one): hidden and faded with the roofs */
     roof?: boolean;
     /** laid on a roof it takes over the pitch and the direction of the face (geom/on-roof.ts) */
     onRoof?: boolean;
+    /** it stands in a roof and comes out of it (a chimney): put over one it takes its height from it, goes along when the roof changes, and gets sheet metal around it there (geom/on-roof.ts `throughRoof`, build/items.ts). With a size: only a mast of that size in its middle does (catalog/on-roofs.ts `stemOf`) */
+    inRoof?: true | {w: number; d: number};
     /** an imported stair: the outline of the hole it needs in the floor above, 0…1 over its width and depth from the back left corner */
     hole?: Pt[][];
     /** things may stand on it at this share of its height (1 = its top) */
@@ -205,6 +216,18 @@ export interface ItemType {
     charger?(size: ItemSize, params: Params): Charger;
     /** a car: where it is charged; null: it is not */
     port?(params: Params, size?: ItemSize): Port | null;
+    /**
+     * a refuse bin: what goes in, how much it holds, its body as a box (`at`: the middle of its underside, local) and the middle of its lid's upper side.
+     * For a home automation that shows when it is collected; its lid is a part with a `motion`
+     */
+    waste?(size: ItemSize, params: Params): Waste;
+    /** the slots its wheels are made of: a part of their own for whoever paints on the body how full it is */
+    wheels?: readonly string[];
+    /**
+     * a folding-arm awning, for whoever moves it: how far it is out (0 = in, 1 = out), the way of its front bar from in to out, and for each arm its shoulder, the place its
+     * hand has on the bar when that is in, the direction its elbow goes to, and the length of each of its two halves (local)
+     */
+    awning?(size: ItemSize, params: Params): {state: number; travel: V3; arms: {shoulder: V3; hand: V3; elbow: V3; length: number}[]; /** its upper side all out, `z` from the middle of its depth */ top(z: number): number};
     /** its light is that of an appliance: it is no lamp of the room, does not go on by itself in the dark, and is furniture for the exports */
     device?: true;
     /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */

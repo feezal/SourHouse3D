@@ -5,7 +5,7 @@
 // only where the front starts and how far the planes are lifted differs. Several roofs and the dormers are then
 // merged by "the higher one wins" (clip.ts).
 import earcut from 'earcut';
-import type {Dormer, HomeDoc, Id, Level, Pt, Roof, RoofEdge, RoofWindow} from '../model/types.ts';
+import type {Dormer, HomeDoc, Id, Level, Pt, Roof, RoofEdge, RoofFoot, RoofWindow} from '../model/types.ts';
 import {area, centroid, signedArea} from './vec.ts';
 import {type Region, cutConvex, dissolve, inRegion, intersectConvex, positive, segmentInRegion, splitConvex} from './clip.ts';
 import {type SkPhase, solveSkeleton} from './skeleton.ts';
@@ -19,8 +19,8 @@ export interface RoofFace {
     roofId: Id;
     /** footprint edge the plane rises from; −1 = flat top */
     edge: number;
-    /** 'upper' for the upper part of a mansard or half hip */
-    part: 'main' | 'upper' | 'flat';
+    /** 'upper' for the upper part of a mansard or half hip, 'foot' for the flatter lower end */
+    part: 'foot' | 'main' | 'upper' | 'flat';
     /** on the plan, without overhang */
     polygon: Pt[];
     /** the UNDERSIDE */
@@ -34,7 +34,7 @@ export interface CoverCell {
     roofId: Id;
     /** the footprint edge of that roof the plane rises from; −1 = flat */
     edge: number;
-    part: 'main' | 'upper' | 'flat';
+    part: 'foot' | 'main' | 'upper' | 'flat';
     /** set when this piece of ceiling belongs to a dormer of the roof */
     dormerId?: Id;
 }
@@ -68,6 +68,8 @@ interface EdgePlan {
     cl: number;
     /** height above the eave = c + m · (distance inwards from the footprint line); none = stands (gable) */
     planes: {c: number; m: number}[];
+    /** which of them is the slope itself: those before it are its flatter foot */
+    main: number;
 }
 interface Spec {
     /** positive orientation, without repeated points */
@@ -82,13 +84,15 @@ export type RoofVariant = 'faces' | 'under' | 'top';
 
 export interface SolvedFace {
     edge: number;
-    part: 'main' | 'upper' | 'flat';
+    part: 'foot' | 'main' | 'upper' | 'flat';
     plane: Plane;
     /** tan of the pitch, 0 for flat */
     m: number;
     /** direction of the footprint edge and the inward normal (flat: x and y) */
     d: Pt;
     n: Pt;
+    /** a foot has two planes: which one, from the eave up */
+    tier?: number;
     regions: Region[];
     /** the same area in convex pieces */
     pieces: Pt[][];
@@ -128,6 +132,18 @@ function lean(poly: readonly Pt[]): boolean {
     return Math.max(...across) - Math.min(...across) < 0.01;
 }
 
+/**
+ * The planes of a slope from the eave up: two short flatter ones, then the slope itself. The eave stays at its height over the
+ * footprint's edge, so the slope lies a little lower than it would without its foot.
+ */
+export function footPlanes(foot: RoofFoot | undefined, m: number, overhang: number): {c: number; m: number}[] {
+    const m0 = foot ? clampPitch(foot.pitch) : m;
+    if (!foot || foot.width < 0.01 || m0 > m - 0.01) return [{c: 0, m}];
+    const m1 = Math.tan((Math.atan(m0) + Math.atan(m)) / 2), x = (foot.width - overhang) / 2;
+    const c1 = x * (m0 - m1), c = c1 + foot.width * (m1 - m), up = Math.max(0, c1);
+    return [{c: -up, m: m0}, {c: c1 - up, m: m1}, {c: c - up, m}];
+}
+
 const clampPitch = (p: number): number => Math.tan(Math.min(MAX_PITCH, Math.max(MIN_PITCH, p)) * DEG);
 
 function buildSpec(roof: Roof, hipHeights: number[] | null): Spec {
@@ -142,7 +158,7 @@ function buildSpec(roof: Roof, hipHeights: number[] | null): Spec {
         const l = Math.hypot(b.x - a.x, b.y - a.y);
         const d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l}, nn = {x: -d.y, y: d.x};
         const s = settings[k]!;
-        const plan: EdgePlan = {edge: edges[k]!, type: s.type, d, n: nn, cl: nn.x * a.x + nn.y * a.y, planes: []};
+        const plan: EdgePlan = {edge: edges[k]!, type: s.type, d, n: nn, cl: nn.x * a.x + nn.y * a.y, planes: [], main: 0};
         plans.push(plan);
         if (flat || s.type === 'gable' || s.pitch >= MAX_PITCH) continue;
         const m = clampPitch(s.pitch);
@@ -153,11 +169,12 @@ function buildSpec(roof: Roof, hipHeights: number[] | null): Spec {
             plan.planes.push({c: start * h, m});
             continue;
         }
-        plan.planes.push({c: 0, m});
-        const ms = roof.mansard;
+        plan.planes.push(...footPlanes(roof.foot, m, Math.max(0, roof.overhang)));
+        plan.main = plan.planes.length - 1;
+        const {c} = plan.planes[plan.main]!, ms = roof.mansard;
         if (ms && ms.height > 1e-4) {
             const m2 = clampPitch(ms.pitch);
-            if (Math.abs(m2 - m) > 1e-9) plan.planes.push({c: ms.height * (1 - m2 / m), m: m2});
+            if (Math.abs(m2 - m) > 1e-9) plan.planes.push({c: ms.height - (m2 * (ms.height - c)) / m, m: m2});
         }
     }
     return {poly, plans, flat, stop: flat ? 0 : roof.flatTop !== undefined ? Math.max(0, roof.flatTop) : Infinity};
@@ -261,9 +278,9 @@ function solveSpec(spec: Spec, roof: Roof, base: number, variant: RoofVariant): 
         if (!f) {
             const q = plan.planes[j]!;
             f = {
-                edge: plan.edge, part: j > 0 || plan.type === 'halfhip' ? 'upper' : 'main', m: q.m, d: plan.d, n: plan.n,
+                edge: plan.edge, part: j > plan.main || plan.type === 'halfhip' ? 'upper' : j < plan.main ? 'foot' : 'main', m: q.m, d: plan.d, n: plan.n,
                 plane: {a: q.m * plan.n.x, b: q.m * plan.n.y, c: base + q.c + lift(q.m) - q.m * plan.cl},
-                regions: [], pieces: [],
+                ...(j < plan.main ? {tier: j} : {}), regions: [], pieces: [],
             };
             groups.set(key, f);
         }
@@ -307,7 +324,7 @@ export function solveRoof(roof: Roof, levelElevation: number, variant: RoofVaria
         let spec = buildSpec(roof, null);
         if (!spec.flat && spec.plans.some(p => p.type === 'halfhip')) {
             // how high the gable would be tells where its hip begins
-            const phases = spec.plans.map(p => (p.planes.length ? [{t: 0, s: 1 / p.planes[0]!.m}, ...(p.planes.length > 1 ? breakPhase(p.planes) : [])] : []));
+            const phases = spec.plans.map(p => p.planes.flatMap((q, j) => (j ? breakPhase(p.planes[j - 1]!, q) : [{t: q.c, s: 1 / q.m}])));
             spec = buildSpec(roof, solveSkeleton(spec.poly, phases, 0, spec.stop).vanish);
         }
         r = solveSpec(spec, roof, levelElevation + roof.eave, variant);
@@ -315,8 +332,7 @@ export function solveRoof(roof: Roof, levelElevation: number, variant: RoofVaria
     }
     return r;
 }
-function breakPhase(planes: {c: number; m: number}[]): SkPhase[] {
-    const p = planes[0]!, q = planes[1]!;
+function breakPhase(p: {c: number; m: number}, q: {c: number; m: number}): SkPhase[] {
     const x = (q.c - p.c) / (p.m - q.m);
     return x > 0 ? [{t: p.c + x * p.m, s: 1 / q.m}] : [];
 }
@@ -490,17 +506,21 @@ export function dormerFrame(dormer: Dormer, owner: Roof, levelElevation: number)
         let eave = low ? minEave : dormer.eave, md = Math.tan(Math.min(80, Math.max(0, dormer.pitch)) * DEG);
         // … and one that is higher than the ridge would stand out on the other side: it is built as high as the ridge allows
         const room = ef.reach - set, ridge = zFront - levelElevation + ef.m * room, run = upright ? w / 2 : dormer.kind === 'shed' ? room : 0;
-        const over = Math.max(0, eave + run * md - ridge);
+        // a flatter foot takes something off the height of its own ridge
+        const overhang = Math.max(0, dormer.overhang ?? 0.12), fascia = dormer.fasciaColor ?? owner.fasciaColor;
+        const foot = dormer.foot && upright ? {...dormer.foot, width: Math.min(dormer.foot.width, w * 0.4)} : undefined;
+        const less = (m: number): number => -footPlanes(foot, Math.max(m, Math.tan(MIN_PITCH * DEG)), overhang).at(-1)!.c;
+        const over = Math.max(0, eave + run * md - less(md) - ridge);
         if (over > 1e-6) {
             // a lean-to gets flatter first, everything else lower
             if (dormer.kind === 'shed') md = Math.max(Math.tan(MIN_PITCH * DEG), (ridge - eave) / run);
-            eave = Math.max(minEave, Math.min(eave, ridge - run * md));
+            eave = Math.max(minEave, Math.min(eave, ridge - run * md + less(md)));
             if (upright) md = Math.min(md, Math.max(0, ridge - eave) / run);
         }
         const eaveAbs = levelElevation + eave;
         // how far back until the big roof has climbed over the small one
         let depth: number;
-        if (upright) depth = (eaveAbs + (w / 2) * md - zFront) / ef.m;
+        if (upright) depth = (eaveAbs + (w / 2) * md - less(md) - zFront) / ef.m;
         else if (dormer.kind === 'flat') depth = (eaveAbs - zFront) / ef.m;
         else depth = ef.m > md + 0.02 ? (eaveAbs - zFront) / (ef.m - md) : Infinity;
         depth = Math.max(0.3, Math.min(depth + 0.6, ef.reach - set));
@@ -510,9 +530,9 @@ export function dormerFrame(dormer: Dormer, owner: Roof, levelElevation: number)
             : dormer.kind === 'shed' ? [slope, gable, gable, gable] : [slope, slope, slope, slope];
         const roof: Roof = {
             id: owner.id, levelId: owner.levelId, footprint: [f0, f1, at(dormer.along + w / 2, set + depth), at(dormer.along - w / 2, set + depth)],
-            edges, eave, thickness: Math.min(owner.thickness, 0.16), overhang: 0.12, overhangGable: 0.15,
-            covering: dormer.covering ?? owner.covering, gutters: false,
-            ...(dormer.kind === 'flat' ? {flatTop: 0} : {}), ...(owner.lining ? {lining: owner.lining} : {}), ...(owner.fasciaColor ? {fasciaColor: owner.fasciaColor} : {}),
+            edges, eave, thickness: Math.min(owner.thickness, 0.16), overhang, overhangGable: Math.max(0, dormer.overhangGable ?? 0.15),
+            covering: dormer.covering ?? owner.covering, gutters: false, ...(foot ? {foot} : {}),
+            ...(dormer.kind === 'flat' ? {flatTop: 0} : {}), ...(owner.lining ? {lining: owner.lining} : {}), ...(fascia ? {fasciaColor: fascia} : {}),
         };
         frame = {...ef, f0, f1, depth, roof, minEave, low, over: over > 1e-3 ? over : 0};
     }
@@ -821,7 +841,7 @@ export interface RoofLine {
 }
 
 /** The lines of a set of faces that fill an area: where two meet (ridge, hip, valley, mansard break) and the outline. */
-export function faceLines(faces: readonly {plane: Plane; regions: readonly Region[]; edge?: number}[]): RoofLine[] {
+export function faceLines(faces: readonly {plane: Plane; regions: readonly Region[]; edge?: number; part?: SolvedFace['part']}[]): RoofLine[] {
     interface Seg { a: Pt; b: Pt; f: number; used: [number, number][] }
     const segs: Seg[] = [];
     faces.forEach((face, f) => {
@@ -855,7 +875,7 @@ export function faceLines(faces: readonly {plane: Plane; regions: readonly Regio
             const mid = {x: (a.x + b.x) / 2 - (dy / l) * 0.01, y: (a.y + b.y) / 2 + (dx / l) * 0.01};
             const convex = planeAt(G.plane, mid) > planeAt(F.plane, mid);
             const level = Math.abs(za - zb) < 1e-6;
-            out.push({a, b, za, zb, kind: !convex ? 'valley' : !level ? 'hip' : F.edge !== undefined && F.edge === G.edge ? 'break' : 'ridge', faces: [s.f, q.f]});
+            out.push({a, b, za, zb, kind: !convex ? (level && F.edge === G.edge && (F.part === 'foot' || G.part === 'foot') ? 'break' : 'valley') : !level ? 'hip' : F.edge !== undefined && F.edge === G.edge ? 'break' : 'ridge', faces: [s.f, q.f]});
         }
     }
     // what no neighbour shares is the outline

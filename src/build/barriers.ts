@@ -23,6 +23,7 @@ export const BARRIER_STYLES: Record<Barrier['kind'], {id: string; name: {de: str
     railing: [
         {id: 'bars', name: {de: 'Stäbe', en: 'Upright bars'}}, {id: 'rails', name: {de: 'Querstäbe', en: 'Horizontal rails'}},
         {id: 'glazed', name: {de: 'Glasfelder', en: 'Glass panels'}}, {id: 'boards', name: {de: 'Holzbretter', en: 'Wooden boards'}},
+        {id: 'panel', name: {de: 'Geschlossene Platten', en: 'Solid panels'}},
     ],
     glass: [{id: 'clamps', name: {de: 'Glasklemmen', en: 'Glass clamps'}}, {id: 'handrail', name: {de: 'Mit Handlauf', en: 'With handrail'}}],
 };
@@ -163,7 +164,7 @@ export function barrierParts(b: Barrier, floor: number): Part[] {
                 return;
             }
             if (b.kind === 'railing') {
-                const wood = style === 'boards', w = wood ? 0.07 : POST, most = style === 'glazed' ? 1.2 : FIELD;
+                const wood = style === 'boards', w = wood ? 0.07 : POST, most = style === 'glazed' || style === 'panel' ? 1.2 : FIELD;
                 for (const x of posts(L, most)) post(r, x, 'main', w, h - 0.03, 0);
                 // the handrail runs through; at a corner it covers the post
                 box('main', [k || b.closed ? -0.024 : -w / 2, last ? L + w / 2 : L + 0.024], [h - 0.03, h], wood ? [-0.045, 0.045] : [-0.024, 0.024]);
@@ -172,6 +173,10 @@ export function barrierParts(b: Barrier, floor: number): Part[] {
                     if (style === 'glazed') {
                         box('glass', [x0 + 0.03, x1 - 0.03], [0.08, h - 0.08], [-0.005, 0.005], {glass: true});
                         for (const x of [x0, x1 - 0.045]) for (const v of [0.16, h - 0.2]) box('main', [x, x + 0.045], [v, v + 0.045], [-0.013, 0.013]);
+                    } else if (style === 'panel') {
+                        // a sheet in the railing's own finish between the posts, as on older balconies
+                        box('main', [x0 + 0.012, x1 - 0.012], [0.07, h - 0.07], [-0.006, 0.006]);
+                        for (const v of [0.05, h - 0.09]) box('main', [x0, x1], [v, v + 0.03], [-0.014, 0.014]);
                     } else if (style === 'rails') {
                         for (const v of railsIn(h, b.barGap)) box('main', [x0, x1], [v, v + RAIL], [-0.007, 0.007]);
                     } else if (wood) {

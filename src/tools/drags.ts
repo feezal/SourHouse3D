@@ -11,9 +11,10 @@ import {t} from '../i18n/index.ts';
 import {COLLECTION, levelOf, onLevel, wallsOf} from '../model/doc.ts';
 import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
-import type {EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
 import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
+import {liftWindows} from '../model/commands/dormers.ts';
 import {dormerLimit} from '../geom/roof.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
@@ -284,7 +285,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
                     const src = entityOf(d, r);
                     if (!src) continue;
                     id = copy(r);
-                    (d[COLLECTION[r.kind]] as Record<Id, unknown>)[id] = {...structuredClone(entityOf(ctx.doc, r)!), id};
+                    (d[COLLECTION[r.kind as EntityKind]] as Record<Id, unknown>)[id] = {...structuredClone(entityOf(ctx.doc, r)!), id};
                 }
                 done.push({kind: r.kind, id});
             }
@@ -713,7 +714,9 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
             if ('setback' in y) {
                 // a dormer keeps its height above the tiles when it goes up the slope
                 const to = r4(Math.min(top, Math.max(0, y.setback + up)));
-                y.eave = r4(y.eave + (to - y.setback) * Math.tan(pitch * Math.PI / 180));
+                const by = (to - y.setback) * Math.tan(pitch * Math.PI / 180);
+                y.eave = r4(y.eave + by);
+                liftWindows(y, by);
                 y.setback = to;
             } else y.sill = r4(Math.max(0, y.sill + up * Math.tan(pitch * Math.PI / 180)));
         },

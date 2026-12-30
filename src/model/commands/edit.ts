@@ -3,10 +3,12 @@ import {add, boundsOf, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, sub} f
 import {itemType, reshaped, resolveParams} from '../../catalog/index.ts';
 import {withSize, writeGrid, type Grid} from '../../catalog/grid.ts';
 import {stairLayoutOf} from '../../geom/stairs.ts';
+import {copyWindow, liftWindows, removeWindow, slideWindow} from './dormers.ts';
+import {dormerFace, wishedPlaces} from '../../geom/dormer-windows.ts';
 import type {ParamSpec} from '../../catalog/types.ts';
-import {clone, COLLECTION, newId} from '../doc.ts';
+import {clone, COLLECTION, newId, windowInDormer} from '../doc.ts';
 import {entityOf} from '../store.ts';
-import type {Asset, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, StairSegment} from '../types.ts';
+import type {Asset, DormerWindowEntity, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, RefKind, StairSegment} from '../types.ts';
 import {axisLength, isStraight, openingsOf, plainWall, plainWalls} from './lines.ts';
 import {itemCorners} from './reshape.ts';
 import {dropRoof} from './house.ts';
@@ -15,11 +17,14 @@ type Rec = Record<Id, EntityBase & {levelId?: Id}>;
 const recOf = (doc: HomeDoc, kind: EntityKind): Rec => doc[COLLECTION[kind]] as unknown as Rec;
 /** Things that sit in another one, and the field that names it. */
 const HOST = {opening: ['wallId', 'wall'], dormer: ['roofId', 'roof'], roofWindow: ['roofId', 'roof']} as const;
-const isHosted = (k: EntityKind): k is keyof typeof HOST => k in HOST;
+const isHosted = (k: RefKind): k is keyof typeof HOST => k in HOST;
+/** They sit in a wall or a roof: turned, mirrored and set down somewhere else they are only together with it. */
+export const sitsInAnother = (k: RefKind): boolean => isHosted(k) || k === 'dormerWindow';
 
 /** The storey a thing is on, also for doors, windows and dormers. */
 export function levelIdOf(doc: HomeDoc, ref: EntityRef): Id | undefined {
-    const e = entityOf(doc, ref) as (EntityBase & {levelId?: Id; wallId?: Id; roofId?: Id}) | undefined;
+    const e = entityOf(doc, ref) as (EntityBase & {levelId?: Id; wallId?: Id; roofId?: Id; dormerId?: Id}) | undefined;
+    if (e?.dormerId) return levelIdOf(doc, {kind: 'dormer', id: e.dormerId});
     return e?.levelId ?? (e?.wallId ? doc.walls[e.wallId]?.levelId : e?.roofId ? doc.roofs[e.roofId]?.levelId : undefined);
 }
 
@@ -27,6 +32,10 @@ export function levelIdOf(doc: HomeDoc, ref: EntityRef): Id | undefined {
 export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
     let n = 0;
     for (const {kind, id} of refs) {
+        if (kind === 'dormerWindow') {
+            if (!windowInDormer(draft, id)?.dormer.locked && removeWindow(draft, id)) n++;
+            continue;
+        }
         const e = recOf(draft, kind)[id];
         // a found room is there as long as its walls are
         if (!e || e.locked || (kind === 'room' && draft.rooms[id]!.auto)) continue;
@@ -39,11 +48,12 @@ export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
 }
 
 /** Copied things, independent of the document they came from. */
-export interface Clip { levelId: Id; entries: {kind: EntityKind; entity: EntityBase}[]; /** pictures and models they show: another house does not have them */ assets?: Asset[] }
+export interface Clip { levelId: Id; entries: {kind: RefKind; entity: EntityBase}[]; /** pictures and models they show: another house does not have them */ assets?: Asset[] }
 
 export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
     const all = new Map<Id, EntityKind>();
-    for (const r of refs) if (entityOf(doc, r) && !(r.kind === 'room' && doc.rooms[r.id]!.auto)) all.set(r.id, r.kind);
+    const windows = refs.flatMap(r => (r.kind === 'dormerWindow' && !refs.some(q => q.kind === 'dormer' && r.id.startsWith(`${q.id}:`)) ? entityOf(doc, {kind: r.kind, id: r.id}) ?? [] : []));
+    for (const r of refs) if (r.kind !== 'dormerWindow' && entityOf(doc, r) && !(r.kind === 'room' && doc.rooms[r.id]!.auto)) all.set(r.id, r.kind);
     for (const [kind, [field, host]] of Object.entries(HOST) as [keyof typeof HOST, readonly [string, EntityKind]][]) {
         for (const e of Object.values(recOf(doc, kind))) if (all.get((e as unknown as Record<string, Id>)[field]!) === host) all.set(e.id, kind);
     }
@@ -51,7 +61,7 @@ export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
     const items = [...all].filter(([, kind]) => kind === 'item').map(([id]) => doc.items[id]!);
     const shown = new Set(items.flatMap(i => [...(i.type.startsWith('asset:') ? [i.type.slice(6)] : []), ...Object.values(i.pictures ?? {}).map(p => p.asset)]));
     const assets = [...shown].flatMap(id => (doc.assets[id] ? [clone(doc.assets[id])] : []));
-    return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)})), ...(assets.length ? {assets} : {})};
+    return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...[...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)})), ...windows.map(w => ({kind: 'dormerWindow' as const, entity: clone(w)}))], ...(assets.length ? {assets} : {})};
 }
 
 /** New ids for everything on the clipboard; the same ones twice when the same copies are to be made again. */
@@ -63,6 +73,13 @@ export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: P
     for (const a of clip.assets ?? []) draft.assets[a.id] ??= clone(a);
     const entries = clip.entries.toSorted((p, q) => Number(isHosted(p.kind)) - Number(isHosted(q.kind)));
     for (const {kind, entity} of entries) {
+        if (kind === 'dormerWindow') {
+            const {id: was, dormerId, locked: _, hidden: __, ...w} = entity as DormerWindowEntity, d = draft.dormers[dormerId], from = windowInDormer(draft, was);
+            // beside the first one; that may be gone, and be put back like this
+            const made = d && !d.locked ? copyWindow(d, w, from ? wishedPlaces(from.dormer)[from.index]! : w.at ?? 0) : null;
+            if (made) out.push(made);
+            continue;
+        }
         const id = ids.get(entity.id)!, copy = {...clone(entity), id} as unknown as Record<string, unknown>;
         delete copy.locked;
         if (isHosted(kind)) {
@@ -171,7 +188,7 @@ function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void 
     const angle = (e: {rotation: number}) => void (e.rotation = r4((((c.turn(e.rotation) % 360) + 360) % 360)));
     for (const ref of refs) {
         const {id} = ref;
-        if (recOf(draft, ref.kind)[id]?.locked) continue;
+        if (ref.kind === 'dormerWindow' || recOf(draft, ref.kind)[id]?.locked) continue;
         switch (ref.kind) {
             case 'wall': {
                 const w = draft.walls[id];
@@ -248,6 +265,14 @@ function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void 
 export function translate(draft: HomeDoc, refs: readonly EntityRef[], v: Pt): void {
     transform(draft, refs, {point: p => add(p, v), turn: r => r, mirrored: false});
     for (const {kind, id} of refs) {
+        if (kind === 'dormerWindow') {
+            const x = windowInDormer(draft, id), r = x && draft.roofs[x.dormer.roofId], a = r?.footprint[x!.dormer.edge], b = r?.footprint[(x!.dormer.edge + 1) % r.footprint.length];
+            if (!x || !a || !b || x.dormer.locked || refs.some(q => q.kind === 'dormer' && q.id === x.dormer.id)) continue;
+            // to the right for whoever stands before the eaves
+            const right = mul(norm(sub(b, a)), inwards(r.footprint) ? -1 : 1);
+            slideWindow(draft, id, dot(v, right));
+            continue;
+        }
         if (recOf(draft, kind)[id]?.locked) continue;
         if (kind === 'opening') {
             const o = draft.openings[id], w = o && draft.walls[o.wallId];
@@ -264,7 +289,9 @@ export function translate(draft: HomeDoc, refs: readonly EntityRef[], v: Pt): vo
             if ('setback' in e) {
                 // a dormer keeps its height above the tiles when it goes up the slope
                 const to = r4(Math.max(0, e.setback + up));
-                e.eave = r4(e.eave + (to - e.setback) * Math.tan((roof.edges[e.edge]?.pitch ?? 0) * Math.PI / 180));
+                const by = (to - e.setback) * Math.tan((roof.edges[e.edge]?.pitch ?? 0) * Math.PI / 180);
+                e.eave = r4(e.eave + by);
+                liftWindows(e, by);
                 e.setback = to;
             }
         }
@@ -300,6 +327,10 @@ export function pointsOf(doc: HomeDoc, ref: EntityRef): Pt[] {
         case 'opening': {
             const o = doc.openings[ref.id], w = o && doc.walls[o.wallId];
             return w ? [add(w.a, mul(norm(sub(w.b, w.a)), o.pos))] : [];
+        }
+        case 'dormerWindow': {
+            const x = windowInDormer(doc, ref.id), f = x && dormerFace(doc, x.dormer.id), b = f?.places[x!.index]?.built;
+            return f && b ? [add(f.mid, mul(f.right, b.at))] : [];
         }
         default: return [];
     }

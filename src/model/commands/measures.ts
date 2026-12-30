@@ -3,15 +3,17 @@ import {footOf, hangs} from '../../geom/hanging.ts';
 import {baseOnRoof} from '../../geom/roofline.ts';
 import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
 import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
-import {planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
+import {footPlanes, planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
 import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/stairs.ts';
 import {itemType} from '../../catalog/index.ts';
 import type {Axis} from '../../catalog/grid.ts';
 import {beamOf} from '../../catalog/projection.ts';
 import {isSloped, putHeights, riseOf, slopeEnds, slopeFrame} from '../../geom/slope.ts';
 import {setSlopeLength, setSlopeRise, zoneBase} from './slopes.ts';
-import {DEFAULTS, floorToFloor, levelOf} from '../doc.ts';
-import type {EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
+import {DEFAULTS, floorToFloor, levelOf, windowInDormer} from '../doc.ts';
+import {dormerFace} from '../../geom/dormer-windows.ts';
+import {changeWindow, placeWindow} from './dormers.ts';
+import type {DormerWindow, EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
 import {
     axisAt, axisLength, axisPoints, clipToStrip, dirOf, extentOf, inBody, isStraight, LINE_TOL, openingsOf, otherEnd, outerSide, parallel,
     plainWall, plainWalls, type End,
@@ -359,7 +361,9 @@ const firstSlope = (roof: Roof): number => roof.edges.findIndex(e => e.type === 
 /** What the knee wall gains from the outside face to the inside, where people measure it. */
 function kneeGain(doc: HomeDoc, roof: Roof): number {
     const i = firstSlope(roof);
-    return i < 0 ? 0 : wallBelow(doc, roof, i) * Math.tan(rad(roof.edges[i]!.pitch));
+    if (i < 0) return 0;
+    const t = wallBelow(doc, roof, i), m = Math.tan(rad(roof.edges[i]!.pitch));
+    return roof.foot ? Math.max(...footPlanes(roof.foot, m, roof.overhang).map(q => q.c + q.m * t)) : t * m;
 }
 export const kneeInside = (doc: HomeDoc, roof: Roof): number => roof.eave + kneeGain(doc, roof);
 export function setKneeInside(draft: HomeDoc, roofId: Id, value: number): void {
@@ -406,7 +410,14 @@ export function setRidge(draft: HomeDoc, roofId: Id, height: number): void {
     if (run < 0.01 || height <= base) return;
     const k = (height - base) / run;
     if (gain) roof.eave = r4(Math.max(0, base - gain * k));
-    for (const e of roof.edges) e.pitch = Math.min(80, deg(Math.atan(Math.tan(rad(e.pitch)) * k)));
+    const steeper = (by: number): void => { for (const e of roof.edges) e.pitch = Math.min(80, deg(Math.atan(Math.tan(rad(e.pitch)) * by))); };
+    steeper(k);
+    // over a flatter foot the ridge does not rise in proportion: a few steps come as near as the pitch is kept
+    if (roof.foot) for (let i = 0; i < 12; i++) {
+        const top = ridgeOf({...roof, edges: roof.edges.map(e => ({...e}))}), up = (top?.height ?? 0) - roof.eave;
+        if (up < 0.01 || Math.abs(up + roof.eave - height) < 1e-6) break;
+        steeper((height - roof.eave) / up);
+    }
 }
 export function setPitch(draft: HomeDoc, roofId: Id, pitch: number, edge?: number): void {
     const roof = draft.roofs[roofId];
@@ -442,6 +453,7 @@ function measures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
         case 'room': return roomMeasures(doc, ref.id);
         case 'roof': return roofMeasures(doc, ref.id);
         case 'dormer': return dormerMeasures(doc, ref.id);
+        case 'dormerWindow': return dormerWindowMeasures(doc, ref.id);
         case 'roofWindow': return roofWindowMeasures(doc, ref.id);
         case 'stair': return stairMeasures(doc, ref.id);
         case 'zone': return zoneMeasures(doc, ref.id);
@@ -751,6 +763,23 @@ function dormerMeasures(doc: HomeDoc, id: Id): Measure[] {
         angle('pitch', p, e.pitch, e.eave, (d, v) => void (d.dormers[id]!.pitch = Math.min(80, Math.max(0, v)))),
     );
     return out;
+}
+/** As those of a window in a wall: its size, the ways to what is beside it in the front, its sill. They stand where it is built. */
+function dormerWindowMeasures(doc: HomeDoc, id: Id): Measure[] {
+    const x = windowInDormer(doc, id), face = x && dormerFace(doc, x.dormer.id), place = face?.places[x!.index], b = place?.built;
+    if (!x || !face || !b) return [];
+    const at = (u: number) => add(face.mid, mul(face.right, u)), half = x.dormer.width / 2, from = b.at - b.width / 2, to = b.at + b.width / 2, elevation = b.sill;
+    // up to the next window at its height, or to the corner of the dormer
+    const beside = face.places.flatMap(({built: o}, i) => (o && i !== x.index && o.sill < b.sill + b.height && b.sill < o.sill + o.height ? [o] : []));
+    const prev = Math.max(-half, ...beside.filter(o => o.at < b.at).map(o => o.at + o.width / 2)), next = Math.min(half, ...beside.filter(o => o.at > b.at).map(o => o.at - o.width / 2));
+    const put = (d: HomeDoc, middle: (w: DormerWindow) => number): void => placeWindow(d, id, middle(windowInDormer(d, id)!.window));
+    return [
+        level('width', 'measure.width', at(from), at(to), -0.2, (d, v) => changeWindow(d, id, w => void (w.width = size(v, 0.05))), {value: x.window.width, elevation}),
+        level('dist-a', 'measure.distance', at(prev), at(from), -0.2, (d, v) => put(d, w => prev + v + w.width / 2), {value: from - prev, elevation, distance: true, away: mul(face.right, -1)}),
+        level('dist-b', 'measure.distance', at(to), at(next), -0.2, (d, v) => put(d, w => next - v - w.width / 2), {value: next - to, elevation, distance: true, away: face.right}),
+        upright('height', 'measure.height', at(to), b.sill, b.sill + b.height, (d, v) => changeWindow(d, id, w => void (w.height = size(v, 0.05))), x.window.height),
+        upright('sill', 'measure.sill', at(from), 0, b.sill, (d, v) => changeWindow(d, id, w => void (w.sill = r4(Math.max(0, v))))),
+    ];
 }
 function roofWindowMeasures(doc: HomeDoc, id: Id): Measure[] {
     const e = doc.roofWindows[id], r = e && alongRoof(doc, e.roofId, e.edge);

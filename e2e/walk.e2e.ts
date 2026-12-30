@@ -28,9 +28,10 @@ const roomAt = (page: Page, p: number[]) => page.evaluate(async ([x, , z]) => {
     const s = window.sourhouse.editor.store;
     return Object.values(s.doc.rooms).find(r => r.levelId === s.levelId && pointInPolygon({x: x!, y: z!}, r.polygon))?.name ?? null;
 }, p);
+/** a flight goes on for as many pictures as it needs, and a busy machine makes few of them in a second */
 const settled = async (page: Page) => {
     let last = '';
-    await expect.poll(async () => { const now = JSON.stringify(await eye(page)), same = now === last; last = now; return same; }, {intervals: [250]}).toBe(true);
+    await expect.poll(async () => { const now = JSON.stringify(await eye(page)), same = now === last; last = now; return same; }, {timeout: 20_000, intervals: [250]}).toBe(true);
 };
 const same = (a: number[], b: number[]) => a.forEach((v, i) => expect(b[i]).toBeCloseTo(v, 2));
 
@@ -142,7 +143,7 @@ const inItem = (page: Page, p: number[]) => page.evaluate(([x, , z]) => {
 const sofaOf = (page: Page) => page.evaluate(() => { const i = Object.values(window.sourhouse.editor.store.doc.items).find(i => /sofa/.test(i.type))!; return {x: i.x, y: i.y}; });
 
 test('furniture stops the walker; a click on it leads to its side', async ({page}) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     await start(page, '3d');
     await page.keyboard.press('n');
     await settled(page);

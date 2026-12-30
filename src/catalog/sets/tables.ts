@@ -112,7 +112,7 @@ function unitDesk(m: Model, {w, d}: ItemSize, p: Params, y: number) {
 
 const roundFrame: ParamSpec = {
     id: 'frame', label: {de: 'Gestell', en: 'Frame'}, type: 'select', default: 'legs', options: [
-        {value: 'legs', label: {de: 'Vier Beine', en: 'Four legs'}}, {value: 'trumpet', label: {de: 'Trompetenfuß', en: 'Trumpet foot'}},
+        {value: 'legs', label: {de: 'Vier Beine', en: 'Four legs'}}, {value: 'trumpet', label: {de: 'Säule auf Fußkreuz', en: 'Column on crossed feet'}},
         {value: 'column', label: {de: 'Lamellensäule', en: 'Slatted drum'}},
     ],
 };
@@ -120,9 +120,19 @@ function roundTable({w, d, h}: ItemSize, p: Params, t = 0.03): Model {
     const m = new Model(), y = h - t, s = m.slot('legs'), r = Math.min(w, d) / 2, round = Math.abs(w - d) < 0.01;
     m.slot('top').extrude([0, y, 0], round ? ellipseOutline(w / 2, d / 2, 64) : superOutline(w, d, 2.35, 72), t, {r: 0.009});
     if (p.frame === 'trumpet') {
-        const foot = r * 0.56, k = y / 0.7;
-        s.lathe([0, 0, 0], [[0, 0], ...spline<P2>([[foot, 0], [foot, 0.008], [foot * 0.8, 0.02], [0.1, 0.07 * k], [0.045, 0.2 * k], [0.036, 0.4 * k], [0.05, 0.58 * k], [0.12, y - 0.012], [r * 0.32, y]], 4), [0, y]],
-            {seg: 40, crease: 50, squash: round ? 1 : 0.9});
+        // 'trumpet' is the name houses have stored for the one foot in the middle. It is a turned column: below, two feet cross and rise
+        // to it, so that only their ends stand; above, two cleats cross under the top
+        const k = Math.max(0.85, Math.min(1.3, r / 0.6)), [fw, fh, lift] = [0.085 * k, 0.07 * k, 0.025], y0 = lift + fh * 0.6, y1 = y - 0.033;
+        for (const [len, turn] of [[w * 0.33, 0], [d * 0.33, 90]] as const) {
+            const foot = Array.from({length: 13}, (_, i): V3 => {
+                const v = i / 12, q = Math.sin(Math.PI * v), a = turn * Math.PI / 180, e = (2 * v - 1) * len;
+                return [Math.cos(a) * e, fh / 2 * (0.55 + 0.45 * q) + lift * q * q, Math.sin(a) * e];
+            });
+            s.bar(foot, fw, fh, {r: 0.008, scale: v => 0.55 + 0.45 * Math.sin(Math.PI * v)});
+            s.box([0, y1, 0], [turn ? 0.06 : w * 0.5, 0.034, turn ? d * 0.5 : 0.06], {r: 0.006});
+        }
+        const c = 0.056 * k, turned: P2[] = [[c * 1.5, y0], [c * 1.56, y0 + 0.02], [c * 1.1, y0 + 0.05], [c * 0.98, y0 + 0.07], [c * 1.12, y0 + (y1 - y0) * 0.38], [c * 0.9, y1 - 0.1], [c * 0.86, y1 - 0.05]];
+        s.lathe([0, 0, 0], [[0, y0 - 0.03], [c * 1.5, y0 - 0.03], ...spline<P2>(turned, 4), [c * 1.25, y1 - 0.035], [c * 1.3, y1 + 0.004], [0, y1 + 0.004]], {seg: 28, crease: 40});
     } else if (p.frame === 'column') {
         const [a, b] = [Math.max(0.12, w * 0.24), Math.max(0.12, d * 0.24)], n = Math.round((a + b) * 45);
         s.extrude([0, 0, 0], ellipseOutline(a - 0.012, b - 0.012, 32), y, {r: 0.002});
@@ -198,7 +208,7 @@ export const tables: ItemType[] = [
         build: (s, p) => rectTable(s, p).parts(), symbol: rectSymbol,
     }),
     table({
-        id: 'table-round', name: {de: 'Esstisch, rund', en: 'Dining table, round'}, category: 'dining', keywords: ['esstisch', 'rund', 'round', 'tulip'],
+        id: 'table-round', name: {de: 'Esstisch, rund', en: 'Dining table, round'}, category: 'dining', keywords: ['esstisch', 'rund', 'round'], modern: true,
         size: {w: 1.2, d: 1.2, h: 0.75}, sizes: sizes(0.75, [0.8, 0.8], [1, 1], [1.1, 1.1], [1.3, 1.3], [1.5, 1.5]).concat([{label: {de: '⌀ 103, Säule', en: '⌀ 103, drum foot'}, size: {w: 1.03, d: 1.03, h: 0.75}, params: {frame: 'column'}}]),
         min: {w: 0.6, d: 0.6, h: 0.65}, max: {w: 2, d: 2, h: 1.1}, params: [roundFrame], slots: [top(wood()), legs(wood())],
         build: (s, p) => roundTable(s, p).parts(), symbol: roundSymbol,
@@ -235,7 +245,7 @@ export const tables: ItemType[] = [
         symbol: roundSymbol,
     }),
     table({
-        id: 'table-coffee', name: {de: 'Couchtisch', en: 'Coffee table'}, category: 'living', keywords: ['couchtisch', 'wohnzimmertisch', 'beistelltisch', 'coffee'],
+        id: 'table-coffee', name: {de: 'Couchtisch', en: 'Coffee table'}, category: 'living', modern: true, keywords: ['couchtisch', 'wohnzimmertisch', 'beistelltisch', 'coffee'],
         size: {w: 1.1, d: 0.6, h: 0.42}, min: {w: 0.5, d: 0.4, h: 0.28}, max: {w: 1.6, d: 1.1, h: 0.55},
         params: [{id: 'shelf', label: {de: 'Ablage', en: 'Shelf'}, type: 'boolean', default: true}], slots: [top(wood()), legs(wood())],
         build: ({w, d, h}, p) => {
@@ -324,7 +334,7 @@ export const tables: ItemType[] = [
         symbol: rectSymbol,
     }),
     table({
-        id: 'desk', name: {de: 'Schreibtisch', en: 'Desk'}, category: 'office', keywords: ['schreibtisch', 'büro', 'arbeitszimmer', 'desk', 'schülerschreibtisch', 'computertisch'], snapBack: true, flatpack: true,
+        id: 'desk', name: {de: 'Schreibtisch', en: 'Desk'}, category: 'office', modern: true, keywords: ['schreibtisch', 'büro', 'arbeitszimmer', 'desk', 'schülerschreibtisch', 'computertisch'], snapBack: true, flatpack: true,
         size: {w: 1.4, d: 0.65, h: 0.75}, min: {w: 0.7, d: 0.45, h: 0.6}, max: {w: 2.2, d: 1, h: 0.85},
         sizes: [
             ...sizes(0.75, [1, 0.5], [1.2, 0.6], [1.6, 0.8]).map(s => ({...s, params: {base: 'legs'}})),

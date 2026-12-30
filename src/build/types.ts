@@ -39,6 +39,8 @@ export interface Part {
     state?: number;
     /** it moves while its machine works, in the mesh's own coordinates; it stands where that begins at state 0 */
     work?: Working & {part: string};
+    /** half of a folding arm, standing at `node`, its joint; no motion: whoever moves it turns it there */
+    limb?: {arm: number; half: 0 | 1};
     /** the cable of this charging point of a wall box, hung up or in a car */
     cable?: number;
     /** what a machine is making: not part of the machine */

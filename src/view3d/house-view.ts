@@ -2,6 +2,7 @@
 import {LitElement, css, html, nothing, render, svg} from 'lit';
 import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Ray, Vector3} from 'three';
 import type {Editor, EditorEvent, Settings} from '../app/editor.ts';
+import {itemType} from '../catalog/index.ts';
 import {DEG, pointInPolygon} from '../geom/vec.ts';
 import {onLanguage, t} from '../i18n/index.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
@@ -29,6 +30,7 @@ import {Picture, type PictureOptions} from './picture.ts';
 import {halton, Stage} from './stage.ts';
 import './strings.ts';
 import {Walker} from './walk.ts';
+import {WEAK} from './weak.ts';
 
 type Mode = 'none' | 'tool' | 'maybe' | 'turn' | 'pan' | 'touch' | 'look';
 interface Press { id: number; x: number; y: number; button: number; pointer: PlanPointer }
@@ -51,7 +53,7 @@ const SKY_SHARE = 0.4;
 /** to a room and from one to the next (ms) */
 const TRAVEL = 700;
 /** this near (px) a line of the roof is meant; what is small keeps a click on itself */
-const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'roofWindow']);
+const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'dormerWindow', 'roofWindow']);
 
 export class HouseView extends LitElement {
     static override properties = {editor: {attribute: false}};
@@ -70,15 +72,22 @@ export class HouseView extends LitElement {
         .compass .needle { fill: var(--sh-danger); }
         .compass .tail { fill: var(--sh-border-strong); }
         sh-sun { position: absolute; left: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
-        .feet { position: absolute; display: flex; gap: var(--sh-space-2); left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
-        @media (max-width: 720px) { .feet { flex-direction: column-reverse; } }
-        .walk, .home { height: 40px; min-width: 40px; box-sizing: border-box;
+        .feet { position: absolute; display: flex; gap: var(--sh-space-2); left: calc(var(--sh-space-4) + 64px + 2 * 40px + 3 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
+        .bare { position: absolute; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); width: 40px; padding: 0; }
+        .bare::after { content: ''; position: absolute; inset: -4px; }
+        @media (max-width: 720px) {
+            .feet { flex-direction: column-reverse; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); }
+            /* on foot the words of its neighbour need the width */
+            .bare { left: calc(var(--sh-space-4) + 12px); bottom: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); }
+        }
+        .walk, .home, .bare { height: 40px; min-width: 40px; box-sizing: border-box;
             display: inline-flex; align-items: center; justify-content: center; gap: var(--sh-space-2); border-radius: var(--sh-radius-full); cursor: pointer; outline: none;
             background: var(--sh-surface); color: var(--sh-text); border: 1px solid var(--sh-border); box-shadow: var(--sh-shadow-1); font: 500 var(--sh-font-sm) var(--sh-font); white-space: nowrap; }
-        .walk:hover, .home:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
+        .walk:hover, .home:hover, .bare:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
         .home { width: 40px; }
-        .walk:focus-visible, .home:focus-visible { box-shadow: var(--sh-focus); }
+        .walk:focus-visible, .home:focus-visible, .bare:focus-visible { box-shadow: var(--sh-focus); }
         .walk[aria-pressed='true'], .walk[aria-pressed='true']:hover { padding: 0 var(--sh-space-4) 0 var(--sh-space-3); background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
+        .bare[aria-pressed='true'], .bare[aria-pressed='true']:hover { background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
         .line, .dim { fill: none; stroke-width: 1.5px; stroke-linejoin: round; stroke-linecap: round; stroke: var(--c); }
         .line.dash { stroke-dasharray: 5 4; }
         .line.accent, .line.preview { stroke-width: 2px; }
@@ -166,7 +175,7 @@ export class HouseView extends LitElement {
             ${this.#compass()}
             ${this.editor ? html`<sh-sun .editor=${this.editor} @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${(e: Event) => e.stopPropagation()}
                 @pointerdown=${(e: Event) => e.stopPropagation()} @pointerup=${(e: Event) => e.stopPropagation()} @dblclick=${(e: Event) => e.stopPropagation()} @wheel=${(e: Event) => e.stopPropagation()}></sh-sun>
-                ${this.#walkButton()}` : nothing}
+                ${this.#walkButton()}${this.#furnitureButton()}` : nothing}
             ${this.editor ? html`<sh-hud .editor=${this.editor} view="3d"></sh-hud>` : nothing}`;
     }
 
@@ -220,16 +229,35 @@ export class HouseView extends LitElement {
                 }}><sh-icon name="house"></sh-icon></div>` : nothing}</div>`;
     }
 
+    /** what the button shows */
+    #bare = false;
+    /** Empty rooms with one press; pressed while the furniture is away. */
+    #furnitureButton() {
+        const away = this.#bare = !this.editor.settings.showFurniture, stop = (e: Event) => e.stopPropagation(), label = t(away ? 'view3d.furniture.show' : 'view3d.furniture.hide');
+        return html`<button class="bare" aria-pressed=${away} aria-label=${label} data-tip=${label} data-tip-side="up"
+            @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${stop} @pointerdown=${stop} @pointerup=${stop} @dblclick=${stop} @wheel=${stop}
+            @click=${(e: Event) => {
+                // the next space bar is not for the button
+                (e.currentTarget as HTMLElement).blur();
+                this.editor.run('view.furniture');
+            }}><sh-icon name="item"></sh-icon></button>`;
+    }
+
     override firstUpdated(): void {
         const canvas = this.renderRoot.querySelector('canvas')!;
         this.tabIndex = -1;
         this.#stage = new Stage(canvas);
         this.#picture = new Picture(this.#stage.renderer);
-        this.#materials = new MaterialLibrary(() => this.#outdated());
+        this.#materials = new MaterialLibrary(() => this.#outdated(), WEAK ? 128 : 256);
         this.#materials.anisotropy = Math.min(16, this.#stage.renderer.capabilities.getMaxAnisotropy());
         this.#stage.renderer.domElement.addEventListener('webglcontextrestored', () => this.#materials?.own.reload());
         this.#house = new HouseScene(this.editor, this.#materials);
-        this.#lamps = new Lamps(this.editor, () => (this.#house?.model ?? this.editor.model).lights);
+        // a lamp that is hidden with the furniture goes on lighting its room, or that would be black in the evening; a fire, a candle or a screen nobody sees does not
+        const lit = (id: Id): boolean => {
+            const type = itemType(this.editor.store.doc.items[id]?.type ?? '');
+            return this.#house!.there(id) || (!!type && ['lighting', 'kitchen', 'bath'].includes(type.category) && !type.device);
+        };
+        this.#lamps = new Lamps(this.editor, () => (this.#house?.model ?? this.editor.model).lights.filter(l => l.ref.kind !== 'item' || lit(l.ref.id)));
         this.#house.lamps = ref => this.#lamps!.glow(ref);
         this.#windows = new WindowLight(this.editor, this.#house, this.#stage.renderer.capabilities.maxTextures);
         this.#pictures = new FloorPictures(() => this.#outdated(), this.#materials.anisotropy);
@@ -371,7 +399,7 @@ export class HouseView extends LitElement {
             // the first one lets walls, roof and light arrive, the second one sees them there
             this.#draw(performance.now());
             this.#draw(performance.now());
-            return this.#capture(w, h, 16, 'image/jpeg');
+            return this.#capture(w, h, WEAK ? 8 : 16, 'image/jpeg');
         } finally {
             this.#shot = house.whole = false;
             this.#lightStale = true;
@@ -461,6 +489,10 @@ export class HouseView extends LitElement {
             this.#lightStale = true;
             this.#house!.applyVisibility();
             this.#house!.changed = true;
+            if (this.#bare === this.editor.settings.showFurniture) {
+                this.#bare = !this.#bare;
+                this.requestUpdate();
+            }
         }
         if (e === 'tool') {
             // whoever takes a tool wants to build, and that is done from outside
@@ -1086,7 +1118,7 @@ export class HouseView extends LitElement {
         stage.indoors = windows.inside > 0.5;
         if (windows.place(this.rig.position, stage.daylight.skyColor, stage.daylight.dark, house.changed)) this.#stale = true;
         if (this.#pictures!.sync(this.editor.store.doc, id => house.shows(id), id => house.lift(id))) this.#stale = true;
-        if (this.#cinema.sync(this.editor.store.doc, walking, 0.85 / this.#exposure(), id => house.shows(id), id => house.lift(id))) this.#stale = true;
+        if (this.#cinema.sync(this.editor.store.doc, walking, 0.85 / this.#exposure(), id => house.shows(id), id => house.lift(id), id => house.there(id))) this.#stale = true;
         // what is under the ground is looked at as if the ground were lower: a little under the floor, however low the lawn is
         const lowest = s.levels === 'exploded' ? Math.min(...this.editor.store.doc.levels.map(l => l.elevation)) : s.levels === 'current' ? this.#floor() : 0;
         const sunk = !walking && lowest < site.groundElevation - 0.5;

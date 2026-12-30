@@ -1,13 +1,16 @@
 // Doors and windows ride along the walls: the real one is shown while it is being placed, with its distances to both sides.
 import {openingDefaults, openingSpecs} from '../geom/openings.ts';
 import {roofCover} from '../geom/roof.ts';
-import {isCellar, levelOf, newId, onLevel} from '../model/doc.ts';
-import type {HomeDoc, Id, Opening, OpeningType, Pt, Wall} from '../model/types.ts';
-import {add, cross, dist, dot, leftOf, len, lerp, mul, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
+import {isCellar, levelOf, newId, onLevel, windowInDormer} from '../model/doc.ts';
+import type {DormerWindow, EntityRef, HomeDoc, Id, Opening, OpeningType, Pt, Wall} from '../model/types.ts';
+import {add, cross, dist, dot, leftOf, len, lerp, mul, nearestOnSegment, norm, pointInPolygon, r4, sub} from '../geom/vec.ts';
 import {t, tx} from '../i18n/index.ts';
 import {BaseTool, aim, endNames, notes, say} from './base.ts';
 import {groundLevel} from '../geom/outside.ts';
 import {outerSide, plainWalls} from './commands.ts';
+import {addWindow, movesUp} from '../model/commands/index.ts';
+import {type DormerFace, type Spot, MOST_WINDOWS, dormerFace, dormerWindows, spotFor} from '../geom/dormer-windows.ts';
+import {frontFields, frontMarks, frontUnder, frontWays, frontWindows} from './front.ts';
 import {buildScene, snapValue, type Mark, type SnapScene, type Word} from './snap.ts';
 import {TUNE} from './tuning.ts';
 import type {Hud, OverlayShape, PlanPointer} from './types.ts';
@@ -67,9 +70,20 @@ export function pointOn(scene: SnapScene, w: Wall, pos: number): {p: Pt; d: Pt} 
 
 /** Where an opening likes to sit in its wall: the middle, equal gaps, over the ones below, round distances from the corner. */
 export function openingMarks(scene: SnapScene, wall: Wall, width: number, others: readonly Opening[], below: readonly Pt[]): Mark[] {
-    const [s0, s1] = clearSpan(scene, wall), h = width / 2;
-    const marks: Mark[] = [{at: (s0 + s1) / 2, word: 'middle', rank: 1}, {at: s0 + h, word: 'corner'}, {at: s1 - h, word: 'corner'}];
-    const taken = others.map(o => [o.pos - o.width / 2, o.pos + o.width / 2] as const).sort((a, b) => a[0] - b[0]);
+    const marks = rowMarks(clearSpan(scene, wall), width, others.map(o => [o.pos - o.width / 2, o.pos + o.width / 2])), h = width / 2;
+    const d = norm(sub(wall.b, wall.a));
+    if (!wall.sagitta) {
+        for (const q of below) {
+            const v = sub(q, wall.a);
+            if (Math.abs(cross(d, v)) < 0.6) marks.push({at: dot(v, d), word: 'window', rank: 1, from: q});
+        }
+    }
+    return marks.filter(m => m.at >= h - 1e-6 && m.at <= len(sub(wall.b, wall.a)) - h + 1e-6 || wall.sagitta);
+}
+/** The same between two corners, with what is taken there already: also for the front of a dormer. */
+export function rowMarks([s0, s1]: readonly [number, number], width: number, others: readonly (readonly [number, number])[]): Mark[] {
+    const h = width / 2, marks: Mark[] = [{at: (s0 + s1) / 2, word: 'middle', rank: 1}, {at: s0 + h, word: 'corner'}, {at: s1 - h, word: 'corner'}];
+    const taken = others.toSorted((a, b) => a[0] - b[0]);
     const edges = [s0, ...taken.flat(), s1];
     for (let i = 0; i + 1 < edges.length; i += 2) {
         const a = edges[i]!, b = edges[i + 1]!;
@@ -82,14 +96,7 @@ export function openingMarks(scene: SnapScene, wall: Wall, width: number, others
     if (taken.length) {
         marks.push({at: s0 + (s1 - taken.at(-1)![1]) + h, word: 'gap', rank: 1}, {at: s1 - (taken[0]![0] - s0) - h, word: 'gap', rank: 1});
     }
-    const d = norm(sub(wall.b, wall.a));
-    if (!wall.sagitta) {
-        for (const q of below) {
-            const v = sub(q, wall.a);
-            if (Math.abs(cross(d, v)) < 0.6) marks.push({at: dot(v, d), word: 'window', rank: 1, from: q});
-        }
-    }
-    return marks.filter(m => m.at >= h - 1e-6 && m.at <= len(sub(wall.b, wall.a)) - h + 1e-6 || wall.sagitta);
+    return marks;
 }
 
 /** Under a slope: the outermost places where an opening still has its full height. */
@@ -165,6 +172,11 @@ export class OpeningTool extends BaseTool {
     #scene: SnapScene | null = null;
     #below: Pt[] = [];
     #at: {wall: Wall; pos: number; d: Pt; side: number} | null = null;
+    /** instead of a wall: the front of a dormer. `spot`: null where nothing has room; `share`: all its windows move together for this one */
+    #front: {face: DormerFace; at: number; spot: Spot | null; share: boolean} | null = null;
+    #made: EntityRef | null = null;
+    /** the house without the one that hangs on the pointer */
+    #base: HomeDoc | null = null;
     #held: string | null = null;
     #word: Word | null = null;
     #from: Pt | null = null;
@@ -181,7 +193,7 @@ export class OpeningTool extends BaseTool {
     }
     /** nothing before it has met a wall: until then no kind is decided */
     get now(): OpeningOptions | undefined {
-        return this.options !== undefined ? this.options as OpeningOptions : this.#at ? {type: this.#type} : undefined;
+        return this.options !== undefined ? this.options as OpeningOptions : this.#at || this.#front ? {type: this.#type} : undefined;
     }
     get #size(): Size {
         const {type: _type, ...size} = {...openingDefaults(this.#type), ...this.#cellar(), ...(this.options as OpeningOptions | undefined)};
@@ -202,6 +214,8 @@ export class OpeningTool extends BaseTool {
     protected override reset(): void {
         this.#scene = null;
         this.#at = null;
+        this.#front = null;
+        this.#made = null;
         this.#held = null;
         this.#word = null;
         this.#typed = {};
@@ -229,8 +243,13 @@ export class OpeningTool extends BaseTool {
         if (!this.#scene || !this.live.on) this.#scene = buildScene(this.editor.store.doc, this.levelId, {walls: 'faces', below: false});
         const hit = e.hit?.kind === 'wall' && e.view === '3d' ? e.hit.id : undefined;
         const p = aim(e);
-        const typed = this.#typed.left !== undefined || this.#typed.right !== undefined;
-        const at = wallAt(this.#scene, p, TUNE.openingCatch / e.pxPerM, typed ? this.#at?.wall.id : hit) ?? (typed ? this.#at : null);
+        const typed = this.#typed.left !== undefined || this.#typed.right !== undefined, reach = TUNE.openingCatch / e.pxPerM;
+        if (!this.live.on) this.#base = this.editor.store.doc;
+        const base = this.#base ?? this.editor.store.doc, near = typed && !this.#front ? null : wallAt(this.#scene, p, reach);
+        const front = typed ? this.#front && {face: this.#front.face, at: this.#front.at} : frontUnder(base, this.levelId, e, this.editor.settings.showRoof ? reach : 0, near ? dist(pointOn(this.#scene, near.wall, near.pos).p, p) : Infinity);
+        if (front) return this.#inFront(front.face, front.at, base, e, typed);
+        this.#front = null;
+        const at = wallAt(this.#scene, p, reach, typed ? this.#at?.wall.id : hit) ?? (typed ? this.#at : null);
         // the one that hangs on the pointer does not count
         if (at && !typed) this.#likely = likelyKind({...this.editor.store.doc, openings: Object.fromEntries(Object.entries(this.editor.store.doc.openings).filter(([id]) => id !== this.#newId))}, at.wall, at);
         const size = this.#size;
@@ -277,6 +296,39 @@ export class OpeningTool extends BaseTool {
         });
     }
 
+    /** The front of a dormer takes windows as a wall does: what is there stays, and where it is full of evenly spread ones they make room. */
+    #inFront(face: DormerFace, pointer: number, base: HomeDoc, e: PlanPointer, typed: boolean): void {
+        this.#at = null;
+        if (!typed) this.#likely = 'window';
+        const size = this.#size, h = face.dormer.width / 2, full = face.places.length >= MOST_WINDOWS || openingSpecs[this.#type].kind !== 'window' || this.#type === 'window-round';
+        // like the ones beside it, but for what was chosen or typed
+        const chosen = this.options as OpeningOptions | undefined, last = dormerWindows(base.dormers[face.dormer.id]!).findLast(w => w.sill === undefined || w.sill + w.height <= face.under + 1e-6);
+        const want = {width: this.#width ?? chosen?.width ?? last?.width ?? size.width, height: chosen?.height ?? last?.height ?? size.height, typed: this.#width !== undefined};
+        // first how large it is here, then where it likes to be
+        const probe = full ? null : spotFor(face, want, pointer), width = probe?.width ?? want.width;
+        let at = pointer;
+        if (this.#typed.left !== undefined) at = this.#typed.left - h + width / 2;
+        else if (this.#typed.right !== undefined) at = h - this.#typed.right - width / 2;
+        else if (probe) {
+            const s = snapValue(pointer, frontMarks(face, width, probe.sill, probe.height, this.#below), {pxPerM: e.pxPerM, grid: this.grid, off: this.free(e), held: this.#held, origin: pointer < 0 ? width / 2 - h : h - width / 2});
+            at = s.v;
+            this.#held = s.key;
+            this.#word = s.word;
+            this.#from = s.mark?.from ?? null;
+        }
+        const spot = full ? null : spotFor(face, want, at) ?? probe, share = !spot && !full && !typed && movesUp(face.dormer);
+        this.#front = {face, at: spot?.at ?? pointer, spot, share};
+        if (!spot) this.#word = null;
+        if (!spot && !share) return this.live.cancel();
+        const {panes, frameColor, shutter} = chosen ?? {}, like = last ? {sashes: last.sashes, ...(last.panes ? {panes: last.panes} : {}), ...(last.frameColor ? {frameColor: last.frameColor} : {})} : {sashes: size.sashes ?? 1};
+        const w = spot?.width ?? want.width, sashes = chosen?.sashes ?? Math.min(like.sashes, Math.max(1, Math.round(w / 0.5)));
+        const made: Omit<DormerWindow, 'id' | 'at'> = {
+            width: r4(share && last ? last.width : w), height: r4(share && last ? last.height : spot?.height ?? want.height), ...(last?.sill !== undefined && !chosen?.height ? {sill: last.sill} : {}), ...like, sashes, ...(panes ? {panes: [...panes]} : {}), ...(frameColor ? {frameColor} : {}), ...(shutter ? {shutter: {...shutter}} : {}),
+        };
+        if (!this.live.on) this.live.begin(t('tool.opening.step'));
+        this.live.preview(d => { this.#made = addWindow(d.dormers[face.dormer.id]!, structuredClone(made), spot?.at); });
+    }
+
     down(e: PlanPointer): void {
         if (e.button !== 0) return;
         this.last = e;
@@ -288,13 +340,13 @@ export class OpeningTool extends BaseTool {
 
     #place(more: boolean): void {
         if (!this.live.on) return;
-        const id = this.#newId;
+        const ref: EntityRef = (this.#front && this.#made) || {kind: 'opening', id: this.#newId};
         this.live.commit();
         this.#begin();
         if (more) return;
         // set down like everything else: selected, its measures at hand
         this.editor.setTool('select');
-        this.editor.store.select([{kind: 'opening', id}]);
+        this.editor.store.select([ref]);
     }
 
     override cancel(): boolean {
@@ -323,7 +375,15 @@ export class OpeningTool extends BaseTool {
     }
 
     override hud(): Hud | null {
-        const at = this.#at;
+        const at = this.#at, f = this.#front;
+        if (f) {
+            const made = this.live.on && this.#made ? windowInDormer(this.editor.store.doc, this.#made.id)?.window : undefined, wide = made?.width ?? f.spot?.width ?? this.#size.width;
+            return {
+                fields: [...(f.spot ? frontFields(f.face, f.at, wide, this.last, this.#typed) : []), {id: 'width', label: t('hud.width'), value: wide, unit: 'm', fixed: this.#width !== undefined}],
+                note: notes(tx(openingSpecs[this.#type].name), f.share ? t('tool.opening.share') : f.spot ? say(this.#word) : t(openingSpecs[this.#type].kind === 'window' && this.#type !== 'window-round' ? 'tool.opening.full' : 'tool.opening.dormer')),
+                set: this.#set, done: () => this.#place(false),
+            };
+        }
         if (!at || !this.#scene) return null;
         const [s0, s1] = clearSpan(this.#scene, at.wall), w = this.#size.width;
         const left = at.pos - w / 2 - s0, right = s1 - at.pos - w / 2;
@@ -334,17 +394,24 @@ export class OpeningTool extends BaseTool {
         ].map(f => ({...f, unit: 'm' as const, fixed: f.id === 'width' ? this.#width !== undefined : this.#typed[f.id as 'left' | 'right'] !== undefined}));
         return {
             fields, note: notes(tx(openingSpecs[this.#type].name), this.live.on ? say(this.#word) : t('tool.opening.full')),
-            set: (id, v) => {
-                if (id === 'width') this.#width = Math.max(0.1, v);
-                else this.#typed = {[id]: v};
-                this.#update();
-            },
-            done: () => this.#place(false),
+            set: this.#set, done: () => this.#place(false),
         };
     }
+    #set = (id: string, v: number): void => {
+        if (id === 'width') this.#width = Math.max(0.1, v);
+        else this.#typed = {[id]: v};
+        this.#update();
+    };
 
     override overlay(): OverlayShape[] {
-        const at = this.#at;
+        const at = this.#at, f = this.#front;
+        if (f) {
+            // as it is now, with the new one in it; heights count from the storey that is shown
+            const {doc} = this.editor.store, face = dormerFace(doc, f.face.dormer.id) ?? f.face, up = face.floor - (levelOf(doc, this.levelId)?.elevation ?? 0);
+            const h = this.#size.width / 2, on = (u: number, v: number) => add(add(face.mid, mul(face.right, Math.max(-face.half, Math.min(face.half, u)))), mul(face.out, v));
+            if (!this.live.on) return [...frontWindows(face, up), {type: 'area', points: [on(f.at - h, 0), on(f.at + h, 0), on(f.at + h, -0.14), on(f.at - h, -0.14)], style: 'danger', elevation: up + face.under}];
+            return [...frontWindows(face, up), ...(f.spot ? frontWays(face, f.at, f.spot.width, up + f.spot.sill) : [])];
+        }
         if (!at || !this.#scene) return [];
         const [s0, s1] = clearSpan(this.#scene, at.wall), h = this.#size.width / 2;
         const side = mul(leftOf(at.d), at.side * at.wall.thickness / 2);

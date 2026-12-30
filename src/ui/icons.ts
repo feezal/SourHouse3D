@@ -93,6 +93,11 @@ export const ICONS: Record<string, string> = {
     close: p('M6 6l12 12M18 6L6 18'),
     check: p('M4.5 12.5l5 5L19.5 7'),
     search: '<circle cx="10.5" cy="10.5" r="6"/>' + p('M15 15l5.5 5.5'),
+    // --- the areas of the catalogue
+    bath: p('M3 12.5h18v2.5a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z') + a('M6 12.5V6.2a2.2 2.2 0 0 1 4.4 0') + p('M7 19l-1 2M17 19l1 2'),
+    lamp: p('M12 3v5') + a('M5.5 14.5a6.500 6.500 0 0 1 13 0z') + p('M10 17.5a2 2 0 0 0 4 0'),
+    picture: p('M4 4.5h16v12H4z') + a('M4 13.5l4-4 3.5 3.5 2.5-2.5 6 6') + p('M9 20.5h6'),
+    car: p('M2.5 16.5v-3.8l2.3-1 2.2-4.7h9l3.2 4.7 2.3 1v3.8z') + a('M7.5 11.5h10') + '<circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/>',
     'chevron-down': p('M6 9.5l6 6 6-6'),
     'chevron-left': p('M14.5 6l-6 6 6 6'),
     'chevron-right': p('M9.5 6l6 6-6 6'),

@@ -1,6 +1,7 @@
 // Documents from outside (files, the database, older versions) → a HomeDoc every other part of the program can rely on.
 // Broken parts are left out and counted, never the whole house. Fields we do not know are kept: a newer version may have written them.
 import {freeze} from 'immer';
+import {MOST_WINDOWS} from '../geom/dormer-windows.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
 import {emptyHome} from '../model/doc.ts';
@@ -43,6 +44,8 @@ const shutter = shape({kind: one('roller', 'venetian', 'awning')}, {color, close
 
 /** Required fields: without them the entity goes. Optional ones: a broken value is dropped, the entity stays. */
 const panes: Check = v => list(pos)(v) && (v as unknown[]).length === 2;
+const foot = shape({width: nonNeg, pitch: num});
+const dormerWindow = shape({width: pos, height: pos, sashes: pos}, {id: v => str(v) && /^[\w-]{1,24}$/.test(v as string), at: num, sill: num, shutter, panes});
 const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
     walls: {
         need: {levelId: str, a: point, b: point, thickness: pos},
@@ -64,11 +67,11 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             levelId: str, footprint: list(point, 3), edges: list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num}), 3),
             eave: num, thickness: pos, overhang: num, overhangGable: num, covering: finish,
         },
-        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, lining: finish, fasciaColor: coat, gutters: bool, downpipes: bool},
+        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, foot, lining: finish, fasciaColor: coat, gutters: bool, downpipes: bool, snowGuards: one('lattice', 'tubes')},
     },
     dormers: {
         need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
-        may: {window: shape({width: pos, height: pos, sashes: pos}, {shutter, panes}), covering: finish, cheeks: finish},
+        may: {window: dormerWindow, moreWindows: Array.isArray, covering: finish, cheeks: finish, fasciaColor: coat, overhang: nonNeg, overhangGable: nonNeg, foot},
     },
     roofWindows: {
         need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},
@@ -110,6 +113,28 @@ const PLAIN: Record<string, {key: string; known: object; plain: (e: Obj) => stri
     openings: {key: 'type', known: openingSpecs, plain: e => (e['kind'] === 'opening' ? 'passage' : `${e['kind']}`)},
     zones: {key: 'kind', known: ZONE_DEFAULTS, plain: () => 'paving'},
 };
+/** The windows of a dormer one by one: a broken one goes alone, a broken colour of a frame without its window. */
+function windowsOf(dormer: Obj, path: string, problems: string[]): void {
+    const seen = new Set<unknown>();
+    const sound = (win: unknown, at: string): Obj[] => {
+        if (win === undefined) return [];
+        // two windows under one name would be one thing in every export
+        if (!dormerWindow(win) || seen.has((win as Obj)['id']) || seen.size >= MOST_WINDOWS) {
+            problems.push(at);
+            return [];
+        }
+        seen.add((win as Obj)['id']);
+        const {frameColor, ...rest} = win as Obj;
+        if (frameColor === undefined || coat(frameColor)) return [win as Obj];
+        problems.push(`${at}.frameColor`);
+        return [rest];
+    };
+    const [first] = sound(dormer['window'], `${path}.window`), more = (dormer['moreWindows'] ?? []) as unknown[];
+    const all = [...(first ? [first] : []), ...more.flatMap((w, i) => sound(w, `${path}.moreWindows.${i}`))];
+    if (all[0]) dormer['window'] = all[0];
+    if (all.length > 1) dormer['moreWindows'] = all.slice(1);
+    else delete dormer['moreWindows'];
+}
 /** Every record here is a plain object: under such an id something else is found before the part itself. */
 const odd = (id: string): boolean => id in {};
 const BASE: Record<string, Check> = {name: str, locked: bool, hidden: bool, props: record(str)};
@@ -177,12 +202,7 @@ export function readHome(input: unknown): ReadHome {
                     delete copy[k];
                 }
             }
-            const win = copy['window'];
-            if (key === 'dormers' && isObj(win) && win['frameColor'] !== undefined && !coat(win['frameColor'])) {
-                problems.push(`${key}.${id}.window.frameColor`);
-                const {frameColor: _, ...rest} = win;
-                copy['window'] = rest;
-            }
+            if (key === 'dormers') windowsOf(copy, `${key}.${id}`, problems);
             out[id] = copy;
         }
         doc[key] = out;

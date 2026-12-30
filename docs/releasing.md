@@ -2,8 +2,7 @@
 
 The version stands in `package.json` and nowhere else; the page (end of the menu at the top right), `sourhouse3d --version` and `/api/status` read it from there.
 
-**Nothing has been released yet**, and nothing can be by accident: `"private": true` in `package.json` stops `npm publish`, the release workflow, and the
-link to the source in the menu. See [The first release](#the-first-release).
+The first version is `1.0.0-dev.0`. Until then `"private": true` in `package.json` stopped `npm publish` and the release workflow; put back, it does so again.
 
 ## Counting
 
@@ -41,7 +40,7 @@ The files' names stand in `scripts/release.mjs` (`desktopFiles`), and a test com
 
 ## The first release
 
-In this order; every step is the maintainer's.
+How it was done, for whoever sets this up again. In this order; every step is the maintainer's.
 
 0. **What an organisation needs that a personal account does not.** The repository belongs to the organisation `feezal`, so look there once, under *Settings*:
    - *Actions → General*: this repository may use Actions, and not only those of the organisation itself: the workflows use `actions/*` and `docker/*`.

@@ -67,6 +67,7 @@ function gardenBench({w, d, h}: ItemSize): Model {
 }
 /** Low lounge seat of any width; one arm, two or none. */
 function lounge({w, d, h}: ItemSize, p: Params): Model {
+    if (p.frame === 'metal') return loungeMetal({w, d, h}, p);
     const m = new Model(), f = m.slot('wood'), arm = 0.09, sides = p.arms === 'none' ? [] : p.arms === 'left' ? [-1] : p.arms === 'right' ? [1] : [-1, 1];
     const x0 = -w / 2 + (sides.includes(-1) ? arm : 0), x1 = w / 2 - (sides.includes(1) ? arm : 0), mid = (x0 + x1) / 2, inner = x1 - x0, n = Math.max(1, Math.round(inner / 0.75)), each = inner / n, top = h - 0.06;
     f.box([0, 0.14, 0], [w, 0.08, d]);
@@ -82,6 +83,40 @@ function lounge({w, d, h}: ItemSize, p: Params): Model {
         const x = mid + (i - (n - 1) / 2) * each;
         m.slot('fabric').cushion([x, 0.22, 0.04], [each - 0.012, 0.17, d - 0.09]);
         m.slot('fabric').cushion([x, 0.38, -d / 2 + 0.05 + thick / 2 + (h - 0.38) * Math.sin(rad)], [each - 0.02, (h - 0.38 - (thick / 2) * Math.sin(rad)) / Math.cos(rad), thick], {tilt: lean});
+    }
+    return m;
+}
+/** The same seat on a slim frame of square tube, with thick cushions: the frame is hardly more than a line around them. */
+function loungeMetal({w, d, h}: ItemSize, p: Params): Model {
+    const m = new Model(), f = m.slot('wood'), t = 0.032, sides = p.arms === 'none' ? [] : p.arms === 'left' ? [-1] : p.arms === 'right' ? [1] : [-1, 1];
+    const seat = 0.21, arm = Math.min(h - 0.08, 0.56), X = w / 2 - t / 2, Z = d / 2 - t / 2, top = h - 0.1;
+    // a ring under the seat, legs at the corners, the back a second ring that stands
+    for (const z of [-1, 1]) f.box([0, seat - t, z * Z], [w - 2 * t, t, t], SHARP);
+    for (const a of [-1, 1]) {
+        const armed = sides.includes(a);
+        f.box([a * X, seat - t, 0], [t, t, d - 2 * t], SHARP).box([a * X, 0, Z], [t, armed ? arm : seat, t], SHARP).box([a * X, 0, -Z], [t, top, t], SHARP);
+        if (armed) f.box([a * X, arm - t, 0], [t + 0.02, t * 0.7, d], {r: 0.004, seg: 1});
+    }
+    f.box([0, top - t, -Z], [w - 2 * t, t, t], SHARP);
+    const n0 = Math.max(1, Math.round((w - 2 * t) / 1.1));
+    for (const i of range(n0 - 1)) f.box([-w / 2 + ((i + 1) * w) / n0, seat, -Z], [t * 0.7, top - seat - t, t * 0.7], SHARP);
+    const x0 = -w / 2 + (sides.includes(-1) ? t + 0.01 : 0), x1 = w / 2 - (sides.includes(1) ? t + 0.01 : 0), mid = (x0 + x1) / 2, n = Math.max(1, Math.round((w - 0.18) / 0.75)), each = (x1 - x0) / n;
+    const lean = 9, thick = 0.17, rad = (lean / 360) * TAU, pad = 0.19;
+    for (const i of range(n)) {
+        const x = mid + (i - (n - 1) / 2) * each;
+        m.slot('fabric').cushion([x, seat - 0.005, t / 2 + 0.005], [each - 0.01, pad, d - t - 0.03]);
+        m.slot('fabric').cushion([x, seat + pad - 0.02, -d / 2 + t + 0.01 + thick / 2 + (h - seat - pad + 0.02) * Math.sin(rad)], [each - 0.02, (h - seat - pad + 0.02 - (thick / 2) * Math.sin(rad)) / Math.cos(rad), thick], {tilt: lean});
+    }
+    return m;
+}
+/** A low table to go with the lounge seats: a slatted top on a frame of wood, or on a slim one of square tube. */
+function loungeTable({w, d, h}: ItemSize, p: Params): Model {
+    const m = new Model(), f = m.slot('wood'), metal = p.frame === 'metal', t = metal ? 0.03 : 0.07, top = 0.022, X = w / 2 - t / 2 - (metal ? 0 : 0.02), Z = d / 2 - t / 2 - (metal ? 0 : 0.02);
+    m.slot('top').slats([0, h - top, 0], [w, top, d], Math.max(3, Math.round(d / 0.09)), 'z', {gap: 0.005});
+    for (const a of [-1, 1]) {
+        for (const b of [-1, 1]) f.box([a * X, 0, b * Z], [t, h - top, t], SHARP);
+        f.box([a * X, h - top - t, 0], [t, t, 2 * Z - t], SHARP).box([0, h - top - t, a * Z], [2 * X - t, t, t], SHARP);
+        if (metal) f.box([a * X, 0, 0], [t, t * 0.6, 2 * Z - t], SHARP);
     }
     return m;
 }
@@ -278,17 +313,6 @@ function greenhouse({w, d, h}: ItemSize): Model {
 
 // ---- useful things ----
 
-function bin({w, d, h}: ItemSize): Model {
-    const m = new Model(), b = m.slot('body'), back = -d / 2;
-    b.extrude([0, 0, 0], [[back + 0.1, 0.05], [d / 2 - 0.14, 0.05], [d / 2 - 0.03, h - 0.09], [back + 0.07, h - 0.09]], w - 0.05, {axis: 'x', r: 0.02});
-    m.slot('lid').extrude([0, h - 0.09, 0], [[back + 0.05, 0], [d / 2, 0], [d / 2, 0.03], [back + 0.12, 0.09], [back + 0.05, 0.07]], w, {axis: 'x', r: 0.008});
-    b.cylinder([-w * 0.42, h - 0.06, back + 0.018], 0.018, w * 0.84, {roll: 90, seg: 12});
-    for (const a of [-1, 1]) {
-        b.box([a * w * 0.36, h - 0.1, back + 0.05], [0.03, 0.07, 0.09]);
-        m.slot('rubber').cylinder([a * (w / 2 - 0.03) - 0.02, 0.1, back + 0.115], 0.1, 0.04, {roll: 90, seg: 20});
-    }
-    return m;
-}
 function binStore({w, d, h}: ItemSize): Model {
     const m = new Model(), n = Math.max(1, Math.round(w / 0.66)), f = m.slot('frame'), each = w / n;
     f.box([0, h - 0.04, 0], [w, 0.04, d]).box([0, 0, -d / 2 + 0.01], [w, h - 0.04, 0.02], SHARP);
@@ -414,6 +438,10 @@ function car({w, d, h}: ItemSize, p: Params): Model {
 }
 // ---- the list ----
 
+const FRAMES = choice('frame', 'Gestell', 'Frame', [['wood', 'Holz', 'Wood'], ['metal', 'Schlankes Metallgestell', 'Slim metal frame']]);
+/** on the metal frame: black tube and light grey cushions, as long as nobody chose otherwise */
+const slim = (p: Params): Record<string, Finish> => (p.frame === 'metal' ? {wood: painted('#26282a'), fabric: fabric('#cfd0cd')} : {});
+
 const out = (t: Omit<ItemType, 'category' | 'mount' | 'build'> & Partial<Pick<ItemType, 'mount' | 'category'>> & {make(s: ItemSize, p: Params): Model}): ItemType => {
     const {make, ...rest} = t;
     return {category: 'outdoor', mount: 'floor', ...rest, build: (s, p) => make(s, p).parts()};
@@ -435,8 +463,13 @@ export const outdoor: ItemType[] = [
     out({
         id: 'garden-lounge', name: {de: 'Loungesofa', en: 'Lounge sofa'}, keywords: ['lounge', 'terrasse', 'sofa', 'sessel', 'outdoor sofa'], ...span({w: 2, d: 0.85, h: 0.72}, {w: 0.75, d: 0.75, h: 0.65}, {w: 3.2, d: 1, h: 0.85}), snapBack: true,
         sizes: [{label: '1', size: {w: 0.9, d: 0.85, h: 0.72}}, {label: '2', size: {w: 1.68, d: 0.85, h: 0.72}}, {label: '3', size: {w: 2.4, d: 0.85, h: 0.72}}],
-        params: [choice('arms', 'Armlehnen', 'Arms', [['both', 'Beide', 'Both'], ['left', 'Links', 'Left'], ['right', 'Rechts', 'Right'], ['none', 'Ohne', 'None']])],
-        slots: [WOOD(TEAK), CUSHION('#d5cfc2')], make: lounge, symbol: ({w, d}) => { const n = Math.max(1, Math.round((w - 0.18) / 0.75)); return new Plan().body(rectPath(0, 0, w, d, 0.02)).soft(...range(n).map(i => rectPath((i - (n - 1) / 2) * ((w - 0.18) / n), 0.1, (w - 0.18) / n - 0.02, d - 0.26, 0.05))).paths; },
+        params: [choice('arms', 'Armlehnen', 'Arms', [['both', 'Beide', 'Both'], ['left', 'Links', 'Left'], ['right', 'Rechts', 'Right'], ['none', 'Ohne', 'None']]), FRAMES],
+        wears: slim, slots: [slot('wood', 'Gestell', 'Frame', TEAK), CUSHION('#d5cfc2')], make: lounge, symbol: ({w, d}) => { const n = Math.max(1, Math.round((w - 0.18) / 0.75)); return new Plan().body(rectPath(0, 0, w, d, 0.02)).soft(...range(n).map(i => rectPath((i - (n - 1) / 2) * ((w - 0.18) / n), 0.1, (w - 0.18) / n - 0.02, d - 0.26, 0.05))).paths; },
+    }),
+    out({
+        id: 'garden-lounge-table', name: {de: 'Loungetisch', en: 'Lounge table'}, keywords: ['lounge', 'terrasse', 'couchtisch', 'beistelltisch', 'gartentisch', 'niedrig', 'coffee table', 'low table'], ...span({w: 1, d: 0.55, h: 0.34}, {w: 0.4, d: 0.4, h: 0.22}, {w: 1.8, d: 1, h: 0.5}), surface: 1,
+        params: [FRAMES], wears: slim, slots: [slot('wood', 'Gestell', 'Frame', TEAK), slot('top', 'Platte', 'Top', TEAK)], make: loungeTable,
+        symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.01)).line(...range(3).map(i => linePath([-w / 2, ((i + 1) / 4 - 0.5) * d], [w / 2, ((i + 1) / 4 - 0.5) * d]))).paths,
     }),
     out({
         id: 'sunlounger', name: {de: 'Sonnenliege', en: 'Sun lounger'}, keywords: ['liege', 'pool', 'sunbed'], ...span({w: 0.68, d: 1.98, h: 0.82}, {w: 0.6, d: 1.8, h: 0.34}, {w: 0.9, d: 2.2, h: 0.95}),
@@ -480,12 +513,12 @@ export const outdoor: ItemType[] = [
         slots: [WOOD(LARCH), slot('slide', 'Rutsche', 'Slide', plastic('#3d7fa0'))], make: slide, symbol: ({w, d}) => { const t = Math.min(1, d * 0.36); return new Plan().body(rectPath(0, -d / 2 + t / 2, w, t)).soft(rectPath(0, t / 2, Math.min(0.48, w - 0.2), d - t, 0.03)).paths; },
     }),
     out({
-        id: 'pergola', name: {de: 'Pergola', en: 'Pergola'}, keywords: ['terrassenüberdachung', 'laube', 'rankgerüst', 'arbour'], ...span({w: 3.5, d: 3, h: 2.5}, {w: 1.5, d: 1.5, h: 2.1}, {w: 8, d: 6, h: 3.5}), params: [flag('shade', 'Sonnensegel', 'Shade cloth', false), flag('wall', 'Links an der Hauswand', 'Left side on a wall', false)],
+        id: 'pergola', shelter: true, name: {de: 'Pergola', en: 'Pergola'}, keywords: ['terrassenüberdachung', 'laube', 'rankgerüst', 'arbour'], ...span({w: 3.5, d: 3, h: 2.5}, {w: 1.5, d: 1.5, h: 2.1}, {w: 8, d: 6, h: 3.5}), params: [flag('shade', 'Sonnensegel', 'Shade cloth', false), flag('wall', 'Links an der Hauswand', 'Left side on a wall', false)],
         slots: [frame(LARCH), slot('cloth', 'Segel', 'Cloth', fabric('#e6e0d2'))], make: (s, p) => shelter(s, p, true),
         symbol: ({w, d}) => { const n = Math.max(2, Math.round(w / 0.5)); return new Plan().dash(rectPath(0, 0, w, d), ...range(n - 1).map(i => linePath([-w / 2 + ((i + 1) * w) / n, -d / 2], [-w / 2 + ((i + 1) * w) / n, d / 2]))).paths; },
     }),
     out({
-        id: 'carport', name: {de: 'Carport', en: 'Carport'}, keywords: ['auto', 'stellplatz', 'überdachung', 'unterstand', 'car'], ...span({w: 3.5, d: 5.5, h: 2.5}, {w: 2.4, d: 2, h: 2.2}, {w: 8, d: 9, h: 3.5}), sizes: [{label: '1 Auto', size: {w: 3.5, d: 5.5, h: 2.5}}, {label: '2 Autos', size: {w: 6, d: 5.5, h: 2.6}}],
+        id: 'carport', shelter: true, name: {de: 'Carport', en: 'Carport'}, keywords: ['auto', 'stellplatz', 'überdachung', 'unterstand', 'car'], ...span({w: 3.5, d: 5.5, h: 2.5}, {w: 2.4, d: 2, h: 2.2}, {w: 8, d: 9, h: 3.5}), sizes: [{label: '1 Auto', size: {w: 3.5, d: 5.5, h: 2.5}}, {label: '2 Autos', size: {w: 6, d: 5.5, h: 2.6}}],
         slots: [frame(LARCH), slot('roof', 'Dach', 'Roof', painted('#4a4d50'))], make: (s, p) => shelter(s, p, false), symbol: ({w, d}) => new Plan().dash(rectPath(0, 0, w, d), linePath([-w / 2, -d / 2], [w / 2, d / 2]), linePath([-w / 2, d / 2], [w / 2, -d / 2])).paths,
     }),
     out({
@@ -498,11 +531,9 @@ export const outdoor: ItemType[] = [
         slots: [frame(painted('#5d6b62')), slot('glass', 'Glas', 'Glass', plain('glass')), slot('soil', 'Beete', 'Beds', {material: 'soil'})], make: greenhouse, symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d)).line(linePath([0, -d / 2], [0, d / 2])).soft(rectPath(-w * 0.33, 0, w * 0.26, d - 0.14), rectPath(w * 0.33, 0, w * 0.26, d - 0.14)).paths,
     }),
     out({
-        id: 'bin', name: {de: 'Mülltonne', en: 'Wheelie bin'}, keywords: ['müll', 'tonne', 'abfall', 'restmüll', 'biotonne', 'waste', 'trash'], ...span({w: 0.58, d: 0.73, h: 1.07}, {w: 0.45, d: 0.5, h: 0.9}, {w: 1.3, d: 1, h: 1.4}), snapBack: true,
-        slots: [slot('body', 'Tonne', 'Bin', plastic('#3f4244', 'matt')), slot('lid', 'Deckel', 'Lid', plastic('#3f4244', 'matt')), slot('rubber', 'Räder', 'Wheels', plastic('#222324', 'matt'))], make: bin, symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.04)).line(linePath([-w / 2, -d / 2 + 0.1], [w / 2, -d / 2 + 0.1])).paths,
-    }),
-    out({
-        id: 'bin-store', name: {de: 'Mülltonnenbox', en: 'Bin store'}, keywords: ['müll', 'tonne', 'abfall', 'mülltonnenhaus', 'waste'], ...span({w: 1.95, d: 0.85, h: 1.25}, {w: 0.7, d: 0.75, h: 1.1}, {w: 3.4, d: 1, h: 1.5}), snapBack: true, slots: [WOOD(LARCH), frame(DARK)], make: binStore,
+        id: 'bin-store', name: {de: 'Mülltonnenbox', en: 'Bin store'}, keywords: ['müll', 'tonne', 'abfall', 'mülltonnenhaus', 'waste'], ...span({w: 1.95, d: 0.85, h: 1.25}, {w: 0.6, d: 0.62, h: 1.05}, {w: 3.4, d: 1.1, h: 1.5}), snapBack: true, slots: [WOOD(LARCH), frame(DARK)], make: binStore,
+        // a compartment is 4 cm narrower than its share of the width: these take the bins of EN 840 with a hand's breadth of air
+        sizes: [{label: '2 × 120 l', size: {w: 1.2, d: 0.68, h: 1.12}}, {label: '3 × 120 l', size: {w: 1.8, d: 0.68, h: 1.12}}, {label: '1 × 240 l', size: {w: 0.7, d: 0.85, h: 1.25}}, {label: '2 × 240 l', size: {w: 1.36, d: 0.85, h: 1.25}}, {label: '3 × 240 l', size: {w: 1.95, d: 0.85, h: 1.25}}, {label: '2 × 360 l', size: {w: 1.42, d: 0.98, h: 1.28}}],
         symbol: ({w, d}) => { const n = Math.max(1, Math.round(w / 0.66)); return new Plan().body(rectPath(0, 0, w, d)).line(...range(n - 1).map(i => linePath([-w / 2 + ((i + 1) * w) / n, -d / 2], [-w / 2 + ((i + 1) * w) / n, d / 2]))).paths; },
     }),
     out({

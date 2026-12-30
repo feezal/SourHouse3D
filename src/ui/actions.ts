@@ -1,11 +1,13 @@
 // The shell's own actions (view, layout, theme, language, storeys to walk through) and the settings that outlive a reload.
 import type {Action, Editor, KeptSettings, Settings} from '../app/editor.ts';
 import {levelOf} from '../model/doc.ts';
+import type {Item} from '../model/types.ts';
 import {addLevel, removeLevel} from '../model/commands/index.ts';
 import {language, setLanguage, t} from '../i18n/index.ts';
 import {planSvg} from '../plan2d/export.ts';
 import {registerObjectActions} from './object-actions.ts';
 import {replaceable, startReplacing} from './replacing.ts';
+import {placeLike} from './start.ts';
 import {PHONE, getPrefs, insistInspector, setPrefs} from './base.ts';
 import type {PanelId} from './dock.ts';
 
@@ -18,6 +20,9 @@ function applyTheme(theme: Settings['theme']): void {
     document.documentElement.dataset['theme'] = dark ? 'dark' : 'light';
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
 }
+
+/** the one piece that is selected: another one like it can be placed */
+const another = (editor: Editor): Item | undefined => (editor.store.selection.length === 1 && editor.store.selection[0]!.kind === 'item' ? editor.store.doc.items[editor.store.selection[0]!.id] : undefined);
 
 /** What the shell asks of itself; the actions call it. */
 export interface ShellHost {
@@ -116,7 +121,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
             setPrefs({inspector: !getPrefs().inspector});
             if (getPrefs().inspector) host.front('inspector');
         }},
-        {id: 'view.catalog', label: 'ui.catalog', icon: 'item', group: 'view', checked: () => host.panel() === 'catalog', run: () => host.setPanel('catalog'), show: () => host.openPanel('catalog')},
+        {id: 'view.catalog', label: 'ui.catalog', words: 'ui.catalog.words', icon: 'item', group: 'view', checked: () => host.panel() === 'catalog', run: () => host.setPanel('catalog'), show: () => host.openPanel('catalog')},
         {id: 'view.materials', label: 'ui.materials', icon: 'paint', group: 'view', checked: () => host.panel() === 'materials', run: () => host.setPanel('materials'), show: () => host.openPanel('materials')},
         {id: 'view.panels.reset', label: 'dock.reset', words: 'dock.reset.words', icon: 'panel', group: 'view', enabled: () => host.arranged, run: () => host.resetPanels()},
         {id: 'view.levels.fold', label: 'ui.level.bar.fold', words: 'ui.level.bar.words', icon: 'layers', group: 'view', checked: () => getPrefs().levelBarFolded, run: () => setPrefs({levelBarFolded: !getPrefs().levelBarFolded})},
@@ -128,6 +133,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
             host.openPanel('catalog');
             startReplacing(editor, !there);
         }},
+        {id: 'edit.another', label: 'edit.another', words: 'edit.another.words', icon: 'plus', group: 'object', enabled: () => another(editor) !== undefined, run: () => { const i = another(editor); if (i) placeLike(editor, i); }},
         {id: 'level.rename', label: 'level.rename', icon: 'edit', group: 'level', run: () => host.rename('level')},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},

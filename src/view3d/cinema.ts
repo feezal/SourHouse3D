@@ -47,10 +47,10 @@ export class Cinema {
     #shown = '';
 
     /** `power`: how bright white is beside daylight. True when the scene looks different now. */
-    sync(doc: HomeDoc, on: boolean, power: number, shows: (levelId: Id) => boolean, lift: (levelId: Id) => number): boolean {
+    sync(doc: HomeDoc, on: boolean, power: number, shows: (levelId: Id) => boolean, lift: (levelId: Id) => number, there: (id: Id) => boolean = () => true): boolean {
         const beams = on ? Object.values(doc.items).flatMap(i => {
-            const b = isProjector(i) && !i.hidden && shows(i.levelId) ? beamOf(doc, i) : null, level = doc.levels.find(l => l.id === i.levelId);
-            return b?.screen && level ? [{b, base: level.elevation + lift(level.id)}] : [];
+            const b = isProjector(i) && !i.hidden && there(i.id) && shows(i.levelId) ? beamOf(doc, i) : null, level = doc.levels.find(l => l.id === i.levelId);
+            return b?.screen && there(b.screen.id) && level ? [{b, base: level.elevation + lift(level.id)}] : [];
         }) : [];
         const key = beams.length ? JSON.stringify([beams, power.toFixed(3)]) : '';
         if (key === this.#shown) return false;

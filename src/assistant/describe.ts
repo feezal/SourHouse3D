@@ -4,10 +4,13 @@ import {allItemTypes, itemType} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
 import {plugsOf} from '../catalog/charging.ts';
+import {stemOf} from '../catalog/on-roofs.ts';
+import {standsInRoof} from '../geom/on-roof.ts';
 import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {lampsOf, lightName} from '../io/entities.ts';
+import {dormerPlaces} from '../geom/dormer-windows.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
@@ -16,8 +19,8 @@ import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
-import {onLevel} from '../model/doc.ts';
-import type {Coat, HomeDoc, Note, Id, Pt, Roof, Room, Zone, ZoneSlope} from '../model/types.ts';
+import {onLevel, windowInDormer} from '../model/doc.ts';
+import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Note, Id, Pt, Roof, RoofFoot, Room, Zone, ZoneSlope} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -77,9 +80,19 @@ function roofText(doc: HomeDoc, r: Roof, refs: Refs): string {
     // one word and one pitch say it all as long as no side is a case of its own
     const sides = kind && pitches.length < 2 ? '' : `, sides from the first point on: ${r.edges.map(e => (e.type === 'gable' ? 'gable' : `${id(e.type)} ${n(e.pitch)}°`)).join(', ')}`;
     return `Roof ${refs.name('roof', r.id)} ${kind ?? 'mixed'} over ${box && !sides ? `${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : r.footprint.map(at).join(' ')}, eave ${n(r.eave)} above this floor`
-        + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${sides}`
-        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.fasciaColor ? `, trim ${finishText(r.fasciaColor)}` : ''}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}`
+        + `${r.kneeInside === undefined ? '' : `, knee wall inside ${n(r.kneeInside)}`}${ridge ? `, ridge ${n(ridge.height)}` : ''}, pitch ${pitches.join('/')}°${r.mansard ? `, from ${n(r.mansard.height)} above the eave ${n(r.mansard.pitch)}°` : ''}${footText(r)}${sides}`
+        + `, thickness ${n(r.thickness)}, overhang ${n(r.overhang)}/${n(r.overhangGable)} at gables, ${finishText(r.covering)}${r.fasciaColor ? `, trim ${finishText(r.fasciaColor)}` : ''}${r.gutters === false ? ', no gutters' : r.downpipes ? ', with downpipes' : ''}${r.snowGuards ? `, snow guards ${r.snowGuards}` : ''}`
         + (groundRoofs(doc).has(r.id) ? '; begins at the ground with nothing under it, so it counts as a drive or ramp of the garden and not as a roof: always shown, and drawn as a surface on the plan' : '');
+}
+
+const footText = ({foot}: {foot?: RoofFoot}): string => (foot ? `, flared foot ${n(foot.width)} wide, ${n(foot.pitch)}° at the eave` : '');
+/** The windows of a dormer in their order, which is how set_dormer knows them; what is built otherwise than asked for says so. */
+export function dormerWindowsText(doc: HomeDoc, dormerId: Id): string {
+    const all = dormerPlaces(doc, dormerId);
+    if (!all.length) return doc.dormers[dormerId]?.window ? '' : ', no window';
+    return `; ${all.length === 1 ? 'window' : `${all.length} windows`} (at: from the middle of the front to the right, seen from outside): ${all.map(({window: w, wish, built, limited}, i) =>
+        `${all.length === 1 ? '' : `${i + 1}. `}at ${n(wish.at)} ${n(w.width)}×${n(w.height)} sill ${n(wish.sill)}, ${w.sashes} ${w.sashes === 1 ? 'sash' : 'sashes'}${w.panes ? `, panes ${w.panes.join('×')}` : ''}${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}`
+        + `${w.shutter ? `, shutter ${id(w.shutter.kind)}${w.shutter.color ? ` ${id(w.shutter.color)}` : ''} closed ${n(w.shutter.closed ?? 0)}` : ''}${limited ? (built ? ` [does not fit, built as ${n(built.width)}×${n(built.height)} at ${n(built.at)} sill ${n(built.sill)}]` : ' [no room, not built]') : ''}`).join('; ')}`;
 }
 
 function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
@@ -115,13 +128,12 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         const par = [...params(kind ? Object.fromEntries(Object.entries(i.params ?? {}).filter(([k]) => k !== kind.param)) : i.params), ...(made ? [`${kind.param}="${writeGrid(made)}"`] : [])].join(' ');
         const plugs = plugsText(doc, i.id, refs);
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its candles are a lamp called ${said(lightName(i))}` : ''}${plugs ? `, ${plugs}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${aboveRoof(doc, i)}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its candles are a lamp called ${said(lightName(i))}` : ''}${plugs ? `, ${plugs}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         out.push(roofText(doc, r, refs));
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) {
-            const w = x.window;
-            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${w ? `, window ${n(w.width)}×${n(w.height)}, ${w.sashes} sashes${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}` : ''}`);
+            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${x.covering ? `, covering ${finishText(x.covering)}` : ''}${x.cheeks ? `, cheeks ${finishText(x.cheeks)}` : ''}${x.fasciaColor ? `, trim ${finishText(x.fasciaColor)}` : ''}${x.overhang === undefined ? '' : `, overhang ${n(x.overhang)}`}${x.overhangGable === undefined ? '' : `, overhang_front ${n(x.overhangGable)}`}${footText(x)}${dormerWindowsText(doc, x.id)}`);
         }
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) {
             const up = (x.sill - r.eave) / Math.tan(rad(Math.max(1, r.edges[x.edge]?.pitch ?? 45)));
@@ -145,6 +157,11 @@ const storeyHead = (doc: HomeDoc, l: HomeDoc['levels'][number], refs: Refs, curr
     `## Storey ${refs.name('level', l.id)} ${said(l.name)}: floor at ${n(l.elevation)}, clear height ${n(l.height)}, floor ${n(l.slab)} thick${l.id === current ? ' (the one on the screen)' : ''}`;
 const houseHead = (doc: HomeDoc): string => `House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}.`;
 
+/** A chimney in a roof: how far it stands out of it, in the words of the field that sets it. */
+function aboveRoof(doc: HomeDoc, i: Item): string {
+    const s = itemType(i.type)?.inRoof ? standsInRoof(doc, stemOf(i)) : null;
+    return s ? `, above_roof ${n(Math.round((s.top - s.high) * 1000) / 1000)}` : '';
+}
 export function paramText(p: ParamSpec): string {
     if (p.type === 'number') return `${p.id}=${p.min}..${p.max}(${p.default})`;
     const all = p.type === 'boolean' ? ['true', 'false'] : p.options.map(o => o.value), usual = String(p.default);
@@ -255,8 +272,11 @@ export function outline(doc: HomeDoc, refs: Refs, full?: Id): string {
 }
 
 /** One line about what is selected, so that "this wall" means something. */
-export function selectionText(doc: HomeDoc, refs: Refs, sel: readonly {kind: Parameters<Refs['name']>[0]; id: Id}[]): string {
-    return sel.slice(0, 20).map(r => {
+export function selectionText(doc: HomeDoc, refs: Refs, sel: readonly EntityRef[]): string {
+    return sel.slice(0, 20).map(({kind, id}) => {
+        const win = kind === 'dormerWindow' ? windowInDormer(doc, id) : null;
+        if (win) return `${refs.name('dormer', win.dormer.id)} (its window ${win.index + 1})`;
+        const r = {kind: kind as EntityKind, id};
         const i = r.kind === 'item' ? doc.items[r.id] : undefined, w = r.kind === 'wall' ? doc.walls[r.id] : undefined, room = r.kind === 'room' ? doc.rooms[r.id] : undefined;
         const more = i ? ` (${typeName(i.type)} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
         return refs.name(r.kind, r.id) + more;

@@ -33,9 +33,9 @@ const select = (page: Page, id: string) => page.evaluate(id => window.sourhouse.
 test('what comes flat-packed is found together, by its own word and by what it is', async ({page}) => {
     const errors = await room(page);
     await page.locator('sh-tool-rail [data-tool=item]').click();
-    const panel = page.locator('sh-catalog-panel'), tiles = panel.locator('[data-item]'), all = await tiles.count();
-    await panel.locator('[data-category=flatpack]').click();
-    await expect(panel.locator('[data-category=flatpack]')).toHaveAttribute('aria-checked', 'true');
+    const panel = page.locator('sh-catalog-panel'), tiles = panel.locator('.tile'), all = await page.evaluate(async () => (await import(/* @vite-ignore */ '/src/catalog/index.ts' as string) as {allItemTypes(): unknown[]}).allItemTypes().length);
+    await panel.locator('[data-mark=flatpack]').click();
+    await expect(panel.locator('.crumb b')).toHaveText('Mitnahmemöbel');
     for (const id of ['bookcase-modular', 'cube-shelf', 'sofa-bed', 'picture-ledge', 'basket-shelf']) await expect(panel.locator(`[data-item=${id}]`)).toHaveCount(1);
     await expect(panel.locator('[data-item=toilet]')).toHaveCount(0);
     await expect(panel.locator('.empty')).toHaveCount(0);

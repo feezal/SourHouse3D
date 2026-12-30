@@ -72,7 +72,12 @@ export class AppShell extends ShElement {
             :host([chat]) sh-top-bar, :host([chat]) sh-status-bar, :host([chat]) .main > :not(sh-assistant-panel, .stage), :host([chat]) .stage > :not(sh-toasts) { display: none; }
             /* only its notes are left, over the conversation */
             :host([chat]) .stage { position: absolute; inset: 0; z-index: 14; pointer-events: none; }
-            sh-catalog-panel, sh-materials-panel { position: absolute; left: var(--sh-rail); top: 0; bottom: 0; z-index: 12; width: calc(100% - var(--sh-rail)); box-shadow: var(--sh-shadow-2); }
+            sh-materials-panel { position: absolute; left: var(--sh-rail); top: 0; bottom: 0; z-index: 12; width: calc(100% - var(--sh-rail)); box-shadow: var(--sh-shadow-2); }
+            /* the catalogue is a sheet from below: the plan stays in sight above it, and while a piece is placed only a strip of it is left */
+            sh-catalog-panel { position: absolute; left: var(--sh-rail); right: 0; bottom: 0; z-index: 12; width: auto; height: 58%; border-right: 0; border-top: 1px solid var(--sh-border); border-left: 1px solid var(--sh-border);
+                border-radius: var(--sh-radius-lg) 0 0 0; box-shadow: var(--sh-shadow-3); }
+            sh-catalog-panel[tall] { height: 100%; border-radius: 0; border-top: 0; }
+            sh-catalog-panel[folded] { height: auto; }
             sh-inspector { position: absolute; left: 0; right: 0; bottom: 0; z-index: 14; width: auto; height: 46%; border-left: 0; border-top: 1px solid var(--sh-border);
                 border-radius: var(--sh-radius-lg) var(--sh-radius-lg) 0 0; box-shadow: var(--sh-shadow-3); }
         }
@@ -192,8 +197,8 @@ export class AppShell extends ShElement {
             if (this.panel && id && !['select', 'item', 'paint'].includes(id)) this.panel = null;
             if (id === 'item' && !(this.editor.tool?.options as {type?: string} | undefined)?.type) this.panel = 'catalog';
             if (id === 'paint' && this.panel !== 'materials') this.panel = 'materials';
-            // on a phone the catalogue covers the plan: a chosen piece puts it away
-            if (id === 'item' && PHONE?.matches) this.panel = null;
+            // on a phone a chosen piece folds the catalogue to a strip: the plan is free to put it down, and the next piece is one tap away
+            if (id === 'item' && PHONE?.matches && this.panel === 'catalog') this.#folded = (this.editor.tool?.options as {type?: string} | undefined)?.type !== undefined;
         }
         this.requestUpdate();
     }
@@ -270,7 +275,10 @@ export class AppShell extends ShElement {
     }
     /** the category the catalogue was asked to open at */
     #category = '';
+    /** on a phone: only a strip of the catalogue is shown, while a piece is put down */
+    #folded = false;
     #setPanel(p: Panel): void {
+        this.#folded = false;
         if (p !== 'catalog') this.#category = '';
         const was = this.panel;
         this.panel = p;
@@ -339,7 +347,8 @@ export class AppShell extends ShElement {
             <div class="main ${dock.carrying ? 'carrying' : ''}" @sh-panel=${(e: CustomEvent<Panel>) => this.#setPanel(e.detail)} @sh-category=${(e: CustomEvent<string>) => { this.#category = e.detail; this.requestUpdate(); }}>
                 <sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>
                 ${panel ? dock.knob('side') : nothing}
-                ${panel === 'catalog' ? html`<sh-catalog-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor} .start=${this.#category}></sh-catalog-panel>` : nothing}
+                ${panel === 'catalog' ? html`<sh-catalog-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor} .start=${this.#category}
+                    ?folded=${phone && this.#folded} @sh-unfold=${() => { this.#folded = false; this.requestUpdate(); }}></sh-catalog-panel>` : nothing}
                 ${panel === 'materials' ? html`<sh-materials-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor}></sh-materials-panel>` : nothing}
                 <div class="stage" data-layout=${layout} @sh-menu=${(e: CustomEvent<MenuAsk>) => this.#menu(e.detail, {x: e.detail.pointer.clientX, y: e.detail.pointer.clientY})} style="${phone ? '' : dock.stage()} --split: ${prefs.split}; --mid: ${layout === 'split' ? prefs.split / 2 : 0.5}; --room: ${layout === 'split' ? prefs.split : 1}">
                     <sh-plan .editor=${editor}></sh-plan>

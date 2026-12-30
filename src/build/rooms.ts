@@ -2,7 +2,7 @@
 import type {Finish, Level, Pt, Room} from '../model/types.ts';
 import {DEFAULTS, levelAbove} from '../model/doc.ts';
 import {faceAxes, MeshBuilder, norm3, type V3} from '../geom/mesh.ts';
-import {centroid, pointInPolygon, signedArea} from '../geom/vec.ts';
+import {centroid, lineIntersect, pointInPolygon, signedArea} from '../geom/vec.ts';
 import {drawnRooms, floorsOver, isBelowStorey, levelRooms, levelThresholds, thresholdStrip} from '../geom/rooms.ts';
 import {hangs} from '../geom/hanging.ts';
 import {levelGraph} from '../geom/walls.ts';
@@ -32,26 +32,46 @@ function lay(b: MeshBuilder, t: Triangles, height: (p: Pt) => number, n: V3): vo
         else b.triangle(a, c, d);
     }
 }
-/** A vertical band along a closed line from y0 to y1; it looks outwards (or into the ring with `inwards`). */
-function band(b: MeshBuilder, ring: readonly Pt[], y0: number, y1: number, inwards = false): void {
+/** Where a band is the face of something: only there it is built. `cuts`: the outlines at which that may change along the line. */
+interface Backing { cuts: Rings; solid(behind: Pt): boolean }
+/**
+ * A vertical band along a closed line from y0 to y1; it looks outwards (or into the ring with `inwards`). With `backing`, only the
+ * stretches that have something behind them: the edge of a slab does not go on across a hole in it, nor a hole's side beyond the slab.
+ */
+function band(b: MeshBuilder, ring: readonly Pt[], y0: number, y1: number, inwards = false, backing?: Backing): void {
     const cw = signedArea(ring) > 0;
     let run = 0;
     for (let i = 0; i < ring.length; i++) {
-        const p = ring[i]!, q = ring[(i + 1) % ring.length]!, l = Math.hypot(q.x - p.x, q.y - p.y);
-        if (l < 1e-6) continue;
+        const p0 = ring[i]!, q0 = ring[(i + 1) % ring.length]!, l0 = Math.hypot(q0.x - p0.x, q0.y - p0.y);
+        if (l0 < 1e-6) continue;
         // a clockwise ring on the plan has its outside to the left of the way round
-        let nx = (q.y - p.y) / l, nz = -(q.x - p.x) / l;
+        let nx = (q0.y - p0.y) / l0, nz = -(q0.x - p0.x) / l0;
         if (cw === inwards) { nx = -nx; nz = -nz; }
-        const n: V3 = [nx, 0, nz];
-        const a = b.vertex([p.x, y0, p.y], n, run, y0), c = b.vertex([q.x, y0, q.y], n, run + l, y0);
-        const d = b.vertex([q.x, y1, q.y], n, run + l, y1), f = b.vertex([p.x, y1, p.y], n, run, y1);
-        // which way round looks along n?
-        const front = (q.x - p.x) * nz - (q.y - p.y) * nx > 0;
-        if (front) { b.triangle(a, c, d); b.triangle(a, d, f); }
-        else { b.triangle(a, d, c); b.triangle(a, f, d); }
-        run += l;
+        const n: V3 = [nx, 0, nz], at = [0, 1];
+        if (backing) {
+            const d = {x: q0.x - p0.x, y: q0.y - p0.y};
+            for (const r of backing.cuts) for (let k = 0; k < r.length; k++) {
+                const e = r[k]!, f = r[(k + 1) % r.length]!, x = lineIntersect(p0, d, e, {x: f.x - e.x, y: f.y - e.y});
+                if (x && x.u > -1e-9 && x.u < 1 + 1e-9 && x.t * l0 > 1e-5 && (1 - x.t) * l0 > 1e-5) at.push(x.t);
+            }
+            at.sort((x, y) => x - y);
+        }
+        for (let k = 1; k < at.length; k++) {
+            const t0 = at[k - 1]!, t1 = at[k]!, l = (t1 - t0) * l0, m = (t0 + t1) / 2;
+            if (l < 1e-5) continue;
+            if (backing && !backing.solid({x: p0.x + (q0.x - p0.x) * m - nx * 0.001, y: p0.y + (q0.y - p0.y) * m - nz * 0.001})) continue;
+            const p = {x: p0.x + (q0.x - p0.x) * t0, y: p0.y + (q0.y - p0.y) * t0}, q = {x: p0.x + (q0.x - p0.x) * t1, y: p0.y + (q0.y - p0.y) * t1}, u = run + t0 * l0;
+            const a = b.vertex([p.x, y0, p.y], n, u, y0), c = b.vertex([q.x, y0, q.y], n, u + l, y0);
+            const d = b.vertex([q.x, y1, q.y], n, u + l, y1), f = b.vertex([p.x, y1, p.y], n, u, y1);
+            // which way round looks along n?
+            const front = (q.x - p.x) * nz - (q.y - p.y) * nx > 0;
+            if (front) { b.triangle(a, c, d); b.triangle(a, d, f); }
+            else { b.triangle(a, d, c); b.triangle(a, f, d); }
+        }
+        run += l0;
     }
 }
+const within = (p: Pt, rings: Rings): boolean => rings.some(r => pointInPolygon(p, r));
 const without = (rings: Rings, holes: Rings): Triangles =>
     region([rings, ...holes.map(h => [h])], i => {
         if (!i[0]) return false;
@@ -109,7 +129,8 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
         const slab = new MeshBuilder();
         // like a storey's slab: what is below may have its ceiling in just this plane
         const low = e - s.level.slab + GAP;
-        for (const r of rings) band(slab, r, low, e, r !== room.polygon);
+        // its edge ends where a stair comes up through it
+        for (const r of rings) band(slab, r, low, e, r !== room.polygon, holes.length ? {cuts: holes, solid: p => !within(p, holes)} : undefined);
         lay(slab, without(rings, holes), () => low, [0, -1, 0]);
         part('slab', 'slab', slab, SLAB);
         return parts;
@@ -135,9 +156,10 @@ export interface HoleLining { finish: Finish; roomId: string }
 
 /**
  * The slab of a level: its underside (`slab:<level>`) and the sides of the holes in it (`slab:<level>:holes`), which are
- * painted like the ceiling of the room below and are picked as that ceiling.
+ * painted like the ceiling of the room below and are picked as that ceiling. `drawn`: the rooms drawn by hand there, whose
+ * slabs the holes cut too.
  */
-export function slabParts(level: Pick<Level, 'id' | 'elevation' | 'slab'>, exteriors: Rings, holes: Rings, lowest: boolean, roomId: string, lining: HoleLining | null = null, edges: Rings = []): Part[] {
+export function slabParts(level: Pick<Level, 'id' | 'elevation' | 'slab'>, exteriors: Rings, holes: Rings, lowest: boolean, roomId: string, lining: HoleLining | null = null, edges: Rings = [], drawn: Rings = []): Part[] {
     if (exteriors.length === 0 || level.slab <= 0) return [];
     const b = new MeshBuilder(), e = level.elevation, parts: Part[] = [];
     // no edge band: the outer walls come down over the edge
@@ -146,7 +168,9 @@ export function slabParts(level: Pick<Level, 'id' | 'elevation' | 'slab'>, exter
     for (const r of edges) band(b, r, e - level.slab, e);
     if (!b.empty) parts.push({key: `slab:${level.id}`, ref: {kind: 'room', id: roomId, part: 'slab'}, levelId: level.id, role: 'slab', mesh: b.build(), finish: SLAB});
     const sides = new MeshBuilder();
-    for (const h of holes) band(sides, h, e - level.slab, e, true);
+    // a hole that reaches out over the edge of the house or of a terrace has sides only as far as there is a slab to cut
+    const floor = [...exteriors, ...drawn];
+    for (const h of holes) band(sides, h, e - level.slab, e, true, {cuts: floor, solid: p => within(p, floor)});
     if (!sides.empty) {
         parts.push({
             key: `slab:${level.id}:holes`, ref: lining ? {kind: 'room', id: lining.roomId, part: 'ceiling'} : {kind: 'room', id: roomId, part: 'slab'},
@@ -251,15 +275,17 @@ export function buildRooms(ctx: BuildContext): void {
             const room = below.find(r => r.auto && pointInPolygon(c, r.polygon)) ?? below.find(r => r.auto);
             if (room) lining = {finish: room.ceiling, roomId: room.id};
         }
-        ctx.parts.push(...cache.get(`slab:${level.id}`, [found, level, hk, index === 0, first.id, lining?.finish, lining?.roomId, edges.length ? JSON.stringify(edges) : ''], () =>
-            slabParts(level, found.exteriors, holes, index === 0, first.id, lining, edges)));
+        ctx.parts.push(...cache.get(`slab:${level.id}`, [found, level, hk, index === 0, first.id, lining?.finish, lining?.roomId, edges.length ? JSON.stringify(edges) : '', hk ? dk : ''], () =>
+            slabParts(level, found.exteriors, holes, index === 0, first.id, lining, edges, drawn)));
 
         const upper = above && !above.hidden ? levelRooms(doc, above.id).exteriors : NO_HOLES;
         const terraces = above ? drawnRooms(doc, above.id) : NO_HOLES;
         const outer = [...found.outer].find(([, o]) => o.left || o.right), w = outer && doc.walls[outer[0]];
         const edge = (outer?.[1].left ? w?.finishLeft : w?.finishRight) ?? DEFAULTS.wallOutside, top = above ? above.elevation : level.elevation + level.height + DEFAULTS.slab;
-        const uk = terraces.length || open.length ? JSON.stringify([terraces, open]) : '';
+        // a parapet or garden wall that only starts at the house belongs to its outline, but carries no slab
+        const free = [...levelGraph(doc, level.id).outlines].filter(([id]) => found.stretches.get(id)?.every(x => x.left < 0 && x.right < 0)).map(([, o]) => [o.polygon]);
+        const uk = terraces.length || open.length || free.length ? JSON.stringify([terraces, open, free]) : '';
         ctx.parts.push(...cache.get(`lid:${level.id}`, [found, upper, level, top, use, uk, hak, first.id, edge], () =>
-            lidParts(level, top, found.exteriors, [...terraces.map(r => [r]), ...open, ...holesAbove.map(h => [h]), ...(use?.cells ?? []).map(c => [c.polygon, ...c.holes])], upper, first.id, edge)));
+            lidParts(level, top, found.exteriors, [...terraces.map(r => [r]), ...open, ...free, ...holesAbove.map(h => [h]), ...(use?.cells ?? []).map(c => [c.polygon, ...c.holes])], upper, first.id, edge)));
     });
 }

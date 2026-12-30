@@ -6,13 +6,17 @@ import {levelOf} from '../model/doc.ts';
 import {assetsOf, plainWalls} from '../model/commands/index.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {planSvg} from '../plan2d/export.ts';
+import {GROUPS, AREAS, PLACE_WORDS, groupNamed, type AreaId, type Place} from '../catalog/groups.ts';
+import {offeredTypes} from '../catalog/installed.ts';
+import {findItems, type Query} from '../catalog/search.ts';
 import {describe, facts, outline, overview, said as quoted} from './describe.ts';
+import {detailsText, foundText} from './knowledge.ts';
 import {Bench, carryOut, OPERATIONS, type Source} from './operations.ts';
 import {listHouses, openOther, OtherProblem, preface, title, type About, type Library} from './others.ts';
 import {base64, cropPhoto, pictureOfSvg, type Photo} from './photos.ts';
 import type {Content, ToolSpec} from './provider.ts';
 import {Problem, type Refs} from './refs.ts';
-import {fault, list, num, obj, oneOf, str, type Schema} from './schema.ts';
+import {bool, fault, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
 /** What the 3D view does for the assistant (view3d/house-view.ts has it); null while it cannot. */
 export type Photograph = (shot: {eye: [number, number, number]; yaw: number; pitch: number; fov: number} | {yaw: number; pitch: number}, w: number, h: number) => Promise<Blob | null>;
@@ -80,6 +84,18 @@ export const TOOLS: ToolSpec[] = [
         }, ['summary', 'operations']),
     },
     {
+        name: 'details', description: 'What the list in your instructions leaves out: of a type its slots for finishes, its params with their values and its ready-made sizes; of a material its own colour, params and presets; of a group all its types in full. Ask for everything a task needs in one call, and only before you set single slots, params or a material\'s params you do not know.',
+        input: obj({ids: list(str('the id of a type, of a material, or of a group like "bath"'), 'several at once', 1, 40)}, ['ids']),
+    },
+    {
+        name: 'find_items', description: 'Looks for things to place, by the search the person has in the catalogue: among everything built in and the models only they have. For "something for the wall, at most 60 wide", for a word that is in no id, or for their own models. Every condition is optional; all given ones must hold. The answer names each hit with its size and group, and the ready-made size that fits what was asked.',
+        input: obj({
+            text: str('words in English or German, also measures as people say them: "bed 180", "shelf up to 60"'), group: str('a group of the list in your instructions, like "refuse"'), area: oneOf(AREAS.map(a => a.id)),
+            place: oneOf(Object.keys(PLACE_WORDS), 'the room or spot it goes to; what fits anywhere (lamps, switches, pictures, plants) counts everywhere'), mount: oneOf(['floor', 'wall', 'ceiling']), outdoor: bool('true: only what belongs outside; false: only what belongs inside'),
+            max_width: num('metres', 0.01, 30), max_depth: num('metres', 0.01, 30), max_height: num('metres', 0.01, 20),
+        }),
+    },
+    {
         name: 'look', description: 'A picture of the house as it is now. It costs time and money: ask for it when the numbers cannot tell you, and then for all the views you need at once, in the same turn as the change_house they show. "plan": the drawing of one storey. "house": the whole house from outside, from one side of the plan, a little from above. "eye": what a person sees from a point, in a room or outside; use it to compare with a photo. Of another house only the plan.',
         input: obj({
             view: oneOf(['plan', 'house', 'eye']), house: str('view plan: another house of the person, as in read_house'), level: str('plan and eye: the storey; default: the one on the screen'), side: oneOf(SIDES, 'house: the side of the plan one looks from; default bottom-left'),
@@ -111,6 +127,8 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
                 return {content: said(await soon(at, listHouses(at.library, at.refs))), failed: false, about: {what: 'list'}};
             case 'change_house': return await change(at, a['summary'] as string, a['operations'] as unknown[]);
             case 'look': return await look(at, a);
+            case 'details': return {content: said(detailsText(a['ids'] as string[], offeredTypes(at.editor.store.doc))), failed: false};
+            case 'find_items': return {content: said(find(at, a)), failed: false};
             default: {
                 const p = at.photos.get(a['photo'] as string);
                 if (!p) throw new Problem(`there is no ${String(a['photo'])}; there are ${[...at.photos.keys()].join(', ') || 'no photos'}`);
@@ -123,6 +141,26 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
         if (e instanceof OtherProblem) return {content: said(e.message), failed: e.bad, about: e.about};
         return {content: said(e.message), failed: true};
     }
+}
+
+/** The catalogue's own search, with the conditions as the model gives them. */
+function find(at: Workplace, a: Record<string, unknown>): string {
+    const group = a['group'] as string | undefined;
+    if (group !== undefined && !groupNamed(group)) throw new Problem(`there is no group "${group}"; the groups are ${GROUPS.map(g => g.id).join(', ')}`);
+    const q: Query = {};
+    if (typeof a['text'] === 'string') q.text = a['text'];
+    if (group !== undefined) q.group = group;
+    if (a['area'] !== undefined) q.area = a['area'] as AreaId;
+    if (a['place'] !== undefined) q.place = a['place'] as Place;
+    if (a['mount'] !== undefined) q.mount = a['mount'] as NonNullable<Query['mount']>;
+    if (a['outdoor'] !== undefined) q.outdoor = a['outdoor'] as boolean;
+    if (a['max_width'] !== undefined) q.maxWidth = a['max_width'] as number;
+    if (a['max_depth'] !== undefined) q.maxDepth = a['max_depth'] as number;
+    if (a['max_height'] !== undefined) q.maxHeight = a['max_height'] as number;
+    if (!Object.keys(q).length) throw new Problem('give at least one of text, group, area, place, mount, outdoor or a size');
+    const hits = findItems(offeredTypes(at.editor.store.doc), q, 'en');
+    // nothing found is an answer too, and it says where to look instead of leaving the model to make something up
+    return hits.length ? foundText(hits) : `nothing fits that. Try another word or fewer conditions, or look through a group with details: ${GROUPS.map(g => g.id).join(', ')}. For a plain shape take block or cylinder.`;
 }
 
 /** What has to come over a line first; stopping does not wait for it. */

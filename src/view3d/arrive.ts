@@ -8,7 +8,7 @@ import {levelRooms} from '../geom/rooms.ts';
 import {stairHoleOf, stairLayoutOf} from '../geom/stairs.ts';
 import {area, boundsOf, centroid, dist, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {levelBelow} from '../model/doc.ts';
-import type {HomeDoc, Id, Opening, Pt, Room, Zone} from '../model/types.ts';
+import type {HomeDoc, Id, Item, Opening, Pt, Room, Zone} from '../model/types.ts';
 
 export const EYE = 1.65;
 /** between the eye and a slope; whoever is taller stoops, down to a crouch */
@@ -114,9 +114,9 @@ export function eyeAt(doc: HomeDoc, levelId: Id, p: Pt, floor: number): number {
 }
 
 /** Where to stand in a room of the house. Where nobody can stand upright, the highest places there are. */
-export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
+export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt, there: (i: Item) => boolean = () => true): Arrival | null {
     const cover = roofCover(doc, room.levelId), floor = doc.levels.find(l => l.id === room.levelId)?.elevation ?? 0;
-    const items = Object.values(doc.items).filter(i => i.levelId === room.levelId && !i.hidden && i.elevation < EYE && i.elevation + i.h > 0.05);
+    const items = Object.values(doc.items).filter(i => i.levelId === room.levelId && !i.hidden && there(i) && i.elevation < EYE && i.elevation + i.h > 0.05);
     const under = (p: Pt, top: number) => items.some(i => {
         const q = rotate(sub(p, i), -i.rotation);
         return i.elevation + i.h > top && Math.abs(q.x) < i.w / 2 && Math.abs(q.y) < i.d / 2;
@@ -149,12 +149,12 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
 /** from here a house and its garden are one picture */
 const BEFORE = 7;
 /** Where to stand on a terrace or in a part of the garden: free, at some distance from the house, with the eyes on it. */
-export function arrivalOn(doc: HomeDoc, zone: Zone): Arrival | null {
+export function arrivalOn(doc: HomeDoc, zone: Zone, there: (i: Item) => boolean = () => true): Arrival | null {
     const box = boundsOf(zone.polygon);
     if (!box) return null;
     const floor = doc.levels.find(l => l.id === zone.levelId)?.elevation ?? 0;
     const house = levelRooms(doc, zone.levelId).exteriors.toSorted((a, b) => area(b) - area(a))[0];
-    const items = Object.values(doc.items).filter(i => i.levelId === zone.levelId && !i.hidden && i.elevation < EYE && i.elevation + i.h > 0.05);
+    const items = Object.values(doc.items).filter(i => i.levelId === zone.levelId && !i.hidden && there(i) && i.elevation < EYE && i.elevation + i.h > 0.05);
     const covers = (i: (typeof items)[number], p: Pt, more: number): boolean => {
         const q = rotate(sub(p, i), -i.rotation);
         return Math.abs(q.x) < i.w / 2 + more && Math.abs(q.y) < i.d / 2 + more;

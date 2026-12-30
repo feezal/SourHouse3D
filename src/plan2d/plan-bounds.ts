@@ -1,3 +1,4 @@
+import {isShown} from '../catalog/fixed.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import {pictureCorners} from '../model/commands/index.ts';
@@ -40,7 +41,7 @@ export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof
         ...onLevel(doc.roofs, levelId).filter(r => ground.has(r.id) && !r.hidden).flatMap(r => r.footprint),
         // a hedge is wider than its line
         ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
-        ...(furniture ? onLevel(doc.items, levelId).filter(i => off || !i.hidden).flatMap(i => itemRect(i)) : []),
+        ...onLevel(doc.items, levelId).filter(i => (off || !i.hidden) && isShown(i, furniture)).flatMap(i => itemRect(i)),
     ]);
     return {house, all, plot: garden ? [...all, ...corners(garden)] : all};
 }

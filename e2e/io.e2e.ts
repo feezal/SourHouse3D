@@ -1,7 +1,9 @@
 import {readFile} from 'node:fs/promises';
 import {expect, test, type Page} from '@playwright/test';
+import {takesFiles} from './files-kit.ts';
 
 const ready = async (page: Page) => {
+    takesFiles(page);
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('sh-app') !== null);
 };

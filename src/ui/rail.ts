@@ -9,7 +9,7 @@ export interface Kind {
     tool: string;
     /** an option `name` is an i18n key: the thing is called so in the user's language when it is made */
     options?: Record<string, unknown>;
-    /** opens the catalogue at this category instead of starting a tool */
+    /** opens the catalogue at this group (catalog/groups.ts) instead of starting a tool */
     category?: string;
     /** i18n key: what the name does not say by itself */
     about?: string;
@@ -92,6 +92,7 @@ export const RAIL: RailTool[] = [
                 kinds: ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'].map(x => k(`roof-${x}`, 'roof', {preset: x})),
             },
             {label: 'ui.group.onroof', kinds: [k('dormer', 'dormer', {kind: 'gable'}), k('roofwindow', 'roofwindow')]},
+            {label: 'ui.group.catalog', kinds: [k('on-house', 'item', undefined, {icon: 'house', category: 'roof-facade'})]},
         ],
     },
     {
@@ -121,7 +122,8 @@ export const RAIL: RailTool[] = [
                     ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x})), k('ramp', 'ramp', undefined, {about: 'ui.kind.ramp.about'})],
             },
             {label: 'ui.group.borders', kinds: ['fence', 'hedge', 'railing', 'glass'].map(x => k(x, 'barrier', {kind: x}))},
-            {label: 'ui.group.plants', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'plants'})]},
+            {label: 'ui.group.catalog', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'trees'}), k('garden-things', 'item', undefined, {icon: 'item', category: 'garden-furniture'}),
+                k('refuse', 'item', undefined, {icon: 'trash', category: 'refuse'})]},
         ],
     },
     {id: 'measure', icon: 'measure', label: 'ui.tool.measure', tools: ['measure'], action: 'tool.measure'},

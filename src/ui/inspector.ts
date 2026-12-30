@@ -11,6 +11,7 @@ import {CANDLES, type ItemSize, type ItemType} from '../catalog/types.ts';
 import {itemName, lampsOf, lightName} from '../io/entities.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
+import {type WindowPlace, dormerPlaces, dormerWindows, windowSuffix} from '../geom/dormer-windows.ts';
 import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
 import {roomFacts, storeyArea} from '../geom/rooms.ts';
 import {zoneArea} from '../geom/slope.ts';
@@ -22,7 +23,7 @@ import type {Action} from '../app/editor.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofAsRamp, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, putDormerWindows, railingFromModel, remove, roofAsRamp, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, spreadWindows, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -31,9 +32,9 @@ import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {isCovered} from '../geom/overlap.ts';
 import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
-import {COLLECTION, floorToFloor, levelOf, onLevel} from '../model/doc.ts';
+import {COLLECTION, floorToFloor, levelOf, onLevel, windowInDormer} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {Barrier, Dormer, EntityRef, Finish, HomeDoc, Id, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
+import type {Barrier, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, Id, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
 import {ShElement, controls, dismissable, getPrefs, rememberFinish, sameFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
@@ -479,7 +480,7 @@ export class Inspector extends ShElement {
     }
 
     /** Glazing bars, said as the panes they make in each sash. `alike`: the windows that can take them over. */
-    #panes(w: {panes?: [number, number]}, sashes: number, get: (d: HomeDoc) => {panes?: [number, number]}, alike?: (d: HomeDoc) => {panes?: [number, number]}[]): TemplateResult {
+    #panes(w: {panes?: [number, number]}, sashes: number, get: (d: HomeDoc) => {panes?: [number, number]}, alike?: (d: HomeDoc) => {panes?: [number, number]}[], no = '', all = t('ui.insp.panes.all')): TemplateResult {
         const [x, y] = w.panes ?? [1, 1];
         const put = (to: {panes?: [number, number]}, nx: number, ny: number): void => {
             if (nx > 1 || ny > 1) to.panes = [nx, ny];
@@ -487,14 +488,14 @@ export class Inspector extends ShElement {
         };
         const of = (o: {panes?: [number, number]}, i: 0 | 1): number => o.panes?.[i] ?? 1, same = (o: {panes?: [number, number]}): boolean => of(o, 0) === x && of(o, 1) === y;
         const field = {min: 1, max: 8, step: 1, count: true};
-        return html`<section data-section="panes"><h4>${t('ui.insp.panes')}</h4>
+        return html`<section data-section="panes${no}"><h4>${t('ui.insp.panes')}</h4>
             <div class="chips">${([[1, 1], [1, 2], [1, 3], [2, 2], [2, 3], [2, 4]] as const).map(([nx, ny]) => html`<button class="num" data-panes="${nx}x${ny}" aria-pressed=${x === nx && y === ny}
                 title=${nx * ny > 1 ? t('ui.insp.panes.preset', {x: nx, y: ny}) : ''} @click=${() => this.#apply(t('ui.insp.panes'), d => put(get(d), nx, ny))}>${nx * ny > 1 ? `${nx} × ${ny}` : t('ui.insp.panes.none')}</button>`)}</div>
-            ${this.#num(t('ui.insp.panes.x'), x, '', (d, v) => put(get(d), Math.round(v), of(get(d), 1)), {...field, id: 'panes-x'})}
-            ${this.#num(t('ui.insp.panes.y'), y, '', (d, v) => put(get(d), of(get(d), 0), Math.round(v)), {...field, id: 'panes-y'})}
+            ${this.#num(t('ui.insp.panes.x'), x, '', (d, v) => put(get(d), Math.round(v), of(get(d), 1)), {...field, id: `panes-x${no}`})}
+            ${this.#num(t('ui.insp.panes.y'), y, '', (d, v) => put(get(d), of(get(d), 0), Math.round(v)), {...field, id: `panes-y${no}`})}
             ${sashes > 1 && x * y > 1 ? html`<div class="fact"><span>${t('ui.insp.panes.total', {n: sashes})}</span><span class="num" data-field="panes-total">${sashes * x * y}</span></div>` : nothing}
-            ${alike?.(this.editor.store.doc).some(o => !same(o)) ? html`<button class="btn outline" data-field="panes-all"
-                @click=${() => this.#apply(t('ui.insp.panes'), d => { for (const o of alike(d)) put(o, x, y); })}>${t('ui.insp.panes.all')}</button>` : nothing}
+            ${alike?.(this.editor.store.doc).some(o => !same(o)) ? html`<button class="btn outline" data-field="panes-all${no}"
+                @click=${() => this.#apply(t('ui.insp.panes'), d => { for (const o of alike(d)) put(o, x, y); })}>${all}</button>` : nothing}
         </section>`;
     }
 
@@ -560,7 +561,7 @@ export class Inspector extends ShElement {
                 </div>`)}
             </section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${['covering', 'lining', 'fascia', 'thickness', 'gutters', 'downpipes'].map(x => row(x))}
+                ${['covering', 'lining', 'fascia', 'thickness', 'gutters', 'downpipes', 'snowGuards', 'foot', 'foot-width', 'foot-pitch'].map(x => row(x))}
                 ${r.gutters !== false && r.downpipes && !r.hidden && !downpipes(this.editor.store.doc).has(r.id) ? html`<div class="hint" data-hint="downpipes"><i class="dot"></i>${t('ui.insp.downpipes.none')}</div>` : nothing}
             </section>`;
     }
@@ -730,7 +731,7 @@ export class Inspector extends ShElement {
             ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
                 ${has ? nothing : this.#num(t('ui.insp.rotation'), it.rotation, '°', (d, v) => void (get(d).rotation = ((v % 360) + 360) % 360), {step: 15, id: 'rotation'})}
-                ${row('mirrored')}${type?.lamp ? nothing : row('light')}
+                ${row('aboveRoof')}${row('mirrored')}${type?.lamp ? nothing : row('light')}
             </section>
             ${type?.lamp ? this.#candles(it, row) : nothing}
             ${type?.charger ? this.#charging(it, row) : nothing}
@@ -741,8 +742,10 @@ export class Inspector extends ShElement {
             ${type?.slots.length ? html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${propertiesOf(this.editor.store.doc, ref).filter(p => p.type === 'finish').map(p => this.#row(aloneRow(p), {prefix: 'slot-'}))}
             </section>` : nothing}
-            ${it.locked ? nothing : html`<section data-section="replace"><button class="btn outline" data-act="edit.replace" @click=${() => this.editor.run('edit.replace')}>
-                <sh-icon name="replace" size="16"></sh-icon>${t('edit.replace')}</button></section>`}
+            <section data-section="replace" style="display: flex; flex-wrap: wrap; gap: var(--sh-space-2)">
+                <button class="btn outline" data-act="edit.another" title=${t('edit.another.hint')} @click=${() => this.editor.run('edit.another')}><sh-icon name="plus" size="16"></sh-icon>${t('edit.another')}</button>
+                ${it.locked ? nothing : html`<button class="btn outline" data-act="edit.replace" @click=${() => this.editor.run('edit.replace')}><sh-icon name="replace" size="16"></sh-icon>${t('edit.replace')}</button>`}
+            </section>
             ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
     }
 
@@ -829,18 +832,46 @@ export class Inspector extends ShElement {
 
     #dormer(x: Dormer, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.dormers[x.id]!;
-        const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId);
+        const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId), places = dormerPlaces(doc, x.id), wins = dormerWindows(x);
         const frame = roof && level ? dormerFrame(x, roof, level.elevation) : null, row = this.#rows(ref);
         return html`
             <section data-section="form">
-                ${row('kind')}${row('frame')}${row('shutter-color')}
+                ${row('kind')}${row('frame')}
                 ${frame?.low ? html`<div class="hint" data-hint="dormer-low"><i class="dot"></i>${t('ui.insp.dormer.low', {height: fmtLength(Math.ceil(frame.minEave * 100) / 100)})}</div>` : nothing}
                 ${frame?.over ? html`<div class="hint" data-hint="dormer-over"><i class="dot"></i>${t('ui.insp.dormer.over', {by: fmtLength(Math.max(0.01, frame.over))})}</div>` : nothing}
             </section>
             ${this.#measures(ref)}
-            ${x.window ? html`<section data-section="window"><h4>${t('ui.insp.kind.window')}</h4>
-                ${row('window-width', {name: t('measure.width')})}${row('window-height', {name: t('measure.height')})}
-            </section>${this.#panes(x.window, x.window.sashes, d => get(d).window!)}` : nothing}`;
+            <section data-section="windows"><h4>${t('ui.insp.dormer.windows')}</h4>
+                ${row('window-count')}${wins.length ? html`<div class="fact"><span>${t('ui.insp.dormer.outside')}</span></div>` : nothing}
+                ${wins.some(w => w.at !== undefined) ? html`<button class="btn outline" data-field="window-spread" @click=${() => this.#apply(t('ui.insp.dormer.spread'), d => spreadWindows(get(d)))}>
+                    <sh-icon name="distribute-x" size="16"></sh-icon>${t('ui.insp.dormer.spread')}</button>` : nothing}
+            </section>
+            ${wins.map((w, i) => this.#dormerWindow(x, w, i, wins.length, places[i], row))}
+            <section data-section="roof"><h4>${t('ui.insp.dormer.roof')}</h4>
+                ${['foot', 'foot-width', 'foot-pitch', 'overhang', 'overhang-gable', 'fascia'].map(id => row(id))}
+            </section>`;
+    }
+    /** One window of a dormer. `place`: what came of what was typed. */
+    #dormerWindow(x: Dormer, w: DormerWindow, i: number, count: number, place: WindowPlace | undefined, row: Rows, alone = false): TemplateResult {
+        const get = (d: HomeDoc) => dormerWindows(d.dormers[x.id]!)[i]!, no = i ? `-${i + 1}` : '', built = place?.built, surface: EntityRef = {kind: 'dormer', id: x.id, part: `frame${windowSuffix(w)}`};
+        return html`<section data-section="window${no}">${alone ? nothing : html`<h4>${count > 1 ? t('ui.insp.dormer.window', {n: i + 1}) : t('ui.insp.kind.window')}</h4>`}
+                ${place?.limited ? html`<div class="hint" data-hint="window-limited${no}"><i class="dot"></i>${built
+                    ? t('ui.insp.dormer.limited', {w: fmtLength(built.width), h: fmtLength(built.height), at: fmtLength(built.at), sill: fmtLength(built.sill)}) : t('ui.insp.dormer.noRoom')}</div>` : nothing}
+                ${row(`window-at${no}`, {name: t('ui.insp.dormer.at')})}${row(`window-width${no}`, {name: t('measure.width')})}${row(`window-height${no}`, {name: t('measure.height')})}${row(`window-sill${no}`, {name: t('ui.insp.dormer.sill')})}
+                ${row(`window-sashes${no}`, {name: t('ui.insp.sashes')})}
+                ${count > 1 || alone ? this.#finish(`window-frame${no}`, t('ui.insp.frame'), finishAt(this.editor.store.doc, surface) ?? undefined, putOn([surface]), 'joinery', undefined, undefined, offersFor('window')) : nothing}
+                ${row(`shutter-kind${no}`, {name: t('ui.insp.shutter')})}${w.shutter ? html`${row(`shutter${no}`, {name: t('ui.insp.shutter.closed', {what: t(`ui.insp.shutter.${w.shutter.kind}`)})})}${row(`shutter-color${no}`, {name: t(`ui.insp.shutter.${w.shutter.kind}`)})}` : nothing}
+                ${count > 1 && !alone ? html`<button class="btn outline" data-field="window-remove${no}" @click=${() => this.#apply(t('ui.insp.dormer.remove'), d => putDormerWindows(d.dormers[x.id]!, dormerWindows(d.dormers[x.id]!).filter((_, k) => k !== i)))}>
+                    <sh-icon name="trash" size="16"></sh-icon>${t('ui.insp.dormer.remove')}</button>` : nothing}
+            </section>${this.#panes(w, w.sashes, get, d => dormerWindows(d.dormers[x.id]!), no, t('ui.insp.dormer.alike'))}`;
+    }
+    /** Selected by itself: the same rows as in the panel of its dormer, which is one click away. */
+    #windowAlone(ref: EntityRef): TemplateResult {
+        const doc = this.editor.store.doc, x = windowInDormer(doc, ref.id);
+        if (!x) return html``;
+        const {dormer, window, index} = x;
+        return html`${this.#dormerWindow(dormer, window, index, dormerWindows(dormer).length, dormerPlaces(doc, dormer.id)[index], this.#rows({kind: 'dormer', id: dormer.id}), true)}
+            <section data-section="dormer"><button class="btn outline" data-field="to-dormer" @click=${() => this.editor.store.select([{kind: 'dormer', id: dormer.id}])}><sh-icon name="dormer" size="16"></sh-icon>${t('ui.insp.toDormer')}</button></section>`;
     }
     #roofWindow(x: RoofWindow, ref: EntityRef): TemplateResult {
         const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId), row = this.#rows(ref);
@@ -1056,7 +1087,7 @@ export class Inspector extends ShElement {
         const autoRoom = ref.kind === 'room' && (e as Room).auto;
         const body = ref.kind === 'wall' ? this.#wall(e as Wall, ref) : ref.kind === 'opening' ? this.#opening(e as Opening, ref) : ref.kind === 'room' ? this.#room(e as Room, ref)
             : ref.kind === 'roof' ? this.#roof(e as Roof, ref) : ref.kind === 'stair' ? this.#stair(e as Stair, ref) : ref.kind === 'item' ? this.#item(e as Item, ref)
-            : ref.kind === 'zone' ? this.#zone(e as Zone, ref) : ref.kind === 'dormer' ? this.#dormer(e as Dormer, ref) : ref.kind === 'roofWindow' ? this.#roofWindow(e as RoofWindow, ref) : ref.kind === 'barrier' ? this.#barrier(e as Barrier, ref)
+            : ref.kind === 'zone' ? this.#zone(e as Zone, ref) : ref.kind === 'dormer' ? this.#dormer(e as Dormer, ref) : ref.kind === 'dormerWindow' ? this.#windowAlone(ref) : ref.kind === 'roofWindow' ? this.#roofWindow(e as RoofWindow, ref) : ref.kind === 'barrier' ? this.#barrier(e as Barrier, ref)
             : ref.kind === 'underlay' ? this.#underlay(e as Underlay, ref) : this.#measures(ref);
         const rename = (ev: Event) => {
             const v = (ev.target as HTMLInputElement).value.trim();
@@ -1074,6 +1105,7 @@ export class Inspector extends ShElement {
                         ? html`<input class="name" type="text" data-field="name" placeholder=${title.name} aria-label=${t('ui.insp.name')} .value=${named}
                             @change=${rename} @blur=${() => (this.renaming = false)}
                             @keydown=${(ev: KeyboardEvent) => (ev.key === 'Enter' || ev.key === 'Escape') && (ev.target as HTMLInputElement).blur()}>`
+                        : ref.kind === 'dormerWindow' ? html`<span class="title">${title.name}</span>`
                         : html`<button class="title" data-field="name" title="${title.name} – ${t('ui.insp.rename')}" @click=${() => this.rename()}>${title.name}</button>`}</div>
                 ${this.#actions(!autoRoom && ref.kind !== 'roof' && ref.kind !== 'underlay')}</header>
             <div class="scroll">

@@ -277,3 +277,10 @@ describe('the surfaces of an imported model', async () => {
         expect(Object.values(b.doc.items)[0]!.finishes).toMatchObject({Material__93: PAINT, Material__12: PAINT, Material__7: {material: 'metal'}});
     });
 });
+
+it('takes a choice among sizes as a number too', () => {
+    const {b, go} = bench();
+    expect(go({op: 'item', type: 'bin', at: [1, 1], params: {litres: 240, waste: 'bio'}}).lines.join()).not.toContain('LEFT OUT');
+    expect(Object.values(b.doc.items)[0]?.params).toMatchObject({litres: '240', waste: 'bio'});
+    expect(go({op: 'item', type: 'bin', at: [3, 1], params: {litres: 100}}).lines.join()).toContain('litres');
+});

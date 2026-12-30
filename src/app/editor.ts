@@ -1,4 +1,5 @@
 // The editor: the store, the settings, the tools and the actions. Views and panels get this one object.
+import {isShown} from '../catalog/fixed.ts';
 import {itemType} from '../catalog/index.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {HouseBuilder} from '../build/house.ts';
@@ -10,7 +11,7 @@ import {levelIdOf} from '../model/commands/edit.ts';
 import {isBuilt} from '../model/lock.ts';
 import '../model/strings.ts';
 import {Store} from '../model/store.ts';
-import type {EntityRef, Id, Pt} from '../model/types.ts';
+import type {EntityRef, Id, Item, Pt} from '../model/types.ts';
 import type {Hud, PlanPointer, Tool} from '../tools/types.ts';
 
 export interface Settings {
@@ -187,9 +188,24 @@ export class Editor {
             return e && Object.values(doc.rooms).some(r => r.auto && r.levelId === e.levelId && pointInPolygon(e, r.polygon)) ? 'storey' : undefined;
         }
         if (one?.kind === 'room') return doc.rooms[one.id]?.auto ? 'storey' : undefined;
-        const roof = one?.kind === 'roof' ? doc.roofs[one.id] : one?.kind === 'dormer' ? doc.roofs[doc.dormers[one.id]?.roofId ?? '']
+        const roof = one?.kind === 'roof' ? doc.roofs[one.id] : one?.kind === 'dormer' || one?.kind === 'dormerWindow' ? doc.roofs[doc.dormers[one.kind === 'dormer' ? one.id : one.id.slice(0, one.id.lastIndexOf(':'))]?.roofId ?? '']
             : one?.kind === 'roofWindow' ? doc.roofs[doc.roofWindows[one.id]?.roofId ?? ''] : undefined;
         return roof && roof.levelId !== levelId ? 'house' : undefined;
+    }
+
+    /** The selected pieces: they are seen whatever is switched off. */
+    get inHand(): ReadonlySet<Id> {
+        return new Set(this.store.selection.flatMap(r => (r.kind === 'item' ? [r.id] : [])));
+    }
+    /** Is a piece there to be seen and taken, or is it switched off with the furniture? */
+    shows(i: Pick<Item, 'id' | 'type'>): boolean {
+        return this.#settings.showFurniture || isShown(i, false, this.inHand);
+    }
+    /** Pieces are taken in hand: nobody puts down what then vanishes. */
+    welcome(pieces: readonly Pick<Item, 'id' | 'type'>[]): void {
+        if (this.#settings.showFurniture || pieces.every(i => isShown(i, false))) return;
+        this.set({showFurniture: true});
+        this.notify(t('model.furniture.back'));
     }
 
     get locked(): boolean {

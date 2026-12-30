@@ -11,7 +11,16 @@ const plan = (page: Page) => page.locator('sh-plan');
 const view = (page: Page) => plan(page).evaluate(e => ({...(e as PlanView).viewport}));
 const box = async (page: Page) => (await plan(page).boundingBox())!;
 const doc = (page: Page): Promise<HomeDoc> => page.evaluate(() => (window as unknown as W).sourhouse.editor.store.doc);
-const settled = (page: Page) => page.waitForTimeout(450);
+/** The plan has done following: it stands still for a while and for several pictures. On a busy machine a time alone ends before the first of them. */
+const settled = (page: Page) => plan(page).evaluate(async e => {
+    const from = performance.now(), look = () => JSON.stringify([(e as PlanView).viewport, e.clientWidth, e.clientHeight]);
+    for (let last = '', since = from, still = 0; still < 12 || performance.now() - since < 250 || performance.now() - from < 450;) {
+        await new Promise(requestAnimationFrame);
+        const now = look();
+        if (now === last) still++;
+        else [last, since, still] = [now, performance.now(), 0];
+    }
+});
 /** Are the ends of all walls in the view? */
 const inside = async (page: Page, margin = 0): Promise<boolean> => {
     const b = await box(page), pts = Object.values((await doc(page)).walls).flatMap(w => [w.a, w.b]);
@@ -81,7 +90,7 @@ test('a panel takes room from the plan, not from the house', async ({page}) => {
     await load(page);
     await settled(page);
     const before = await view(page);
-    await page.locator('sh-tool-rail').getByText('Möbel').click();
+    await page.locator('sh-tool-rail').getByText('Katalog').click();
     await settled(page);
     expect(await inside(page, 40)).toBe(true);
     expect((await view(page)).scale).toBeLessThan(before.scale);
@@ -90,7 +99,7 @@ test('a panel takes room from the plan, not from the house', async ({page}) => {
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.wheel(0, 120);
     await settled(page);
-    await page.locator('sh-tool-rail').getByText('Möbel').click();
+    await page.locator('sh-tool-rail').getByText('Katalog').click();
     await settled(page);
     expect(await inside(page)).toBe(true);
 });

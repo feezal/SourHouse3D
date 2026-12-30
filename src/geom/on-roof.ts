@@ -202,3 +202,57 @@ function keepIn(r: Region, p: Pt, u: Pt, v: Pt, hu: number, hv: number): Pt {
     }
     return p;
 }
+
+// ---- what stands in a roof (a chimney) ----
+
+/** The upper surface of the roofs over p as a world height, and how thick that roof is measured upright; null under open sky. */
+export function roofTopAt(doc: HomeDoc, p: Pt): {z: number; deep: number; levelId: Id} | null {
+    // on a ridge or a hip a point is in neither face: a hair beside it is
+    const at = faceAt(doc, p) ?? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => faceAt(doc, {x: p.x + a! * 1e-3, y: p.y + b! * 1e-3})).find(f => f !== null);
+    if (!at) return null;
+    const {plane, m} = at.face.face;
+    return {z: planeAt(plane, p), deep: at.face.body.roof.thickness * Math.hypot(1, m), levelId: at.face.body.level.id};
+}
+
+type Standing = Pick<Item, 'x' | 'y' | 'w' | 'd' | 'rotation'>;
+const cornersOf = (i: Standing): Pt[] => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]) => {
+    const q = rotate({x: (a! * i.w) / 2, y: (b! * i.d) / 2}, i.rotation);
+    return {x: i.x + q.x, y: i.y + q.y};
+});
+/** The roof around something upright: its lowest and its highest point along the thing's outline (world heights). Null: no roof is over it. */
+export function roofAround(doc: HomeDoc, i: Standing): {low: number; high: number; deep: number; levelId: Id} | null {
+    const mid = roofTopAt(doc, i), all = [mid, ...cornersOf(i).map(p => roofTopAt(doc, p))].filter(x => x !== null);
+    if (!all.length) return null;
+    const first = mid ?? all[0]!;
+    return {low: Math.min(...all.map(a => a.z)), high: Math.max(...all.map(a => a.z)), deep: first.deep, levelId: first.levelId};
+}
+/** how far a chimney ends above the roof when nobody says, and how deep it begins in it */
+export const STACK = {above: 0.8, below: 0.3};
+/**
+ * Height and place of something that comes out of the roof over it and ends `above` its highest point there. It begins inside the roof, so
+ * nothing of it hangs into the room below, unless `foot` (above the floor of its own storey) says where it begins. Null: no roof is there.
+ */
+export function throughRoof(doc: HomeDoc, i: Standing & Pick<Item, 'levelId'>, above = STACK.above, foot?: number): {levelId: Id; elevation: number; h: number} | null {
+    const r = roofAround(doc, i), levelId = foot === undefined ? r?.levelId : i.levelId, level = doc.levels.find(l => l.id === levelId);
+    if (!r || !level) return null;
+    const bottom = foot === undefined ? r.low - Math.min(STACK.below, r.deep * 0.8) : level.elevation + foot, top = Math.max(bottom + 0.05, r.high + above);
+    const mm = (v: number): number => Math.round(v * 1e4) / 1e4;
+    // the top is what was asked for: the height makes up for what rounding moved the foot
+    const elevation = mm(bottom - level.elevation);
+    return {levelId: level.id, elevation, h: mm(top - level.elevation - elevation)};
+}
+/** Whether it really comes out of a roof: it begins below the roof's surface and ends above it. */
+export function standsInRoof(doc: HomeDoc, i: Item): {low: number; high: number; deep: number; bottom: number; top: number} | null {
+    const r = roofAround(doc, i), level = doc.levels.find(l => l.id === i.levelId);
+    if (!r || !level) return null;
+    const bottom = level.elevation + i.elevation, top = bottom + i.h;
+    return bottom < r.low + 1e-6 && top > r.high - 1e-6 ? {...r, bottom, top} : null;
+}
+
+/** Whether it is up on a roof, on a foot, a mast or something else there: it begins at the roof's surface, or its mast is sunk into it a little. */
+export function upOnRoof(doc: HomeDoc, i: Item): boolean {
+    const level = doc.levels.find(l => l.id === i.levelId), at = level && roofTopAt(doc, i);
+    if (!at) return false;
+    const bottom = level.elevation + i.elevation;
+    return bottom > at.z - at.deep - 0.1 || (bottom > at.z - 1 && bottom + i.h > at.z + 0.1);
+}

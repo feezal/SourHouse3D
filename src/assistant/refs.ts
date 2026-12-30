@@ -11,6 +11,7 @@ const PREFIX: Record<EntityKind, string> = {
     wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', dimension: 'dim', underlay: 'pic',
 };
 type Kind = EntityKind | 'level';
+type Known = EntityRef & {kind: EntityKind};
 /** a name that says which other house it belongs to */
 const FOREIGN = /^(H\d+)(?::|$)/i;
 
@@ -99,10 +100,10 @@ export class Refs {
         if (!level) throw new Problem(`there is no storey "${said}"; there are ${doc.levels.map(l => `${this.name('level', l.id)} ${quoted(l.name)}`).join(', ')}`);
         return level.id;
     }
-    find(doc: HomeDoc, said: string): EntityRef | {kind: 'level'; id: Id} {
+    find(doc: HomeDoc, said: string): Known | {kind: 'level'; id: Id} {
         const known = this.#known(said);
         if (!known) this.#foreign(said);
-        if (known && (known.kind === 'level' ? doc.levels.some(l => l.id === known.id) : Object.hasOwn(doc[COLLECTION[known.kind]], known.id))) return known as EntityRef;
+        if (known && (known.kind === 'level' ? doc.levels.some(l => l.id === known.id) : Object.hasOwn(doc[COLLECTION[known.kind]], known.id))) return known as Known;
         if (known) throw new Problem(`"${said}" does not exist any more; read the house again`);
         throw new Problem(`there is no "${said}"; use the short names from read_house or from the results of change_house`);
     }

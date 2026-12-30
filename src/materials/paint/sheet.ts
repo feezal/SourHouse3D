@@ -49,7 +49,8 @@ export class Sheet {
     constructor(mx: number, my: number, pxPerMetre: number, opts: {min?: number; ax?: number; nx?: number; ny?: number} = {}) {
         this.mx = mx;
         this.my = my;
-        const k = Math.max(1, (opts.min ?? 128) / (Math.min(mx, my) * pxPerMetre));
+        // painted coarser for a phone: also what is small, but a thread keeps its five pixels
+        const k = Math.max(1, (opts.min ?? 128) * (pxPerMetre < 200 ? 0.72 : 1) / (Math.min(mx, my) * pxPerMetre));
         const px = (m: number, a: number, n: number) => {
             const want = Math.min(MAX, Math.max(4, m * pxPerMetre * k * a)), each = Math.min(Math.round(want / n), Math.floor(MAX / n));
             return each >= 5 ? each * n : Math.round(want);

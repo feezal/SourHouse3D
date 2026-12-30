@@ -235,6 +235,7 @@ test('lists: storeys, rooms and pieces of the catalogue', async ({page}) => {
     await page.keyboard.press('Shift+F10');
     await entry(page, 'view.catalog').click();
     await expect(page.locator('sh-catalog-panel')).toBeVisible();
+    await page.locator('sh-catalog-panel [data-area=furniture]').click();
     const tile = page.locator('sh-catalog-panel [data-item]').first(), type = await tile.getAttribute('data-item');
     await tile.click({button: 'right'});
     await entry(page, 'place').click();

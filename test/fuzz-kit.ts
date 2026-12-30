@@ -4,6 +4,7 @@ import {allItemTypes, itemType, resolveParams} from '../src/catalog/index.ts';
 import {followRoofs} from '../src/catalog/on-roofs.ts';
 import {HouseBuilder} from '../src/build/house.ts';
 import type {Part} from '../src/build/types.ts';
+import {MOST_WINDOWS} from '../src/geom/dormer-windows.ts';
 import {onRoof} from '../src/geom/on-roof.ts';
 import {openingDefaults} from '../src/geom/openings.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS} from '../src/geom/outside.ts';
@@ -16,7 +17,7 @@ import {readHome} from '../src/io/validate.ts';
 import {allMaterials} from '../src/materials/index.ts';
 import * as c from '../src/model/commands/index.ts';
 import {demoHome} from '../src/model/demo.ts';
-import {COLLECTION, emptyHome, newId} from '../src/model/doc.ts';
+import {COLLECTION, dormerWindows, emptyHome, newId, windowRef} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
 import type {Barrier, Dormer, EntityKind, EntityRef, Finish, HomeDoc, Id, OpeningType, Pt, Roof, ZoneKind} from '../src/model/types.ts';
 import {rng, type Rng} from './rng.ts';
@@ -158,7 +159,21 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
         if (!roofIds(d).length) return;
         const roof = d.roofs[x.one(roofIds(d))]!, edge = x.int(roof.edges.length);
         const e = dormerDefaults(roof, edge, x.num(0, 10), x.one(['gable', 'shed', 'flat', 'hip'] as const)), id = newId('dormer');
-        if (e) d.dormers[id] = {id, ...e, ...(x.yes(0.3) ? {width: Math.max(0.3, x.num(0.5, 6))} : {})} as Dormer;
+        if (e) d.dormers[id] = {id, ...e, ...(x.yes(0.3) ? {width: Math.max(0.3, x.num(0.5, 6))} : {}), ...(x.yes(0.3) ? {foot: {width: Math.max(0, x.num(0, 1.5)), pitch: x.num(0, 60)}, overhang: Math.max(0, x.num(0, 0.8))} : {})} as Dormer;
+        if (e && x.yes(0.4)) c.setWindowCount(d.dormers[id]!, x.int(5));
+        if (e && x.yes(0.4)) for (const w of [d.dormers[id]!.window, ...(d.dormers[id]!.moreWindows ?? [])]) if (w && x.yes(0.6)) Object.assign(w, {at: x.num(-3, 3), sill: x.num(0, 4), width: Math.max(0.1, x.num(0.1, 3))});
+    }),
+    recipe('dormerWindow', (d, x) => {
+        const all = Object.values(d.dormers);
+        if (!all.length) return;
+        const e = x.one(all), wins = dormerWindows(e), id = wins.length ? windowRef(e.id, x.one(wins)).id : '';
+        switch (x.int(5)) {
+            case 0: return void c.removeWindow(d, id);
+            case 1: return c.slideWindow(d, id, x.num(-3, 3));
+            case 2: return void c.duplicate(d, wins.length ? [{kind: 'dormerWindow', id}] : []);
+            case 3: return c.placeWindow(d, id, x.num(-3, 3));
+            default: if (wins.length < MOST_WINDOWS) c.addWindow(e, {width: Math.max(0.1, x.num(0.1, 2)), height: Math.max(0.1, x.num(0.1, 2)), sashes: 1 + x.int(3)}, x.yes() ? x.num(-2, 2) : undefined);
+        }
     }),
     recipe('roofWindow', (d, x) => {
         if (!roofIds(d).length) return;
@@ -245,7 +260,7 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
     recipe('delete', (d, x) => void c.remove(d, picks(d, x))),
     recipe('lock', (d, x) => {
         const r = pick(d, x, ['wall', 'roof', 'item', 'opening', 'stair']);
-        if (r) (d[COLLECTION[r.kind]] as unknown as Record<Id, {locked?: boolean; hidden?: boolean}>)[r.id]![x.yes() ? 'locked' : 'hidden'] = x.yes();
+        if (r) (d[COLLECTION[r.kind as EntityKind]] as unknown as Record<Id, {locked?: boolean; hidden?: boolean}>)[r.id]![x.yes() ? 'locked' : 'hidden'] = x.yes();
     }),
     ['drag', (s, x) => {
         // a drag with many previews, let go or given up
