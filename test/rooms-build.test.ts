@@ -37,6 +37,15 @@ function facing(m: MeshData): number {
 const TAN = Math.tan(40 * Math.PI / 180);
 
 describe('rooms in 3D', () => {
+    it('is not cut into slivers by a stair hole in another room', () => {
+        const doc = houses['stair']!(), without = structuredClone(doc);
+        delete without.stairs['s1'];
+        const count = (d: HomeDoc, id: string, part: string) => new HouseBuilder().build(d).parts.find(p => p.key === `room:${id}:${part}`)!.mesh.indices.length / 3;
+        const [ground, up] = doc.levels, right = (level: string) => Object.values(doc.rooms).filter(r => r.levelId === level && r.polygon.every(p => p.x > 4));
+        expect(right(ground!.id).length).toBeGreaterThan(0);
+        for (const r of right(up!.id)) expect(count(doc, r.id, 'floor')).toBe(count(without, r.id, 'floor'));
+        for (const r of right(ground!.id)) expect(count(doc, r.id, 'ceiling')).toBe(count(without, r.id, 'ceiling'));
+    });
     it('lays a floor that looks up and a flat ceiling that looks down', () => {
         const doc = houses['flat']!(), parts = new HouseBuilder().build(doc).parts;
         const room = Object.values(doc.rooms).find(r => r.levelId === doc.levels[0]!.id && r.polygon.length === 4)!;

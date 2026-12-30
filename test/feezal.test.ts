@@ -1,4 +1,6 @@
 // What docs/feezal-format.md promises of the GLB for feezal's 3D house.
+import {Raycaster, Vector3, type Mesh} from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {describe, expect, test} from 'vitest';
 import {HouseBuilder} from '../src/build/house.ts';
 import {itemType} from '../src/catalog/index.ts';
@@ -206,4 +208,25 @@ test('a railing keeps its bars, however little may be drawn', async () => {
     const doc = change(d => { d.barriers['bars'] = {id: 'bars', levelId: ground, kind: 'railing', points: [{x: -20, y: 20}, {x: 0, y: 20}], height: 1, elevation: 0, barGap: 0.06}; });
     const count = async (budget: number) => (where(await nodesOf(doc, {budget}), 'bars')!.piece['ranges'] as {opaque: number[]}).opaque[1];
     expect(await count(2000)).toBe(await count(Infinity));
+});
+
+test('however much is thinned, the front of a cupboard stays before the dark of its joints', async () => {
+    const doc = change(d => { d.items['chest'] = {id: 'chest', levelId: ground, type: 'chest-plain', x: 20, y: 20, elevation: 0, rotation: 0, ...itemType('chest-plain')!.size}; });
+    const {glb} = await feezalGlb(doc, new HouseBuilder().build(doc), {budget: 100}), {scene} = await new GLTFLoader().parseAsync(glb.buffer, '');
+    scene.updateMatrixWorld(true);
+    const looked = new Raycaster(new Vector3(20.2, 0.3, 22), new Vector3(0, 0, -1)).intersectObject(scene, true)[0]!, colors = (looked.object as Mesh).geometry.attributes['color']!;
+    // light lacquer and not the joint behind it
+    expect(colors.getX(looked.face!.a)).toBeGreaterThan(0.5);
+});
+
+test('what is outside can be a level of its own beside the ground floor', async () => {
+    const nodes = await nodesOf(base, {garden: {id: 'garden', name: 'Garden', beside: ground}}), plain = await nodesOf(base);
+    const levels = nodes.filter(n => n.extras?.['kind'] === 'level').map(n => n.extras!), at = levels.find(l => l['id'] === 'garden')!;
+    expect(at['elevation']).toBe(levels.find(l => l['id'] === ground)!['elevation']);
+    expect(where(nodes, 'b-hedge')!.piece['level']).toBe('garden');
+    expect(rooms(nodes).find(r => r['id'] === 'z-lawn')!['level']).toBe('garden');
+    expect(where(nodes, 'i-sofa')!.piece['level']).toBe(ground);
+    const all = (list: Node[]) => list.flatMap(n => (n.extras?.['pieces'] as Extras[] | undefined) ?? []).map(p => p['id']).toSorted();
+    expect(all(nodes)).toEqual(all(plain));
+    expect(rooms(nodes)).toHaveLength(rooms(plain).length);
 });

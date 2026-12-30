@@ -246,12 +246,19 @@ const bends = (m: Motion): boolean => m.type === 'roll' || m.type === 'gather';
 export interface FeezalOptions {
     /** triangles of furniture and garden; more are thinned out */
     budget?: number;
+    /** metres doors, windows and stairs may differ from their shape when there is too much: 0.002 is what nobody sees */
+    coarse?: number;
     /** pictures of the person's own. Without it their frames are empty */
     own?: OwnSource;
+    /**
+     * What is outside on the storey `beside` goes into a level of its own at the same height, as in a house that was drawn with a garden level. feezal shows
+     * both as one storey, and finds it by either id. Our own houses have no such level: an import makes one storey of the two.
+     */
+    garden?: {id: Id; name: string; beside: Id};
 }
 export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOptions = {}): Promise<{glb: Uint8Array<ArrayBuffer>; stats: GlbStats}> {
     const parts = new Map<string, Part[]>(), byLevel = new Map<Id, Part[]>();
-    for (const p of await thinned(doc, model.parts, o.budget ?? FURNITURE_BUDGET)) {
+    for (const p of await thinned(doc, model.parts, o.budget ?? FURNITURE_BUDGET, o.coarse)) {
         const k = `${p.ref.kind}:${p.ref.id}`;
         (parts.get(k) ?? parts.set(k, []).get(k)!).push(p);
         (byLevel.get(p.levelId) ?? byLevel.set(p.levelId, []).get(p.levelId)!).push(p);
@@ -260,7 +267,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
     const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
 
-    const children = doc.levels.filter(l => !l.hidden).map((level, elevationIndex): GlbNode => {
+    const children = doc.levels.filter(l => !l.hidden).flatMap((level, elevationIndex): GlbNode[] => {
         const own = byLevel.get(level.id) ?? [];
         const merged = (kind: string, material: number, list: Part[], extras: object = {}): GlbNode[] => {
             if (list.length === 0) return [];
@@ -426,23 +433,28 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             nodes.push(room(z.id, z.name, z, s ? surfaceOf(zoneHeight(z, s), innerPoint(z)) : level.elevation + z.height, z.finish, {ceilingHeight: 0, ceilingVisible: false, outdoor: true, ...props(z)}));
         }
 
-        const walls = own.filter(p => p.ref.kind === 'wall');
-        return {
-            name: `level:${level.name}`,
+        const walls = own.filter(p => p.ref.kind === 'wall'), garden = o.garden?.beside === level.id ? o.garden : null;
+        const node = (id: Id, name: string, index: number, list: GlbNode[]): GlbNode => ({
+            name: `level:${name}`,
             extras: {
-                kind: 'level', id: level.id, name: level.name, elevation: level.elevation, height: level.height, floorThickness: level.slab,
-                elevationIndex, visible: true, viewable: true,
+                kind: 'level', id, name, elevation: level.elevation, height: level.height, floorThickness: level.slab,
+                elevationIndex: index, visible: true, viewable: true,
             },
-            children: [
+            children: list,
+        });
+        const outside = garden ? [...outdoor.node('outdoor'), ...nodes.filter(isOutside)].map(n => movedTo(garden.id, n)) : [];
+        return [
+            node(level.id, level.name, elevationIndex, [
                 ...merged('walls', M.wall, walls, {ids: [...new Set(walls.map(p => p.ref.id))]}),
                 ...merged('floors', M.floor, own.filter(p => p.role === 'floor')),
                 ...merged('slabs', M.slab, own.filter(p => p.role === 'slab')),
                 ...merged('ceilings', M.ceiling, own.filter(p => p.role === 'ceiling')),
-                ...furniture.node('furniture'), ...outdoor.node('outdoor'), ...openings.node('openings'), ...lights.node('lights'),
+                ...furniture.node('furniture'), ...(garden ? [] : outdoor.node('outdoor')), ...openings.node('openings'), ...lights.node('lights'),
                 // beside the merged nodes, not in them: feezal cuts pieces out of every mesh below those
-                ...(mobile.length ? [{name: 'moving', extras: {kind: 'furniture'}, children: mobile}] : []), ...nodes,
-            ],
-        };
+                ...(mobile.length ? [{name: 'moving', extras: {kind: 'furniture'}, children: mobile}] : []), ...(garden ? nodes.filter(n => !isOutside(n)) : nodes),
+            ]),
+            ...(garden ? [node(garden.id, garden.name, elevationIndex + 1, outside)] : []),
+        ];
     });
     const {site} = doc;
     const root: GlbNode = {
@@ -456,6 +468,13 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         children,
     };
     return writeGlb(root, [...MATERIALS, ...images.map((_, image) => ({name: 'picture', image}))], {images, clamp: true, quantize: true});
+}
+
+const isOutside = (n: GlbNode): boolean => (n.extras as {kind?: string; outdoor?: boolean}).kind === 'room' && (n.extras as {outdoor?: boolean}).outdoor === true;
+/** A room, or a merged node with its pieces, as part of another level. */
+function movedTo(level: Id, n: GlbNode): GlbNode {
+    const x = n.extras as {pieces?: object[]};
+    return {...n, extras: {...x, ...(x.pieces ? {pieces: x.pieces.map(p => ({...p, level}))} : {level})}};
 }
 
 /** The node of a leaf that turns or slides, put where it stands now. */
@@ -478,8 +497,23 @@ function hanging(list: readonly Part[]): object {
     return {color: colorOf(curtain[0]!.finish), ...(box ? {position: mm3(box.centre), size: mm3(box.size), motion: motionOf(curtain[0]!)} : {})};
 }
 
+/**
+ * How far a mesh may be off without losing its thickness: the front of a cupboard is a plate of 19 mm before the dark of its joints, and
+ * thinned by more than that it lay behind them and was black. A flat rug took the light of its edge.
+ */
+function thin(m: MeshData): number {
+    let least = Infinity;
+    for (let k = 0; k < 3; k++) {
+        let lo = Infinity, hi = -Infinity;
+        for (let i = k; i < m.positions.length; i += 3) [lo, hi] = [Math.min(lo, m.positions[i]!), Math.max(hi, m.positions[i]!)];
+        least = Math.min(least, hi - lo);
+    }
+    // what is only a surface has none; wires and rods may go on losing their roundness
+    return least < 0.001 ? Infinity : Math.max(0.007, 0.4 * least);
+}
+
 /** The parts with furniture and garden thinned as little as the budget allows, and doors and windows by what nobody sees. */
-async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Promise<readonly Part[]> {
+async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number, coarse = 0.002): Promise<readonly Part[]> {
     const many = parts.filter(p => ['item', 'zone', 'barrier'].includes(p.ref.kind)), count = (m: MeshData): number => m.indices.length / 3;
     if (many.reduce((s, p) => s + count(p.mesh), 0) <= budget) return parts;
     // A railing or a fence stays as it is: its bars are few triangles, and one can count them.
@@ -494,12 +528,12 @@ async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number): Pr
         for (const p of many) {
             const {mesh} = p;
             // from the original each time: errors do not add up
-            const m = now.get(mesh) ?? (barred(p) ? mesh : leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, error);
+            const m = now.get(mesh) ?? (barred(p) ? mesh : leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, Math.min(error, thin(mesh)));
             now.set(mesh, m);
             total += count(m);
         }
         if (total <= budget) break;
     }
-    for (const {ref, mesh} of parts) if (['opening', 'stair', 'dormer', 'roofWindow'].includes(ref.kind)) now.set(mesh, simplify(mesh, 0.002));
+    for (const {ref, mesh} of parts) if (['opening', 'stair', 'dormer', 'roofWindow'].includes(ref.kind)) now.set(mesh, simplify(mesh, coarse));
     return parts.map(p => ({...p, mesh: now.get(p.mesh) ?? p.mesh}));
 }

@@ -140,7 +140,10 @@ const pendantRow: ItemType = {
         for (let i = 0; i < n; i++) s.body(ellipsePath(-w / 2 + dia / 2 + i * (w - dia) / (n - 1), 0, dia / 2));
         return s.paths;
     },
-    light: ({w, d}) => [-1, 0, 1].map(q => point(q * (w - d) / 2, 0.03, 0, 0.4)),
+    light: ({w, d}, p) => {
+        const n = Math.round(Number(p?.['count'] ?? 3)), dia = Math.min(d, w / n * 0.94);
+        return Array.from({length: n}, (_, i) => point((i / (n - 1) - 0.5) * (w - dia), 0.03, 0, 1.2 / n));
+    },
 };
 const ring: ItemType = {
     ...ceiling, id: 'lamp-ring', name: {de: 'LED-Ringleuchte', en: 'LED ring'}, keywords: ['lampe', 'ring', 'led', 'esstisch', 'modern', 'kronleuchter'],

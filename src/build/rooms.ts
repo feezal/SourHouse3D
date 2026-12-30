@@ -59,6 +59,22 @@ const without = (rings: Rings, holes: Rings): Triangles =>
         return true;
     });
 
+/**
+ * Only the holes near a room: every corner of a hole cuts the strips a floor is made of, over the whole room, and one in
+ * another room would leave slivers here for nothing.
+ */
+function holesNear(holes: Rings, rings: Rings): Rings {
+    const box = (r: Rings): [number, number, number, number] => {
+        const xs = r.flatMap(q => q.map(p => p.x)), ys = r.flatMap(q => q.map(p => p.y));
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    };
+    const a = box(rings);
+    return holes.filter(h => {
+        const b = box([h]);
+        return b[0] < a[2] && b[2] > a[0] && b[1] < a[3] && b[3] > a[1];
+    });
+}
+
 export interface RoomSetting {
     level: Pick<Level, 'id' | 'elevation' | 'height' | 'slab'>;
     cover: Pick<RoofCover, 'cells'> | null;
@@ -81,7 +97,7 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
         if (!b.empty) parts.push({key: `room:${room.id}:${name}`, ref: {kind: 'room', id: room.id, part: name}, levelId: room.levelId, role, mesh: b.build(), finish});
     };
     const floor = new MeshBuilder();
-    const strips = s.strips ?? [], minus = room.auto && s.drawn ? [...s.holes, ...s.drawn] : s.holes;
+    const strips = s.strips ?? [], here = [...rings, ...strips], holes = holesNear(s.holes, here), minus = room.auto && s.drawn ? [...holes, ...holesNear(s.drawn, here)] : holes;
     lay(floor, region([rings, ...strips.map(p => [p]), ...minus.map(h => [h])], i => {
         for (let g = strips.length + 1; g < i.length; g++) if (i[g]) return false;
         for (let g = 0; g <= strips.length; g++) if (i[g]) return true;
@@ -94,15 +110,15 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
         // like a storey's slab: what is below may have its ceiling in just this plane
         const low = e - s.level.slab + GAP;
         for (const r of rings) band(slab, r, low, e, r !== room.polygon);
-        lay(slab, without(rings, s.holes), () => low, [0, -1, 0]);
+        lay(slab, without(rings, holes), () => low, [0, -1, 0]);
         part('slab', 'slab', slab, SLAB);
         return parts;
     }
     const ceiling = new MeshBuilder();
     const flat = {a: 0, b: 0, c: e + s.level.height}, over = s.over ?? [];
     // under a storey the ceiling is what its slab shows from below: a room can only be open up to there
-    const pieces = over.flatMap((f, i) => under(rings, s.cover, {a: 0, b: 0, c: f.z}, false, [...f.holes, ...over.slice(0, i).flatMap(x => x.outlines)], f.outlines));
-    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, [...s.holesAbove, ...over.flatMap(f => f.outlines)])) {
+    const pieces = over.flatMap((f, i) => under(rings, s.cover, {a: 0, b: 0, c: f.z}, false, [...holesNear(f.holes, rings), ...over.slice(0, i).flatMap(x => x.outlines)], f.outlines));
+    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, [...holesNear(s.holesAbove, rings), ...over.flatMap(f => f.outlines)])) {
         // open: no flat ceiling, the room goes up to the roof
         if (piece.roof || !room.openCeiling) pieces.push(piece);
     }

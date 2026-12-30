@@ -75,3 +75,15 @@ it('the paper lamp goes into the exports as a lamp with its three bulbs', async 
     expect(lamp.lightSources).toHaveLength(3);
     expect(strFromU8(unzipSync(await sh3dFile(doc, model))['Home.xml']!).match(/<lightSource /g)).toHaveLength(3);
 });
+
+it('a pendant bar has one light in each of its shades', () => {
+    const type = itemType('lamp-pendant-row')!;
+    for (const count of [2, 3, 5]) {
+        const bulbs = type.light!(type.size, {count}).map(l => l.position[0]).toSorted((a, b) => a - b), x = type.build(type.size, {count, shape: 'cone'}).find(p => p.slot === 'bulb')!.mesh.positions;
+        expect(bulbs).toHaveLength(count);
+        // the outermost shades hang where the outermost lights are
+        expect(bulbs[0]).toBeCloseTo(-bulbs.at(-1)!, 6);
+        const xs = [...x].filter((_, i) => i % 3 === 0);
+        expect(Math.abs(Math.max(...xs) - bulbs.at(-1)!)).toBeLessThan(0.06);
+    }
+});

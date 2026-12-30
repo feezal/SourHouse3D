@@ -39,8 +39,11 @@ export interface ProjectFile {
     assets: Map<Id, Uint8Array>;
 }
 
-/** Only the assets the document names go in; `bytes` may miss some (then the file says so by their absence). */
-export function packProject(doc: HomeDoc, bytes: ReadonlyMap<Id, Uint8Array>, picture?: Uint8Array): Uint8Array<ArrayBuffer> {
+/**
+ * Only the assets the document names go in; `bytes` may miss some (then the file says so by their absence).
+ * `when`: the date of the files in it, for a file that has to come out the same every time.
+ */
+export function packProject(doc: HomeDoc, bytes: ReadonlyMap<Id, Uint8Array>, picture?: Uint8Array, when?: Date): Uint8Array<ArrayBuffer> {
     const files: Zippable = {'home.json': [strToU8(JSON.stringify(doc, null, 1)), {level: 6}]};
     for (const id of Object.keys(doc.assets)) {
         const b = bytes.get(id);
@@ -48,7 +51,7 @@ export function packProject(doc: HomeDoc, bytes: ReadonlyMap<Id, Uint8Array>, pi
         if (b) files[`assets/${id}`] = [b, {level: 0}];
     }
     if (picture) files['thumbnail.png'] = [picture, {level: 0}];
-    return zipSync(files);
+    return zipSync(files, when ? {mtime: when} : {});
 }
 
 export function unpackProject(bytes: Uint8Array): ProjectFile {

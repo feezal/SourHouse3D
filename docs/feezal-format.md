@@ -13,14 +13,22 @@ A reader takes the format's name as it is and must not ask for an extra: a file 
 `--out <folder>` keeps `feezal.glb` and `house.sh3d`. `test/feezal.test.ts` guards what is promised here. Whoever changes a form changes this page, the test and, in feezal,
 `format.js`.
 
+**feezal's demo house** is made here: `node scripts/feezal-demo.mjs <folder>` writes `demo-house.glb` and the same house as a `.sourhouse`, always with the same bytes. The house is `dev/feezal-demo.ts`; its plan and its ids
+are those of the house feezal built in code until 6.2.0 (MIT, by the same author, which may go into this repository), everything in it is made by our own code. People have bound devices to it, so
+`test/feezal-demo.test.ts` holds every id, the room each piece is in, and the size: fewer than 20,000 triangles. The files are not kept in the repository. Whoever changes the export makes the GLB again for feezal.
+
 ## In general
 
 - Uncompressed GLB with `KHR_mesh_quantization`, metres, Y up, the vertices in the world's coordinates; angles in radians, on the plan clockwise; colours `#rrggbb` in sRGB, `COLOR_0` linear.
 - `house.source.app` is `"SourHouse3D"`. feezal then takes the look *natural* for `auto` and believes `roof` and `staircase` instead of guessing from names.
 - **Ids are those of the drawing** and survive every new export, so bindings, saved views and floors chosen in feezal stay valid. Names are for people: what has none gets a word in the
   language of the program ("Dachfenster").
+- **A level for the garden** (`FeezalOptions.garden`, for our own scripts, no switch in the program): what lies outside on one storey is in a level of its own beside it, at the same height, as a house drawn in
+  Sweet Home 3D often has it. feezal shows levels of one height as one storey, named after both; it finds that storey by the id of either (`start`, a saved floor), and its own lists name only the first. Our document has no such
+  level, because "the storey above" would be the garden, and an import makes one storey of the two: whoever wrote the id of the garden's level into a binding by hand gets the whole house shown instead. Rooms and pieces are not concerned, they are
+  found by their own ids.
 - What is deactivated or hidden is not in the file, neither its mesh nor a piece, nor a room for a deactivated area.
-- Furniture and garden are thinned out until they keep to about 100,000 triangles. Railings and fences are not: their bars can be counted.
+- Furniture and garden are thinned out until they keep to about 100,000 triangles, but no plate by more than 0.4 of its thickness: a cupboard's front would lie behind the dark of its joints. Railings and fences are not: their bars can be counted.
 - The transform that brings a quantized mesh back to metres is on the merged node of a group of pieces (`furniture` `outdoor` `openings` `lights`), and its child `…#mesh` has none; everywhere else it is on the
   `…#mesh`. feezal up to 6.1.0 hangs a piece it cuts out (a lamp that is on) beside that child without copying the child's transform; with the transform there the lamp vanished as soon as it was lit.
 - A material is its average colour, without a texture. Only the person's own pictures are images, see [Pictures](#pictures).
