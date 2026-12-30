@@ -77,7 +77,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   what it has. `bikeLayout` turns them into the frame's points, and into the room it takes as it stands: on its side stand it leans, so its box is not its handlebar's width; `reach` lists what goes
   furthest. Size, plan symbol (handlebar in its true width) and what can be chosen come from there at once (`entry.ts`); the shapes are one set of parts for all kinds (`build.ts`, the scooters' skins in
   `scooter.ts`), fetched like the cars' (`sets/two-wheelers.ts`, `loadBikes`). Frame size, the way it is parked and extras are parameters that change the size (`resized`). `socketOf` says where an
-  e-bike's charging plug goes in. About 15,000 triangles a bicycle, under 20,000 with child seat and basket, under 30,000 a scooter; `test/bikes.test.ts` holds shape and table together for every choice.
+  e-bike's charging plug goes in. A cargo bike is the same table with a front wheel of its own size far ahead of the steering column (`Geo.front`, `Geo.reach`). What neither leans nor has a frame size
+  (trailer, kick scooter, rack, wall hook) is a `Thing` in the same file, built by `things.ts`; a rack is as long as it has places. About 15,000 triangles a bicycle, under 20,000 with child seat and basket, under 30,000 a scooter; `test/bikes.test.ts` holds shape and table together for every choice.
 - **An imported stair can become one of ours** (`geom/stair-model.ts` reads, `model/commands/stair-model.ts` converts). The treads are level surfaces that rise evenly; between two of them lies a front
   edge; parallel edges are a flight, what turns between flights is a bend. From that come a few plans that could be meant, each is laid out as our stair and compared with the piece from above, and the
   best one wins. `sure` means that it covers the piece closely: only those are converted by an import or by the one click for all; the others by the button in the panel, after a look. The stair keeps

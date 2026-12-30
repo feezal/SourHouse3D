@@ -1,10 +1,10 @@
 // The catalogue's entry of a two-wheeler: what can be chosen, its size as it stands, its plan symbol. All of it follows from
 // the tables (layout.ts) and is there at once; only the shape is fetched, and until then a plain stand-in is shown.
 import type {Finish} from '../../model/types.ts';
-import {Model, Plan, ellipsePath, lacquer, leather, linePath, metal, plain, plastic, polyPath, fabric} from '../kit/index.ts';
+import {Model, Plan, ellipsePath, lacquer, leather, linePath, metal, painted, plain, plastic, polyPath, fabric, rectPath, wood} from '../kit/index.ts';
 import type {ItemPart, ItemSize, ItemType, ParamSpec, Params, PlanPath, SlotSpec, Text} from '../types.ts';
-import {FRAME_ID, KINDS, POSE, bikeLayout, isBike, placed, scooterLayout} from './layout.ts';
-import type {BikeLayout, Kind, Option, P2, Pose, ScooterKind, ScooterLayout, Stance, V3} from './layout.ts';
+import {CARGO, FRAME_ID, KINDS, PLACES, POSE, THINGS, bikeLayout, isBike, placed, scooterLayout, thingSize} from './layout.ts';
+import type {BikeLayout, Kind, Option, P2, Pose, ScooterKind, ScooterLayout, Stance, Thing, V3} from './layout.ts';
 
 const t = (de: string, en: string): Text => ({de, en});
 const POSES: Record<Pose, Text> = {
@@ -46,6 +46,7 @@ function slots(k: Kind): SlotSpec[] {
         slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#232425')),
         slot('saddle', 'Sattel und Griffe', 'Saddle and grips', leather(k.leather ?? '#1c1d1f')),
         ...(k.motor ? [slot('battery', 'Akku und Motor', 'Battery and motor', plastic('#1b1c1e', 'satin'))] : []),
+        ...(k.frame === 'cargo' ? [slot('box', 'Transportkiste', 'Box', wood('birch'))] : []),
         ...(k.options.includes('basket') ? [slot('basket', 'Korb', 'Basket', k.leather ? plain('wicker') : metal('black'))] : []),
         ...(k.options.includes('childSeat') ? [slot('seat', 'Kindersitz', 'Child seat', plastic('#42464b', 'satin')), slot('pad', 'Sitzpolster', 'Seat pad', fabric('#b4472f'))] : []),
     ];
@@ -81,11 +82,15 @@ function strip(line: P2[], w: number): string {
 function bikeSymbol(l: BikeLayout, at: (p: V3) => P2): PlanPath[] {
     const p = new Plan(), g = l.geo, k = l.kind, sin = Math.abs(Math.sin((l.lean * Math.PI) / 180));
     const flat = (q: P2, x = 0): P2 => at([x, q[1], q[0]]);
-    for (const z of [0, g.wheelbase]) { const c = at([0, l.r, z]); p.body(ellipsePath(c[0], c[1], l.r * sin + g.tyre / 2, l.r)); }
+    for (const [z, r] of [[0, l.r], [g.wheelbase, l.rf]] as const) { const c = at([0, r, z]); p.body(ellipsePath(c[0], c[1], r * sin + g.tyre / 2, r)); }
     p.line(linePath(flat(l.rear), flat(l.bb), flat(l.headTop), flat(l.clamp)), linePath(flat(l.seatTop), flat(l.headTop)));
     for (const [i, q] of l.pedals.entries()) {
         const c = at(q);
         p.line(linePath(flat(l.bb), at([q[0] - (i ? -0.05 : 0.05), l.bb[1], l.bb[0]]))).body(strip([[c[0] - 0.045, c[1]], [c[0] + 0.045, c[1]]], 0.07));
+    }
+    if (k.frame === 'cargo') {
+        const z0 = l.headLow[0] + 0.16, z1 = l.front[0] - l.rf - 0.07, c = (x: number, z: number, y = CARGO.top): P2 => at([x, y, z]), h = CARGO.wide / 2, b = CARGO.low / 2;
+        p.body(polyPath([c(-h, z0), c(h, z0), c(h, z1), c(-h, z1)])).line(polyPath([c(-b, z0 + 0.04, CARGO.floor), c(b, z0 + 0.04, CARGO.floor), c(b, z1 - 0.04, CARGO.floor), c(-b, z1 - 0.04, CARGO.floor)]));
     }
     if (k.rack) p.line(strip([at([0, l.rack, -l.r * 0.62]), at([0, l.rack, l.r * 0.42])], 0.13));
     const sw = k.saddle === 'city' ? 0.2 : k.saddle === 'race' ? 0.135 : 0.15, sz = l.post[0] - 0.01;
@@ -171,9 +176,67 @@ export function bikeEntry(k: Kind, shape?: Shape, fetch?: () => Promise<void>): 
     };
 }
 
-/** Where the charging plug of an e-bike goes in, in the item: a cable from a socket ends here. Others have none. */
+const THING_SLOTS: Record<string, SlotSpec[]> = {
+    'bike-trailer': [
+        slot('frame', 'Gestell', 'Frame', metal('aluminium')), slot('fabric', 'Verdeck', 'Cover', fabric('#b23b2f')), slot('tub', 'Wanne', 'Tub', fabric('#2a2c2f')),
+        slot('window', 'Fenster', 'Windows', {material: 'glass', color: '#cfd8da', params: {opacity: 0.3}}), slot('rims', 'Felgen', 'Rims', metal('aluminium')), slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#232425')),
+    ],
+    'kick-scooter': [
+        slot('paint', 'Rahmen', 'Frame', lacquer('#2b2d31', 'satin')), slot('deck', 'Trittfläche und Griffe', 'Deck and grips', plain('rubber', '#1c1d1f')), slot('steel', 'Metall', 'Metal', metal('aluminium')),
+        slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#232425')),
+    ],
+    'bike-rack': [slot('steel', 'Gestell', 'Frame', metal('galvanised'))],
+    'bike-hook': [slot('steel', 'Halter', 'Bracket', painted('#29292a')), slot('pad', 'Haken', 'Hook', plain('rubber', '#1c1d1f'))],
+};
+
+function thingSymbol(x: Thing, {w, d}: ItemSize, p: Params): PlanPath[] {
+    const plan = new Plan();
+    if (x.id === 'bike-trailer') {
+        for (const a of [-1, 1]) plan.body(rectPath(a * 0.37, -0.28, 0.05, 0.5, 0.02));
+        plan.body(rectPath(0, -0.26, 0.6, 0.86, 0.06)).soft(rectPath(0, -0.14, 0.5, 0.5, 0.04)).line(linePath([-0.3, -0.64], [0.3, -0.64]), linePath([0.3, 0.1], [0.33, 0.3], [0.12, 0.6], [0.06, 0.7]));
+    } else if (x.id === 'kick-scooter') {
+        plan.body(rectPath(0, 0.45, 0.05, 0.216, 0.02), rectPath(0, -0.45, 0.05, 0.216, 0.02), rectPath(0, -0.07, 0.15, 0.62, 0.03)).soft(rectPath(0, -0.07, 0.12, 0.54, 0.02));
+        plan.line(linePath([0, 0.24], [0, 0.42])).body(rectPath(0, 0.24, 0.46, 0.024, 0.01), rectPath(-0.175, 0.24, 0.11, 0.036, 0.012), rectPath(0.175, 0.24, 0.11, 0.036, 0.012));
+    } else if (x.places) {
+        const n = Math.round((w - x.places.ends) / x.places.each);
+        plan.body(rectPath(0, -0.18, w, 0.04), rectPath(0, 0.18, w, 0.04));
+        for (let i = 0; i < n; i++) for (const a of [-1, 1]) { const at = -w / 2 + x.places.ends / 2 + (i + 0.5) * x.places.each + a * 0.035; plan.line(linePath([at, -0.18], [at, 0.18])); }
+    } else plan.body(rectPath(0, -d / 2 + 0.008, w, 0.016)).line(linePath([0, -d / 2], [0, d / 2 - 0.01])).soft(ellipsePath(0, d / 2 - 0.03, 0.014, 0.03));
+    void p;
+    return plan.paths;
+}
+
+/** The catalogue's entry of a trailer, a kick scooter, a rack or a hook. `shape` and `fetch` as for the two-wheelers; a block stands in. */
+export function thingEntry(x: Thing, shape?: Shape, fetch?: () => Promise<void>): ItemType {
+    let block: ItemPart[] | undefined;
+    const sized = (s: ItemSize, p: Params, parts: ItemPart[]): ItemPart[] => {
+        const n = thingSize(x, p), f = [s.w / n.w, s.h / n.h, s.d / n.d];
+        return f.every(v => Math.abs(v - 1) < 1e-6) ? parts : parts.map(q => ({...q, mesh: {...q.mesh, positions: q.mesh.positions.map((v, i) => v * f[i % 3]!)}}));
+    };
+    const wait = (p: Params): ItemPart[] => {
+        void fetch?.();
+        if (x.places) { const n = thingSize(x, p), m = new Model(); m.slot(THING_SLOTS[x.id]![0]!.id).box([0, 0, 0], [n.w, n.h, n.d], {r: 0.01}); return m.parts(); }
+        if (!block) { const m = new Model(); m.slot(THING_SLOTS[x.id]![0]!.id).box([0, 0, 0], [x.size.w, x.size.h, x.size.d], {r: 0.02}); block = m.parts(); }
+        return block;
+    };
+    return {
+        id: x.id, name: x.name, category: 'vehicles', mount: x.mount, ...(x.elevation === undefined ? {} : {elevation: x.elevation}), ...(x.mount === 'wall' ? {snapBack: true} : {}),
+        keywords: ['zweirad', ...x.keywords], size: thingSize(x, {}), resize: {w: false, d: false, h: false}, slots: THING_SLOTS[x.id]!,
+        ...(x.places ? {
+            params: [{id: PLACES, label: t('Stellplätze', 'Places'), type: 'number' as const, default: x.places.usual, min: 2, max: 10, step: 1, unit: '' as const}],
+            // more places make it longer, not the places narrower
+            resized: (_s: ItemSize, _from: Params, to: Params) => thingSize(x, to), pull: {w: PLACES},
+        } : {oneSize: true as const}),
+        build: (s, p) => sized(s, p, shape ? shape.build(p) : wait(p)),
+        symbol: (s, p) => thingSymbol(x, s, p),
+        ...(shape || !fetch ? {} : {load: fetch}),
+    };
+}
+
+/** Where the charging plug of an e-bike or a kick scooter goes in, in the item: a cable from a socket ends here. Others have none. */
 export function socketOf(id: string, p: Params = {}): V3 | undefined {
-    const k = KINDS.find(x => x.id === id);
+    const k = KINDS.find(x => x.id === id), thing = THINGS.find(x => x.id === id);
+    if (thing) return thing.socket;
     if (!k || !isBike(k)) return undefined;
     const l = bikeLayout(k, p);
     return l.socket && placed(l, l.socket);

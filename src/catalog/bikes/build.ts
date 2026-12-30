@@ -10,7 +10,7 @@ import type {Shaper} from '../kit/index.ts';
 import type {Finish} from '../../model/types.ts';
 import type {ItemPart, Params} from '../types.ts';
 import {standing} from './entry.ts';
-import {bikeLayout, hoodTop} from './layout.ts';
+import {CARGO, bikeLayout, hoodTop} from './layout.ts';
 import type {BikeKind, BikeLayout, P2, V3} from './layout.ts';
 
 const RAD = Math.PI / 180;
@@ -58,7 +58,8 @@ class Bike {
             this.wheel(this.l.rear, false);
             this.wheel(this.l.front, true);
             this.frame();
-            this.fork();
+            if (this.k.frame === 'cargo') this.cargo();
+            else this.fork();
             this.cockpit();
             this.seat();
             this.drive();
@@ -77,7 +78,7 @@ class Bike {
     }
 
     wheel(c: P2, front: boolean): void {
-        const {l, k} = this, g = l.geo, R = l.r, t = g.tyre / 2, rc = R - t, at = S(c), turned = {roll: 90};
+        const {l, k} = this, g = l.geo, R = front ? l.rf : l.r, t = g.tyre / 2, rc = R - t, at = S(c), turned = {roll: 90};
         // the tyre: round, with a flatter crown that carries the tread
         const prof: P2[] = [];
         for (let i = 0; i <= 12; i++) {
@@ -118,7 +119,7 @@ class Bike {
     /** where the seat stays leave the seat tube: lower on frames of today */
     private stayTop(): P2 {
         const {l, k} = this, low = k.bars === 'drop' || k.fork === 'suspension' ? 0.1 : 0.035;
-        return go(l.seatTop, unit(l.seatTop, l.bb), k.frame === 'diamond' ? low : 0.06);
+        return go(l.seatTop, unit(l.seatTop, l.bb), k.frame === 'diamond' || k.frame === 'cargo' ? low : k.frame === 'fold' ? 0.2 : 0.06);
     }
 
     frame(): void {
@@ -131,10 +132,16 @@ class Bike {
         // the bottom bracket's shell
         paint.cylinder([-0.036, l.bb[1], l.bb[0]], k.motor ? 0.02 : 0.022, 0.072, {roll: 90, seg: 14});
         const headAt = (k2: number): P2 => go(l.headTop, l.axis, g.head[1] * k2);
-        if (k.frame === 'diamond') {
+        if (k.frame === 'diamond' || k.frame === 'cargo') {
             const top = go(l.seatTop, down, small ? 0.05 : 0.04), topR = small ? 0.014 : fat ? 0.019 : 0.0165, downR = small ? 0.017 : k.bars === 'drop' ? 0.023 : fat ? 0.026 : 0.021;
             paint.tube([S(go(top, unit(top, headAt(0.25)), seatR * 0.5)), S(headAt(0.25))], topR, {sides: 12});
             if (k.motor?.battery !== 'tube') paint.tube([S(headAt(0.74)), S(l.bb)], downR, {sides: 12, section: circle(downR, 12).map(([a, b]): P2 => [a, b * 1.18])});
+        } else if (k.frame === 'fold') {
+            // one beam with the hinge it folds at in its middle
+            const from = headAt(0.55), to = go(l.bb, down, -0.15), mid = mix(from, to, 0.48), d = unit(from, to);
+            paint.tube([S(from), S(to)], 0.03, {section: rectOutline(0.05, 0.072, 0.022, 3)});
+            this.slot('parts').tube([S(go(mid, d, -0.022)), S(go(mid, d, 0.022))], 0.03, {section: rectOutline(0.058, 0.082, 0.02, 3)});
+            this.slot('steel').tube([S(go(mid, d, -0.01), 0.032), S(go(mid, d, 0.07), 0.036)], 0.006, {sides: 6});
         } else if (k.frame === 'step') {
             // two tubes that swing down side by side
             const low = roundPath([S(headAt(0.76)), S([l.bb[0] + 0.21, l.bb[1] + 0.12]), S(go(l.bb, down, -0.03))], 0.3, 8);
@@ -186,9 +193,11 @@ class Bike {
     }
 
     cockpit(): void {
-        const {l, k} = this, parts = this.slot('parts'), grips = this.slot('saddle'), quill = k.bars === 'city' || k.bars === 'high';
+        const {l, k} = this, parts = this.slot('parts'), grips = this.slot('saddle'), mast = k.frame === 'fold', quill = k.bars === 'city' || k.bars === 'high';
         // spacers or a quill, the stem and its clamp
         parts.tube([S(l.headTop), S(go(l.steerer, l.axis, quill ? -0.012 : -0.022))], quill ? 0.0125 : 0.017, {sides: 12});
+        // a folding bike's long mast folds down at its foot
+        if (mast) parts.tube([S(go(l.headTop, l.axis, -0.014)), S(go(l.headTop, l.axis, -0.06))], 0.024, {sides: 12}).tube([S(go(l.headTop, l.axis, -0.04), 0.02), S(go(l.headTop, l.axis, -0.11), 0.026)], 0.005, {sides: 6});
         parts.tube([S(l.steerer), S(l.clamp)], quill ? 0.013 : 0.016, {sides: 10});
         parts.tube([S(l.clamp, -0.024), S(l.clamp, 0.024)], quill ? 0.017 : 0.021, {sides: 12});
         const drop = k.bars === 'drop', half = l.bar, other = half.slice(1).map(([x, y, z]): V3 => [-x, y, z]).reverse();
@@ -219,7 +228,7 @@ class Bike {
         const lever = (a: number): V3 => { const e = half.at(-1)!, b = half.at(-2)!; return [a * (e[0] - 0.13), (e[1] + b[1]) / 2 - 0.004, e[2] + (b[2] - e[2]) * 0.8 + 0.02]; };
         const {top, fh} = this.crown(), head = l.headTop, bow = drop ? 0.07 : 0.11;
         const ends: [number, V3][] = [[1, S(go(top, l.axis, 0.05), fh * 0.9)], [-1, S(go(go(l.headLow, l.axis, -0.05), [-1, 0], 0.02), -0.022)]];
-        if (!drop && !(k.brakes === 'rim' && k.gears === 'hub')) for (const [a, to] of ends) {
+        if (!drop && k.frame !== 'cargo' && k.frame !== 'fold' && !(k.brakes === 'rim' && k.gears === 'hub')) for (const [a, to] of ends) {
             const from = lever(a);
             this.fixed('cable', CABLE).tube(spline([from, [from[0] * 0.7, from[1] - 0.02, head[0] + bow + 0.03], [from[0] * 0.25, head[1] - 0.03, head[0] + bow], [to[0] * 1.1, (head[1] + to[1]) / 2 - 0.02, (head[0] + to[2]) / 2 + bow * 0.6], to], 4), 0.0026, {sides: 5});
         }
@@ -344,17 +353,17 @@ class Bike {
     }
 
     guards(): void {
-        const {l} = this, g = l.geo, s = this.slot('guards'), rg = l.r + 0.016, w = g.tyre + 0.014, steel = this.slot('steel');
+        const {l} = this, g = l.geo, s = this.slot('guards'), w = g.tyre + 0.014, steel = this.slot('steel');
         const section: P2[] = [];
         for (let i = 0; i <= 4; i++) { const u = i / 2 - 1; section.push([(u * w) / 2, -0.011 * u * u]); }
         for (let i = 4; i >= 0; i--) { const u = i / 2 - 1; section.push([(u * w) / 2 * 0.97, -0.011 * u * u - 0.0018]); }
         for (const [c, from, to, stays, half] of [[l.front, 52, 205, [188], this.frontHalf], [l.rear, -4, 188, [165, 40], this.rearHalf]] as [P2, number, number, number[], number][]) {
-            const start = from * RAD;
+            const start = from * RAD, rg = (c === l.front ? l.rf : l.r) + 0.016;
             s.tube(arc(c, rg, from, to, Math.round((to - from) / 7)), w / 2, {section, up: [0, Math.sin(start), Math.cos(start)], crease: 50});
             for (const deg of stays) for (const a of [-1, 1]) steel.tube([S(polar(c, rg - 0.004, deg), a * (w / 2 - 0.004)), S(c, a * (half + 0.004))], 0.0022, {sides: 4, caps: false});
         }
         // the rear light on the mudguard
-        this.m.group({at: S(l.rear), tilt: 60}, () => this.fixed('tail', RED).box([0, rg - 0.002, 0], [0.05, 0.026, 0.04], {r: 0.006, seg: 1}));
+        this.m.group({at: S(l.rear), tilt: 60}, () => this.fixed('tail', RED).box([0, l.r + 0.014, 0], [0.05, 0.026, 0.04], {r: 0.006, seg: 1}));
     }
 
     rack(): void {
@@ -371,8 +380,8 @@ class Bike {
     }
 
     lights(): void {
-        const {l, k} = this, {on, top} = this.crown(), at = go(go(k.fork === 'suspension' ? top : on, l.fore, 0.052), [0, 1], 0.012), body = this.slot(k.bright === 'chrome' ? 'steel' : 'parts');
-        body.tube([S(go(on, l.fore, 0.012)), S(at)], 0.005, {sides: 5});
+        const {l, k} = this, {on, top} = this.crown(), box = this.box(), at: P2 = k.frame === 'cargo' ? [box.z1 + 0.012, CARGO.top - 0.07] : go(go(k.fork === 'suspension' ? top : on, l.fore, 0.052), [0, 1], 0.012), body = this.slot(k.bright === 'chrome' ? 'steel' : 'parts');
+        if (k.frame !== 'cargo') body.tube([S(go(on, l.fore, 0.012)), S(at)], 0.005, {sides: 5});
         body.lathe(S(at), [[0, 0], [0.016, 0], [0.029, 0.026], [0.032, 0.046], [0.029, 0.05]], {tilt: -90, seg: 16});
         this.fixed('lens', LENS).lathe(S(at), [[0.029, 0.049], [0.018, 0.051], [0, 0.052]], {tilt: -90, seg: 16});
     }
@@ -387,9 +396,10 @@ class Bike {
         const {l, k} = this, s = this.slot(k.bright === 'chrome' ? 'steel' : 'parts'), down = l.pose === 'stand';
         if (k.stand === 'none') return;
         if (k.stand === 'twin') {
-            const m: V3 = [0, l.bb[1] - 0.03, l.bb[0] - 0.075];
+            // a cargo bike stands on wide legs under its box
+            const wide = k.frame === 'cargo', m: V3 = wide ? [0, CARGO.floor - 0.06, this.box().z0 + 0.1] : [0, l.bb[1] - 0.03, l.bb[0] - 0.075], out = wide ? 0.21 : 0.135;
             s.box([0, m[1] - 0.012, m[2]], [0.06, 0.024, 0.04], {r: 0.004, seg: 1});
-            for (const a of [-1, 1]) s.tube(down ? roundPath([[a * 0.02, m[1], m[2]], [a * 0.06, m[1] - 0.08, m[2] - 0.01], [a * 0.135, this.ground(a * 0.135) + 0.007, m[2] - 0.03]], 0.05, 3) : [[a * 0.02, m[1], m[2]], [a * 0.05, m[1] + 0.02, m[2] - 0.12], [a * 0.075, l.r * 0.86, m[2] - 0.27]], 0.007, {sides: 6});
+            for (const a of [-1, 1]) s.tube(down ? roundPath([[a * 0.02, m[1], m[2]], [a * 0.06, m[1] - 0.08, m[2] - 0.01], [a * out, this.ground(a * out) + 0.007, m[2] - 0.03]], 0.05, 3) : [[a * 0.02, m[1], m[2]], [a * 0.05, m[1] + 0.02, m[2] - 0.12], [a * 0.075, l.r * 0.86, m[2] - 0.27]], 0.007, {sides: 6});
             return;
         }
         const m: V3 = k.stand === 'rear' ? [this.rearHalf + 0.004, l.r - 0.035, 0.085] : [0.028, l.bb[1] - 0.028, l.bb[0] - 0.07], long = Math.min(0.32, m[1] + 0.02);
@@ -415,6 +425,34 @@ class Bike {
         // the charging socket under its cap
         const at = l.socket!;
         this.fixed('black', BLACK).cylinder([at[0] - 0.004, at[1], at[2]], 0.012, 0.007, {roll: -90, seg: 12});
+    }
+
+    /** where a cargo bike's box stands: from behind the steering column to behind the front wheel */
+    private box(): {z0: number; z1: number} {
+        return {z0: this.l.headLow[0] + 0.16, z1: this.l.front[0] - this.l.rf - 0.07};
+    }
+
+    /** What a cargo bike has before its rider: a low beam to a front wheel far ahead, steered by a rod, and the box on the beam. */
+    cargo(): void {
+        const {l} = this, paint = this.slot('paint'), parts = this.slot('parts'), {z0, z1} = this.box(), fh = this.frontHalf, low = CARGO.floor - 0.035;
+        const up: P2 = [-Math.cos(70 * RAD), Math.sin(70 * RAD)], crown = go(l.front, up, l.rf + 0.05), foot = go(crown, up, 0.02);
+        paint.tube(roundPath([S(go(l.headLow, l.axis, -0.01)), S([l.headLow[0] + 0.07, low]), S([l.front[0] - l.rf - 0.2, low]), S(foot)], 0.09, 5), 0.03, {section: rectOutline(0.056, 0.064, 0.022, 3)});
+        paint.tube([S(l.bb), S([l.headLow[0] + 0.07, low])], 0.024, {sides: 12});
+        // the front wheel's own head tube and fork
+        paint.tube([S(go(crown, up, 0.012)), S(go(crown, up, 0.14))], 0.025, {sides: 14});
+        paint.tube([S(crown, -fh), S(crown, fh)], 0.014, {sides: 10});
+        for (const a of [-1, 1]) {
+            paint.tube([S(crown, a * fh), S(l.front, a * fh)], 0.0145, {scale: t => 1 - 0.3 * t, sides: 10});
+            paint.cylinder([a * fh - 0.003, l.front[1], l.front[0]], 0.014, 0.006, {roll: 90, seg: 10});
+        }
+        // the rod that takes the steering to the front
+        this.slot('steel').tube(roundPath([S(go(l.headLow, l.axis, 0.03), 0.05), [0.09, low - 0.03, l.headLow[0] + 0.14], [0.09, low - 0.03, l.front[0] - l.rf - 0.22], S(go(crown, up, -0.04), fh)], 0.05, 3), 0.007, {sides: 6});
+        // the box: its walls lean outwards, a bright rim round its top, a bench across it
+        const box = this.slot('box'), zc = (z0 + z1) / 2, long = z1 - z0, ring = (k: number, y: number, inset = 0): V3[] => rectOutline(CARGO.low + (CARGO.wide - CARGO.low) * k - inset * 2, long - 0.08 * (1 - k) - inset * 2, 0.05, 3).map(([x, z]): V3 => [x, y, z + zc]);
+        box.add(loft([ring(0, CARGO.floor), ring(1, CARGO.top)], {bottom: true})).add(loft([ring(1, CARGO.top, 0.016), ring(0.06, CARGO.floor + 0.02, 0.016)], {inside: true, bottom: true}));
+        parts.tube(ring(1, CARGO.top - 0.004, 0.008), 0.012, {closed: true, sides: 6});
+        box.box([0, CARGO.floor + 0.16, z0 + 0.14], [CARGO.low + 0.05, 0.02, 0.2], {r: 0.006, seg: 1});
+        for (const z of [z0 + 0.12, z1 - 0.12]) parts.tube([[-CARGO.low / 2 + 0.03, low + 0.03, z], [CARGO.low / 2 - 0.03, low + 0.03, z]], 0.012, {sides: 8});
     }
 
     bottle(): void {
@@ -458,7 +496,7 @@ class Bike {
 
     lock(): void {
         const {l, k} = this, g = l.geo;
-        if (k.frame === 'diamond') {
+        if (k.frame === 'diamond' || k.frame === 'cargo') {
             // a folding lock in its holder on the seat tube
             const d = unit(l.bb, l.seatTop), at = go(go(l.bb, d, 0.2), [d[1], -d[0]], 0.038);
             this.fixed('black', BLACK).box(S(at), [0.04, 0.1, 0.062], {r: 0.008, seg: 1, tilt: 90 - g.seat[0]});

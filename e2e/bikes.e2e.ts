@@ -18,7 +18,7 @@ test('a bicycle from the catalogue: found, placed, and as wide as it stands', as
 
     if (!(await page.locator('sh-catalog-panel input').isVisible())) await page.locator('sh-tool-rail [data-tool=item]').click();
     await page.locator('sh-catalog-panel input').fill('Fahrrad');
-    await expect(page.locator('sh-catalog-panel [data-item^=bike-], sh-catalog-panel [data-item^=ebike-], sh-catalog-panel [data-item=bicycle]')).toHaveCount(7);
+    await expect(page.locator('sh-catalog-panel [data-item^=bike-], sh-catalog-panel [data-item^=ebike-], sh-catalog-panel [data-item=bicycle]')).toHaveCount(12);
     await page.locator('sh-catalog-panel input').fill('Roller');
     await expect(page.locator('sh-catalog-panel [data-item^=scooter-]')).toHaveCount(2);
     await page.locator('sh-catalog-panel input').fill('Pedelec');

@@ -1,7 +1,7 @@
 // Bicycles, e-bikes and scooters. The catalogue knows each from its table (bikes/layout.ts): size, plan symbol, what can be
 // chosen. Their shapes are fetched when the first one is asked for; test/bikes.test.ts holds both together.
-import {bikeEntry} from '../bikes/entry.ts';
-import {KINDS} from '../bikes/layout.ts';
+import {bikeEntry, thingEntry} from '../bikes/entry.ts';
+import {KINDS, THINGS} from '../bikes/layout.ts';
 import type {ItemType} from '../types.ts';
 
 let fetched: Promise<void> | undefined, put: (x: ItemType) => void = () => undefined;
@@ -22,4 +22,4 @@ export function onBikes(tell: () => void): void {
     told.push(tell);
 }
 
-export const twoWheelers: ItemType[] = KINDS.map(k => bikeEntry(k, undefined, loadBikes));
+export const twoWheelers: ItemType[] = [...KINDS.map(k => bikeEntry(k, undefined, loadBikes)), ...THINGS.map(x => thingEntry(x, undefined, loadBikes))];

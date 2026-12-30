@@ -28,7 +28,8 @@ The first version with a number. A development version: the file format may stil
   to sports cars, a roadster and a four-seat convertible with the hood up or down. Each with an outline, mirrors and the reach of its open doors in the plan, so one sees whether
   it fits into the garage; paint, wheels in four designs, glass and seats can be chosen. They are designs of their class with an emblem of their own, not models of a certain make.
 - **Bicycles, e-bikes and scooters:** a city bike with a low step-through, a trekking bike, a mountain bike, a road bike, a children's bike with 12 to 24 inch wheels, a city e-bike with
-  its battery in the carrier, a trekking e-bike with the battery in its down tube, a classic scooter and a modern one. In three frame sizes, on the stand, leaning on a wall or upright;
+  its battery in the carrier, a trekking e-bike with the battery in its down tube, a folding bike, a cargo bike with a box before the rider, a classic scooter and a modern one;
+  and what goes with them: a child trailer, an electric kick scooter, a rack for two to ten bicycles and a hook for the wall. In three frame sizes, on the stand, leaning on a wall or upright;
   with a basket, a child seat and a lock where they belong. The plan shows the handlebar in its true width and the room a leaning bicycle takes. Designs of their kind, not of a make.
 - **Wood and metal for doors, windows and garage doors**, and for handles, railings and the boards along the roof's edge: light and dark wood and the usual
   colours come first, by name; every other material and any colour of your own are there too.
