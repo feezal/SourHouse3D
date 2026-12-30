@@ -3,8 +3,11 @@
 //   node scripts/icons.mjs
 // (scripts/pack.mjs does it by itself). That writes made/icon.png (512), icons/<size>x<size>.png for Linux, icon.ico, icon.icns, and
 // house.ico and house.icns, a sheet of paper with the motif on it for a .sourhouse file, and models.ico and models.icns, one with a chair for a .sourmodel.
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+// Two things may lie beside it, and without them it goes as well: build/mark.png, the motif without its tile, for the sheet of paper, and
+// build/small/<size>.png, drawn for that size, where a scaled tile would be a blot (16 to 48 px on Windows and Linux, 16 and 32 on macOS).
+// All of them come from artwork/ (docs/artwork.md).
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {crc32, deflateSync, inflateSync} from 'node:zlib';
 
@@ -127,13 +130,19 @@ export function icns(pictures) {
 export function makeIcons(folder, source = join(import.meta.dirname, '../build/icon.png')) {
     mkdirSync(join(folder, 'icons'), {recursive: true});
     const it = readPng(readFileSync(source)), small = [16, 24, 32, 48, 64, 128, 256], macs = [16, 32, 64, 128, 256, 512, 1024];
-    const all = (layers, sizes) => sizes.map(s => [s, png(draw(layers, s), s)]), sheet = [...SHEET, motif(it, 0.5, 0.5, 0.6)];
-    const linux = all([motif(it, 1)], [...small, 512]);
+    const beside = name => join(dirname(source), name), mark = existsSync(beside('mark.png')) ? readPng(readFileSync(beside('mark.png'))) : it;
+    const all = (layers, sizes) => sizes.map(s => [s, png(draw(layers, s), s)]), sheet = [...SHEET, motif(mark, mark === it ? 0.5 : 0.62, 0.5, 0.6)];
+    const drawn = ([s, made]) => {
+        const own = existsSync(beside(`small/${s}.png`)) ? readFileSync(beside(`small/${s}.png`)) : null;
+        if (own && own.readUInt32BE(16) !== s) throw new Error(`build/small/${s}.png is not ${s} px wide`);
+        return [s, own ?? made];
+    };
+    const linux = all([motif(it, 1)], [...small, 512]).map(drawn);
     for (const [s, data] of linux) writeFileSync(join(folder, `icons/${s}x${s}.png`), data);
     writeFileSync(join(folder, 'icon.png'), linux.at(-1)[1]);
     writeFileSync(join(folder, 'icon.ico'), ico(linux.slice(0, -1)));
     // macOS wants room around it: 824 of 1024
-    writeFileSync(join(folder, 'icon.icns'), icns(all([motif(it, 824 / 1024)], macs)));
+    writeFileSync(join(folder, 'icon.icns'), icns(all([motif(it, 824 / 1024)], macs).map(p => (p[0] <= 32 ? drawn(p) : p))));
     writeFileSync(join(folder, 'house.ico'), ico(all(sheet, small)));
     writeFileSync(join(folder, 'house.icns'), icns(all(sheet, macs)));
     const models = [...SHEET, ...CHAIR];

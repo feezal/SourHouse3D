@@ -85,6 +85,8 @@ How it holds together:
 
 **Icon.** All icons are made from one file, `desktop/build/icon.png` (1024 × 1024, transparent, the motif on its tile without room around it). Replace it and run `node desktop/scripts/icons.mjs`; packing does that by itself.
 It writes the sizes and formats of all three systems to `desktop/made/`, and the icons of the files: a sheet of paper with the motif on it for `.sourhouse`, one with a chair for `.sourmodel`.
+Beside it lie `mark.png`, the motif without its tile, for the sheet of paper, and `small/<size>.png` for 16 to 48 px, drawn for those sizes because a scaled tile is a blot there; without them everything comes from the one file.
+All of them are written by the artwork's tools ([artwork.md](artwork.md)).
 
 **Windows files made on Linux.** electron-builder needs Wine for the installer. In Debian 12 with `wine`, `wine32:i386` and `xvfb` it works; `xvfb-run node desktop/scripts/pack.mjs --win`. macOS can only be packed on a Mac.
 

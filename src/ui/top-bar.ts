@@ -4,6 +4,7 @@ import {language, t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, TOUCH, controls, dismissable, getPrefs, inspectorShown, setPrefs, shortcutLabel} from './base.ts';
 import type {LengthUnit} from './parse.ts';
 import {LICENCES, SOURCE, VERSION} from '../app/version.ts';
+import {mascot} from './mascot.ts';
 import {hasOwnPictures} from '../catalog/hang.ts';
 import {session, sync} from '../io/index.ts';
 import {knownServer, onServer} from '../io/server.ts';
@@ -64,8 +65,11 @@ export class TopBar extends ShElement {
         .menu .note { max-width: 260px; padding: 0 var(--sh-space-2) var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.4; }
         .menu .row { display: flex; padding: var(--sh-space-1) var(--sh-space-2); }
         .state { margin: 0; padding: 0 var(--sh-space-3) var(--sh-space-2); max-width: 240px; color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
-        .about { display: flex; flex-wrap: wrap; gap: 0 var(--sh-space-3); padding: var(--sh-space-2) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.6; user-select: text; }
+        .about, .about > div { display: flex; flex-wrap: wrap; gap: 0 var(--sh-space-3); }
+        .about { flex-wrap: nowrap; align-items: center; padding: var(--sh-space-2) var(--sh-space-3); color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.6; user-select: text; }
         .about a { color: inherit; }
+        /* the only place the lemon shows himself in the program: where it says who it is */
+        .about .mascot { width: 32px; height: 32px; flex: none; margin-right: calc(-1 * var(--sh-space-1)); }
         @media (max-width: 720px) and (pointer: coarse) { .about { align-items: center; } .about a { display: inline-flex; min-width: var(--sh-control-lg); height: var(--sh-control-lg); align-items: center; } }
         .menu.more { max-height: calc(100vh - 64px); }
         .part { font-weight: 600; }
@@ -237,7 +241,7 @@ export class TopBar extends ShElement {
                     ${user ? html`<hr><div class="head" id="who">${t('sign.who', {name: user.name})}</div>
                         ${there === 'none' ? nothing : html`<p class="state">${t(`ui.save.${state}`)}</p>`}
                         <button class="item" role="menuitem" id="sign-out" @click=${() => { this.#toggle(null); void leave().catch(() => this.editor.notify(t('sign.out.failed'), 'error')); }}><sh-icon name="back"></sh-icon><span class="grow">${t('sign.out')}</span></button>` : nothing}
-                    <hr><div class="about" id="about"><span>SourHouse3D ${VERSION}</span><a href=${LICENCES} target="_blank">${t('ui.licences')}</a>${SOURCE ? html`<a href=${SOURCE} target="_blank" rel="noopener">${t('ui.source')}</a>` : nothing}</div>
+                    <hr><div class="about" id="about">${mascot}<div><span>SourHouse3D ${VERSION}</span><a href=${LICENCES} target="_blank">${t('ui.licences')}</a>${SOURCE ? html`<a href=${SOURCE} target="_blank" rel="noopener">${t('ui.source')}</a>` : nothing}</div></div>
                 </div>` : nothing}
             </div>
             <button class="btn" id="inspector" data-tip="${t('ui.inspector.toggle')}  ${shortcutLabel('Ctrl+.', lang)}" data-tip-side="end" aria-label=${t('ui.inspector.toggle')} aria-pressed=${inspectorShown(this.editor)}

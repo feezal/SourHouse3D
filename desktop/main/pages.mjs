@@ -7,7 +7,7 @@ import {extname, join} from 'node:path';
 export const SCHEME = 'sourhouse', ORIGIN = `${SCHEME}://app`;
 const TYPES = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
-    '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream',
+    '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream',
 };
 /** Nothing from anywhere else, and no way out: what the page asks for goes through this address too (server.mjs). Models and fonts are unpacked into blobs. */
 export const POLICY = [

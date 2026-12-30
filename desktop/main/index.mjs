@@ -139,10 +139,13 @@ function drawMenu(anew = false) {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template({menus: page.menus, t, mac, recent, software, on})));
 }
 
+/** the application's own picture, for where the system does not show it by itself */
+const ICON = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(root, 'made/icon.png');
 async function showAbout() {
     const {electron, chrome} = process.versions;
     const chromium = app.isPackaged ? join(mac ? process.resourcesPath : join(process.resourcesPath, '..'), 'LICENSES.chromium.html') : join(root, 'node_modules/electron/dist/LICENSES.chromium.html');
-    const what = await ask({type: 'info', message: 'SourHouse3D', detail: t('about.more', {version: VERSION, electron, chrome}), buttons: [t('ok'), t('about.licences'), t('about.chromium')], defaultId: 0, cancelId: 0});
+    // a Mac shows the program's picture in every question; elsewhere it would be the sign for a note
+    const what = await ask({type: 'info', ...(mac ? {} : {icon: ICON}), message: 'SourHouse3D', detail: t('about.more', {version: VERSION, electron, chrome}), buttons: [t('ok'), t('about.licences'), t('about.chromium')], defaultId: 0, cancelId: 0});
     if (what === 1) showLicences();
     if (what === 2) void shell.openPath(chromium);
 }
@@ -297,7 +300,7 @@ function createWindow() {
     const {bounds, maximized, full} = placed(settings.window, screen.getAllDisplays().map(d => d.workArea));
     const w = window = new BrowserWindow({
         ...bounds, minWidth: 480, minHeight: 400, show: false, title: 'SourHouse3D', backgroundColor: nativeTheme.shouldUseDarkColors ? '#2a2a2c' : '#ffffff',
-        ...(process.platform === 'linux' ? {icon: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(root, 'made/icon.png')} : {}),
+        ...(process.platform === 'linux' ? {icon: ICON} : {}),
         webPreferences: {preload: join(root, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, spellcheck: false, navigateOnDragDrop: false},
     });
     if (maximized) w.maximize();

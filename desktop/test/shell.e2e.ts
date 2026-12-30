@@ -90,7 +90,7 @@ test('about, and the licences in a window without scripts', async () => {
     await a.page.evaluate(() => window.sourhouseDesktop.about());
     const w = await opened;
     await expect.poll(() => w.url()).toBe('sourhouse://app/licences.txt');
-    expect((await asked(a))[0]).toMatchObject({message: 'SourHouse3D', detail: expect.stringContaining('Affero')});
+    expect((await asked(a))[0]).toMatchObject({message: 'SourHouse3D', detail: expect.stringContaining('Affero'), ...(process.platform === 'darwin' ? {} : {icon: expect.stringContaining('icon.png')})});
     // the house is closed, and the licences do not keep the program running
     await a.close();
 });
