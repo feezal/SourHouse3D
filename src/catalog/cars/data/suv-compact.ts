@@ -76,6 +76,7 @@ export const suvCompact: CarData = {
     badge: {front: 0.78, rear: 0.88},
     rails: {from: 2.1, to: 4.1, x: 0.6},
     filler: {side: 'right', q: 3.95, y: 0.92},
+    port: {side: 'left', q: 3.95, y: 0.92},
     electric: true,
     fin: 3.85,
     rearWiper: true,

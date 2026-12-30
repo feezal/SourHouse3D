@@ -1,11 +1,13 @@
 // What can be done to the one thing that is selected. The inspector's buttons, the palette and the menus all run these.
 import type {Action, Editor} from '../app/editor.ts';
 import {itemType} from '../catalog/index.ts';
+import {chargerOf, isPlugged} from '../catalog/charging.ts';
 import {CANDLES} from '../catalog/types.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
 import {isModelStair, modelStair, removeUnderlay, usualLook} from '../model/commands/index.ts';
+import {plug} from '../tools/charge.ts';
 import {PHONE} from './base.ts';
 import {convertStairs, openStairs} from './stair-models.ts';
 import {lampsOf} from '../io/entities.ts';
@@ -52,7 +54,15 @@ export function registerObjectActions(editor: Editor): void {
             },
         };
     };
+    const boxes = (on: boolean) => store.selection.flatMap(r => {
+        const i = r.kind === 'item' ? store.doc.items[r.id] : undefined, c = i && !i.locked ? chargerOf(i) : null;
+        return i && c?.points.some((_, k) => isPlugged(i, k) !== on) ? [i.id] : [];
+    });
+    const plugs = (id: string, on: boolean): Action => ({
+        id, label: id, words: 'charger.words', icon: 'plug', group: 'object', enabled: () => boxes(on).length > 0, run: () => plug(editor, boxes(on), on),
+    });
     editor.registerAction(
+        plugs('charger.plug', true), plugs('charger.unplug', false),
         flip('flipHinge'), flip('flipSide'),
         candles('tree.candles', 20), candles('tree.candles.off', 0),
         {

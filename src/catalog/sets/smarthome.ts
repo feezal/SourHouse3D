@@ -3,6 +3,7 @@ import type {V3} from '../../geom/mesh.ts';
 import {Model, Plan, ellipseOutline, ellipsePath, linePath, metal, painted, plain, plastic, polyPath, rectOutline, rectPath, spline} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import type {Finish} from '../../model/types.ts';
+import {chargers} from './charger.ts';
 import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
@@ -332,23 +333,7 @@ export const smarthome: ItemType[] = [
         },
         symbol: wallBox,
     }),
-    device({
-        id: 'wallbox', name: {de: 'Wallbox', en: 'EV charger'}, keywords: ['wallbox', 'ladestation', 'elektroauto', 'charger', 'e-auto'], elevation: 0.75, size: {w: 0.32, d: 0.22, h: 0.75}, min: {w: 0.22, d: 0.16, h: 0.5}, max: {w: 0.5, d: 0.35, h: 1.1},
-        slots: [caseSlot(), slot('dark', 'Kabel und Stecker', 'Cable and plug', plain('rubber', '#1f2022')), ledSlot()],
-        build: ({w, d, h}) => {
-            const m = new Model(), bh = w * 1.12, y = h - bh, back = -d / 2, deep = d * 0.5, bz = plate(m, 'case', 0, y, w, bh, back, deep, 0.05, 0.016), cable = m.slot('dark');
-            m.slot('led', {glow: true}).box([0, y + bh * 0.8, bz - 0.0006], [w * 0.34, 0.006, 0.0016], {r: 0});
-            // plug in its holder, the cable hung over it in loops
-            cable.cylinder([0, y + bh * 0.36, bz - 0.002], 0.043, 0.03, {tilt: -90, edge: 0.006, seg: 28}).cylinder([0, y + bh * 0.36, bz + 0.02], 0.033, d * 0.5 - 0.028, {tilt: -90, top: 0.024, edge: 0.006, seg: 24});
-            const loop = (r: number, z: number, drop: number): V3[] => Array.from({length: 40}, (_, i): V3 => {
-                const a = i * Math.PI / 20;
-                return [Math.sin(a) * r * (0.8 + 0.2 * Math.sin(a / 2)), y + bh * 0.36 + 0.052 - drop * (1 - Math.cos(a)) / 2, z];
-            });
-            for (const [r, z, drop] of [[w * 0.4, bz + 0.014, y + bh * 0.36 + 0.052 - 0.0105], [w * 0.36, bz + 0.036, y + bh * 0.36 - 0.02], [w * 0.38, bz + 0.057, y + bh * 0.36 + 0.02]] as const) cable.tube(loop(r, z, drop), 0.0105, {closed: true});
-            return m.parts();
-        },
-        symbol: ({w, d}) => new Plan().body(rectPath(0, -d * 0.25, w, d * 0.5, 0.02)).line(ellipsePath(0, d * 0.12, 0.035)).paths,
-    }),
+    ...chargers.map(device),
     device({
         id: 'battery', name: {de: 'Stromspeicher', en: 'Battery storage'}, keywords: ['batteriespeicher', 'speicher', 'photovoltaik', 'pv', 'akku', 'battery'], mount: 'floor', snapBack: true, size: {w: 0.6, d: 0.3, h: 1.3}, min: {w: 0.4, d: 0.18, h: 0.5}, max: {w: 1, d: 0.6, h: 2},
         slots: [caseSlot(painted('#f1f0ea')), slot('dark', 'Sockel und Fugen', 'Base and joints', DARK), ledSlot()],

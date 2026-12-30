@@ -2,6 +2,9 @@
 // The extras beyond what feezal's own importer writes, and what feezal does with them: docs/feezal-format.md.
 import {t} from '../i18n/index.ts';
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {cablesOf} from '../build/cables.ts';
+import {chargerOf, plugsOf} from '../catalog/charging.ts';
+import {stateOf} from '../catalog/sets/charger.ts';
 import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
 import type {HouseModel, Motion, Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
@@ -140,6 +143,41 @@ function working(it: Item, floor: number): object {
     if (!w) return {};
     const g = w.grows, p = g && rotate({x: g.at[0] * (it.mirrored ? -1 : 1), y: g.at[2]}, it.rotation);
     return {work: {kind: w.kind, ...(g && p ? {grows: {position: mm3([it.x + p.x, floor + it.elevation + g.at[1], it.y + p.y]), size: g.size.map(mm)}} : {})}};
+}
+
+const isLed = (p: Part): boolean => p.glow === true && /^led2?$/.test(p.ref.part ?? '');
+/** A wall box: how many cables, how long, and what its light says as drawn. */
+function charger(doc: HomeDoc, it: Item): object {
+    const c = chargerOf(it);
+    if (!c) return {};
+    const params = resolveParams(itemType(it.type)!, it.params), plugs = plugsOf(doc).get(it.id) ?? [];
+    return {charger: {
+        length: c.length, fixed: params['cable'] !== 'socket',
+        points: c.points.map((_, k) => { const p = plugs.find(x => x.point === k), on = p !== undefined && !p.trouble; return {plugged: on, state: stateOf(params, on)}; }),
+    }};
+}
+/**
+ * Its cables in both states, as nodes of their own: hung up, and in the car that is in reach. The one that is not shown is there with a scale
+ * of 0, so a reader that knows nothing of it draws the house as it is. The line along its middle is for something that flows.
+ */
+function charging(doc: HomeDoc, it: Item, list: readonly Part[]): GlbNode[] {
+    const out: GlbNode[] = [], c = chargerOf(it), plugs = plugsOf(doc).get(it.id) ?? [];
+    if (!c) return out;
+    const at: V3 = [...(list[0]?.node?.position ?? [it.x, 0, it.y])] as V3;
+    const node = (part: string, point: number, more: object, parts: Part[]): GlbNode => ({
+        ...movingNode(`${part}:${itemName(it)}:${point + 1}`, {kind: 'moving', piece: it.id, part, point: point + 1, ...more}, parts.map(p => ({...p, mesh: worldMesh(p, 0, at), node: {position: at, rotationY: 0}}))), translation: at,
+    });
+    for (const b of cablesOf(doc, it)) {
+        const k = b.point, now = plugs.some(p => p.point === k && !p.trouble);
+        for (const [state, parts, shown] of [['hung', b.hung, !now], ['plugged', b.plugged, now]] as const) {
+            if (!parts.length) continue;
+            const line = state === 'plugged' && b.plug?.line ? {car: b.plug.car, path: b.plug.line.map(mm3), length: mm(b.plug.need)} : {};
+            out.push({...node('cable', k, {cable: {state, shown, ...line}}, parts), ...(shown ? {} : {away: true})});
+        }
+        const led = list.filter(p => isLed(p) && (p.ref.part === 'led2' ? 1 : 0) === k);
+        if (led.length) out.push(node('led', k, {}, led));
+    }
+    return out;
 }
 
 /**
@@ -337,10 +375,11 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const to = whole ? lights : room?.auto ? furniture : outdoor;
             const extras = piece(whole ? 'light' : 'furniture', it.id, itemName(it), it.type, {
                 room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
-                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...props(it),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...charger(doc, it), ...props(it),
                 ...(whole ? shining : inner ? {lightSources: shining.lightSources} : {}),
             });
-            to.piece(extras, world(list.filter(p => !p.motion && !p.work && !(apart && isLampPart(it, p.ref.part)))));
+            if (type.charger) mobile.push(...charging(doc, it, list));
+            to.piece(extras, world(list.filter(p => !p.motion && !p.work && p.cable === undefined && !(type.charger && isLed(p)) && !(apart && isLampPart(it, p.ref.part)))));
             if (apart) {
                 const own = world(list.filter(p => isLampPart(it, p.ref.part))), box = turnedBox(own.map(m => m.mesh), rad(it.rotation));
                 if (box) lights.piece(piece('light', lampId(it), lightName(it), `${it.type}-${type.lamp!.id}`, {room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(rad(it.rotation)), ...props(it), ...shining}), own);

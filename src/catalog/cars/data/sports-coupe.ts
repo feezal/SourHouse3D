@@ -73,6 +73,7 @@ export const sportsCoupe: CarData = {
     plates: {front: 0.36, rear: 0.47},
     badge: {front: 0.5, rear: 0.66},
     filler: {side: 'right', q: 3.55, y: 0.835},
+    port: {side: 'left', q: 3.55, y: 0.835},
     caliper: '#c9a227',
     electric: false,
     paint: '#c8622a',

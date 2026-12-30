@@ -114,12 +114,13 @@ export function overlaySvg(shapes: readonly OverlayShape[], v: Viewport, hot: st
                     : s.shape === 'edge' ? '<rect x="-9" y="-3.5" width="18" height="7" rx="3.5"/>'
                     : s.shape === 'rotate' ? '<circle r="7"/><path class="glyph" d="M3.2 -1.4A3.5 3.5 0 1 0 3.4 1M3.6 -3.8V-1.2H1"/>'
                     : s.shape === 'height' ? '<circle r="7"/><path class="glyph" d="M0 -4V4M-2.2 -1.8L0 -4L2.2 -1.8M-2.2 1.8L0 4L2.2 1.8"/>'
+                    : s.shape === 'plug' ? '<circle r="9"/><path class="glyph" d="M-3.2 0h-2.3M0.8 -3.2h-2.2a1.8 1.8 0 0 0 -1.8 1.8v2.8a1.8 1.8 0 0 0 1.8 1.8h2.2zM0.8 -1.6h3.2M0.8 1.6h3.2"/>'
                     : '<circle r="8"/><path class="glyph" d="M-4.5 0H4.5M0 -4.5V4.5"/>';
                 above += `<g class="o-handle ${cls}${on}" data-handle="${esc(s.id)}" transform="translate(${n2(x)} ${n2(y)}) rotate(${n2(a)})">${inner}</g>`;
                 targets.push({
                     id: s.id, p: {x, y}, rx: 11, ry: 11, angle: 0, ...(at.middle ? {middle: at.middle} : {}), ...(s.title ? {title: s.title} : {}),
                     // an edge handle lies along its edge and is pulled square to it
-                    cursor: s.shape === 'edge' ? resizeCursor(a + 90) : s.shape === 'rotate' ? 'grab' : s.shape === 'height' ? 'ns-resize' : 'move',
+                    cursor: s.shape === 'edge' ? resizeCursor(a + 90) : s.shape === 'rotate' ? 'grab' : s.shape === 'height' ? 'ns-resize' : s.shape === 'plug' ? 'pointer' : 'move',
                 });
             }
         }

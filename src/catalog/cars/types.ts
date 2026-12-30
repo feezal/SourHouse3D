@@ -70,6 +70,8 @@ export interface Axle {
 
 export interface PaneSpec { low: number; high: number; side: number; rim: number }
 
+/** A flap in the flank, hinged at its front edge. */
+export interface Flap { side: 'left' | 'right'; q: number; y: number }
 export interface CarData {
     id: string;
     name: Text;
@@ -146,10 +148,12 @@ export interface CarData {
     /** our own emblem, a slice of lemon in chrome, on nose and tail: how high its lower edge is */
     badge?: {front?: number; rear?: number};
     rails?: {from: number; to: number; x: number};
-    /** The flap for fuel or the charging plug: its middle. A cable to a wall box will end here. */
-    filler: {side: 'left' | 'right'; q: number; y: number};
-    /** cars of this class are commonly electric ones too */
-    electric: boolean;
+    /** The flap for fuel; of an electric car it is the one for the charging plug: its middle. */
+    filler: Flap;
+    /** the second flap of a plug-in hybrid, which has one for each */
+    port: Flap;
+    /** cars of this class are commonly electric ones too; 'only': this one has no other drive */
+    electric: boolean | 'only';
     /**
      * An open car. `tub`: [q, x] the opening over the seats, seen from above, one half. The roof and the rear window of the
      * cabin are then its fabric hood, which is down unless one closes it; open, the windscreen stands alone in a frame this thick.

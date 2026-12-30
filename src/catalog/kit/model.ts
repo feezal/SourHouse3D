@@ -45,7 +45,7 @@ const chain = (a: Affine, b: Affine): Affine => {
 };
 
 /** With `motion`, the part is still drawn where it is in the item when closed; `pivot` is the point it moves about. */
-export interface SlotFlags extends Pick<ItemPart, 'glass' | 'glow' | 'bulbs' | 'doubleSided' | 'finish' | 'motion' | 'pivot' | 'state' | 'work' | 'making'> {}
+export interface SlotFlags extends Pick<ItemPart, 'glass' | 'glow' | 'bulbs' | 'doubleSided' | 'finish' | 'motion' | 'pivot' | 'state' | 'work' | 'making' | 'cable'> {}
 
 /** Parts that move are kept relative to their pivot. */
 function about(mesh: MeshData, pivot?: V3): MeshData {

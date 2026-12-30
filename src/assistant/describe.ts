@@ -3,6 +3,7 @@ import {footOf, hangs} from '../geom/hanging.ts';
 import {allItemTypes, itemType} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
+import {plugsOf} from '../catalog/charging.ts';
 import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
@@ -110,8 +111,9 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         // a structure is written anew from what was read of it, so nothing else comes with it
         const kind = itemType(i.type)?.grid, made = kind && readGrid(i.params?.[kind.param], kind.contents);
         const par = [...params(kind ? Object.fromEntries(Object.entries(i.params ?? {}).filter(([k]) => k !== kind.param)) : i.params), ...(made ? [`${kind.param}="${writeGrid(made)}"`] : [])].join(' ');
+        const plugs = plugsText(doc, i.id, refs);
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its candles are a lamp called ${said(lightName(i))}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its candles are a lamp called ${said(lightName(i))}` : ''}${plugs ? `, ${plugs}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         out.push(roofText(doc, r, refs));
@@ -144,6 +146,13 @@ export function paramText(p: ParamSpec): string {
     const all = p.type === 'boolean' ? ['true', 'false'] : p.options.map(o => o.value), usual = String(p.default);
     return `${p.id}=${[usual, ...all.filter(v => v !== usual)].join('/')}`;
 }
+
+/** Where the cables of a wall box go that are plugged in. */
+export const plugsText = (doc: HomeDoc, box: Id, refs: Refs): string => (plugsOf(doc).get(box) ?? []).map(p => {
+    const car = p.car ? refs.name('item', p.car) : '', which = p.point ? 'cable 2' : 'cable';
+    return !p.trouble ? `${which} plugged into ${car}, ${n(p.need)} of ${n(p.length)} long` : p.trouble === 'short' ? `${which} ${n(p.need - p.length)} too short for ${car}`
+        : p.trouble === 'blocked' ? `${which}: no way to ${car}` : p.trouble === 'noport' ? `${which}: ${car} has no port (params drive: electric or hybrid)` : `${which}: no free car with a port in reach`;
+}).join('; ');
 
 /** `current`: the storey on the screen, undefined for a house that is not open. */
 export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): string {

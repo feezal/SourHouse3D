@@ -79,6 +79,7 @@ export const largeSuv: CarData = {
     badge: {front: 0.9, rear: 1.03},
     rails: {from: 2.2, to: 4.5, x: 0.64},
     filler: {side: 'right', q: 4.12, y: 1.04},
+    port: {side: 'left', q: 4.12, y: 1.04},
     electric: true,
     fin: 4.5,
     rearWiper: true,

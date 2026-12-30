@@ -99,6 +99,8 @@ export interface ItemPart {
     state?: number;
     /** it moves while the machine works; `part`: what it is ('head', 'bed') whatever its slots are. `motion` is then where a half-finished job has it */
     work?: Working & {part: string};
+    /** the cable of this charging point (0, 1) as it hangs on the box: the exports have it besides the one in the car */
+    cable?: number;
     /** what the machine is making at the moment: for our own pictures only, whoever shows the machine at work draws his own */
     making?: boolean;
     /** shown while the slot has no finish of its own; `mesh` is the same mesh with one repeat of the picture per texture unit (v upwards) */
@@ -119,6 +121,16 @@ export interface ItemLight {
     color: string;
     /** how large it looks from afar, for programs that draw a glow around it; default: a bulb */
     diameter?: number;
+}
+
+/** Where a charging plug goes into a car (local): the middle of the flap, the way the skin looks there, and the slot the flap is made of. */
+export interface Port { at: V3; out: V3; slot: string }
+/** A box that charges cars (local, metres). */
+export interface Charger {
+    /** one for each cable. `exits`: the cable's way out of the box, from the box to the last point above the floor; `drop`: over which place on the floor that hangs */
+    points: {exits: V3[]; drop: [x: number, z: number]}[];
+    /** that of the cable, from the box to its plug */
+    length: number;
 }
 
 export interface ItemType {
@@ -189,6 +201,10 @@ export interface ItemType {
     airflow?(size: ItemSize, params: Record<string, number | string | boolean>): {at: V3; ring: [number, number]; height: number};
     /** a machine with parts that `work`: what kind, and where something grows on it: the middle of that area (local) and its width and depth */
     work?(size: ItemSize, params: Record<string, number | string | boolean>): {kind: string; grows?: {at: V3; size: [number, number]}};
+    /** a wall box: with its parameters `plugged` and `plugged2` its cables go to the cars that stand near (charging.ts), and `build` is then told `rest`/`rest2`: how many loops stay on the hook */
+    charger?(size: ItemSize, params: Params): Charger;
+    /** a car: where it is charged; null: it is not */
+    port?(params: Params, size?: ItemSize): Port | null;
     /** its light is that of an appliance: it is no lamp of the room, does not go on by itself in the dark, and is furniture for the exports */
     device?: true;
     /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */

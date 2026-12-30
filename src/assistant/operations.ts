@@ -8,6 +8,7 @@ import {overRoof} from '../geom/roofline.ts';
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
+import {plugsOf} from '../catalog/charging.ts';
 import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
 import type {GridKind} from '../catalog/grid.ts';
 import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
@@ -34,7 +35,7 @@ import {coatOf, openingSet} from '../model/coats.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
 import type {Barrier, Coat, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Shutter, Stair, StairPreset, Wall, ZoneKind} from '../model/types.ts';
-import {areaText, at, facing, finishText, modelNamed, n, said, surfacesText, typeName} from './describe.ts';
+import {areaText, at, facing, finishText, modelNamed, n, plugsText, said, surfacesText, typeName} from './describe.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
@@ -259,6 +260,7 @@ function troubles(b: Bench, item: Item): void {
         const both = intersectConvex(me, positive([pl.at(-h, reach), pl.at(h, reach), pl.at(h, -reach), pl.at(-h, -reach)]));
         if (both && area(both) > 0.02) b.note(`it stands in front of the ${o.type} ${b.refs.name('opening', o.id)}`);
     }
+    if (plugsOf(doc).get(item.id)?.some(p => p.trouble)) b.note(plugsText(doc, item.id, b.refs));
     const dark = hiddenWindows(doc, item);
     if (dark.length) b.note(`it covers the window ${dark.map(id => b.refs.name('opening', id)).join(', ')}`);
 }

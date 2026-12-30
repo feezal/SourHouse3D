@@ -54,7 +54,7 @@ export type OverlayShape = (
      */
     | {type: 'dimension'; a: Pt; b: Pt; offset?: number; text?: string; id?: string; editable?: boolean; elevationB?: number;
         rank?: 0 | 1 | 2; lit?: boolean; pair?: {id: string; text: string}; other?: {a: Pt; b: Pt; offset: number}}
-    | {type: 'handle'; id: string; p: Pt; shape: 'corner' | 'edge' | 'rotate' | 'height' | 'move'; angle?: number; title?: string}
+    | {type: 'handle'; id: string; p: Pt; shape: 'corner' | 'edge' | 'rotate' | 'height' | 'move' | /** pressed, not pulled */ 'plug'; angle?: number; title?: string}
 ) & {style: OverlayStyle; /** above the level's floor; default 0 */ elevation?: number; /** only there, e.g. heights in 3D; default both */ view?: '2d' | '3d'};
 
 export interface HudField {

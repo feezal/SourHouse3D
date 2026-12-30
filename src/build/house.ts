@@ -7,6 +7,7 @@ import {buildRooms} from './rooms.ts';
 import {buildRoofs} from './roofs.ts';
 import {buildOpenings} from './openings.ts';
 import {buildStairs, stairHoles} from './stairs.ts';
+import {buildCables} from './cables.ts';
 import {buildItems} from './items.ts';
 import {buildOutside} from './outside.ts';
 import {buildShafts} from './shafts.ts';
@@ -30,7 +31,7 @@ export class HouseBuilder {
         const ctx: BuildContext = {doc, cache: this.#cache, parts: [], lights: [], floorHoles: {}, fitted: new Map()};
         this.#cache.begin();
         ctx.floorHoles = stairHoles(doc);
-        for (const fn of [buildWalls, buildRooms, buildRoofs, buildOpenings, buildStairs, buildItems, buildOutside, buildShafts]) {
+        for (const fn of [buildWalls, buildRooms, buildRoofs, buildOpenings, buildStairs, buildItems, buildCables, buildOutside, buildShafts]) {
             try {
                 fn(ctx);
             } catch (e) {

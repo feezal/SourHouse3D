@@ -67,6 +67,7 @@ export const convertible: CarData = {
     plates: {front: 0.49, rear: 0.58},
     badge: {front: 0.665, rear: 0.775},
     filler: {side: 'right', q: 4.08, y: 0.76},
+    port: {side: 'left', q: 4.08, y: 0.76},
     electric: false,
     open: {tub: [[1.88, -0.1], [1.88, 0.52], [2.08, 0.69], [3.3, 0.69], [3.64, 0.63], [3.72, 0.4], [3.72, -0.1]], r: 0.1, frame: 0.07},
     exhaust: {x: [-0.5, 0.5], y: 0.2, r: 0.04},

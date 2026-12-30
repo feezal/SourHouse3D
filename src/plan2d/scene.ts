@@ -12,6 +12,7 @@ import {pictureCorners} from '../model/commands/index.ts';
 import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
 import type {EntityRef, Finish, HomeDoc, Id, Pt, Room} from '../model/types.ts';
 import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {plugsOf} from '../catalog/charging.ts';
 import {n, path, seg} from './svg.ts';
 import {dimensionLine, drawnChains, type PlanDimension} from './dimensions.ts';
 import {placeLabels} from './labels.ts';
@@ -197,6 +198,11 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
             const q = i.hidden ? itemRect(i) : [];
             put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, itemSvg(i)));
         }
+    }
+
+    if (o.furniture) for (const [id, plugs] of plugsOf(doc)) {
+        const lines = doc.items[id]!.levelId === levelId ? plugs.filter(x => !x.trouble && x.line).map(x => path(x.line!.map(q => ({x: q[0], y: q[2]})), false)) : [];
+        if (lines.length) put('item', `cable:${id}`, p('cable', lines.join('')));
     }
 
     for (const [id, w] of outlines) {

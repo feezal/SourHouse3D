@@ -77,7 +77,13 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Cars are fetched when the first one is asked for:** the catalogue knows a car by a card (`cars/card.ts`: name, measures, what can be chosen), which is all the search, the assistant and the inspector need. Its
   `build` and `symbol` give a block of its size and fetch the tables and the tool in one piece (`ItemType.load`); when they are there, each car is another type under its id and the house is built again.
   Pictures of the catalogue and the exports wait for `load` first (`loadShapes`). The cars are generic designs of their class with measures typical of it: no maker's shapes, names or signs. One exists in one
-  size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open. `filler` is where its flap is, for a charging cable to end at.
+  size (`ItemType.oneSize`); its width is the one over the mirrors, and the plan shows dashed how far its doors open. `filler` is where its flap is, `port` the second one of a
+  plug-in hybrid, on the other side; the parameter `drive` says which of them is a charging port, and the card knows the place (`ports`), so a cable finds it before the shapes are there.
+- **The cable of a wall box is looked for, never stored.** A box (`catalog/sets/charger.ts`) stores only that a point is plugged in. `catalog/charging.ts` (`plugsOf`, remembered for as long as nothing it depends on
+  changes) gives each such point the nearest free car with a port on the same storey, or the reason why not: no car, no port, no way, too short and by how much. `geom/cable.ts` finds the way on the floor: the
+  shortest one around the outlines of walls, cars and what stands there, through doors but not through windows, with a little slack; then it lays the line, down from the box, along the floor and up to the port.
+  `build/cables.ts` makes it a tube with the plug and the open flap, parts of the box. While it does not reach, the box is drawn with its cable on the hook and says so.
+  `ItemPart.cable` marks what belongs to the cable of a point, because the export for feezal has both states.
 - **A two-wheeler is a table too** (`catalog/bikes/layout.ts`): for a bicycle the measures of a maker's geometry sheet (wheelbase, chainstay, stack, angles, saddle and grip height, bar width) and a few words for
   what it has. `bikeLayout` turns them into the frame's points, and into the room it takes as it stands: on its side stand it leans, so its box is not its handlebar's width; `reach` lists what goes
   furthest. Size, plan symbol (handlebar in its true width) and what can be chosen come from there at once (`entry.ts`); the shapes are one set of parts for all kinds (`build.ts`, the scooters' skins in

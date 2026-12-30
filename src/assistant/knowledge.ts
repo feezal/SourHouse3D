@@ -41,10 +41,14 @@ const dull = new Set(['seed']);
 export function catalogueText(): string {
     const groups = new Map<string, string[]>();
     // not what an add-on set brings: this text is the same for everybody
+    let drive = false;
     for (const t of builtInTypes()) {
+        // all cars have it, and it is said once
+        const cars = t.params?.some(p => p.id === 'drive') ?? false, said = cars && drive;
+        drive ||= cars;
         const line = [
             t.id, t.name.en, [t.size.w, t.size.d, t.size.h].map(v => Math.round(v * 1000) / 1000).join('×') + (t.mount === 'floor' ? '' : ` ${t.mount}`),
-            t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id) && !(p.type === 'select' && p.options.length < 2)).map(p => (p.type === 'grid' ? gridText(t.grid!, p) : paramText(p))).join(' '),
+            t.slots.map(s => s.id).join(','), (t.params ?? []).filter(p => !dull.has(p.id) && !(said && p.id === 'drive') && !(p.type === 'select' && p.options.length < 2)).map(p => (p.type === 'grid' ? gridText(t.grid!, p) : `${paramText(p)}${p.id === 'drive' ? ' (every car)' : ''}`)).join(' '),
         ];
         while (!line.at(-1)) line.pop();
         groups.set(t.category, [...(groups.get(t.category) ?? []), line.join('|')]);

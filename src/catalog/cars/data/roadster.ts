@@ -63,6 +63,7 @@ export const roadster: CarData = {
     plates: {front: 0.335, rear: 0.45},
     badge: {front: 0.46, rear: 0.6},
     filler: {side: 'left', q: 3.45, y: 0.7},
+    port: {side: 'right', q: 3.45, y: 0.7},
     electric: false,
     open: {tub: [[1.72, -0.1], [1.72, 0.52], [1.92, 0.67], [2.62, 0.67], [2.88, 0.6], [2.94, 0.4], [2.94, -0.1]], r: 0.09, frame: 0.07},
     exhaust: {x: [-0.42, 0.42], y: 0.2, r: 0.036},

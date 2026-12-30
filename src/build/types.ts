@@ -39,6 +39,8 @@ export interface Part {
     state?: number;
     /** it moves while its machine works, in the mesh's own coordinates; it stands where that begins at state 0 */
     work?: Working & {part: string};
+    /** the cable of this charging point of a wall box, hung up or in a car */
+    cable?: number;
     /** what a machine is making: not part of the machine */
     making?: boolean;
     /** a picture instead of the finish's material (its colour stays the finish); the mesh's UVs count its repeats */

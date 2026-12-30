@@ -239,6 +239,8 @@ function handle(s: Extract<OverlayShape, {type: 'handle'}>, p: S, pr: Projector,
             return svg`<g class=${cls} transform=${at}>${title}<circle r="9"/><path class="ink" d="M-3.6 -2.6A4.6 4.6 0 1 0 0.6 -4.5M-3.9 -5.4v3h3"/></g>`;
         case 'move':
             return svg`<g class=${cls} transform=${at}>${title}<circle r="10"/><path class="ink" d="M-6 0H6M0 -6V6M-4 -2L-6 0L-4 2M4 -2L6 0L4 2M-2 -4L0 -6L2 -4M-2 4L0 6L2 4"/></g>`;
+        case 'plug':
+            return svg`<g class=${cls} transform=${at}>${title}<circle r="11"/><path class="ink" d="M-3.2 0h-2.3M0.8 -3.2h-2.2a1.8 1.8 0 0 0 -1.8 1.8v2.8a1.8 1.8 0 0 0 1.8 1.8h2.2zM0.8 -1.6h3.2M0.8 1.6h3.2"/></g>`;
         default:
             return svg`<g class=${cls} transform="${at} rotate(${n1(turn)})">${title}<rect x="-11" y="-7" width="22" height="14" rx="7"/><path class="ink" d="M-4.5 -3L-7.5 0L-4.5 3M4.5 -3L7.5 0L4.5 3"/></g>`;
     }

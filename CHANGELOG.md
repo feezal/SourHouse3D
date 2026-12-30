@@ -29,6 +29,10 @@ The first version with a number. A development version: the file format may stil
 - **Cars in their real size:** twenty of them, from a small electric car, hatchbacks, saloons and estates through SUVs, an off-roader, a family van, a small bus and a camper
   to sports cars, a roadster and a four-seat convertible with the hood up or down. Each with an outline, mirrors and the reach of its open doors in the plan, so one sees whether
   it fits into the garage; paint, wheels in four designs, glass and seats can be chosen. They are designs of their class with an emblem of their own, not models of a certain make.
+- **Wall boxes that charge:** on the wall or on a post, for one car or two, with a cable of 5 or 7.5 m or a socket only. Switch on "Plugged in" ("Eingesteckt") in the panel, or click the plug beside the selected box
+  in the plan or in 3D: the cable goes to the nearest electric car or plug-in hybrid, along the floor and around what stands there, and follows when the car or the box is moved. When it is too short,
+  the panel says by how much. The light on the box shows free, connected, charging or a fault. Every car can now be electric or a plug-in hybrid ("Drive"), which gives it a charging port;
+  cars that are already in a house stay as they are. The export for feezal has the cable in both states and the line it lies on.
 - **Bicycles, e-bikes and scooters:** a city bike with a low step-through, a trekking bike, a mountain bike, a road bike, a children's bike with 12 to 24 inch wheels, a city e-bike with
   its battery in the carrier, a trekking e-bike with the battery in its down tube, a folding bike, a cargo bike with a box before the rider, a classic scooter and a modern one;
   and what goes with them: a child trailer, an electric kick scooter, a rack for two to ten bicycles and a hook for the wall. In three frame sizes, on the stand, leaning on a wall or upright;

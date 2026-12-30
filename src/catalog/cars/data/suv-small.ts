@@ -75,6 +75,7 @@ export const suvSmall: CarData = {
     plates: {front: 0.66, rear: 0.7},
     badge: {front: 0.79, rear: 1.02},
     filler: {side: 'right', q: 3.68, y: 0.86},
+    port: {side: 'left', q: 3.68, y: 0.86},
     electric: true,
     fin: 3.5,
     rearWiper: true,

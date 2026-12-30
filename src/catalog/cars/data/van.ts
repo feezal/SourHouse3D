@@ -73,6 +73,7 @@ export const van: CarData = {
     badge: {front: 0.8, rear: 0.82},
     rails: {from: 2.0, to: 4.1, x: 0.6},
     filler: {side: 'right', q: 3.98, y: 0.9},
+    port: {side: 'left', q: 3.98, y: 0.9},
     electric: false,
     rearWiper: true,
     paint: '#6d7f8c',

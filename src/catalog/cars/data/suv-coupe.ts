@@ -71,6 +71,7 @@ export const suvCoupe: CarData = {
     plates: {front: 0.56, rear: 0.74},
     badge: {front: 0.79, rear: 0.9},
     filler: {side: 'right', q: 4.2, y: 0.9},
+    port: {side: 'left', q: 4.2, y: 0.9},
     electric: true,
     exhaust: {x: [-0.52, 0.52], y: 0.27, r: 0.045},
     fin: 3.5,

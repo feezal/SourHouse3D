@@ -679,6 +679,8 @@ export class HouseScene {
             if (e.part.node && ref.kind === 'opening' && isDoor(doc.openings[ref.id])) continue;
             // one brushes it aside, and it hangs before the way to the terrace
             if (item && doc.items[ref.id]?.type === 'curtain') continue;
+            // one steps over the cable of a wall box
+            if (e.part.cable !== undefined && e.part.key.includes(':plug')) continue;
             // what lies on a roof is tilted, and nobody walks there
             if (Math.abs(e.mesh.matrixWorld.elements[5]! - 1) > 1e-3) continue;
             const key = item ? ref.id : e.part.key, all = things.get(key);

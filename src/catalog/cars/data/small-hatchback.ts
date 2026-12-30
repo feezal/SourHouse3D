@@ -72,6 +72,7 @@ export const smallHatchback: CarData = {
     plates: {front: 0.5, rear: 0.62},
     badge: {front: 0.755, rear: 0.76},
     filler: {side: 'right', q: 3.57, y: 0.805},
+    port: {side: 'left', q: 3.57, y: 0.805},
     electric: true,
     fin: 3.3,
     rearWiper: true,

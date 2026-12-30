@@ -68,6 +68,7 @@ export const saloonMid: CarData = {
     plates: {front: 0.49, rear: 0.6},
     badge: {front: 0.77, rear: 0.78},
     filler: {side: 'right', q: 4.05, y: 0.77},
+    port: {side: 'left', q: 4.05, y: 0.77},
     electric: true,
     exhaust: {x: [-0.5, 0.5], y: 0.2, r: 0.04},
     paint: '#9aa0a4',

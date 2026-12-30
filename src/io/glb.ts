@@ -34,6 +34,8 @@ export interface GlbNode {
     name: string;
     extras?: object;
     translation?: V3;
+    /** there, but not to be seen: glTF's own way is a scale of 0 */
+    away?: boolean;
     /** radians about +Y */
     rotationY?: number;
     primitives?: GlbPrimitive[];
@@ -133,6 +135,7 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
         const out: Record<string, unknown> = {name: d.name}, index = nodes.push(out) - 1, children: number[] = [];
         if (d.extras) out['extras'] = d.extras;
         if (d.translation) out['translation'] = d.translation;
+        if (d.away) out['scale'] = [0, 0, 0];
         if (d.rotationY) out['rotation'] = [0, Math.sin(d.rotationY / 2), 0, Math.cos(d.rotationY / 2)];
         const prims = (d.primitives ?? []).filter(p => p.mesh.indices.length > 0);
         if (prims.length) {

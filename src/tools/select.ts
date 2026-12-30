@@ -11,6 +11,7 @@ import {entityOf} from '../model/store.ts';
 import type {EntityKind, EntityRef, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
 import {isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
+import {cableShapes, isPlugged, plug, plugHandles} from './charge.ts';
 import {BaseTool, atHeight, movedPx} from './base.ts';
 import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, type Measure} from './commands.ts';
 import {
@@ -132,6 +133,10 @@ export class SelectTool extends BaseTool {
             this.#after = {drag: p.drag, until: Date.now() + TUNE.typeAfterDrag, doc: this.editor.store.doc};
             setTimeout(() => this.editor.emit('overlay'), TUNE.typeAfterDrag + 20);
         } else if (p.marquee) this.#take(p, e);
+        else if (p.handle?.startsWith('plug:') && this.#one) {
+            const k = Number(p.handle.slice(5)), i = this.editor.store.doc.items[this.#one.id];
+            if (i) plug(this.editor, [i.id], !isPlugged(i, k), k);
+        }
         else if (p.handle?.startsWith('m:') && this.#one && !this.#adds(p, e)) this.#edit = {ref: this.#one, id: p.handle.slice(2), at: {x: e.clientX, y: e.clientY}};
         else if (!p.handle || this.#adds(p, e)) {
             // nothing is taken, and the lock says that it is the reason
@@ -470,7 +475,7 @@ export class SelectTool extends BaseTool {
         const roof = one.kind === 'roof' && hover?.id === one.id && hover.part?.startsWith('edge-') ? doc.roofs[one.id] : undefined, side = Number(hover?.part?.slice(5));
         const a = roof?.footprint[side], b = roof?.footprint[(side + 1) % roof.footprint.length];
         const lit: OverlayShape[] = roof && a && b ? [{type: 'line', points: [a, b], width: 5, style: 'accent', elevation: roof.eave}] : [];
-        return [...lit, ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
+        return [...lit, ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(one.kind === 'item' ? cableShapes(doc, doc.items[one.id], levelOf(doc, own ?? this.levelId)?.elevation ?? 0) : []), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
             rank: rank(m), ...(m.id === row ? {lit: true} : {}), ...(pair && (m === w || m === h) ? {pair, ...(leans ? {} : {other: opposite(m, across!)})} : {}),
             type: 'dimension' as const, id: `m:${m.id}`, editable: true, a: m.a, b: m.b, style: 'measure' as const,
             offset: m.offset, ...(m.elevation !== undefined ? {elevation: m.elevation} : {}),
@@ -528,6 +533,7 @@ export class SelectTool extends BaseTool {
                 const base = levelOf(doc, i.levelId)?.elevation ?? 0;
                 // on the roof, or at the thing itself: a lamp hangs, a wall unit is not down on the floor
                 for (const s of out) if (s.type === 'handle') s.elevation = roof ? planeAt(roof.plane, s.p) - base : i.elevation;
+                out.push(...plugHandles(i));
                 break;
             }
             case 'wall': {

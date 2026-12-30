@@ -75,6 +75,7 @@ export const estateCompact: CarData = {
     badge: {front: 0.79, rear: 0.74},
     rails: {from: 2.0, to: 4.2, x: 0.58},
     filler: {side: 'right', q: 3.9, y: 0.78},
+    port: {side: 'left', q: 3.9, y: 0.78},
     electric: false,
     fin: 4.0,
     rearWiper: true,

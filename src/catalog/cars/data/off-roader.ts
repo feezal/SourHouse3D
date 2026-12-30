@@ -65,6 +65,7 @@ export const offRoader: CarData = {
     plates: {front: 0.74, rear: 0.36},
     badge: {front: 0.96},
     filler: {side: 'right', q: 4.36, y: 1.05},
+    port: {side: 'left', q: 4.36, y: 1.05},
     electric: false,
     spare: 1,
     paint: '#5d644b',

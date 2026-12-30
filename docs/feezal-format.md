@@ -67,6 +67,7 @@ A named area of the garden is in the file twice, with one id: as a piece (`zone`
 | screen | `screen: {position, size, projectors}` | its white area when it is lowered (the cloth itself is a `moving` node, `roll`), and the ids of the projectors that throw on it |
 | air purifier | `airflow: {position, ring, height}` | optional, **read by later versions of feezal only** (6.1.0 leaves it alone): the piece blows its air out all round, horizontally, through a gap. `position`: the middle of the ring at half the height of the gap, absolute; `ring: [width, depth]`: its outer size in metres along the piece's own axes (`angle`); `height`: that of the gap. The side table with an air purifier has it: the gap is under its top, which stands out over the ring |
 | 3D printer | `work: {kind, grows: {position, size}}`, `lightSources` | optional, **read by later versions of feezal only** (6.1.0 draws the printer and leaves these alone). The piece is in `furniture` with `kind: 'furniture'`, not in `lights`: a switch bound to it is not that of a lamp. `lightSources` as on a lamp, for the strip of light inside. `kind`: `printer`. `grows`: where the print grows: the middle of the plate's upper face as drawn, absolute, and `size: [width, depth]` in metres, its width along that of the piece (`angle`). What moves while it prints is under [Parts that work](#parts-that-work) |
+| wall box | `charger: {length, fixed, points: [{plugged, state}]}` | optional, **read by later versions of feezal only** (6.1.0 draws the box as it is shown in our own view and leaves this alone). `length`: of the cable, in metres; `fixed`: it hangs on the box, otherwise there is only a socket; one entry of `points` for each charging point, as drawn. The box is in `furniture`, not in `lights`. Its cables and lights are under [Wall boxes](#wall-boxes) |
 
 A fence or railing is in `furniture` with the id of its `room` when most of it runs through or along that room, else in `outdoor`; a hedge around the house is outdoors. Areas are always in `outdoor`,
 furniture and stairs go by where they stand.
@@ -111,6 +112,25 @@ file `+ a · A + b · B + progress · P`, with A, B and P from 0 to 1 and the sa
 `progress`, downwards: 45 % of the way it could go, because a tower of full height looks wrong. The top of what grows in `grows` stays at the nozzle.
 
 A half-finished print that somebody has put on the bed in our own view is not in the file, and head, beam and bed are where their ways begin all the same.
+
+### Wall boxes
+
+Optional, **read by later versions of feezal only**. The case is a piece like any other; each cable and each light is a `moving` node beside the others, with `piece` (the id of the box), `part` and
+`point` (from 1), and with **no `motion` and no `state`**, so feezal 6.1.0 passes over them and draws them as they are.
+
+| Node | Extras | |
+|---|---|---|
+| cable, hung up | `part: 'cable'`, `cable: {state: 'hung', shown}` | loops and plug on the box. Not there for a box with a socket only |
+| cable, plugged in | `part: 'cable'`, `cable: {state: 'plugged', shown, car, path, length}` | the loops that are left on the box, the cable to the car, the plug, the port and its open flap. Only there when a car with a port is in reach, whether or not it is plugged in as drawn |
+| light | `part: 'led'` | the strip of this point, a mesh of its own with a glowing material |
+
+- **One of the two cables is shown** (`shown: true`), the other has the node **`scale: [0, 0, 0]`**, which glTF names for what is there but not visible. To switch, set the scale of one to 1 and of the other to
+  0, or use `visible` and set both scales to 1. When a box has one of the two only, there is nothing to switch: a box out of reach keeps its cable on the hook, a socket has nothing hanging on it.
+- **`path`**: the middle of the cable from the box to the car, points `[x, y, z]` in metres, absolute like `position`, closer together where it bends. **In the order of the points the car is being charged**; when it feeds
+  the house, the flow runs backwards. The loops left on the hook are not in it. The cable is 21 mm thick, so a tube of 12 to 13 mm radius around the path covers it.
+- `length`: what is needed from the box to the car, in metres; `car`: the id of the car, a piece too. A car is taken by one point only, and the path keeps clear of walls, furniture and the cars.
+- **`state`** of a point and the colour of its light: `free` `#53c26b`, `connected` (plugged in, no power) `#f2b233`, `charging` `#2f86ff`, `fault` `#e5443c`. Power and the direction of the flow are not in the file; they
+  come from the home automation.
 
 ## Pictures
 

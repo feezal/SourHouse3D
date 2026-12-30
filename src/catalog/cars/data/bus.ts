@@ -71,6 +71,7 @@ export const bus: CarData = {
     plates: {front: 0.6, rear: 0.7},
     badge: {front: 0.9, rear: 0.94},
     filler: {side: 'left', q: 2.62, y: 0.86},
+    port: {side: 'right', q: 2.62, y: 0.86},
     electric: true,
     rearWiper: true,
     paint: '#c4c8ca',

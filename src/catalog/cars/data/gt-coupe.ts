@@ -68,6 +68,7 @@ export const gtCoupe: CarData = {
     plates: {front: 0.275, rear: 0.5},
     badge: {front: 0.47, rear: 0.7},
     filler: {side: 'right', q: 3.74, y: 0.83},
+    port: {side: 'left', q: 3.74, y: 0.83},
     electric: false,
     exhaust: {x: [-0.56, -0.44, 0.44, 0.56], y: 0.2, r: 0.04},
     paint: '#d2a620',

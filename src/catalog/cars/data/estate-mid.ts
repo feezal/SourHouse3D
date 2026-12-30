@@ -73,6 +73,7 @@ export const estateMid: CarData = {
     badge: {front: 0.58, rear: 0.8},
     rails: {from: 2.2, to: 4.15, x: 0.58},
     filler: {side: 'right', q: 4.05, y: 0.77},
+    port: {side: 'left', q: 4.05, y: 0.77},
     electric: false,
     exhaust: {x: [-0.5, 0.5], y: 0.2, r: 0.04},
     fin: 3.95,

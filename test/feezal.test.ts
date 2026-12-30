@@ -184,7 +184,7 @@ test('what has no name gets a word, not a key', async () => {
 test('a moving part stands in the pose of its state when it turns or slides, and is closed otherwise', async () => {
     const doc = exportHouse({everyItem: true}), model = new HouseBuilder().build(doc), seen = new Set<string>();
     for (const n of await nodesOf(doc, {budget: Infinity})) {
-        if (n.extras?.['kind'] !== 'moving' || n.extras['work']) continue;
+        if (n.extras?.['kind'] !== 'moving' || !n.extras['motion'] || n.extras['work']) continue;   // the cables of a wall box change without moving
         const {motion: m, state, piece} = n.extras as {motion: {type: string; turn: number; by: number[]}; state: number; piece: string};
         const still = model.parts.filter(p => p.ref.id === piece && p.motion?.type === m.type).map(p => p.node!.position);
         const back = n.translation!.map((v, i) => v - (m.type === 'slide' ? m.by[i]! * state : 0));

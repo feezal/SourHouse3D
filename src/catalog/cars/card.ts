@@ -3,7 +3,7 @@
 import type {Finish} from '../../model/types.ts';
 import {Model, Plan, lacquer, metal, plain, plastic, rectPath} from '../kit/index.ts';
 import type {ItemPart, ItemSize, ItemType, ParamSpec, PlanPath, SlotSpec, Text} from '../types.ts';
-import type {CarData, CarSlot, WheelDesign} from './types.ts';
+import type {CarSlot, WheelDesign} from './types.ts';
 
 export interface Card {
     id: string;
@@ -18,21 +18,14 @@ export interface Card {
     door: number;
     paint: string;
     wheels: WheelDesign;
-    /** dark rims, bright strips, a fabric hood */
-    marks?: ('dark' | 'chrome' | 'open')[];
+    /** where the charging plug goes in: the place on the skin and the way it looks there, by the drive */
+    ports: Record<'electric' | 'hybrid', readonly [x: number, y: number, z: number, nx: number, ny: number, nz: number]>;
+    /** dark rims, bright strips, a fabric hood, no engine */
+    marks?: ('dark' | 'chrome' | 'open' | 'electric')[];
 }
+export type Drive = 'fuel' | 'hybrid' | 'electric';
 /** how far a front door opens */
 export const OPEN = 65;
-const cm = (v: number): number => Math.round(v * 100) / 100;
-
-export function cardOf(c: CarData): Card {
-    const marks = [c.rim.dark ? 'dark' as const : null, c.bright === 'chrome' ? 'chrome' as const : null, c.open ? 'open' as const : null].filter(m => m !== null);
-    return {
-        id: c.id, name: c.name, keywords: c.keywords, length: c.length, width: c.width, mirrors: c.mirrors, height: c.height,
-        wheelbase: cm(c.axles[1].q - c.axles[0].q), door: cm(c.doors[0]!.to - c.doors[0]!.from), paint: c.paint, wheels: c.rim.design, ...(marks.length ? {marks} : {}),
-    };
-}
-
 export const WHEELS: readonly {value: WheelDesign; label: Text}[] = [
     {value: 'twin', label: {de: 'Doppelspeichen', en: 'Twin spokes'}},
     {value: 'star', label: {de: 'Fünf Speichen', en: 'Five spokes'}},
@@ -41,6 +34,11 @@ export const WHEELS: readonly {value: WheelDesign; label: Text}[] = [
 ];
 export const ROOF = 'roof';
 const HOOD: ParamSpec = {id: ROOF, label: {de: 'Verdeck', en: 'Soft top'}, type: 'select', default: 'open', options: [{value: 'open', label: {de: 'offen', en: 'down'}}, {value: 'closed', label: {de: 'geschlossen', en: 'up'}}]};
+
+export const DRIVE = 'drive';
+export const DRIVES: ParamSpec = {id: DRIVE, label: {de: 'Antrieb', en: 'Drive'}, type: 'select', default: 'fuel', options: [
+    {value: 'fuel', label: {de: 'Verbrenner', en: 'Engine'}}, {value: 'hybrid', label: {de: 'Plug-in-Hybrid', en: 'Plug-in hybrid'}}, {value: 'electric', label: {de: 'Elektro', en: 'Electric'}},
+]};
 
 const slots = (c: Card): SlotSpec[] => ([
     ['paint', 'Lack', 'Paint', {material: 'car-paint', color: c.paint}],
@@ -67,8 +65,9 @@ function standIn(c: Card): {parts: ItemPart[]; paths: PlanPath[]} {
 }
 
 /** The catalogue's entry of a car. `shape`: its real parts and plan; without it, `fetch` is asked to bring them, and a block stands in. */
-export function carEntry(c: Card, shape?: {build(wheels: WheelDesign, open: boolean): ItemPart[]; symbol(): PlanPath[]}, fetch?: () => Promise<void>): ItemType {
-    const own: ItemSize = {w: c.mirrors, d: c.length, h: c.height}, open = Boolean(c.marks?.includes('open'));
+export function carEntry(c: Card, shape?: {build(wheels: WheelDesign, open: boolean, drive: Drive): ItemPart[]; symbol(): PlanPath[]}, fetch?: () => Promise<void>): ItemType {
+    const own: ItemSize = {w: c.mirrors, d: c.length, h: c.height}, open = Boolean(c.marks?.includes('open')), only = Boolean(c.marks?.includes('electric'));
+    const driveOf = (p: Record<string, unknown>): Drive => (only ? 'electric' : p[DRIVE] === 'hybrid' || p[DRIVE] === 'electric' ? p[DRIVE] : 'fuel');
     let block: ReturnType<typeof standIn> | undefined;
     const wait = (): ReturnType<typeof standIn> => {
         void fetch?.();
@@ -77,14 +76,20 @@ export function carEntry(c: Card, shape?: {build(wheels: WheelDesign, open: bool
     return {
         id: c.id, name: c.name, category: 'vehicles', mount: 'floor', keywords: ['auto', 'pkw', 'car', 'garage', 'stellplatz', ...c.keywords],
         size: own, min: own, max: own, resize: {w: false, d: false, h: false}, oneSize: true, slots: slots(c),
-        params: [{id: 'wheels', label: {de: 'Felgen', en: 'Wheels'}, type: 'select', default: c.wheels, options: [...WHEELS]}, ...(open ? [HOOD] : [])],
+        params: [{id: 'wheels', label: {de: 'Felgen', en: 'Wheels'}, type: 'select', default: c.wheels, options: [...WHEELS]}, ...(open ? [HOOD] : []), ...(only ? [] : [DRIVES])],
+        port: params => {
+            const drive = driveOf(params);
+            if (drive === 'fuel') return null;
+            const [x, y, z, ...out] = c.ports[drive];
+            return {at: [x, y, z], out, slot: 'paint'};
+        },
         facts: () => [
             {id: 'width', label: {de: 'Breite ohne Spiegel', en: 'Width without mirrors'}, value: metres(c.width)},
             {id: 'doors', label: {de: 'Breite mit offenen Türen', en: 'Width with doors open'}, value: metres(c.width + 2 * c.door * Math.sin((OPEN * Math.PI) / 180))},
             {id: 'wheelbase', label: {de: 'Radstand', en: 'Wheelbase'}, value: metres(c.wheelbase)},
         ],
         build: (s, params) => {
-            const built = shape ? shape.build(WHEELS.find(w => w.value === params['wheels'])?.value ?? c.wheels, open && params[ROOF] !== 'closed') : wait().parts;
+            const built = shape ? shape.build(WHEELS.find(w => w.value === params['wheels'])?.value ?? c.wheels, open && params[ROOF] !== 'closed', driveOf(params)) : wait().parts;
             const k = [s.w / own.w, s.h / own.h, s.d / own.d];
             // only a file from elsewhere can ask for another size
             return k.every(v => Math.abs(v - 1) < 1e-6) ? built : built.map(p => ({...p, mesh: {...p.mesh, positions: p.mesh.positions.map((v, i) => v * k[i % 3]!)}}));

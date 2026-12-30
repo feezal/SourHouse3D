@@ -3,13 +3,14 @@ import {levelOf} from '../model/doc.ts';
 import {rad, rotate} from '../geom/vec.ts';
 import {itemType, resolveParams, slotsOf} from '../catalog/index.ts';
 import {hungIn} from '../catalog/hang.ts';
-import {isOwn} from '../catalog/types.ts';
+import {asPlugged, plugsOf} from '../catalog/charging.ts';
+import {isOwn, type ItemPart, type ItemType, type Params} from '../catalog/types.ts';
 import {finishLook} from '../materials/index.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import type {BuildContext} from './house.ts';
 import type {Motion, Part} from './types.ts';
 import type {V3} from '../geom/mesh.ts';
-import type {Finish} from '../model/types.ts';
+import type {Finish, Item, Level} from '../model/types.ts';
 
 /** Turns and sideways ways go the other way in a mirrored piece; what changes the mesh itself is mirrored with it. */
 function mirrored(m: Motion, side: number): Motion {
@@ -26,57 +27,67 @@ function dressed(m: Part, finish: Finish): Pick<Part, 'finish' | 'picture'> {
     return {finish: {material: 'paper', color: under}, picture: {...m.picture, under}};
 }
 
+/** The parts of one piece, not kept: `buildItems` does that. For whoever needs a piece otherwise than it is in the document. */
+export function itemParts(item: Item, type: ItemType, level: Level, params: Params, hung?: ReturnType<typeof hungIn>): Part[] {
+    return dressedParts(item, type, level, params, type.build({w: item.w, d: item.d, h: item.h}, params, hung).map((p, i) => formPart(type, p, i)).map(p => ownPart(item, p)));
+}
+const formPart = (type: ItemType, p: ItemPart, i: number): Part => ({
+    key: `${p.slot}:${i}`,
+    ref: {kind: 'item', id: '', part: p.slot},
+    levelId: '',
+    role: p.glass ? 'glass' : type.roof ? 'roof' : 'item',
+    mesh: p.picture?.mesh ?? p.mesh,
+    finish: p.finish ?? {material: 'paint'},
+    ...(p.glow ? {glow: true} : {}),
+    ...(p.bulbs ? {bulbs: p.bulbs} : {}),
+    ...(p.gleam ? {gleam: p.gleam} : {}),
+    ...(p.doubleSided ? {doubleSided: true} : {}),
+    ...(p.picture ? {picture: p.picture.image} : {}),
+    ...(p.work ? {work: p.work} : {}),
+    ...(p.making ? {making: true} : {}),
+    ...(p.cable !== undefined ? {cable: p.cable} : {}),
+    ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
+});
+const ownPart = (item: Item, p: Part): Part => ({...p, key: `item:${item.id}:${p.key}`, ref: {...p.ref, id: item.id}, levelId: item.levelId});
+/** where a point of the item is in the world */
+const placeOf = (item: Item, level: Level) => (p: V3 = [0, 0, 0]): V3 => {
+    const o = rotate({x: item.mirrored ? -p[0] : p[0], y: p[2]}, item.rotation);
+    return [item.x + o.x, level.elevation + item.elevation + p[1], item.y + o.y];
+};
+function dressedParts(item: Item, type: ItemType, level: Level, params: Params, built: readonly Part[], roofed = false): Part[] {
+    const at = placeOf(item, level), slots = slotsOf(type, params);
+    return built.map(m => ({
+        ...m,
+        ...(roofed ? {role: 'roof' as const} : {}),
+        levelId: item.levelId,
+        ...dressed(m, item.finishes?.[m.ref.part!] ?? slots.find(s => s.id === m.ref.part)?.finish ?? m.finish),
+        node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
+        ...(m.motion ? {motion: mirrored(m.motion, item.mirrored ? -1 : 1)} : {}),
+    }));
+}
+
 export function buildItems(ctx: BuildContext): void {
-    const {doc, cache} = ctx;
+    const {doc, cache} = ctx, plugs = plugsOf(doc);
     for (const item of Object.values(doc.items)) {
         const level = levelOf(doc, item.levelId);
         const type = itemType(item.type);
         if (!level || !type || item.hidden) continue;
         const size = {w: item.w, d: item.d, h: item.h};
-        const position: V3 = [item.x, level.elevation + item.elevation, item.y];
-        /** where a point of the item is in the world */
-        const at = (p: V3 = [0, 0, 0]): V3 => {
-            const o = rotate({x: item.mirrored ? -p[0] : p[0], y: p[2]}, item.rotation);
-            return [position[0] + o.x, position[1] + p[1], position[2] + o.y];
-        };
+        const at = placeOf(item, level);
         // moving a piece keeps its meshes: they are built from the size, the parameters and the type alone
-        const paramsKey = JSON.stringify(item.params ?? {});
-        const mirror = item.mirrored ? -1 : 1;
+        // a wall box looks otherwise when its cable is in a car
+        const given = resolveParams(type, item.params), params = type.charger ? asPlugged(given, plugs.get(item.id) ?? []) : given;
+        const paramsKey = JSON.stringify(type.charger ? params : item.params ?? {});
         // a picture gives way to a finish of the user's own; its mesh then has metres on it again
         const own = item.finishes ? Object.keys(item.finishes).toSorted().join('|') : '';
-        const params = resolveParams(type, item.params), hung = hungIn(doc, type, item, params);
+        const hung = hungIn(doc, type, item, params);
         // equal pieces share their meshes, so the 3D view keeps and draws them once
         const form = cache.get(`form:${item.type}|${item.w}|${item.d}|${item.h}|${paramsKey}|${own}${hung ? JSON.stringify(hung) : ''}`, [type], () =>
-            type.build(size, params, hung).map(p => (item.finishes?.[p.slot] && !isOwn(p.picture?.image) ? {...p, picture: undefined} : p)).map((p, i): Part => ({
-                key: `${p.slot}:${i}`,
-                ref: {kind: 'item', id: '', part: p.slot},
-                levelId: '',
-                role: p.glass ? 'glass' : type.roof ? 'roof' : 'item',
-                mesh: p.picture?.mesh ?? p.mesh,
-                finish: p.finish ?? {material: 'paint'},
-                ...(p.glow ? {glow: true} : {}),
-                ...(p.bulbs ? {bulbs: p.bulbs} : {}),
-                ...(p.gleam ? {gleam: p.gleam} : {}),
-                ...(p.doubleSided ? {doubleSided: true} : {}),
-                ...(p.picture ? {picture: p.picture.image} : {}),
-                ...(p.work ? {work: p.work} : {}),
-                ...(p.making ? {making: true} : {}),
-                ...(p.motion ? {motion: p.motion, state: p.state ?? 0, node: {position: p.pivot ?? [0, 0, 0], rotationY: 0}} : {}),
-            })));
-        const built = cache.get(`item-mesh:${item.id}`, [form], () =>
-            form.map(p => ({...p, key: `item:${item.id}:${p.key}`, ref: {...p.ref, id: item.id}, levelId: item.levelId})));
+            type.build(size, params, hung).map(p => (item.finishes?.[p.slot] && !isOwn(p.picture?.image) ? {...p, picture: undefined} : p)).map((p, i) => formPart(type, p, i)));
+        const built = cache.get(`item-mesh:${item.id}`, [form], () => form.map(p => ownPart(item, p)));
         // what lies on the roof goes with it when one looks into the rooms
         const roofed = Boolean(type.onRoof && restsOnRoof(doc, item));
-        const slots = slotsOf(type, params);
-        ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () =>
-            built.map(m => ({
-                ...m,
-                ...(roofed ? {role: 'roof' as const} : {}),
-                levelId: item.levelId,
-                ...dressed(m, item.finishes?.[m.ref.part!] ?? slots.find(s => s.id === m.ref.part)?.finish ?? m.finish),
-                node: {position: at(m.node?.position), rotationY: -rad(item.rotation), ...(item.mirrored ? {mirrored: true} : {})},
-                ...(m.motion ? {motion: mirrored(m.motion, mirror)} : {}),
-            }))));
+        ctx.parts.push(...cache.get(`item:${item.id}`, [item, level, built, roofed], () => dressedParts(item, type, level, params, built, roofed)));
         for (const l of type.light?.(size, params) ?? []) {
             ctx.lights.push({
                 ref: {kind: 'item', id: item.id}, levelId: item.levelId, kind: l.kind,

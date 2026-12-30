@@ -87,6 +87,7 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .item .soft{fill:${c.cushion};stroke:${c.soft};${w(0.8)}}
 .p .item .line{stroke:${c.soft};${w(0.8)}}
 .p .item .dash{stroke:${c.soft};${w(0.9)};${dash(4, 3)}}
+.p .cable{fill:none;stroke:${c.soft};${w(1.6)};stroke-linejoin:round;stroke-linecap:round}
 .p .item.over .body,.p .item.over .soft{fill:none;${dash(4, 3)}}
 .p .stair .outline{fill:${c.paper};stroke:${c.ink};${w(1.1)}}
 .p .stair .step{stroke:${c.soft};${w(0.9)}}

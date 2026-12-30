@@ -3,10 +3,10 @@ import {MeshBuilder, type V3} from '../../geom/mesh.ts';
 import type {Finish} from '../../model/types.ts';
 import {Model, Plan, linePath, plain, polyPath, rectOutline, roundPath, type P2} from '../kit/index.ts';
 import type {ItemPart, ItemType, PlanPath} from '../types.ts';
-import {OPEN, carEntry, cardOf} from './card.ts';
+import {OPEN, carEntry, type Card, type Drive} from './card.ts';
 import {PLATE, archEdge, bodyField, cabinField, curve, leave, net, normalAt, refine, type Boxes, type Field, type Net} from './body.ts';
 import {cut, part, type Piece} from './cut.ts';
-import type {CarData, CutSlot, Pair, Region, WheelDesign} from './types.ts';
+import type {CarData, CutSlot, Flap, Pair, Region, WheelDesign} from './types.ts';
 
 const DARK: Finish = {material: 'plastic', color: '#17181a', params: {gloss: 'matt'}};
 const CABIN: Finish = {material: 'plastic', color: '#303236', params: {gloss: 'satin'}};
@@ -38,7 +38,7 @@ function usual(r: Region): Region {
 const regionsOf = (c: CarData): Region[] => [...panes(c, 'screen'), ...panes(c, 'back'), ...c.regions.map(usual)];
 const round = (q: number, y: number, w: number, h: number): Pair[] => [[q, y - h], [q + w, y - h], [q + w, y + h], [q - w, y + h], [q - w, y - h], [q, y - h]];
 
-function skin(c: CarData, open: boolean): Skin {
+function skin(c: CarData, open: boolean, drive: Drive): Skin {
     const L = c.length, H = c.height, half = c.width / 2, body = bodyField(c), full = cabinField(c), {under, deck} = c.body;
     const frame = c.open ? frameOf(c) : undefined, cabin: Field = open && frame ? (x, y, q) => Math.max(full(x, y, q), frame([x, y, q])) : full;
     const top = Math.max(...deck.map(p => p[1]));
@@ -63,11 +63,11 @@ function skin(c: CarData, open: boolean): Skin {
         const y = curve(l.at), n = Math.ceil((l.to - l.from) / 0.15);
         return {of: 'body', on: 'side', slot: 'same', line: Array.from({length: n + 1}, (_, i): Pair => [l.from + ((l.to - l.from) * i) / n, y(l.from + ((l.to - l.from) * i) / n)[0]]), width: 0.006};
     });
-    const flap: Region = {of: 'body', on: 'side', slot: 'gap', only: c.filler.side, line: round(c.filler.q, c.filler.y, 0.068, 0.062), r: 0.022, width: 0.004, depth: 0.004, lip: 0.002};
+    const flaps = (drive === 'hybrid' ? [c.filler, c.port] : [c.filler]).map((f): Region => ({of: 'body', on: 'side', slot: 'gap', only: f.side, line: round(f.q, f.y, 0.068, 0.062), r: 0.022, width: 0.004, depth: 0.004, lip: 0.002}));
     // the opening over the seats, its edge rolled in
     const tub: Region[] = open && c.open ? [{of: 'body', on: 'top', slot: 'same', shape: c.open.tub, r: c.open.r, depth: 0.03, lip: 0.03}, {of: 'body', on: 'top', slot: 'none', shape: c.open.tub, r: c.open.r}] : [];
     const own = (of: Region['of']) => regionsOf(c).filter(q => q.of === of);
-    const skinned = cut(b, [...lines, ...own('body'), ...handles, flap, ...arches, ...tub], L, keep[0]!, body);
+    const skinned = cut(b, [...lines, ...own('body'), ...handles, ...flaps, ...arches, ...tub], L, keep[0]!, body);
     // what one sees of it through the windows is no paint
     const mid = (p: Piece): V3 => [0, 1, 2].map(k => p.c.reduce((s, q) => s + q.p[k]!, 0) / p.c.length) as V3;
     // …and under an open car's windscreen the top of the dashboard is seen, as far as the opening over the seats
@@ -291,8 +291,8 @@ function plateAt(f: Field, L: number, y: number, end: number): number {
 }
 
 /** The body of a car at its own size, with all that is fixed to it. */
-function shell(c: CarData, open = false): {parts: ItemPart[]; body: Field} {
-    const L = c.length, m = new Model(), {body, cabin, pieces, lining, keep, frame, tub} = skin(c, open);
+function shell(c: CarData, open = false, drive: Drive = 'fuel'): {parts: ItemPart[]; body: Field} {
+    const L = c.length, m = new Model(), {body, cabin, pieces, lining, keep, frame, tub} = skin(c, open, drive);
     const by = new Map<CutSlot, Sewn>();
     for (const p of pieces) {
         let b = by.get(p.slot);
@@ -360,7 +360,7 @@ function shell(c: CarData, open = false): {parts: ItemPart[]; body: Field} {
         const p = leave(body, [0, y, L / 2], [0, y, end > 0 ? -0.1 : L + 0.1]), n = normalAt(body, p);
         emblem(m, [0, y + n[1] * 0.004, L / 2 - p[2] - n[2] * 0.004], 0.05, {tilt: Math.atan2(n[1], Math.abs(n[2])) * (180 / Math.PI), turn: end > 0 ? 0 : 180});
     }
-    if (c.exhaust) for (const x of c.exhaust.x) {
+    if (c.exhaust && drive !== 'electric') for (const x of c.exhaust.x) {
         const {y, r} = c.exhaust, end = leave(body, [x, Math.max(y, c.body.under + 0.04), L - 0.7], [x, Math.max(y, c.body.under + 0.04), L + 0.1])[2] + 0.012;
         m.group({at: [x, y, L / 2 - end + 0.14], tilt: 90}, () => {
             m.slot('mirror', {finish: MIRROR}).lathe([0, 0, 0], [[r, 0], [r, 0.134], [r - 0.002, 0.14], [r - 0.005, 0.138]], {seg: 16});
@@ -419,18 +419,33 @@ function symbol(c: CarData): PlanPath[] {
     }
     return p.paths;
 }
+const cm = (v: number): number => Math.round(v * 100) / 100, mm = (v: number): number => Math.round(v * 1000) / 1000 + 0;
+/** The middle of a flap on the skin and which way the skin looks there, as the item has it. */
+function onSkin(c: CarData, f: Flap): Card['ports']['electric'] {
+    const body = bodyField(c), side = f.side === 'left' ? 1 : -1, p = leave(body, [0.4, f.y, f.q], [c.width / 2 + 0.1, f.y, f.q]), n = normalAt(body, p);
+    return [side * mm(p[0]), mm(p[1]), mm(c.length / 2 - p[2]), side * mm(n[0]), mm(n[1]), mm(-n[2])];
+}
+/** What the catalogue knows of a car before its shape is there. */
+export function cardOf(c: CarData): Card {
+    const marks = [c.rim.dark ? 'dark' as const : null, c.bright === 'chrome' ? 'chrome' as const : null, c.open ? 'open' as const : null, c.electric === 'only' ? 'electric' as const : null].filter(m => m !== null);
+    return {
+        id: c.id, name: c.name, keywords: c.keywords, length: c.length, width: c.width, mirrors: c.mirrors, height: c.height,
+        wheelbase: cm(c.axles[1].q - c.axles[0].q), door: cm(c.doors[0]!.to - c.doors[0]!.from), paint: c.paint, wheels: c.rim.design,
+        ports: {electric: onSkin(c, c.filler), hybrid: onSkin(c, c.port)}, ...(marks.length ? {marks} : {}),
+    };
+}
 /** The catalogue's entry of a car with its shape. */
 export function carType(c: CarData): ItemType {
     // a car has one size: its body is built once, when it is first asked for, and each kind of wheels once
-    const bodies = new Map<boolean, ReturnType<typeof shell>>(), sets = new Map<string, ItemPart[]>();
+    const bodies = new Map<string, ReturnType<typeof shell>>(), sets = new Map<string, ItemPart[]>();
     let paths: PlanPath[] | undefined;
     return carEntry(cardOf(c), {
-        build: (design, open) => {
-            const key = `${design}|${open}`;
+        build: (design, open, drive) => {
+            const form = `${open}|${drive}`, key = `${design}|${form}`;
             let all = sets.get(key);
             if (!all) {
-                let body = bodies.get(open);
-                if (!body) bodies.set(open, body = shell(c, open));
+                let body = bodies.get(form);
+                if (!body) bodies.set(form, body = shell(c, open, drive));
                 const m = new Model();
                 wheels(m, c, body.body, design);
                 sets.set(key, all = [...body.parts, ...m.parts()]);

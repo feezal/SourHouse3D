@@ -70,6 +70,7 @@ export const compact: CarData = {
     plates: {front: 0.495, rear: 0.62},
     badge: {front: 0.79, rear: 0.76},
     filler: {side: 'right', q: 3.74, y: 0.83},
+    port: {side: 'left', q: 3.74, y: 0.83},
     electric: true,
     fin: 3.5,
     rearWiper: true,

@@ -5,8 +5,10 @@ import {baseOnRoof} from '../geom/roofline.ts';
 import {css, html, nothing} from 'lit';
 import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
+import {PLUGGED, chargerOf, plugsOf} from '../catalog/charging.ts';
+import {troubleText} from '../tools/charge.ts';
 import {CANDLES, type ItemSize, type ItemType} from '../catalog/types.ts';
-import {lampsOf, lightName} from '../io/entities.ts';
+import {itemName, lampsOf, lightName} from '../io/entities.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
 import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
@@ -53,6 +55,8 @@ import './own-picture.ts';
 
 type Recipe = (d: HomeDoc) => void;
 /** a property by its id, as a row */
+/** what stands under "charging" and not among the options of a wall box */
+const CHARGING = new Set(['plugged', 'plugged2', 'length', 'state']);
 type Rows = (id: string, o?: {prefix?: string; name?: string}) => TemplateResult | typeof nothing;
 type Side = 'left' | 'right';
 const finishKey = (side: Side) => (side === 'left' ? 'finishLeft' : 'finishRight');
@@ -699,7 +703,7 @@ export class Inspector extends ShElement {
         const outdoors = type?.category === 'plants' || type?.category === 'outdoor';
         const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, facts = type?.facts?.(it, params) ?? [];
         // a projector's throw ratio stands with its picture
-        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && p.id !== CANDLES && !(type!.lens && p.id === 'throw'));
+        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && p.id !== CANDLES && !(type!.lens && p.id === 'throw') && !(type!.charger && CHARGING.has(p.id)));
         const covers = hiddenWindows(this.editor.store.doc, it).length;
         const row = this.#rows(ref);
         return html`
@@ -723,6 +727,7 @@ export class Inspector extends ShElement {
                 ${row('mirrored')}${type?.lamp ? nothing : row('light')}
             </section>
             ${type?.lamp ? this.#candles(it, row) : nothing}
+            ${type?.charger ? this.#charging(it, row) : nothing}
             ${options.length ? html`<section data-section="options"><h4>${t('ui.insp.options')}</h4>
                 ${options.map(p => row(p.id))}
                 ${facts.map(f => html`<div class="fact"><span>${tx(f.label)}</span><span class="num" data-field=${f.id}>${tx(f.value)}</span></div>`)}</section>`
@@ -733,6 +738,20 @@ export class Inspector extends ShElement {
             ${it.locked ? nothing : html`<section data-section="replace"><button class="btn outline" data-act="edit.replace" @click=${() => this.editor.run('edit.replace')}>
                 <sh-icon name="replace" size="16"></sh-icon>${t('edit.replace')}</button></section>`}
             ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
+    }
+
+    /** What a wall box charges: a switch for each cable, the car it is in and how much of the cable that takes, or why it does not get there. */
+    #charging(it: Item, row: Rows): TemplateResult {
+        const {doc} = this.editor.store, c = chargerOf(it)!, two = c.points.length > 1, plugs = plugsOf(doc).get(it.id) ?? [];
+        return html`<section data-section="charging"><h4>${t('ui.insp.charging')}</h4>
+            ${c.points.map((_, k) => {
+                const p = plugs.find(x => x.point === k), said = troubleText(doc, p), car = p && !p.trouble && p.car ? doc.items[p.car] : undefined, n = k ? '2' : '';
+                return html`${row(PLUGGED[k]!, two ? {name: t('ui.insp.charging.point', {n: k + 1})} : {})}
+                    ${said ? html`<div class="hint" data-hint="plug${n}"><i class="dot"></i>${said}</div>` : nothing}
+                    ${car ? html`<div class="fact"><span>${two ? t('ui.insp.charging.car.of', {n: k + 1}) : t('ui.insp.charging.car')}</span><span data-field="plug-car${n}">${itemName(car)}</span></div>
+                        <div class="fact"><span>${t('ui.insp.charging.need')}</span><span class="num" data-field="plug-need${n}">${fmtLength(Math.ceil(p!.need * 100) / 100)}</span></div>` : nothing}`;
+            })}
+            ${row('length')}${row('state')}</section>`;
     }
 
     /** Candles on a tree: a button puts them on it, then they are a lamp with a name of its own. */

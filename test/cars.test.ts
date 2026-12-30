@@ -1,8 +1,9 @@
 import {beforeAll, describe, expect, it} from 'vitest';
 import {itemType, loadShapes} from '../src/catalog/index.ts';
 import {carTypes, cars} from '../src/catalog/cars/all.ts';
+import {cardOf} from '../src/catalog/cars/car.ts';
 import {bodyField, cabinField} from '../src/catalog/cars/body.ts';
-import {WHEELS, cardOf} from '../src/catalog/cars/card.ts';
+import {WHEELS} from '../src/catalog/cars/card.ts';
 import {cut, inside, outlineOf, part} from '../src/catalog/cars/cut.ts';
 import type {Net} from '../src/catalog/cars/body.ts';
 import {loadCars, vehicles} from '../src/catalog/sets/vehicles.ts';

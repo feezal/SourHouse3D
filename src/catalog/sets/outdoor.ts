@@ -4,7 +4,8 @@ import {PANEL, leaning, sizeAt} from '../../geom/on-roof.ts';
 import type {Finish} from '../../model/types.ts';
 import {Model, Plan, ellipseOutline, ellipsePath, fabric, lacquer, linePath, metal, painted, plain, plastic, polyPath, rectOutline, rectPath, roundPath, superOutline, wood} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
-import type {ItemSize, ItemType, ParamSpec, PlanPath, SlotSpec} from '../types.ts';
+import {DRIVE, DRIVES} from '../cars/card.ts';
+import type {ItemSize, ItemType, ParamSpec, PlanPath, Port, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
@@ -363,6 +364,11 @@ function dryer({w, h}: ItemSize): Model {
 
 // ---- vehicles ----
 
+/** Behind the rear wheel, as most have it: that of an electric car on the left, that of a plug-in hybrid on the right. */
+function carPort(p: Params, {w, d, h}: ItemSize): Port | null {
+    const a = p[DRIVE] === 'electric' ? 1 : p[DRIVE] === 'hybrid' ? -1 : 0;
+    return a ? {at: [a * (w / 2 - 0.09), h * (p.body === 'van' ? 0.56 : 0.6) * 0.8, -d * 0.43], out: [a, 0, 0], slot: 'paint'} : null;
+}
 function car({w, d, h}: ItemSize, p: Params): Model {
     const m = new Model(), L = d, tall = p.body === 'van' || p.body === 'suv', van = p.body === 'van', wr = Math.min(0.36, h * 0.22), zf = L * 0.31, zr = -L * 0.29, half = w / 2 - 0.09, belt = h * (van ? 0.56 : 0.6), y0 = h * 0.13;
     // the body seen from the side, front to the right: z along the car, y up
@@ -396,6 +402,11 @@ function car({w, d, h}: ItemSize, p: Params): Model {
         m.slot('lights').box([a * (half - 0.2), belt * 0.68, L / 2 - 0.065], [0.32, 0.1, 0.1], {r: 0.02});
         m.slot('tail').box([a * (half - 0.14), belt * 0.76, -L / 2 + 0.06], [0.24, 0.11, 0.1], {r: 0.02});
         for (const z of [(zb + zc) / 2 + 0.12, (zb + zc) / 2 - L * 0.17]) m.slot('trim').box([a * (half + 0.002), belt * 0.86, z], [0.018, 0.02, 0.16], {r: 0.005});
+    }
+    const port = carPort(p, {w, d, h});
+    if (port) {
+        m.slot('trim').box(port.at, [0.006, 0.14, 0.14], SHARP);
+        s.box(port.at, [0.01, 0.128, 0.128], {r: 0.003});
     }
     m.slot('trim').box([0, y0 + 0.08, L / 2 - 0.045], [half * 1.3, 0.16, 0.06], {r: 0.02});
     for (const a of [-1, 1]) m.slot('plate').box([0, belt * 0.56, a * (L / 2 - 0.012)], [0.52, 0.11, 0.024], {r: 0.004});
@@ -535,7 +546,7 @@ export const outdoor: ItemType[] = [
     out({
         id: 'car', category: 'vehicles', name: {de: 'Auto', en: 'Car'}, keywords: ['pkw', 'suv', 'kombi', 'garage', 'vehicle'], ...span({w: 1.95, d: 4.4, h: 1.5}, {w: 1.6, d: 3.4, h: 1.35}, {w: 2.2, d: 5.4, h: 2.1}),
         sizes: [{label: 'S', size: {w: 1.8, d: 3.7, h: 1.5}}, {label: 'SUV', size: {w: 2.05, d: 4.6, h: 1.68}, params: {body: 'suv'}}, {label: 'Van', size: {w: 2.1, d: 4.9, h: 1.95}, params: {body: 'van'}}],
-        params: [choice('body', 'Bauform', 'Body', [['saloon', 'Limousine', 'Saloon'], ['suv', 'SUV / Kombi', 'SUV / estate'], ['van', 'Van', 'Van']])],
+        params: [choice('body', 'Bauform', 'Body', [['saloon', 'Limousine', 'Saloon'], ['suv', 'SUV / Kombi', 'SUV / estate'], ['van', 'Van', 'Van']]), DRIVES], port: (p, s) => carPort(p, s ?? {w: 1.95, d: 4.4, h: 1.5}),
         slots: [slot('paint', 'Lack', 'Paint', lacquer('#5d7386', 'high')), slot('glass', 'Scheiben', 'Windows', lacquer('#22282c', 'high')), slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#28292b')), slot('rims', 'Felgen', 'Rims', metal('steel')), slot('lights', 'Scheinwerfer', 'Headlights', lacquer('#e4e8ea', 'high')), slot('tail', 'Rückleuchten', 'Tail lights', lacquer('#8f2623', 'high')), slot('trim', 'Zierteile', 'Trim', plastic('#2a2c2e', 'matt')), slot('plate', 'Kennzeichen', 'Number plate', plastic('#e9e9e4'))],
         make: car, symbol: ({w, d}) => new Plan().body(polyPath(superOutline(w - 0.1, d, 5, 40))).soft(rectPath(0, -d * 0.08, w * 0.72, d * 0.4, 0.1)).line(linePath([-w * 0.4, d * 0.22], [w * 0.4, d * 0.22])).paths,
     }),
