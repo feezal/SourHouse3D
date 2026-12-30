@@ -8,7 +8,7 @@ import {chromium, expect, test, type Page} from '@playwright/test';
 import {packProject} from '../../src/io/project-file.ts';
 import {demoHome} from '../../src/model/demo.ts';
 import {site} from '../../e2e/server-site.ts';
-import {FLAGS, folderFor, GRAPHICS, HERE} from './kit.ts';
+import {FLAGS, folderFor, GRAPHICS, HERE, started} from './kit.ts';
 
 const program = process.env['SH_APP'] ?? '';
 test.skip(!program, 'SH_APP names no program');
@@ -23,6 +23,7 @@ test('starts with a file, keeps the house, and takes a file from a second start'
     const start = async (file?: string): Promise<{p: ChildProcess; page: Page}> => {
         rmSync(door, {force: true});
         const p = spawn(program, [...args, '--remote-debugging-port=0', ...(file ? [file] : [])], {stdio: 'inherit'});
+        started.push(p);
         await expect.poll(() => existsSync(door) && readFileSync(door, 'utf8').includes('\n'), {timeout: 40_000}).toBe(true);
         const browser = await chromium.connectOverCDP(`http://127.0.0.1:${readFileSync(door, 'utf8').split('\n')[0]}`);
         await expect.poll(() => browser.contexts()[0]?.pages().length).toBe(1);

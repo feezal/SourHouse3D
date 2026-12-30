@@ -1,4 +1,5 @@
 // Starts the application as it lies here (not packed) with an empty profile. What the system would ask is answered by `answers`.
+import type {ChildProcess} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
@@ -7,12 +8,14 @@ import {_electron, test, type ElectronApplication, type Page} from '@playwright/
 
 export const HERE = join(import.meta.dirname, '..');
 export const electron = createRequire(join(HERE, 'package.json'))('electron') as string;
-/** a machine without a graphics card, or one Chromium does not trust, computes the picture itself */
-export const GRAPHICS = process.env['SH_GL'] === 'gpu' ? ['--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+/** a machine without a graphics card, or one Chromium does not trust, computes the picture itself. Not on macOS: there that does not start, and Metal is always there */
+export const GRAPHICS = process.env['SH_GL'] === 'gpu' || process.platform === 'darwin' ? ['--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 export const FLAGS = process.env['SH_NO_SANDBOX'] ? ['--no-sandbox'] : [];
 
 export interface App { app: ElectronApplication; page: Page; profile: string; folder: string; /** what it wrote to the console */ said: string[]; close(): Promise<void> }
 const open: App[] = [], folders: string[] = [];
+/** programs a test started by itself: they are ended with it, whatever happened */
+export const started: ChildProcess[] = [];
 
 export function folderFor(name: string): string {
     const f = mkdtempSync(join(tmpdir(), `sh-${name}-`));
@@ -77,5 +80,12 @@ test.afterEach(async () => {
         if (p.exitCode === null) p.kill('SIGKILL');
         await app.close().catch(() => undefined);
     }
-    for (const f of folders.splice(0)) rmSync(f, {recursive: true, force: true, maxRetries: 5});
+    for (const p of started.splice(0)) {
+        if (p.exitCode !== null || p.signalCode !== null) continue;
+        const over = new Promise(go => p.once('exit', go));
+        p.kill('SIGKILL');
+        await over;
+    }
+    // Windows holds on to the files of a program for a moment after its end
+    for (const f of folders.splice(0)) rmSync(f, {recursive: true, force: true, maxRetries: 20, retryDelay: 100});
 });

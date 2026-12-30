@@ -1,0 +1,2 @@
+# The same bytes on every system: Git for Windows would otherwise check texts out with other line ends, and they get into what is built and tested
+* text=auto eol=lf

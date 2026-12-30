@@ -10,7 +10,7 @@ const guide = readFileSync(join(HERE, '../docs/models/for-ai.md'), 'utf8'), SHEL
 const dialog = ({page}: App) => page.locator('sh-models');
 const preview = async (a: App): Promise<void> => {
     await expect(dialog(a).locator('.piece')).toContainText('Offenes Regal');
-    await expect(dialog(a).locator('.piece sh-thumb img')).toBeVisible({timeout: 15_000});
+    await expect(dialog(a).locator('.piece sh-thumb img')).toBeVisible();
 };
 const install = async (a: App): Promise<void> => {
     await dialog(a).getByRole('button', {name: 'Installieren', exact: true}).click();
