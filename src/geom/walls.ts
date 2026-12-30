@@ -5,7 +5,8 @@
 // "spokes", sorted clockwise; between two neighbouring spokes lies a wedge, and the corner of that wedge — where the two
 // faces that look into it meet — is at once the mitre point of the two walls and the corner of the room in the wedge.
 import type {HomeDoc, Id, Pt, Wall} from '../model/types.ts';
-import {add, cross, dist, dot, EPS_JOIN, leftOf, lineIntersect, mul, norm, sub} from './vec.ts';
+import {add, cross, dist, dot, EPS_JOIN, leftOf, lineIntersect, mul, norm, pointInPolygon, signedArea, sub} from './vec.ts';
+import {hangs} from './hanging.ts';
 import {wallArc, wallAxisLength} from './openings.ts';
 
 /** What an edge of a wall's outline is: a face, a free end that shows, or a cut it shares with a neighbour. */
@@ -65,8 +66,12 @@ export interface WallNode {
     spokes: Spoke[];
 }
 export interface WallGraph {
+    /** the joints of the walls that divide the floor */
     nodes: WallNode[];
+    /** of all walls */
     outlines: Map<Id, WallOutline>;
+    /** walls that hang over a floor that goes on below them, and where along their axis other walls meet them. No node knows them */
+    loose?: Map<Id, {u0: number; u1: number}[]>;
 }
 
 /** A mitre may reach this many wall thicknesses beyond the corner; sharper corners are bevelled. */
@@ -108,11 +113,114 @@ function wedgeBetween(i: Spoke, j: Spoke): {points: Pt[]; owner?: Spoke; rough?:
 
 interface Split { s: number; node: number; origin: Pt; seg: number }
 
+/** A face of the graph: the way round it, with the face on the left. */
+export interface WallCycle { axis: Pt[]; inner: Pt[]; spokes: Spoke[]; group: number; area: number; minX: number; minY: number; maxX: number; maxY: number }
+/** The closed areas between the axes, and the ways around the outside of each connected group of walls. */
+export function wallCycles(nodes: readonly WallNode[]): {faces: WallCycle[]; outers: WallCycle[]} {
+    // connected groups of walls: what stands free inside a room is another group than the room's own walls
+    const group = new Int32Array(nodes.length).fill(-1);
+    for (let n = 0; n < nodes.length; n++) {
+        if (group[n]! >= 0) continue;
+        const todo = [n];
+        group[n] = n;
+        while (todo.length > 0) for (const s of nodes[todo.pop()!]!.spokes) {
+            const m = s.twin.node;
+            if (group[m]! < 0) { group[m] = n; todo.push(m); }
+        }
+    }
+    const seen = new Set<Spoke>();
+    const faces: WallCycle[] = [], outers: WallCycle[] = [];
+    for (const node of nodes) {
+        for (const start of node.spokes) {
+            if (seen.has(start)) continue;
+            // walk with the face on the left: at each node turn to the next wall clockwise of the one we came by
+            const c: WallCycle = {axis: [], inner: [], spokes: [], group: group[start.node]!, area: 0, minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity};
+            let s = start;
+            do {
+                seen.add(s);
+                c.spokes.push(s);
+                const back = s.twin, at = nodes[back.node]!;
+                c.axis.push(at.p);
+                for (const p of back.wedge) c.inner.push(p);
+                s = at.spokes[(back.index + 1) % at.spokes.length]!;
+            } while (s !== start && !seen.has(s));
+            c.area = signedArea(c.axis);
+            for (const p of c.axis) {
+                if (p.x < c.minX) c.minX = p.x;
+                if (p.y < c.minY) c.minY = p.y;
+                if (p.x > c.maxX) c.maxX = p.x;
+                if (p.y > c.maxY) c.maxY = p.y;
+            }
+            // counter-clockwise with the face on the left = the face is inside
+            if (c.area < -1e-9) faces.push(c);
+            else outers.push(c);
+        }
+    }
+    return {faces, outers};
+}
+/** The biggest closed area another group of walls stands free in. */
+export function hostOf(o: WallCycle, faces: readonly WallCycle[]): WallCycle | null {
+    const p = o.axis[0]!;
+    let host: WallCycle | null = null;
+    for (const f of faces) {
+        if (f.group === o.group || p.x < f.minX || p.x > f.maxX || p.y < f.minY || p.y > f.maxY) continue;
+        if ((!host || f.area > host.area) && pointInPolygon(p, f.axis)) host = f;
+    }
+    return host;
+}
+
 /**
  * The joints of the walls of ONE level and their outlines.
- * A wall keeps its own direction and thickness exactly: only where its faces end is decided here.
+ *
+ * A wall that hangs over the floor (geom/hanging.ts) does not divide it: it is left out of the nodes, so that the rooms go through below it
+ * and the walls that stand end as if it were not there. But where nothing else says where the inside ends (the lintel of a carport) it still
+ * does, or a floor would be lost with a number that was typed.
  */
 export function wallGraph(walls: readonly Wall[]): WallGraph {
+    if (!walls.some(hangs)) return jointsOf(walls);
+    const all = jointsOf(walls), indoors = (g: WallGraph) => {
+        const {faces} = wallCycles(g.nodes);
+        return (p: Pt): boolean => faces.some(f => p.x > f.minX && p.x < f.maxX && p.y > f.minY && p.y < f.maxY && pointInPolygon(p, f.axis));
+    };
+    const pieces = new Map<Id, {u0: number; u1: number}[]>(walls.filter(hangs).map(w => [w.id, []])), beside = new Map<Id, Pt[]>(), inside = indoors(all);
+    for (const n of all.nodes) for (const s of n.spokes) {
+        const list = s.forward && pieces.get(s.wall.id);
+        if (!list) continue;
+        list.push({u0: s.at, u1: s.twin.at});
+        const {axis} = all.outlines.get(s.wall.id)!, p = pointAlong(axis, (s.at + s.twin.at) / 2);
+        beside.set(s.wall.id, [...(beside.get(s.wall.id) ?? []), ...[1, -1].map(k => add(p.p, mul(leftOf(p.d), k * (s.half + 0.02)))).filter(inside)]);
+    }
+    /** nothing that was indoors beside this wall is outdoors without these */
+    const kept = (g: (p: Pt) => boolean, id: Id): boolean => (beside.get(id) ?? []).every(g);
+    const out = new Set(pieces.keys()), without = (ids: ReadonlySet<Id>) => jointsOf(walls.filter(w => !ids.has(w.id)));
+    let floor = without(out);
+    const bare = indoors(floor), needed = [...out].filter(id => !kept(bare, id));
+    if (needed.length) {
+        for (const id of needed) out.delete(id);
+        // of several together one may be enough: a wall across the carport behind the lintel
+        for (const id of needed) {
+            const more = new Set([...out, id]), g = indoors(without(more));
+            if ([...more].every(x => kept(g, x))) out.add(id);
+        }
+        floor = without(out);
+    }
+    if (!out.size) return all;
+    const loose = new Map([...out].map(id => [id, pieces.get(id)!.toSorted((p, q) => p.u0 - q.u0)])), over = jointsOf(walls, loose).outlines;
+    return {nodes: floor.nodes, outlines: new Map(walls.map(w => [w.id, (loose.has(w.id) ? over : floor.outlines).get(w.id)!])), loose};
+}
+/** The place u along an axis, and the direction there. */
+export function pointAlong(axis: readonly Pt[], u: number): {p: Pt; d: Pt} {
+    let i = 0, rest = u;
+    for (; i + 2 < axis.length && rest > dist(axis[i]!, axis[i + 1]!); i++) rest -= dist(axis[i]!, axis[i + 1]!);
+    const d = norm(sub(axis[i + 1]!, axis[i]!));
+    return {p: add(axis[i]!, mul(d, rest)), d};
+}
+
+/**
+ * The joints as the plan shows them, whatever height the walls are at. `loose`: walls that end square at a corner with others, which do not
+ * know them. A wall keeps its own direction and thickness exactly: only where its faces end is decided here.
+ */
+function jointsOf(walls: readonly Wall[], loose?: ReadonlyMap<Id, unknown>): WallGraph {
     const nodes: WallNode[] = [];
     const grid = new Map<number, number[]>();
     const cell = EPS_JOIN * 2;
@@ -320,6 +428,9 @@ export function wallGraph(walls: readonly Wall[]): WallGraph {
             if (s.gapOwner === s && s.wedge.length === 2) { mid.push(s.wedge[1]!); kinds.push('end'); }
             // a pure T joint ends at the host's face; a corner runs through the corner point
             const tee = !prev.end && !next.end && prev.wall === next.wall;
+            if ((!tee || Math.abs(cross(s.dir, prev.dir)) < 0.17) && loose?.has(s.wall.id) && sp.some(x => !loose.has(x.wall.id))) {
+                return {cw: add(s.origin, mul(rightOf(s.dir), s.half)), ccw: add(s.origin, mul(leftOf(s.dir), s.half)), mid: [], kinds: ['end'], joined: true};
+            }
             if (!tee) { mid.push(nodes[s.node]!.p); kinds.push('joint'); }
             if (prev.gapOwner === s && prev.wedge.length === 2) { mid.push(prev.wedge[0]!); kinds.push('joint', 'end'); }
             else kinds.push('joint');
@@ -351,7 +462,7 @@ const sameOutline = (p: WallOutline, q: WallOutline): boolean =>
     && p.polygon.every((a, i) => a.x === q.polygon[i]!.x && a.y === q.polygon[i]!.y) && p.edges.every((e, i) => e === q.edges[i]);
 
 const sameShape = (p: Wall, q: Wall): boolean =>
-    p === q || (p.id === q.id && p.a.x === q.a.x && p.a.y === q.a.y && p.b.x === q.b.x && p.b.y === q.b.y && p.thickness === q.thickness && p.sagitta === q.sagitta);
+    p === q || (p.id === q.id && p.a.x === q.a.x && p.a.y === q.a.y && p.b.x === q.b.x && p.b.y === q.b.y && p.thickness === q.thickness && p.sagitta === q.sagitta && hangs(p) === hangs(q));
 
 const lastGraph = new Map<Id, {walls: readonly Wall[]; graph: WallGraph}>();
 /**
@@ -370,7 +481,7 @@ export function graphOfLevel(levelId: Id, walls: readonly Wall[]): WallGraph {
             const o = last.graph.outlines.get(w.id)!;
             outlines.set(w.id, o.wall === w ? o : {...o, wall: w});
         }
-        g = {nodes: last.graph.nodes, outlines};
+        g = {...last.graph, outlines};
     } else {
         g = wallGraph(walls);
         if (last) for (const [id, o] of g.outlines) {

@@ -21,6 +21,8 @@ register({
     'measure.depth': {de: 'Tiefe', en: 'Depth'},
     'measure.height': {de: 'Höhe', en: 'Height'},
     'measure.height.b': {de: 'Höhe am Ende', en: 'Height at the end'},
+    'measure.base': {de: 'Unterkante', en: 'Lower edge'},
+    'measure.base.b': {de: 'Unterkante am Ende', en: 'Lower edge at the end'},
     'measure.sill': {de: 'Brüstung', en: 'Sill'},
     'measure.elevation': {de: 'Höhe über Boden', en: 'Height above floor'},
     'measure.rotation': {de: 'Drehung', en: 'Rotation'},

@@ -3,6 +3,8 @@ import {itemType, slotsOf} from '../../catalog/index.ts';
 import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
 import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
+import {hangs} from '../../geom/hanging.ts';
+import {overRoof} from '../../geom/roofline.ts';
 import {levelGraph} from '../../geom/walls.ts';
 import {finishLook, finishParams, materialDef} from '../../materials/index.ts';
 import type {MaterialUse} from '../../materials/types.ts';
@@ -36,7 +38,7 @@ export function finishAt(doc: HomeDoc, r: EntityRef): Finish | null {
         case 'wall': {
             const w = doc.walls[r.id], own = part === 'left' ? w?.finishLeft : part === 'right' ? w?.finishRight : w?.finishTop;
             // unpainted it looks as it is built: plaster where no room is
-            const room = w && (part === 'left' || part === 'right') ? levelRooms(doc, w.levelId).sides.get(r.id)?.[part] : 0;
+            const room = w && (part === 'left' || part === 'right') ? (hangs(w) && overRoof(doc, w, part) ? -1 : levelRooms(doc, w.levelId).sides.get(r.id)?.[part]) : 0;
             return own ?? {...((room ?? 0) < 0 ? DEFAULTS.wallOutside : DEFAULTS.wallInside)};
         }
         case 'room': return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
@@ -180,6 +182,7 @@ export function facesOfRooms(doc: HomeDoc, rooms: readonly Room[]): EntityRef[] 
         for (const w of onLevel(doc.walls, levelId)) {
             const length = axisLength(w), at = PLACES.map(k => axisAt(w, length * k));
             for (const part of SIDES) {
+                if (hangs(w) && overRoof(doc, w, part)) continue;
                 const s = (part === 'left' ? 1 : -1) * (w.thickness / 2 + 0.08);
                 let own = 0;
                 const others = new Map<Id, number>();

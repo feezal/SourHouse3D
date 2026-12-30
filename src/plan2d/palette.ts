@@ -71,6 +71,7 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .void{fill:${c.paper}}
 .p .wall-line{stroke:${c.ink};${w(2.4)};stroke-linejoin:miter;stroke-linecap:square}
 .p .wall-fill{fill:${c.wall};stroke:${c.wall};${w(1)};stroke-linejoin:miter;stroke-miterlimit:1.5}
+.p .wall-over{stroke:${c.ink};${w(1.2)};${dash(6, 4)}}
 .p .wall-low{fill:${c.paper};stroke:${c.paper};${w(0.6)}}
 .p .below{fill:${c.faint};stroke:none;opacity:.55}
 .p .below-line{stroke:${c.faint};${w(1.2)}}

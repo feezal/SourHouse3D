@@ -2,6 +2,7 @@
 import {
     Box3, Euler, Group, Matrix4, Mesh, Raycaster, Vector3, type Material, type Object3D, type Ray,
 } from 'three';
+import {hangs} from '../geom/hanging.ts';
 import type {Editor} from '../app/editor.ts';
 import {poseOf} from '../build/motion.ts';
 import {isGround, type HouseModel, type Part} from '../build/types.ts';
@@ -333,7 +334,8 @@ export class HouseScene {
             if (shown && s.wallView === 'cut') goal = w.level.elevation + CUT;
             else if (shown && s.wallView === 'auto') {
                 w.away = this.#inTheWay(doc, w, camera, lift);
-                if (w.away) goal = w.level.elevation + LOW;
+                // of one that hangs nothing is left at that height, not even something to pull at: while it is selected it stays
+                if (w.away && !(hangs(w.wall) && this.#editor.store.isSelected('wall', w.wall.id))) goal = w.level.elevation + LOW;
             }
             const g = Math.min(goal, w.top);
             if (w.now === Infinity || w.now > w.top) w.now = w.top;
@@ -649,8 +651,10 @@ export class HouseScene {
             if (all) all.push(e);
             else things.set(key, [e]);
         }
+        // under a slope one ducks; a wall that ends in mid-air has an edge for the head
+        const hanging = (ref: EntityRef): boolean => ref.kind === 'wall' && !!doc.walls[ref.id] && hangs(doc.walls[ref.id]!);
         for (const all of things.values()) {
-            const {role, ref} = all[0]!.part, item = ref.kind === 'item', from = floor + (item ? 0.25 : 0.45), to = floor + (item || role === 'stair' ? 1.75 : 1.35);
+            const {role, ref} = all[0]!.part, item = ref.kind === 'item', from = floor + (item ? 0.25 : 0.45), to = floor + (item || role === 'stair' || hanging(ref) ? 1.75 : 1.35);
             const boxes = all.map(e => new Box3().setFromArray(e.part.mesh.positions).applyMatrix4(e.mesh.matrixWorld)), box = new Box3();
             const near = all.filter((_, i) => !boxes[i]!.isEmpty() && boxes[i]!.max.y >= from && boxes[i]!.min.y <= to);
             for (const [i, e] of all.entries()) if (near.includes(e)) box.union(boxes[i]!);

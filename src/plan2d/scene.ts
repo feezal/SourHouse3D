@@ -1,5 +1,6 @@
 // The document's current level as a list of drawn things, one per entity and layer. Strings, so that the view can tell
 // what changed by comparing and the export can write them out as they are.
+import {hangs} from '../geom/hanging.ts';
 import {outlineEdges, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {lightShafts} from '../geom/shafts.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
@@ -10,7 +11,7 @@ import {fmtArea, language, t} from '../i18n/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
 import type {EntityRef, Finish, HomeDoc, Id, Pt, Room} from '../model/types.ts';
-import {facesOf, itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {n, path, seg} from './svg.ts';
 import {dimensionLine, drawnChains, type PlanDimension} from './dimensions.ts';
 import {placeLabels} from './labels.ts';
@@ -200,6 +201,13 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
 
     for (const [id, w] of outlines) {
         const d = path(w.polygon);
+        if (hangs(w.wall)) {
+            // what hangs over the plan's cut is dashed, like everything overhead; where a sloping edge comes down below it, the wall is cut
+            const {cut, over} = hangingPlan(w, CUT);
+            put('wall-line', `wall:${id}`, p('wall-over', over.map(r => path(r)).join('')) + p('wall-line', cut.map(r => path(r)).join('')));
+            if (cut.length) put('wall-fill', `wall:${id}`, p('wall-fill', cut.map(r => path(r)).join('')));
+            continue;
+        }
         put('wall-line', `wall:${id}`, p('wall-line', facesOf(w).map(l => path(l, false)).join('')));
         // lower than the plan's cut: seen from above, not cut
         put('wall-fill', `wall:${id}`, p(w.wall.height !== undefined && w.wall.height < CUT ? 'wall-low' : 'wall-fill', d));

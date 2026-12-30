@@ -30,6 +30,7 @@ register({
     'snap.fills': {de: 'füllt die Leinwand', en: 'fills the screen'},
     'snap.noceiling': {de: 'hier ist keine Decke', en: 'no ceiling here'},
     'snap.headroom': {de: 'volle Höhe', en: 'full height'},
+    'snap.roof': {de: 'Unterseite des Dachs', en: 'underside of the roof'},
     'snap.window': {de: 'in einer Achse', en: 'aligned with an opening'},
 
     'hud.gap': {de: 'Abstand zum Haus', en: 'Gap to the house'},
@@ -172,6 +173,7 @@ register({
     'drag.eave.stopped.one': {de: 'im Geschoss darüber steht noch etwas', en: 'there is still something on the storey above'},
     'drag.eave.stopped': {de: 'im Geschoss darüber sind noch {n} Elemente', en: 'there are still {n} elements on the storey above'},
     'drag.ridge': {de: 'First heben oder senken', en: 'Raise or lower the ridge'},
+    'drag.base': {de: 'Unterkante der Wand heben oder senken', en: 'Raise or lower the wall\'s lower edge'},
     'drag.bend': {de: 'Wand biegen', en: 'Bend wall'},
     'drag.measure': {de: 'Maß ändern', en: 'Change measure'},
     'drag.free': {de: 'freier Winkel', en: 'free angle'},

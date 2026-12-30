@@ -3,6 +3,7 @@
 //
 // Walls, rooms, doors and windows become what they are there. It has no roofs, sloped ceilings, terraces or fences: those are
 // pieces of furniture with the finished mesh.
+import {hangs} from '../geom/hanging.ts';
 import {strToU8, zipSync, type Zippable} from 'fflate';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel, Part} from '../build/types.ts';
@@ -188,6 +189,10 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
                 arcExtent: w.wall.sagitta ? n(4 * Math.atan((2 * w.wall.sagitta) / dist(w.a, w.b))) : undefined,
                 topColor: argb(w.wall.finishTop ?? DEFAULTS.wallTop), leftSideColor: argb(w.left), rightSideColor: argb(w.right),
             }, [...properties(w.wall), ...(await contents.texture('leftSideTexture', w.left)), ...(await contents.texture('rightSideTexture', w.right))]));
+        }
+
+        for (const w of onLevel(doc.walls, level.id)) if (hangs(w) && !w.hidden) {
+            furniture.push(...(await contents.piece('pieceOfFurniture', level, w, w.name ?? t('io.hanging'), 'hanging-wall', world(of('wall', w.id)), Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x))));
         }
 
         // under a roof the ceiling goes with the roof's model

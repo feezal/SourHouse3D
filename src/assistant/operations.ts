@@ -3,6 +3,8 @@
 //
 // The model speaks in plan coordinates and in sides of the plan (top, right, bottom, left); left and right of a wall, edge numbers and
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
+import {footOf, hangs} from '../geom/hanging.ts';
+import {overRoof} from '../geom/roofline.ts';
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
@@ -23,8 +25,8 @@ import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnS
 import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, resizeItem, ridersOf,
-    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
+    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, remove, removeLevel, resizeItem, ridersOf,
+    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setBase, stairBehind, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
@@ -168,8 +170,9 @@ function facesOf(b: Bench, room: Room): {id: Id; part: 'left' | 'right'; out: Pt
     const miss = found.rooms.map(r => dist(centroid(r.polygon), c) + Math.abs(area(r.polygon) - size)), index = miss.indexOf(Math.min(...miss));
     const out: ReturnType<typeof facesOf> = [];
     for (const [id, pieces] of found.stretches) for (const part of ['left', 'right'] as const) {
-        if (!pieces.some(s => s[part] === index)) continue;
-        const w = b.doc.walls[id]!, left = leftOf(norm(sub(w.b, w.a)));
+        const w = b.doc.walls[id]!;
+        if (!pieces.some(s => s[part] === index) || (hangs(w) && overRoof(b.doc, w, part))) continue;
+        const left = leftOf(norm(sub(w.b, w.a)));
         out.push({id, part, out: part === 'left' ? mul(left, -1) : left, alone: pieces.every(s => s[part] === index || s[part] < 0)});
     }
     return out;
@@ -578,9 +581,10 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_wall: {
-        about: 'Thickness, height, clear length or place of a wall, or the finish of one side. Moving a wall takes everything joined to it along.',
+        about: 'Thickness, height, lower edge, clear length or place of a wall, or the finish of one side. Moving a wall takes everything joined to it along.',
         fields: {
-            wall: str(), thickness: num('', 0.03, 1.5), height: num('', 0.05, 12), length: num('clear length', 0.1, 200), move_towards: oneOf(SIDES), move_by: num('metres', 0, 100),
+            wall: str(), thickness: num('', 0.03, 1.5), height: num('', 0.05, 12), base: num('lower edge above the floor, where the wall begins; free below', 0, 12), base_to: num('the same at the other end if it slopes', 0, 12),
+            base_on_roof: bool('lower edge along the roof beside it'), length: num('clear length', 0.1, 200), move_towards: oneOf(SIDES), move_by: num('metres', 0, 100),
             finish: FINISH, seen_from: POINT,
         },
         need: ['wall'],
@@ -591,6 +595,8 @@ export const OPERATIONS: Record<string, Operation> = {
             b.change(d => {
                 if (has(a, 'thickness')) setThickness(d, id, a['thickness'] as number);
                 if (has(a, 'height')) Object.assign(d.walls[id]!, {height: a['height'], toRoof: false});
+                if (has(a, 'base') || has(a, 'base_to')) setBase(d, id, {...(has(a, 'base') ? {a: a['base'] as number} : {}), ...(has(a, 'base_to') ? {b: a['base_to'] as number} : {})});
+                if (a['base_on_roof'] === true && !hangOnRoof(d, id)) throw new Problem('no roof lies beside this wall, or nothing of the wall is over it');
                 if (has(a, 'length')) setWallLength(d, id, a['length'] as number);
                 if (has(a, 'move_by')) {
                     const k = dot(leftOf(norm(sub(w.b, w.a))), DIR[a['move_towards'] as Side]);
@@ -600,7 +606,7 @@ export const OPERATIONS: Record<string, Operation> = {
                 }
                 if (f) d.walls[id]![cross(sub(w.b, w.a), sub(p2(a['seen_from']), w.a)) > 0 ? 'finishRight' : 'finishLeft'] = f;
             });
-            return `${extent(b, b.doc.walls[id]!)}, thickness ${n(b.doc.walls[id]!.thickness)}`;
+            return `${extent(b, b.doc.walls[id]!)}, thickness ${n(b.doc.walls[id]!.thickness)}${hangs(b.doc.walls[id]!) ? `, lower edge ${footOf(b.doc.walls[id]!).map(n).join('→')}` : ''}`;
         },
     },
     storey: {

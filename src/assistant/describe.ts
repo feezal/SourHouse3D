@@ -1,4 +1,5 @@
 // The house in words and numbers, for a model that cannot see it.
+import {footOf, hangs} from '../geom/hanging.ts';
 import {allItemTypes, itemType} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
@@ -84,7 +85,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     for (const w of walls) {
         const outer = outerSide(walls, w), raw = doc.walls[w.id]!;
         const finishes = [raw.finishLeft && `left ${finishText(raw.finishLeft)}`, raw.finishRight && `right ${finishText(raw.finishRight)}`].filter(Boolean).join('; ');
-        out.push(`- ${refs.name('wall', w.id)} ${at(w.a)}→${at(w.b)} t ${n(w.thickness)}${outer ? `, outer wall, outside on its ${outer}` : ''}${raw.height ? `, height ${n(raw.height)}` : ''}${raw.sagitta ? `, curved ${n(raw.sagitta)}` : ''}${finishes ? `, ${finishes}` : ''}`);
+        out.push(`- ${refs.name('wall', w.id)} ${at(w.a)}→${at(w.b)} t ${n(w.thickness)}${outer ? `, outer wall, outside on its ${outer}` : ''}${raw.height ? `, height ${n(raw.height)}` : ''}${hangs(raw) ? `, hangs, lower edge ${n(footOf(raw)[0])}${raw.baseB === undefined ? '' : `→${n(raw.baseB)}`}` : ''}${raw.sagitta ? `, curved ${n(raw.sagitta)}` : ''}${finishes ? `, ${finishes}` : ''}`);
         for (const o of Object.values(doc.openings)) {
             if (o.wallId !== w.id) continue;
             const s = sashesOf(o);

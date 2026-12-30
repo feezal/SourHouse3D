@@ -39,6 +39,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Of two walls that go through each other one stays whole** in 3D (`geom/overlap.ts`): the higher one, else the thicker one; the other ends at
   its faces like at a T joint. A door's floor belongs to the rooms (`levelThresholds`): they meet under the leaf. What no storey and no roof
   covers gets a lid (`lidParts`), shown with the ceilings.
+- **A wall can hang** (`Wall.base` at a, `Wall.baseB` at b, metres above the storey's floor; `geom/hanging.ts`): it ends below in that line, so the cheek of a bay over a
+  lean-to is a triangle and not a wall with a post beside a passage. Such a wall is `loose` in the wall graph: floor and rooms go through under it. Only where a room would be lost
+  without it (the lintel of an open front) it still bounds one. The roof's underside at a wall is found by `geom/roofline.ts` (`roofLineAt`, `baseOnRoof`), the command is `hangOnRoof`;
+  the numbers are stored, so the edge does not follow when the roof changes later. A slit of up to 5 cm between the wall's face and the roof's footprint is closed in 3D (`seal`), never in the document.
+  Sweet Home 3D has no such wall: the export writes it as a piece with the wall's own mesh.
 - **An opening is shown as far as there is a wall for it:** walls side by side leave each other's openings open (`guestsOf`), and one that is higher than its wall
   (a gable's window when the roof is gone) is cut in the picture only (`fitOpening`, `HouseModel.fitted`; the inspector says so). Exports read `fitted` too.
 - **A window that reaches below the ground outside has a light shaft** (`geom/shafts.ts`): derived from window, wall and ground, never stored; `Opening.shaft: false` leaves

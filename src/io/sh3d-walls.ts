@@ -1,4 +1,5 @@
 // Our walls and rooms in the terms of Sweet Home 3D: a wall has one slope and at most one neighbour at each end, a room one outline.
+import {hangs} from '../geom/hanging.ts';
 import {wallArc} from '../geom/openings.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {planeAt, type RoofCover} from '../geom/roof.ts';
@@ -43,7 +44,8 @@ export function wallPieces(doc: HomeDoc, level: Level, cover: RoofCover): WallPi
     const openRooms = onLevel(doc.rooms, level.id).filter(r => r.auto && r.openCeiling);
     for (const wall of onLevel(doc.walls, level.id)) {
         const length = dist(wall.a, wall.b);
-        if (wall.hidden || length < 1e-3) continue;
+        // there a wall always stands on the floor: one that hangs goes as a piece with its mesh (sh3d-export.ts)
+        if (wall.hidden || length < 1e-3 || hangs(wall)) continue;
         const o = outer.get(wall.id), s = sides.get(wall.id), n = leftOf(norm(sub(wall.b, wall.a))), mid = lerp(wall.a, wall.b, 0.5);
         const beside = (sign: number): Pt => ({x: mid.x + n.x * sign * (wall.thickness / 2 + 0.05), y: mid.y + n.y * sign * (wall.thickness / 2 + 0.05)});
         // like in build/walls.ts: a wall between two rooms with a ceiling stops at that ceiling, all others go up to the roof

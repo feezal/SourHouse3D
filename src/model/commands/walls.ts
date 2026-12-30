@@ -1,10 +1,11 @@
 // Drawing walls: chains, rectangles that share walls with their neighbours, splitting and merging.
 import {add, cross, dist, dot, EPS_JOIN, leftOf, lineIntersect, mul, nearestOnSegment, norm, r4, rotate, roundPt, same, sub} from '../../geom/vec.ts';
+import {footOf, hangs} from '../../geom/hanging.ts';
 import {DEFAULTS, newId} from '../doc.ts';
 import type {HomeDoc, Id, Pt, Wall} from '../types.ts';
 import {axisSegments, dirOf, enclosed, extentOf, inBody, isStraight, LINE_TOL, openingsOf, parallel, plainWall, plainWalls} from './lines.ts';
 
-export type WallProps = Partial<Pick<Wall, 'thickness' | 'height' | 'heightB' | 'toRoof' | 'finishLeft' | 'finishRight' | 'finishTop' | 'name'>>;
+export type WallProps = Partial<Pick<Wall, 'thickness' | 'height' | 'heightB' | 'base' | 'baseB' | 'toRoof' | 'finishLeft' | 'finishRight' | 'finishTop' | 'name'>>;
 
 export interface AddedWalls {
     /** the new ones */
@@ -25,6 +26,8 @@ function addSegment(draft: HomeDoc, levelId: Id, a: Pt, b: Pt, props: WallProps,
     for (const w of plainWalls(draft, levelId)) {
         if (!isStraight(w)) continue;
         if (parallel(dirOf(w), d)) {
+            // under a wall that hangs there is room for one that stands
+            if (hangs(w) && !hangs(props)) continue;
             if (Math.abs(dot(sub(w.a, a), n)) > 2 * EPS_JOIN || Math.abs(dot(sub(w.b, a), n)) > 2 * EPS_JOIN) continue;
             const [from, to] = extentOf([w.a, w.b], a, d);
             if (Math.min(to, L) - Math.max(from, 0) < 0.01) continue;
@@ -170,11 +173,12 @@ export function splitWall(draft: HomeDoc, wallId: Id, at: number): [Id, Id] | nu
     const list = openingsOf(draft, wallId);
     if (list.some(o => Math.abs(o.pos - at) < o.width / 2)) return null;
     const cut = roundPt(add(w.a, mul(dirOf(w), at))), id = newId('wall');
-    const {heightB, ...rest} = plainWall(w);
+    const {heightB, baseB, ...rest} = plainWall(w), [f0, f1] = footOf(w), low = baseB === undefined ? undefined : r4(f0 + ((f1 - f0) * at) / L);
     const h = w.height, mid = heightB !== undefined && h !== undefined ? r4(h + ((heightB - h) * at) / L) : undefined;
-    draft.walls[id] = {...rest, id, a: {...cut}, b: {x: w.b.x, y: w.b.y}, ...(mid !== undefined ? {height: mid, heightB: heightB!} : {})};
+    draft.walls[id] = {...rest, id, a: {...cut}, b: {x: w.b.x, y: w.b.y}, ...(mid !== undefined ? {height: mid, heightB: heightB!} : {}), ...(low !== undefined ? {base: low, baseB: baseB!} : {})};
     w.b = cut;
     if (mid !== undefined) w.heightB = mid;
+    if (low !== undefined) w.baseB = low;
     const first = dist(w.a, w.b);
     for (const o of list) if (o.pos > at) {
         o.wallId = id;
@@ -185,14 +189,14 @@ export function splitWall(draft: HomeDoc, wallId: Id, at: number): [Id, Id] | nu
 
 /** Joins walls that go on in one line and look the same into one. Returns how many disappeared. */
 export function mergeCollinear(draft: HomeDoc, wallIds: readonly Id[]): number {
-    const look = (w: Wall) => JSON.stringify([w.thickness, w.height, w.heightB, w.toRoof, w.finishTop, w.locked, w.hidden]);
+    const look = (w: Wall) => JSON.stringify([w.thickness, w.height, w.heightB, w.base ?? 0, w.baseB, w.toRoof, w.finishTop, w.locked, w.hidden]);
     let gone = 0;
     const list = [...wallIds];
     for (let again = true; again;) {
         again = false;
         for (const p of list) for (const q of list) {
             const v = draft.walls[p], w = draft.walls[q];
-            if (!v || !w || p === q || v.levelId !== w.levelId || !isStraight(v) || !isStraight(w) || look(v) !== look(w) || v.heightB !== undefined) continue;
+            if (!v || !w || p === q || v.levelId !== w.levelId || !isStraight(v) || !isStraight(w) || look(v) !== look(w) || v.heightB !== undefined || v.baseB !== undefined) continue;
             if (!same(v.b, w.a) && !same(v.b, w.b)) continue;
             const turned = same(v.b, w.b);
             const d = dirOf(v);

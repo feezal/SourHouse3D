@@ -1,4 +1,6 @@
 // The measures of a thing: what stands at it as a number, can be clicked and typed. The plan and the 3D view draw the same list.
+import {footOf, hangs} from '../../geom/hanging.ts';
+import {baseOnRoof} from '../../geom/roofline.ts';
 import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
 import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
 import {planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
@@ -496,7 +498,31 @@ function wallMeasures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
         if (cover !== null) x.toRoof = false;
     }));
     if (w.heightB !== undefined) out.push(upright('height-b', 'measure.height.b', w.b, 0, w.heightB, (d, v) => void (d.walls[id]!.heightB = size(v, 0.05))));
+    // the lower edge; its other end is a number of its own as soon as the wall hangs. They stand beside the height, which begins at the floor too
+    const [low, lowB] = footOf(w);
+    out.push(upright('base', 'measure.base', w.a, 0, low, (d, v) => setBase(d, id, {a: v}), low, {offset: 0.5}));
+    if (hangs(w)) out.push(upright('base-b', 'measure.base.b', w.b, 0, lowB, (d, v) => setBase(d, id, {b: v}), lowB, {offset: 0.5}));
     return out;
+}
+
+/** The lower edge at one end or at both. Without a slope the two are one number, and the end that was not named goes along. */
+export function setBase(draft: HomeDoc, wallId: Id, to: {a?: number; b?: number}): void {
+    const w = draft.walls[wallId];
+    if (!w) return;
+    const own = w.baseB !== undefined, [a0, b0] = footOf(w), a = r4(Math.max(0, to.a ?? a0)), b = r4(Math.max(0, to.b ?? (own ? b0 : a)));
+    if (a > 0) w.base = a; else delete w.base;
+    if (b !== a) w.baseB = b; else delete w.baseB;
+}
+/**
+ * The lower edge follows the roof the wall stands under or beside, so that only what is over it is left. A passage from the floor goes with
+ * it: there is no wall any more to walk through. False when no roof is there, or nothing of the wall is over it.
+ */
+export function hangOnRoof(draft: HomeDoc, wallId: Id): boolean {
+    const w = draft.walls[wallId], line = w && baseOnRoof(draft, plainWall(w));
+    if (!w || !line) return false;
+    setBase(draft, wallId, {a: line[0], b: line[1]});
+    if (hangs(w)) for (const o of openingsOf(draft, wallId)) if (o.type === 'passage' && o.sill <= 0.001) delete draft.openings[o.id];
+    return true;
 }
 
 /** Another thickness. An outer wall keeps its outside face — roof and façade stay — and grows inwards; a partition keeps its axis. */

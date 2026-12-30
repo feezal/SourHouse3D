@@ -67,7 +67,7 @@ export const WINDOWS: readonly OpeningType[] = ['window', 'window-fixed', 'windo
 
 /** The measures of its own that several things of a kind can share. Lengths of walls and sides of outlines are each one's own business. */
 const MEASURES: Partial<Record<EntityRef['kind'], readonly string[]>> = {
-    wall: ['thickness', 'height'], opening: ['width', 'height', 'sill'], item: ['width', 'depth', 'height', 'elevation', 'rotation'], stair: ['width', 'rise'],
+    wall: ['thickness', 'height', 'base'], opening: ['width', 'height', 'sill'], item: ['width', 'depth', 'height', 'elevation', 'rotation'], stair: ['width', 'rise'],
     roof: ['pitch', 'knee', 'eave', 'overhang', 'overhang-gable'], dormer: ['width', 'eave', 'setback', 'pitch'], roofWindow: ['width', 'height', 'sill'],
     zone: ['height'], barrier: ['height'], underlay: ['width'],
 };
@@ -82,7 +82,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
     if (shared) for (const m of ownMeasuresOf(doc, ref)) {
         if (!shared.includes(m.id)) continue;
         out.push({id: m.id, label: t(m.label), group: 'measures', many: true, type: 'number', value: m.value, unit: m.unit, set: m.set,
-            ...(m.unit === 'm' ? {min: ['sill', 'elevation', 'overhang', 'overhang-gable', 'setback', 'knee', 'eave'].includes(m.id) || ref.kind === 'zone' ? undefined : 0.01} : {}), ...(m.id === 'rotation' ? {step: 15} : {})});
+            ...(m.unit === 'm' ? {min: ['sill', 'base', 'elevation', 'overhang', 'overhang-gable', 'setback', 'knee', 'eave'].includes(m.id) || ref.kind === 'zone' ? undefined : 0.01} : {}), ...(m.id === 'rotation' ? {step: 15} : {})});
     }
     const finish = (part: string, label: string, use: MaterialUse, name = t(label)): void => {
         const surface: EntityRef = {kind: ref.kind, id, part}, value = finishAt(doc, surface);

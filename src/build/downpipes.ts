@@ -2,6 +2,7 @@
 // else is there (a storey that stands further out, a terrace or balcony, a window, a light shaft, the house next door) is
 // no place for one.
 import type {HomeDoc, Id, Level, Pt} from '../model/types.ts';
+import {hangs} from '../geom/hanging.ts';
 import {itemType} from '../catalog/index.ts';
 import {inRegion, segmentInRegion} from '../geom/clip.ts';
 import {awningSize, openingPlace} from '../geom/openings.ts';
@@ -50,7 +51,7 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
         const found = levelRooms(doc, level.id), above = level.elevation - ground;
         const drawn = Object.values(doc.rooms).filter(r => r.levelId === level.id && !r.auto && !r.hidden && r.polygon.length >= 3);
         const rooms = [...found.rooms.map(r => r.polygon), ...drawnRooms(doc, level.id)];
-        const faces = Object.values(doc.walls).filter(w => w.levelId === level.id && !w.hidden && !w.sagitta).flatMap(w => {
+        const faces = Object.values(doc.walls).filter(w => w.levelId === level.id && !w.hidden && !w.sagitta && !hangs(w)).flatMap(w => {
             const d = sub(w.b, w.a), length = Math.hypot(d.x, d.y), dir = norm(d);
             if (length < 0.05) return [];
             const h = w.height ?? level.height, hb = w.heightB ?? h;

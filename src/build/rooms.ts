@@ -4,6 +4,8 @@ import {DEFAULTS, levelAbove} from '../model/doc.ts';
 import {faceAxes, MeshBuilder, norm3, type V3} from '../geom/mesh.ts';
 import {centroid, pointInPolygon, signedArea} from '../geom/vec.ts';
 import {drawnRooms, floorsOver, isBelowStorey, levelRooms, levelThresholds, thresholdStrip} from '../geom/rooms.ts';
+import {hangs} from '../geom/hanging.ts';
+import {levelGraph} from '../geom/walls.ts';
 import {roomsFound} from './walls.ts';
 import {planeAt, roofCover, type RoofCover} from '../geom/roof.ts';
 import {region, under, type Rings, type Triangles} from '../geom/region.ts';
@@ -119,11 +121,13 @@ export interface HoleLining { finish: Finish; roomId: string }
  * The slab of a level: its underside (`slab:<level>`) and the sides of the holes in it (`slab:<level>:holes`), which are
  * painted like the ceiling of the room below and are picked as that ceiling.
  */
-export function slabParts(level: Pick<Level, 'id' | 'elevation' | 'slab'>, exteriors: Rings, holes: Rings, lowest: boolean, roomId: string, lining: HoleLining | null = null): Part[] {
+export function slabParts(level: Pick<Level, 'id' | 'elevation' | 'slab'>, exteriors: Rings, holes: Rings, lowest: boolean, roomId: string, lining: HoleLining | null = null, edges: Rings = []): Part[] {
     if (exteriors.length === 0 || level.slab <= 0) return [];
     const b = new MeshBuilder(), e = level.elevation, parts: Part[] = [];
     // no edge band: the outer walls come down over the edge
     lay(b, without(exteriors, holes), () => e - level.slab + (lowest ? 0 : GAP), [0, -1, 0]);
+    // but not one that hangs: the slab's edge shows below it
+    for (const r of edges) band(b, r, e - level.slab, e);
     if (!b.empty) parts.push({key: `slab:${level.id}`, ref: {kind: 'room', id: roomId, part: 'slab'}, levelId: level.id, role: 'slab', mesh: b.build(), finish: SLAB});
     const sides = new MeshBuilder();
     for (const h of holes) band(sides, h, e - level.slab, e, true);
@@ -187,7 +191,7 @@ export function buildRooms(ctx: BuildContext): void {
         const hk = holes.length ? JSON.stringify(holes) : '', hak = holesAbove.length ? JSON.stringify(holesAbove) : '';
         const cover = roofCover(doc, level.id), use = cover.cells.length > 0 ? cover : null;
         const drawn = drawnRooms(doc, level.id), dk = drawn.length ? JSON.stringify(drawn) : '';
-        const steps = levelThresholds(doc, level.id), strips = new Map<string, Pt[][]>();
+        const steps = levelThresholds(doc, level.id), strips = new Map<string, Pt[][]>(), edges: Pt[][] = [];
         if (steps.size > 0) {
             const docRooms = roomsFound(ctx, level.id);
             for (const [id, t] of steps) {
@@ -200,6 +204,13 @@ export function buildRooms(ctx: BuildContext): void {
                     else strips.set(room.id, [strip]);
                 }
             }
+        }
+        // under a wall that hangs at the edge of the house the floor goes on to its outer face, where the slab ends
+        for (const [id, o] of levelGraph(doc, level.id).outlines) {
+            if (!hangs(o.wall) || o.wall.hidden || levelGraph(doc, level.id).loose?.has(id)) continue;
+            const docRooms = roomsFound(ctx, level.id), side = levelRooms(doc, level.id).sides.get(id)!, room = docRooms[Math.max(side.left, side.right)];
+            if (room) strips.set(room.id, [...(strips.get(room.id) ?? []), o.polygon]);
+            edges.push(o.polygon);
         }
         const floors = floorsOver(doc, level.id).map(f => ({...f, holes: ctx.floorHoles[f.levelId] ?? NO_HOLES}));
         // a slab lower than this storey's ceiling hides that ceiling
@@ -224,8 +235,8 @@ export function buildRooms(ctx: BuildContext): void {
             const room = below.find(r => r.auto && pointInPolygon(c, r.polygon)) ?? below.find(r => r.auto);
             if (room) lining = {finish: room.ceiling, roomId: room.id};
         }
-        ctx.parts.push(...cache.get(`slab:${level.id}`, [found, level, hk, index === 0, first.id, lining?.finish, lining?.roomId], () =>
-            slabParts(level, found.exteriors, holes, index === 0, first.id, lining)));
+        ctx.parts.push(...cache.get(`slab:${level.id}`, [found, level, hk, index === 0, first.id, lining?.finish, lining?.roomId, edges.length ? JSON.stringify(edges) : ''], () =>
+            slabParts(level, found.exteriors, holes, index === 0, first.id, lining, edges)));
 
         const upper = above && !above.hidden ? levelRooms(doc, above.id).exteriors : NO_HOLES;
         const terraces = above ? drawnRooms(doc, above.id) : NO_HOLES;

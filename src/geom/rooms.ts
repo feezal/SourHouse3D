@@ -4,11 +4,12 @@ import type {HomeDoc, Id, Level, Opening, Pt, Room, Wall} from '../model/types.t
 import {DEFAULTS, isCellar, newId} from '../model/doc.ts';
 import {t} from '../i18n/index.ts';
 import './strings.ts';
-import {pointInPolygon, roundPt, signedArea} from './vec.ts';
+import {add, leftOf, mul, pointInPolygon, roundPt, signedArea} from './vec.ts';
 import {roofCover, type RoofCover} from './roof.ts';
 import {region, trianglesArea, under} from './region.ts';
 import {openingPlace, thresholdLine, wallArc} from './openings.ts';
-import {graphOfLevel, levelGraph, wallGraph, type Spoke, type WallGraph} from './walls.ts';
+import {graphOfLevel, hostOf, levelGraph, pointAlong, wallCycles, wallGraph, type Spoke, type WallCycle, type WallGraph} from './walls.ts';
+import {hangs} from './hanging.ts';
 
 export interface FoundRoom { polygon: Pt[]; holes: Pt[][] }
 
@@ -55,6 +56,7 @@ function tidy(poly: Pt[]): Pt[] {
 function freeArea(f: {axis: Pt[]; group: number; minX: number; minY: number; maxX: number; maxY: number}, graph: WallGraph): Pt[] | null {
     const walls: Pt[][][] = [];
     for (const o of graph.outlines.values()) {
+        if (graph.loose?.has(o.wall.id)) continue;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const p of o.polygon) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
         if (x1 >= f.minX && x0 <= f.maxX && y1 >= f.minY && y0 <= f.maxY) walls.push([o.polygon]);
@@ -97,48 +99,9 @@ function freeArea(f: {axis: Pt[]; group: number; minX: number; minY: number; max
 
 /** Rooms, house outlines and which room each wall face looks into, from the joints of one level. */
 export function roomsOfGraph(graph: WallGraph): LevelRooms {
-    interface Cycle { axis: Pt[]; inner: Pt[]; spokes: Spoke[]; group: number; area: number; minX: number; minY: number; maxX: number; maxY: number }
-    // connected groups of walls: what stands free inside a room is another group than the room's own walls
-    const group = new Int32Array(graph.nodes.length).fill(-1);
-    for (let n = 0; n < graph.nodes.length; n++) {
-        if (group[n]! >= 0) continue;
-        const todo = [n];
-        group[n] = n;
-        while (todo.length > 0) for (const s of graph.nodes[todo.pop()!]!.spokes) {
-            const m = s.twin.node;
-            if (group[m]! < 0) { group[m] = n; todo.push(m); }
-        }
-    }
-    const seen = new Set<Spoke>();
-    const faces: Cycle[] = [], outers: Cycle[] = [];
-    for (const node of graph.nodes) {
-        for (const start of node.spokes) {
-            if (seen.has(start)) continue;
-            // walk with the face on the left: at each node turn to the next wall clockwise of the one we came by
-            const c: Cycle = {axis: [], inner: [], spokes: [], group: group[start.node]!, area: 0, minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity};
-            let s = start;
-            do {
-                seen.add(s);
-                c.spokes.push(s);
-                const back = s.twin, at = graph.nodes[back.node]!;
-                c.axis.push(at.p);
-                for (const p of back.wedge) c.inner.push(p);
-                s = at.spokes[(back.index + 1) % at.spokes.length]!;
-            } while (s !== start && !seen.has(s));
-            c.area = signedArea(c.axis);
-            for (const p of c.axis) {
-                if (p.x < c.minX) c.minX = p.x;
-                if (p.y < c.minY) c.minY = p.y;
-                if (p.x > c.maxX) c.maxX = p.x;
-                if (p.y > c.maxY) c.maxY = p.y;
-            }
-            // counter-clockwise with the face on the left = the face is inside
-            if (c.area < -1e-9) faces.push(c);
-            else outers.push(c);
-        }
-    }
-    const made: {room: FoundRoom; area: number; cycles: Cycle[]}[] = [];
-    const roomOfFace = new Map<Cycle, number>();
+    const {faces, outers} = wallCycles(graph.nodes);
+    const made: {room: FoundRoom; area: number; cycles: WallCycle[]}[] = [];
+    const roomOfFace = new Map<WallCycle, number>();
     for (const f of faces) {
         let polygon = f.inner.toReversed(), a = signedArea(polygon);
         // where walls lie in each other (a stub in a corner, a near miss) the corners found at the joints are only
@@ -155,12 +118,7 @@ export function roomsOfGraph(graph: WallGraph): LevelRooms {
     const outer = new Map<Id, {left: boolean; right: boolean}>();
     for (const o of graph.outlines.keys()) outer.set(o, {left: false, right: false});
     for (const o of outers) {
-        const p = o.axis[0]!;
-        let host: Cycle | null = null;
-        for (const f of faces) {
-            if (f.group === o.group || p.x < f.minX || p.x > f.maxX || p.y < f.minY || p.y > f.maxY) continue;
-            if ((!host || f.area > host.area) && pointInPolygon(p, f.axis)) host = f;
-        }
+        const host = hostOf(o, faces);
         const ring = tidy(o.inner.toReversed());
         if (!host) {
             if (o.area > 1e-9 && ring.length >= 3) {
@@ -196,7 +154,21 @@ export function roomsOfGraph(graph: WallGraph): LevelRooms {
             else e.right = piece.get(s.twin)!.right = index;
         }
     });
-    return {rooms: order.map(k => made[k]!.room), exteriors, sides, stretches, outer};
+    const rooms = order.map(k => made[k]!.room);
+    // a wall that hangs over the floor looks into the rooms it hangs in
+    for (const [id, pieces] of graph.loose ?? []) {
+        const o = graph.outlines.get(id)!, off = o.wall.thickness / 2 + 0.02;
+        const at = (u: number, side: number): number => {
+            const q = pointAlong(o.axis, u), p = add(q.p, mul(leftOf(q.d), side * off));
+            return rooms.findIndex(r => pointInPolygon(p, r.polygon) && !r.holes.some(h => pointInPolygon(p, h)));
+        };
+        const list = pieces.map(({u0, u1}) => ({u0, u1, left: at((u0 + u1) / 2, 1), right: at((u0 + u1) / 2, -1)}));
+        if (!list.length) continue;
+        stretches.set(id, list);
+        const long = list.reduce((p, q) => (q.u1 - q.u0 > p.u1 - p.u0 ? q : p));
+        sides.set(id, {left: long.left, right: long.right});
+    }
+    return {rooms, exteriors, sides, stretches, outer};
 }
 
 /** The closed areas between the walls of one level: inner outlines, biggest first. */
@@ -437,7 +409,7 @@ export function levelThresholds(doc: HomeDoc, levelId: Id): Map<Id, Threshold> {
     const map = new Map<Id, Threshold>();
     for (const id in doc.openings) {
         const o = doc.openings[id]!, wall = doc.walls[o.wallId];
-        if (!wall || wall.levelId !== levelId || o.hidden) continue;
+        if (!wall || wall.levelId !== levelId || o.hidden || hangs(wall)) continue;
         const meet = thresholdLine(o, wall.thickness);
         if (meet === null) continue;
         const st = rooms.stretches.get(wall.id)?.find(q => o.pos >= q.u0 - 1e-6 && o.pos <= q.u1 + 1e-6);

@@ -2,6 +2,7 @@
 import type {HomeDoc, Opening, OpeningType, Roof, RoofEdge, Wall} from '../src/model/types.ts';
 import {emptyHome} from '../src/model/doc.ts';
 import {openingDefaults} from '../src/geom/openings.ts';
+import {hangOnRoof} from '../src/model/commands/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 
 export class HouseMaker {
@@ -48,6 +49,34 @@ export class HouseMaker {
 const slope = (pitch: number): RoofEdge => ({type: 'slope', pitch});
 const gable: RoofEdge = {type: 'gable', pitch: 0};
 const RECT: [number, number][] = [[0, 0], [9, 0], [9, 7], [0, 7]];
+
+function bayHouse(): HomeDoc {
+    const m = new HouseMaker(), up = m.level('Dachgeschoss'), top = m.level('Spitzboden', 2);
+    // clockwise: the bay x 2.4–5.3 and y 1.4–9, beside it the parts under the lean-tos from y 7.1
+    const T: [number, number][] = [[2.5825, 1.5825], [5.1175, 1.5825], [5.1175, 7.2825], [7.5175, 7.2825], [7.5175, 8.8175], [0.1825, 8.8175], [0.1825, 7.2825], [2.5825, 7.2825]];
+    m.loop(m.ground, T);
+    const south = m.loop(up, T)[4]!;
+    m.opening(south, 'window', 3.6675, {width: 1.6, sill: 0.9});
+    const leanTo = (id: string, x: number): void => {
+        m.doc.roofs[id] = {
+            id, levelId: up, footprint: [{x, y: 7.1}, {x: x + 2.4, y: 7.1}, {x: x + 2.4, y: 9}, {x, y: 9}], edges: [gable, gable, slope(48), gable], eave: 0.5,
+            thickness: 0.28, overhang: 0.4, overhangGable: 0, covering: {material: 'roof-tiles', color: '#a4503c'},
+        };
+    };
+    leanTo('lean-l', 0);
+    leanTo('lean-r', 5.3);
+    m.doc.roofs['bay'] = {
+        id: 'bay', levelId: top, footprint: [{x: 2.4, y: 1.4}, {x: 5.3, y: 1.4}, {x: 5.3, y: 9}, {x: 2.4, y: 9}], edges: [gable, slope(40), gable, slope(40)], eave: 0,
+        thickness: 0.28, overhang: 0.3, overhangGable: 0.3, covering: {material: 'roof-tiles', color: '#a4503c'},
+    };
+    const cheek = (id: string, x: number): void => {
+        m.doc.walls[id] = {id, levelId: up, a: {x, y: 8.99}, b: {x, y: 7.1}, thickness: 0.075, height: 2.62, toRoof: false};
+        m.opening(m.doc.walls[id]!, 'passage', 0.9, {width: 0.9, height: 1.9});
+    };
+    cheek('cheek-l', 2.44);
+    cheek('cheek-r', 5.26);
+    return m.done();
+}
 
 function twoStoreys(m: HouseMaker): {up: string; walls: Wall[][]} {
     const up = m.level('Obergeschoss');
@@ -100,6 +129,17 @@ export const houses: Record<string, () => HomeDoc> = {
         };
         for (const r of Object.values(m.done().rooms)) if (r.levelId === m.ground) r.ceiling = {material: 'paint', color: '#c9d8e6'};
         return m.doc;
+    },
+    /** a bay of full height between two lean-tos, its cheeks full walls with a passage */
+    bay() {
+        return bayHouse();
+    },
+    /** the same, the cheeks hanging down to the lean-to roofs only */
+    cheeks() {
+        const full = bayHouse(), doc = structuredClone(full);
+        for (const id of ['cheek-l', 'cheek-r']) hangOnRoof(doc, id);
+        reconcileRooms(doc, full);
+        return doc;
     },
     /** what goes wrong first: sharp corners, a curve, a step in thickness, crossing walls, an L with a cross gable */
     nasty() {

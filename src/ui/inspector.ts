@@ -1,5 +1,7 @@
 // The inspector: what is selected, with its measures as fields (the same list the views show as clickable dimensions),
 // its options and its finishes. With nothing selected it shows the storey and its rooms.
+import {footOf, hangs} from '../geom/hanging.ts';
+import {baseOnRoof} from '../geom/roofline.ts';
 import {css, html, nothing} from 'lit';
 import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
@@ -17,7 +19,7 @@ import type {Action} from '../app/editor.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, railingFromModel, remove, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {stairGaps} from '../build/stairs.ts';
@@ -259,7 +261,7 @@ export class Inspector extends ShElement {
     #measure(ref: EntityRef, m: Measure, all: readonly Measure[], decimals: number, name?: string): TemplateResult {
         // the measure is looked up again in the draft: its `set` belongs to the document it was read from
         return this.#num(name ?? this.#measureLabel(ref, m, all), m.value, m.unit, (d, v) => measuresOf(d, ref).find(x => x.id === m.id)?.set(d, v),
-            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance ? undefined : 0.01, decimals} : {}),
+            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || ['sill', 'base', 'base-b'].includes(m.id) ? undefined : 0.01, decimals} : {}),
                 // the views light the chip of the measure the pointer is on
                 hover: {...ref, part: `measure:${m.id}`},
                 // a measure that does not fit is taken as far as it goes: say so, briefly
@@ -428,8 +430,12 @@ export class Inspector extends ShElement {
             const room = onLevel(doc.rooms, w.levelId).find(r => pointInPolygon(q, r.polygon));
             return room ? [...facesOfRooms(doc, [room]).filter(r => r.id !== w.id || r.part !== side), {kind: 'wall', id: w.id, part: side}] : null;
         };
-        return html`${this.#measures(ref)}
-            <section>${this.#rows(ref)('toRoof')}</section>
+        const line = w.locked ? null : baseOnRoof(doc, w), [low, lowB] = footOf(w), high = w.height ?? doc.levels.find(l => l.id === w.levelId)?.height ?? 0;
+        const follows = line && Math.abs(line[0] - low) < 1e-6 && Math.abs(line[1] - lowB) < 1e-6;
+        return html`${hangs(w) && low >= high && lowB >= (w.heightB ?? high) ? html`<section data-section="hints"><div class="hint"><i class="dot"></i>${t('ui.insp.noWallLeft')}</div></section>` : nothing}
+            ${this.#measures(ref)}
+            <section>${this.#rows(ref)('toRoof')}${line && !follows ? html`<button class="btn outline" data-field="hang-on-roof" title=${t('ui.insp.hangOnRoof.tip')}
+                @click=${() => this.#apply(t('ui.insp.hangOnRoof'), d => void hangOnRoof(d, w.id))}><sh-icon name="roof" size="16"></sh-icon>${t('ui.insp.hangOnRoof')}</button>` : nothing}</section>
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${fin('left')}${fin('right')}${both ? this.#finish('both', t('ui.insp.surface.both'), wornBy(doc, both), putOn(both.refs), 'wall') : nothing}</section>`;
     }
 
@@ -440,7 +446,7 @@ export class Inspector extends ShElement {
         const cm = (v: number) => (v * 100).toLocaleString(language(), {maximumFractionDigits: 1});
         const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
         const fit = this.editor.model.fitted.get(o.id);
-        const hint = fit === null ? t('ui.insp.offWall') : fit ? t('ui.insp.tooHigh', {h: fmtLength(fit.sill + fit.height)}) : isCovered(this.editor.store.doc, o) ? t('ui.insp.covered') : '';
+        const hint = fit === null ? t('ui.insp.offWall') : fit && fit.sill > o.sill + 1e-3 ? t('ui.insp.tooLow', {h: fmtLength(fit.sill)}) : fit ? t('ui.insp.tooHigh', {h: fmtLength(fit.sill + fit.height)}) : isCovered(this.editor.store.doc, o) ? t('ui.insp.covered') : '';
         return html`
             ${hint ? html`<section data-section="hints"><div class="hint"><i class="dot"></i>${hint}</div></section>` : nothing}
             ${spec.sizes.length > 1 ? html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">

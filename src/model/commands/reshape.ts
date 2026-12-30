@@ -113,7 +113,7 @@ function bridge(draft: HomeDoc, levelId: Id, before: readonly Wall[]): Id[] {
         const others = plainWalls(draft, levelId).filter(w => w.id !== old.id), touches = (w: Wall, x: Pt) => same(w.a, x) || same(w.b, x) || inBody(x, w);
         const left = others.some(w => parallel(dirOf(w), dirOf(old)) && (same(w.a, p) || same(w.b, p)));
         if (!left || others.some(w => touches(w, p) && touches(w, q))) continue;
-        const {a: _a, b: _b, id: _id, name: _name, sagitta: _s, heightB: _h, ...like} = clone(old);
+        const {a: _a, b: _b, id: _id, name: _name, sagitta: _s, heightB: _h, baseB: _f, ...like} = clone(old);
         const id = newId('wall');
         // drawn on in the same direction, so that inside stays inside
         draft.walls[id] = {...like, id, ...(end === 'a' ? {a: {...p}, b: q} : {a: q, b: {...p}})};

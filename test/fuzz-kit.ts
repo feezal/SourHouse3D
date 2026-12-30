@@ -103,6 +103,12 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
         const w = pick(d, x, ['wall']);
         if (w) Object.assign(d.walls[w.id]!, {height: Math.max(0.05, x.num(0.2, 5)), toRoof: x.yes()}, x.yes() ? {heightB: Math.max(0, x.num(0, 5))} : {});
     }),
+    recipe('wallBase', (d, x) => {
+        const w = pick(d, x, ['wall']);
+        if (!w) return;
+        if (x.yes(0.3)) c.hangOnRoof(d, w.id);
+        else c.setBase(d, w.id, {a: x.num(-0.5, 3), ...(x.yes() ? {b: x.num(-0.5, 3)} : {})});
+    }),
     ['measure', (s, x) => {
         // whatever number can be clicked at a thing
         const ref = pick(s.doc, x), list = ref ? c.measuresOf(s.doc, ref) : [];

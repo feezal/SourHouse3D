@@ -46,7 +46,7 @@ const panes: Check = v => list(pos)(v) && (v as unknown[]).length === 2;
 const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
     walls: {
         need: {levelId: str, a: point, b: point, thickness: pos},
-        may: {sagitta: num, height: pos, heightB: nonNeg, toRoof: bool, finishLeft: finish, finishRight: finish, finishTop: finish},
+        may: {sagitta: num, height: pos, heightB: nonNeg, base: nonNeg, baseB: nonNeg, toRoof: bool, finishLeft: finish, finishRight: finish, finishTop: finish},
     },
     openings: {
         need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},

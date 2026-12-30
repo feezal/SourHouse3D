@@ -1,6 +1,7 @@
 // Walls that go through each other or lie on each other. The joints (geom/walls.ts) let both go on; in 3D only one of
 // them can be there, or their faces and tops lie in one plane and flicker.
 import type {HomeDoc, Id, Opening, Pt, Wall} from '../model/types.ts';
+import {footOf} from './hanging.ts';
 import {openingDepths, openingPlace} from './openings.ts';
 import {levelGraph, type WallGraph, type WallOutline} from './walls.ts';
 import {region, trianglesArea} from './region.ts';
@@ -88,8 +89,8 @@ export function isCovered(doc: HomeDoc, o: Opening): boolean {
     const pl = openingPlace(o, wall), w = pl.width / 2, t = wall.thickness / 2, hole = [pl.at(-w, -t), pl.at(w, -t), pl.at(w, t), pl.at(-w, t)];
     return overlappingWalls(levelGraph(doc, wall.levelId)).some(([a, b]) => {
         const other = a.wall.id === wall.id ? b : b.wall.id === wall.id ? a : null;
-        // a low wall may end below a window
-        if (!other || other.wall.hidden || alongside(wall, other.wall) || (other.wall.height !== undefined && Math.max(other.wall.height, other.wall.heightB ?? 0) <= o.sill)) return false;
+        // a low wall may end below a window, a hanging one begin above it
+        if (!other || other.wall.hidden || alongside(wall, other.wall) || Math.min(...footOf(other.wall)) >= o.sill + o.height || (other.wall.height !== undefined && Math.max(other.wall.height, other.wall.heightB ?? 0) <= o.sill)) return false;
         return trianglesArea(region([[hole], [other.polygon]], i => i[0]! && i[1]!)) > 1e-3;
     });
 }

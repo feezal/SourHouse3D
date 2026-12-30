@@ -1,6 +1,7 @@
 // Where one stands when one steps into a room, and which way one looks: from a door, or wherever nothing is in the way, along the
 // longest view the room has, with its windows and its furniture in the picture. Whoever arrives before a wall or in the shower wonders where they are.
 // In the garden one looks at the house.
+import {footAt} from '../geom/hanging.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {roofCover} from '../geom/roof.ts';
 import {levelRooms} from '../geom/rooms.ts';
@@ -125,7 +126,7 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
     const below = levelBelow(doc, room.levelId)?.id, holes = [...(room.holes ?? []), ...Object.values(doc.stairs).flatMap(x => (x.levelId === below && !x.hidden ? [stairHoleOf(doc, x) ?? []] : []))];
     // a thin partition that ends in the room is part of its outline and slips between the places that are looked at
     const walls = Object.values(doc.walls).filter(w => w.levelId === room.levelId && !w.hidden && !w.sagitta && (w.height ?? EYE) >= EYE);
-    const walled = (p: Pt) => walls.some(w => nearestOnSegment(p, w.a, w.b).d < Math.max(w.thickness / 2, 0.6 * CELL));
+    const walled = (p: Pt, head: number) => walls.some(w => footAt(w, nearestOnSegment(p, w.a, w.b).t) < head && nearestOnSegment(p, w.a, w.b).d < Math.max(w.thickness / 2, 0.6 * CELL));
     const own = Object.values(doc.openings).flatMap(o => {
         const w = doc.walls[o.wallId];
         if (w?.levelId !== room.levelId || o.hidden) return [];
@@ -138,7 +139,7 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt): Arrival | null {
     const pieces = big.map((i): Piece => ({p: {x: i.x, y: i.y}, r: Math.min(i.w, i.d) / 2, share: i.w * i.d / all}));
     for (const head of [EYE + 0.15, 1.5, 1.2, 0.9, 0.7]) {
         const a = arriveIn(room.polygon,
-            p => (cover.at(p) ?? Infinity) - floor < head || under(p, 1.35) || walled(p) || stairs.some(x => pointInPolygon(p, x)),
+            p => (cover.at(p) ?? Infinity) - floor < head || under(p, 1.35) || walled(p, head) || stairs.some(x => pointInPolygon(p, x)),
             p => under(p, 0.05) || holes.some(h => pointInPolygon(p, h)), doors, near, lights, pieces);
         if (a) return a;
     }

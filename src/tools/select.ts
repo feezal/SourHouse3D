@@ -1,4 +1,5 @@
 // Select, and pull at the thing itself. Everything selected shows its measures; a click on one and a number changes it.
+import {footAt, hangs} from '../geom/hanging.ts';
 import {itemType} from '../catalog/index.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {gripPlane} from '../geom/on-roof.ts';
@@ -16,7 +17,7 @@ import {
     carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragVertex, dragWall, floorSeen, outlineOf, pointsOf,
     sizeItem, sizeOpening, type Drag,
 } from './drags.ts';
-import {bendPoint, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
+import {bendPoint, dragBase, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
 import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
@@ -237,6 +238,7 @@ export class SelectTool extends BaseTool {
                 return one.kind === 'opening' ? sizeOpening(ctx, e, one.id, arg === '+' ? 1 : -1) : sizeItem(ctx, e, one.id, arg[0] as 'w' | 'd', arg[1] === '+' ? 1 : -1);
             case 'vertex': return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
             case 'edge': return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
+            case 'base': return dragBase(ctx, e, one.id, arg as 'a' | 'b' | 'both');
             case 'bend': return dragBend(ctx, e, one.id);
             case 'top': return dragStairEnd(ctx, e, one.id);
             case 'ridge': return dragRidge(ctx, e, one.id);
@@ -372,7 +374,7 @@ export class SelectTool extends BaseTool {
         if (!r || (r.kind === 'underlay' && this.#locked(r))) return [];
         const all = measuresOf(this.editor.store.doc, r);
         // the drawing shows what one builds with; the panel has the rest
-        if (r.kind === 'wall') return all.filter(m => m.id !== 'thickness');
+        if (r.kind === 'wall') return all.filter(m => m.id !== 'thickness' && !(m.id.startsWith('base') && m.value < 1e-3));
         // that it stands on the floor and touches the wall one sees, and which way it looks
         if (r.kind === 'item' || r.kind === 'stair') return all.filter(m => m.id !== 'rotation' && !((m.id === 'elevation' || m.distance) && Math.abs(m.value) < 1e-3));
         // a door begins at the floor: that is no number
@@ -535,6 +537,9 @@ export class SelectTool extends BaseTool {
                 if (!w.sagitta) handle('line', lerp(w.a, w.b, 0.5), 'edge', a, 'drag.wall');
                 // beside the middle, so that both can be had
                 handle('bend', w.sagitta ? bendPoint(w) : lerp(w.a, w.b, 0.72), 'move', a, 'drag.bend');
+                if (hangs(w)) for (const [k, q] of [['a', 0], ['both', 0.5], ['b', 1]] as const) {
+                    out.push({type: 'handle', id: `base:${k}`, p: lerp(w.a, w.b, q), shape: 'height', style: 'accent', view: '3d', elevation: footAt(w, q), title: t('drag.base')});
+                }
                 break;
             }
             case 'room': {

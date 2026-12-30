@@ -5,9 +5,12 @@ import {MeshBuilder, norm3, type V3} from '../geom/mesh.ts';
 import {add, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, signedArea, sub} from '../geom/vec.ts';
 import type {WallOutline} from '../geom/walls.ts';
 import {levelGraph} from '../geom/walls.ts';
+import {footOf, hangs} from '../geom/hanging.ts';
+import {overRoof, slitAtRoof} from '../geom/roofline.ts';
 import {levelRooms, levelThresholds, type Threshold} from '../geom/rooms.ts';
 import {planeAt, roofCover, type Plane, type RoofCover} from '../geom/roof.ts';
-import {region, under, type Rings} from '../geom/region.ts';
+import {splitConvex} from '../geom/clip.ts';
+import {region, under, type Piece, type Rings} from '../geom/region.ts';
 import {openingDepths, openingHole, openingPlace} from '../geom/openings.ts';
 import {facesBeside, guestsOf, overlappingWalls, spansInside, type Guest} from '../geom/overlap.ts';
 import type {BuildContext} from './house.ts';
@@ -37,6 +40,8 @@ export interface WallSetting {
     thresholds?: ReadonlyMap<string, Threshold>;
     /** walls that go through this one and stay whole: this one ends at their faces */
     cutBy?: readonly WallOutline[];
+    /** a hanging wall ends at a roof that was drawn a few millimetres away from its face: how far, and on which side */
+    slit?: {side: 1 | -1; width: number} | null;
 }
 
 /**
@@ -95,13 +100,60 @@ function basePlane(wall: Wall, level: WallSetting['level']): Plane {
     return {a: k * chord.x, b: k * chord.y, c: level.elevation + hA - k * dot(wall.a, chord)};
 }
 
+/** The lower edge of a hanging wall as such a plane; null: it stands on the floor. */
+function footPlane(wall: Wall, level: WallSetting['level']): Plane | null {
+    if (!hangs(wall)) return null;
+    const chord = norm(sub(wall.b, wall.a)), length = dist(wall.a, wall.b), [a, b] = footOf(wall), k = length > 0 ? (b - a) / length : 0;
+    return {a: k * chord.x, b: k * chord.y, c: level.elevation + a - k * dot(wall.a, chord)};
+}
+/** Less than this between the lower edge and the top is no wall any more. */
+const NOTHING = 5e-4;
+/** What closes the slit between a hanging wall and the roof it ends at: so deep, so far in under the roof, and a hair above the wall's lower edge. */
+const SEAL = {deep: 0.05, under: 0.01, hair: 0.001};
+/** Where along a line the wall has ended: its top (points from left to right) is not above its lower edge there. */
+function endedAt(top: readonly Pt[], foot: (x: number) => number): [number, number][] {
+    const out: [number, number][] = [];
+    for (let i = 0; i + 1 < top.length; i++) {
+        const p = top[i]!, q = top[i + 1]!;
+        if (q.x - p.x < 1e-9) continue;
+        const a = p.y - foot(p.x) - NOTHING, b = q.y - foot(q.x) - NOTHING;
+        if (a > 0 && b > 0) continue;
+        const x = p.x + ((q.x - p.x) * a) / (a - b || 1), span: [number, number] = [a > 0 ? x : p.x, b > 0 ? x : q.x], last = out.at(-1);
+        if (span[1] - span[0] < 1e-9) continue;
+        if (last && span[0] - last[1] < 1e-9) last[1] = span[1];
+        else out.push(span);
+    }
+    return out;
+}
+interface Under { at: V3; uv: [number, number] }
+/** The triangles of a piece as far as its plane lies above the lower edge, cut along the line where the two meet. */
+function trianglesOver(piece: Piece, foot: Plane | null): [Pt, Pt, Pt][] {
+    const out: [Pt, Pt, Pt][] = [], d = foot && {a: piece.plane.a - foot.a, b: piece.plane.b - foot.b, c: piece.plane.c - foot.c - NOTHING};
+    for (let i = 0; i < piece.tris.length; i += 3) {
+        const t = [0, 1, 2].map(k => piece.points[piece.tris[i + k]!]!) as [Pt, Pt, Pt], over = d ? splitConvex(t, d.a, d.b, -d.c)[0] : t;
+        for (let k = 2; over && k < over.length; k++) out.push([over[0]!, over[k - 1]!, over[k]!]);
+    }
+    return out;
+}
+const upright = (x0: number, x1: number): Pt[] => [{x: x0, y: -99}, {x: x1, y: -99}, {x: x1, y: 99}, {x: x0, y: 99}];
+
 /** What stays of the wall over an opening that is too high for it, and how little of an opening is not worth drawing. */
 const LINTEL = 0.05, LEAST = 0.15;
 /**
  * An opening as its wall can hold it: a gable's window is higher than the wall when the roof is gone. The picture has it
  * as high as there is wall; null: nothing of it is left. The document keeps what the user gave.
  */
-export function fitOpening(x: Opening, wall: Wall, s: Over): Opening | null {
+export function fitOpening(given: Opening, wall: Wall, s: Over): Opening | null {
+    let x = given;
+    // a frame begins where the wall does; a passage is a hole, of which the wall's lower edge leaves what it leaves
+    if (hangs(wall) && x.type !== 'passage') {
+        const [a, b] = footOf(wall), L = dist(wall.a, wall.b) || 1, at = (u: number) => a + (b - a) * Math.min(1, Math.max(0, u / L));
+        const low = Math.max(at(x.pos - x.width / 2), at(x.pos + x.width / 2)) + LINTEL, height = x.sill + x.height - low;
+        if (low - LINTEL > x.sill + 1e-3) {
+            if (height < (x.type === 'window-round' ? Infinity : LEAST)) return null;
+            x = {...x, sill: low, height};
+        }
+    }
     const pl = openingPlace(x, wall), w = pl.width / 2, t = wall.thickness / 2, base = basePlane(wall, s.level), ring = openingHole(x);
     let fits = true, least = Infinity;
     for (const side of [1, -1]) {
@@ -136,12 +188,16 @@ class Mesher {
     }
 }
 
-/** The parts of one wall: `left`, `right`, `top`, `ends`. */
+// on the plan (y down) a clockwise outline has its inside to the right of the way round
+const inwardOf = (poly: readonly Pt[], d: Pt): Pt => (signedArea(poly) > 0 ? {x: -d.y, y: d.x} : {x: d.y, y: -d.x});
+/** The parts of one wall: `left`, `right`, `top`, `ends`; `seal` where a hanging one ends beside a roof. */
 export function wallParts(o: WallOutline, s: WallSetting): Part[] {
     const wall = o.wall, e = s.level.elevation, half = wall.thickness / 2;
     const m = o.axis.length - 1, L = o.length;
     if (L < 1e-6 || wall.thickness <= 0) return [];
-    const chord = norm(sub(wall.b, wall.a)), base = basePlane(wall, s.level);
+    const chord = norm(sub(wall.b, wall.a)), base = basePlane(wall, s.level), foot = footPlane(wall, s.level);
+    /** the lower edge of a hanging wall at a place, above the floor */
+    const footAt = (p: Pt): number => planeAt(foot!, p) - e;
 
     // stations along the axis: where it is, and the way to its left face per metre of thickness
     const us: number[] = [], N: Pt[] = [];
@@ -176,7 +232,7 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
         const hair = mul(inward, INSIDE / 2);
         return cutters.flatMap(c => spansInside(add(p, hair), add(q, hair), c)).map(([t0, t1]) => {
             const x0 = from + (to - from) * t0, x1 = from + (to - from) * t1;
-            return {x0, x1, ring: [{x: x0, y: -99}, {x: x1, y: -99}, {x: x1, y: 99}, {x: x0, y: 99}]};
+            return {x0, x1, ring: upright(x0, x1)};
         });
     };
     const beside = (s.cutBy ?? []).flatMap(c => { const f = facesBeside(wall, c.wall); return f ? [f] : []; });
@@ -193,7 +249,7 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
     for (const side of [1, -1] as const) {
         const face = side > 0 ? o.left : o.right;
         const feet = s.feet?.length ? s.feet.map(f => ({u: f.u, drop: side > 0 ? f.left : f.right})) : [{u: 0, drop: side > 0 ? s.dropLeft : s.dropRight}];
-        const zb = -Math.max(...feet.map(f => f.drop)) - FACE_UNDER;
+        const zb = foot ? -99 : -Math.max(...feet.map(f => f.drop)) - FACE_UNDER;
         const mesher = new Mesher();
         // an unpainted side that is inside along one part and outside along the rest looks like each where it is each
         const given = side > 0 ? wall.finishLeft : wall.finishRight;
@@ -223,15 +279,25 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
                 const from = i === 0 ? fu[0]! : Math.min(fu[m]!, Math.max(fu[0]!, feet[i]!.u));
                 const to = i === feet.length - 1 ? fu[m]! : Math.min(fu[m]!, Math.max(fu[0]!, feet[i + 1]!.u));
                 if (to - from < 1e-6) continue;
-                ring.push({x: from, y: -feet[i]!.drop - FACE_UNDER}, {x: to, y: -feet[i]!.drop - FACE_UNDER});
+                const y = foot ? zb : -feet[i]!.drop - FACE_UNDER;
+                ring.push({x: from, y}, {x: to, y});
             }
             ring.push(...top.toReversed());
-            const groups: Rings[] = [[ring], ...holes.map(h => [h.ring]), ...gone.map(c => [c.ring])];
+            // the lower edge of a hanging wall over this face's own line; it ends where the top comes down to it
+            const hem = foot ? face.map((p, i) => ({x: fu[i]!, y: footAt(p)})) : null;
+            const lowAt = (u: number): number => {
+                let i = 0;
+                while (i < m - 1 && u > fu[i + 1]!) i++;
+                return hem![i]!.y + ((hem![i + 1]!.y - hem![i]!.y) * (u - fu[i]!)) / (fu[i + 1]! - fu[i]!);
+            };
+            if (hem) for (const [x0, x1] of endedAt(top.map(p => ({x: p.x, y: p.y - FACE_OVER})), lowAt)) gone.push({x0, x1, ring: upright(x0, x1)});
+            const groups: Rings[] = [[ring], ...holes.map(h => [h.ring]), ...gone.map(c => [c.ring]),
+                ...(hem ? [[[{x: fu[0]!, y: -99}, ...hem.map(p => ({x: p.x, y: p.y - FACE_OVER})), {x: fu[m]!, y: -99}]]] : [])];
             const t = region(groups, i => {
                 if (!i[0]) return false;
                 for (let g = 1; g < i.length; g++) if (i[g]) return false;
                 return true;
-            }, [...(m > 1 ? fu.slice(1, m) : []), ...feet.slice(1).map(f => f.u)]);
+            }, [...(m > 1 ? fu.slice(1, m) : []), ...(foot ? [] : feet.slice(1).map(f => f.u))]);
             const facePoint = (u: number): Pt => {
                 let i = 0;
                 while (i < m - 1 && u > fu[i + 1]!) i++;
@@ -267,7 +333,15 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
                 });
                 let run = 0;
                 for (let i = 0; i < n; i++) {
-                    const p = h.ring[i]!, q = h.ring[(i + 1) % n]!, l = Math.hypot(q.x - p.x, q.y - p.y);
+                    let p = h.ring[i]!, q = h.ring[(i + 1) % n]!;
+                    const l = Math.hypot(q.x - p.x, q.y - p.y);
+                    if (hem) {
+                        // of a hole that is open below, what the wall still has
+                        const dp = p.y - lowAt(p.x), dq = q.y - lowAt(q.x);
+                        if (dp <= 0 && dq <= 0) { run += l; continue; }
+                        if (dp < 0) p = lerp(q, p, dq / (dq - dp));
+                        else if (dq < 0) q = lerp(p, q, dp / (dp - dq));
+                    }
                     const mu = (p.x + q.x) / 2, mz = (p.y + q.y) / 2;
                     const start = run;
                     run += l;
@@ -297,7 +371,39 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
             }
         }
         const room = side > 0 ? s.roomLeft : s.roomRight;
+        // the underside is a reveal too: each half wears its side's finish, but none of it what is outdoors on the other side
+        if (foot && (s.roomLeft === s.roomRight || room)) {
+            const reach = wall.thickness * 3 + 0.5, first = tangent(0), last = tangent(L), line = [sub(o.axis[0]!, mul(first, reach)), ...o.axis, add(o.axis[m]!, mul(last, reach))];
+            const ways = [N[0]!, ...N, N[m]!], half_ = [...line, ...line.map((p, i) => add(p, mul(ways[i]!, side * wall.thickness))).toReversed()];
+            const open = holes.flatMap(h => {
+                const w0 = h.pos - h.x.width / 2, w1 = h.pos + h.x.width / 2, z = (u: number) => footAt(at(u, 0));
+                return spansInside({x: w0, y: z(w0)}, {x: w1, y: z(w1)}, h.ring).map(([t0, t1]) => [t0, t1].map(k => w0 + (w1 - w0) * k) as [number, number]);
+            }).map(([u0, u1]) => {
+                const us_ = [u0, ...us.filter(u => u > u0 && u < u1), u1];
+                return [...us_.map(u => at(u, wall.thickness)), ...us_.map(u => at(u, -wall.thickness)).toReversed()];
+            });
+            const n = norm3([foot.a, -1, foot.b]);
+            for (const piece of under([o.polygon], s.cover, base, s.raise, [...cutters, ...open], s.roomLeft === s.roomRight ? [half_] : [])) {
+                for (const [a, b, c] of trianglesOver(piece, foot)) {
+                    const [p, q, r] = [a, b, c].map(x => ({at: [x.x, planeAt(foot, x), x.y] as V3, uv: [dot(sub(x, wall.a), chord), dot(sub(x, wall.a), leftOf(chord))] as [number, number]})) as [Under, Under, Under];
+                    mesher.tri(p.at, q.at, r.at, n, n, n, n, p.uv, q.uv, r.uv);
+                }
+            }
+        }
         const name = side > 0 ? 'left' : 'right';
+        if (foot && s.slit && s.slit.side !== side) {
+            // the sky would shine through as a thread of light; it is closed in the colour of the wall's underside
+            const {side: to, width} = s.slit, near = to > 0 ? o.left : o.right, out = mul(leftOf(chord), to * (width + SEAL.under));
+            const seal = new Mesher(), p = near[0]!, q = near.at(-1)!, low = (x: Pt): number => e + footAt(x) + SEAL.hair;
+            const ring = [p, q, add(q, out), add(p, out)], lower = ring.map((x): V3 => [x.x, low(x), x.y]), upper = lower.map(([x, y, z]): V3 => [x, y + SEAL.deep, z]);
+            seal.b.polygon(lower, {normal: [foot.a, -1, foot.b]});
+            seal.b.polygon(upper, {normal: [-foot.a, 1, -foot.b]});
+            for (let i = 0; i < 4; i++) {
+                const j = (i + 1) % 4, d = inwardOf(ring, norm(sub(ring[j]!, ring[i]!)));
+                seal.b.polygon([lower[i]!, lower[j]!, upper[j]!, upper[i]!], {normal: [-d.x, 0, -d.y]});
+            }
+            part('seal', name, 'wall', seal, given ?? DEFAULTS.wallInside);
+        }
         if (outsideMesh) {
             part(name, name, 'wall', mesher, DEFAULTS.wallInside);
             part(`${name}:outside`, name, 'wall', outsideMesh, DEFAULTS.wallOutside);
@@ -305,11 +411,18 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
     }
 
     // the top: flat, or lying under the roof plane by plane
-    const zb = -Math.max(s.dropLeft, s.dropRight, ...(s.feet ?? []).map(f => Math.max(f.left, f.right)));
+    const zb = foot ? -99 : -Math.max(s.dropLeft, s.dropRight, ...(s.feet ?? []).map(f => Math.max(f.left, f.right)));
     const topMesh = new Mesher();
     const across = leftOf(chord);
     for (const piece of under([o.polygon], s.cover, base, s.raise, cutters)) {
         const n = norm3([-piece.plane.a, 1, -piece.plane.b]);
+        if (foot) {
+            for (const t of trianglesOver(piece, foot)) {
+                const [p, q, r] = t.map(x => ({at: [x.x, planeAt(piece.plane, x), x.y] as V3, uv: [dot(sub(x, wall.a), chord), dot(sub(x, wall.a), across)] as [number, number]})) as [Under, Under, Under];
+                topMesh.tri(p.at, q.at, r.at, n, n, n, n, p.uv, q.uv, r.uv);
+            }
+            continue;
+        }
         const vs = piece.points.map(p => {
             const r = sub(p, wall.a);
             return {p: [p.x, Math.max(e + zb, planeAt(piece.plane, p)), p.y] as V3, uv: [dot(r, chord), dot(r, across)] as [number, number]};
@@ -327,8 +440,10 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
     const endFace = (p: Pt, q: Pt, inward: Pt, away: Rings): void => {
         const len = dist(p, q);
         if (len < 1e-6) return;
-        const line = topLine(p, q, inward, s, base, zb);
-        const ring: Pt[] = [{x: 0, y: zb - FACE_UNDER}, {x: len, y: zb - FACE_UNDER}, ...line.map(([x, y]) => ({x, y: y + FACE_OVER})).toReversed()];
+        const line = topLine(p, q, inward, s, base, zb), f0 = foot ? footAt(p) : zb, f1 = foot ? footAt(q) : zb;
+        if (foot) away = [...away, ...endedAt(line.map(([x, y]) => ({x, y})), x => f0 + ((f1 - f0) * x) / len).map(([x0, x1]) => upright(x0, x1))];
+        const rim = foot ? FACE_OVER : FACE_UNDER;
+        const ring: Pt[] = [{x: 0, y: f0 - rim}, {x: len, y: f1 - rim}, ...line.map(([x, y]) => ({x, y: y + FACE_OVER})).toReversed()];
         const t = region([[ring], ...away.map(r => [r])], i => i[0]! && !i.slice(1).some(Boolean));
         const n: V3 = [-inward.x, 0, -inward.y];
         const vs = t.points.map(r => {
@@ -340,8 +455,6 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
             ends.tri(a.p, b.p, c.p, n, n, n, n, a.uv, b.uv, c.uv);
         }
     };
-    // on the plan (y down) a clockwise outline has its inside to the right of the way round
-    const inwardOf = (poly: readonly Pt[], d: Pt): Pt => (signedArea(poly) > 0 ? {x: -d.y, y: d.x} : {x: d.y, y: -d.x});
     for (let i = 0; i < o.polygon.length; i++) {
         const kind = o.edges[i];
         if (kind !== 'end' && kind !== 'joint') continue;
@@ -361,7 +474,7 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
                 const open = Math.abs(ub - ua) > dist(a, b) * 0.999 ? holes.map(h => h.ring.map(r => ({x: (r.x - ua) * way, y: r.y}))) : [];
                 endFace(a, b, inward, cutters.filter((_, j) => j !== k).flatMap(other => spansInside(add(a, hair), add(b, hair), other))
                     .map(([u0, u1]) => [u0, u1].map(u => u * dist(a, b)) as [number, number])
-                    .map(([x0, x1]): Pt[] => [{x: x0, y: -99}, {x: x1, y: -99}, {x: x1, y: 99}, {x: x0, y: 99}]).concat(open));
+                    .map(([x0, x1]) => upright(x0, x1)).concat(open));
             }
         }
     }
@@ -401,6 +514,7 @@ function stronger(a: Built, b: Built): Built | null {
     if (a.setting.cover !== b.setting.cover) return null;
     const over = (p: Built, q: Built): boolean => {
         const [hp, hq] = [p, q].map(({o: {wall}, setting}) => { const h = wall.height ?? setting.level.height; return [h, wall.heightB ?? h]; }) as [number[], number[]];
+        if (Math.max(...footOf(p.o.wall)) > Math.min(...footOf(q.o.wall)) + 1e-6) return false;
         return Math.min(...hp) >= Math.max(...hq) && (!p.setting.cover || p.setting.raise || !q.setting.raise);
     };
     const ab = over(a, b), ba = over(b, a);
@@ -451,10 +565,17 @@ export function buildWalls(ctx: BuildContext): void {
                     if (!last || last.left !== f.left || last.right !== f.right) feet.push(f);
                 });
             }
-            const roomLeft = lenLeft > len / 2, roomRight = lenRight > len / 2;
+            // what hangs over a roof looks out over it, whatever lies below on the floor
+            const up = hangs(wall), roofLeft = up && overRoof(doc, wall, 'left'), roofRight = up && overRoof(doc, wall, 'right');
+            const roomLeft = lenLeft > len / 2 && !roofLeft, roomRight = lenRight > len / 2 && !roofRight;
+            const width = roofLeft !== roofRight ? slitAtRoof(doc, wall) : 0;
+            if (up) {
+                feet.length = 0;
+                if (!roomLeft || !roomRight) outside = true;
+            }
             const raise = outside || open;
             const use = wall.toRoof === false || cover.cells.length === 0 ? null : cover;
-            const dropLeft = feet[0]?.left ?? drop, dropRight = feet[0]?.right ?? drop;
+            const dropLeft = up ? 0 : feet[0]?.left ?? drop, dropRight = up ? 0 : feet[0]?.right ?? drop;
             const given = byWall.get(wall.id) ?? NONE, openings: Opening[] = [];
             const top = {level, cover: use, raise};
             for (const x of given) {
@@ -465,8 +586,8 @@ export function buildWalls(ctx: BuildContext): void {
             shown.set(wall.id, openings);
             const steps = openings.map(x => { const t = thresholds.get(x.id); return t ? `${t.left >= 0}${t.right >= 0}${t.meet}` : ''; }).join('|');
             const key = feet.length > 1 ? feet.map(f => `${f.u}:${f.left}:${f.right}`).join('|') : '';
-            const setting: WallSetting = {level, cover: use, raise, roomLeft, roomRight, dropLeft, dropRight, ...(feet.length > 1 ? {feet} : {}), openings, thresholds};
-            todo.push({o, setting, deps: [o, level, use, raise, roomLeft, roomRight, dropLeft, dropRight, key, steps, openings.map(x => `${x.id}:${x.height}`).join('|'), ...given]});
+            const setting: WallSetting = {level, cover: use, raise, roomLeft, roomRight, dropLeft, dropRight, ...(feet.length > 1 ? {feet} : {}), ...(width > 0 ? {slit: {side: roofLeft ? 1 : -1, width}} : {}), openings, thresholds};
+            todo.push({o, setting, deps: [o, level, use, raise, roomLeft, roomRight, dropLeft, dropRight, key, width, roofLeft, steps, openings.map(x => `${x.id}:${x.sill}:${x.height}`).join('|'), ...given]});
         }
         const byId = new Map(todo.map(x => [x.o.wall.id, x])), cuts = new Map<string, WallOutline[]>();
         for (const [p, q] of overlappingWalls(graph)) {

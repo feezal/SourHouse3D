@@ -1,6 +1,7 @@
 // What the drawing, the picking and the highlights share: a level's outlines, kept until the walls change.
 import {openingPlace} from '../geom/openings.ts';
-import {add, rotate} from '../geom/vec.ts';
+import {footOf} from '../geom/hanging.ts';
+import {add, dot, lerp, rotate, sub} from '../geom/vec.ts';
 import {levelGraph, type WallGraph, type WallOutline} from '../geom/walls.ts';
 import type {HomeDoc, Id, Item, Opening, Pt, Wall} from '../model/types.ts';
 
@@ -20,6 +21,21 @@ export function outlinesOf(doc: HomeDoc, levelId: Id): Map<Id, WallOutline> {
     let out = shown.get(graph);
     if (!out) shown.set(graph, (out = new Map([...graph.outlines].filter(([, o]) => !o.wall.hidden))));
     return out;
+}
+/** A hanging wall on the plan: the part whose lower edge is below the plan's cut, and the part over it. */
+export function hangingPlan(o: WallOutline, cut: number): {cut: Pt[][]; over: Pt[][]} {
+    const {wall} = o, [a, b] = footOf(wall);
+    if (Math.min(a, b) >= cut) return {cut: [], over: [o.polygon]};
+    if (Math.max(a, b) < cut) return {cut: [o.polygon], over: []};
+    const d = sub(wall.b, wall.a), l2 = dot(d, d) || 1, height = (p: Pt) => a + ((b - a) * dot(sub(p, wall.a), d)) / l2 - cut;
+    const side = (s: 1 | -1): Pt[][] => {
+        const ring = o.polygon.flatMap((p, i) => {
+            const q = o.polygon[(i + 1) % o.polygon.length]!, u = height(p) * s, v = height(q) * s;
+            return [...(u >= 0 ? [p] : []), ...(u * v < 0 ? [lerp(p, q, u / (u - v))] : [])];
+        });
+        return ring.length > 2 ? [ring] : [];
+    };
+    return {cut: side(-1), over: side(1)};
 }
 /** The faces and ends of a wall as open lines: nothing is drawn where it runs into another one. */
 export function facesOf(o: WallOutline): Pt[][] {

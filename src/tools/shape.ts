@@ -1,11 +1,13 @@
 // Pulling a whole house into shape by its roof: corners, eaves, ridge. And the bends: a stair's end, a wall's bow.
+import {footAt, footOf} from '../geom/hanging.ts';
+import {roofLineAt} from '../geom/roofline.ts';
 import {fitStair, resizeStrip, stairLayoutOf, stairPreset, stairStrip, stripStair} from '../geom/stairs.ts';
 import {add, cross, dist, dot, leftOf, lerp, mul, norm, rotate, sub} from '../geom/vec.ts';
 import {fmtLength, t, tx} from '../i18n/index.ts';
 import {DEFAULTS, levelOf, wallsOf} from '../model/doc.ts';
 import type {HomeDoc, Id, Pt, Roof, Wall} from '../model/types.ts';
 import {notes, say} from './base.ts';
-import {kneeInside, moveCorner, ridgeOf, setEavesHeight, setRidge, shapeForHeight} from './commands.ts';
+import {kneeInside, moveCorner, ridgeOf, setBase, setEavesHeight, setRidge, shapeForHeight} from './commands.ts';
 import {travel, type Context, type Drag} from './drags.ts';
 import {freeSpace} from './item.ts';
 import {buildScene, snapPoint, snapValue, type Held, type Mark, type Word} from './snap.ts';
@@ -125,6 +127,33 @@ export function dragEaves(ctx: Context, start: PlanPointer, roofId: Id, p: Pt): 
 }
 export const storeys = (s: {full: number; knee: number | null}): string => s.full < 1 ? ''
     : t(s.full === 1 ? 'tool.house.one' : 'tool.house.many', {n: s.full}) + (s.knee === null ? '' : ` + ${t('tool.house.attic', {knee: fmtLength(s.knee)})}`);
+
+/** The lower edge of a wall that hangs, at one end or as a whole. It holds at the underside of the roof beside the wall, and level with its other end. */
+export function dragBase(ctx: Context, start: PlanPointer, wallId: Id, end: 'a' | 'b' | 'both'): Drag | null {
+    const wall = ctx.doc.walls[wallId];
+    if (!wall) return null;
+    const [a0, b0] = footOf(wall), q = end === 'a' ? 0 : end === 'b' ? 1 : 0.5, h0 = footAt(wall, q), rise = riseOf(start, lerp(wall.a, wall.b, q)), line = roofLineAt(ctx.doc, wall);
+    const top = Math.max(wall.height ?? levelOf(ctx.doc, wall.levelId)?.height ?? 12, wall.heightB ?? 0), marks: Mark[] = [{at: 0, word: 'level', rank: 0}];
+    if (line) marks.push({at: r4(line.a + (line.b - line.a) * q), word: 'roof', rank: 0});
+    if (end !== 'both') marks.push({at: end === 'a' ? b0 : a0, word: 'level', rank: 1});
+    let h = h0, held: string | null = null, word: Word | null = null;
+    return {
+        label: t('drag.base'),
+        move(e) {
+            const s = snapValue(h0 + rise(e), marks, {...ctx.options(e), held});
+            h = Math.min(top, Math.max(0, s.v));
+            held = s.key;
+            word = s.word;
+        },
+        recipe(d) {
+            const by = h - h0;
+            setBase(d, wallId, end === 'both' ? {a: a0 + by, b: b0 + by} : end === 'a' ? {a: h, b: b0} : {a: a0, b: h});
+        },
+        fields: () => [{id: 'base', label: t(end === 'b' ? 'measure.base.b' : 'measure.base'), value: h, unit: 'm'}],
+        set(_id, v) { h = Math.max(0, v); },
+        note: () => notes(say(word)),
+    };
+}
 
 /** The ridge: all slopes get steeper or flatter together, in whole degrees. */
 export function dragRidge(ctx: Context, start: PlanPointer, roofId: Id): Drag | null {

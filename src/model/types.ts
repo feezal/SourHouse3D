@@ -74,6 +74,13 @@ export interface Wall extends EntityBase, OnLevel {
     height?: number;
     /** height at b when it differs from the height at a */
     heightB?: number;
+    /**
+     * the lower edge at a, above the level's floor; undefined = 0, the wall stands on the floor. Above it the wall hangs: one walks through
+     * below it, and the floor and the room go on there (geom/hanging.ts). Where the lower edge reaches the top the wall ends
+     */
+    base?: number;
+    /** the lower edge at b when it differs from the one at a */
+    baseB?: number;
     /** cut by (and, under a roof, raised to) the roof above; undefined = true. False: keeps `height` whatever roof is there */
     toRoof?: boolean;
     finishLeft?: Finish;
