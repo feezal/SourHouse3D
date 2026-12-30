@@ -145,4 +145,7 @@ people and coding agents alike; much of this program was written with one. Packi
 and *About SourHouse3D* show them. The logo and the lemon are drawn by this project's own code too ([docs/artwork.md](docs/artwork.md)); the letters of the name are
 Barlow by The Barlow Project Authors, under the SIL Open Font License 1.1, kept as outlines.
 
+**Houses you build and export are yours.** The furniture, textures and other models that this project generates and that end up in your exported files may be used freely, for any purpose;
+the AGPL does not apply to those files.
+
 Sweet Home 3D is a separate project by eTeks; SourHouse3D is not affiliated with it.
