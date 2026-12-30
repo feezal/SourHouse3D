@@ -4,6 +4,7 @@ import type {Editor} from '../app/editor.ts';
 import {fmtLength, onLanguage, t} from '../i18n/index.ts';
 import {otherEnd, type End} from '../model/commands/index.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
+import {freeOf} from '../geom/free.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import type {Hud, MenuAsk, PlanPointer} from '../tools/types.ts';
 import {onPictures, picture} from '../io/pictures.ts';
@@ -458,10 +459,10 @@ export class PlanView extends LitElement {
         const {w, h} = this.#size, scale = Math.min(60, Math.max(30, w / 17));
         return {x: -w / 2 / scale, y: -h / 2 / scale, scale};
     }
-    /** Free of the edges, the compass at the bottom and, when the plan is alone, the storey bar at the right. */
+    /** Free of the edges, the compass at the bottom and the storey bar, wherever it stands. */
     get #insets(): Insets {
-        const more = this.editor.settings.showDimensions ? 0 : 40;
-        return {left: 6 + more, top: 6 + more, right: (this.editor.settings.layout === '2d' ? 70 : 6) + more, bottom: 44 + more};
+        const more = 6 + (this.editor.settings.showDimensions ? 0 : 40), own = this.getBoundingClientRect(), free = freeOf(own, [...this.editor.floating].flatMap(f => f(false)));
+        return {left: free.left - own.left + more, top: free.top - own.top + more, right: own.right - free.right + more, bottom: Math.max(38, own.bottom - free.bottom) + more};
     }
     #content(): ReturnType<typeof contentSeen> {
         const {doc, levelId} = this.editor.store, s = this.editor.settings;
@@ -491,7 +492,7 @@ export class PlanView extends LitElement {
             return;
         }
         const pts: Pt[] = [];
-        if (q.to === 'room' && q.id) pts.push(...(doc.rooms[q.id]?.polygon ?? []));
+        if (q.to === 'room' && q.id) pts.push(...((doc.rooms[q.id] ?? doc.zones[q.id])?.polygon ?? []));
         if (q.to === 'selection') for (const s of selection) pts.push(...pointsOf(doc, levelId, s));
         if (!pts.length) return;
         // a sheet has its own margin

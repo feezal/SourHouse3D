@@ -5,12 +5,11 @@ import type {TemplateResult} from 'lit';
 import {repeat} from 'lit/directives/repeat.js';
 import {t} from '../i18n/index.ts';
 import {PHONE, dismissable, getPrefs, setPrefs} from './base.ts';
+import {carry} from './carry.ts';
 import {activate, arrange, groupOf, looksSame, move, readLayout, resized, targetAt, usualLayout, type Arrangement, type Layout, type PanelId, type Rect, type Seam, type Target} from './dock.ts';
 
 /** --sh-rail, wherever there are panels to arrange */
 export const RAIL_WIDTH = 68;
-/** how far the pointer goes before a press on a title becomes carrying it */
-const THRESHOLD = 6;
 
 export interface DockHost {
     requestUpdate(): void;
@@ -65,7 +64,7 @@ export class Docking {
     /** the edge that is being pulled: where the pointer took it, how large it was and is, and how wide everything stood */
     #pull: {seam: Seam; from: number; now: number; widths: ReadonlyMap<PanelId, number>} | null = null;
     /** the panel in the hand; `on`: far enough from where it was taken */
-    #carry: {id: PanelId; pointer: number; x: number; y: number; on: boolean; at: {x: number; y: number}; target: Target | null} | null = null;
+    #carry: {id: PanelId; on: boolean; at: {x: number; y: number}; target: Target | null} | null = null;
     #menu: PanelId | null = null;
     #offMenu: (() => void) | null = null;
     #offCarry: (() => void) | null = null;
@@ -80,11 +79,11 @@ export class Docking {
         return readLayout(getPrefs().dock);
     }
     get changed(): boolean {
-        const {dock, dockSizes, widths} = getPrefs();
-        return !!dock || Object.keys(dockSizes ?? {}).length > 0 || Object.keys(widths ?? {}).length > 0;
+        const {dock, dockSizes, widths, levelBar, levelBarFolded} = getPrefs();
+        return !!dock || !!levelBar || levelBarFolded || Object.keys(dockSizes ?? {}).length > 0 || Object.keys(widths ?? {}).length > 0;
     }
     reset(): void {
-        setPrefs({dock: null, dockSizes: {}, widths: {}});
+        setPrefs({dock: null, dockSizes: {}, widths: {}, levelBar: null, levelBarFolded: false});
     }
     /** `main`: the tool rail, the drawing and the panels */
     watch(main: HTMLElement): void {
@@ -213,49 +212,30 @@ export class Docking {
             const path = e.composedPath(), to = path.indexOf(e.currentTarget!), inside = path.slice(0, to).filter(x => x instanceof HTMLElement);
             if (!inside.some(x => x.localName === 'header') || inside.some(x => x.matches('button, input, select, textarea, a, label, [contenteditable]'))) return;
         }
-        this.#carry = {id, pointer: e.pointerId, x: e.clientX, y: e.clientY, on: false, at: {x: 0, y: 0}, target: null};
-        const go = (m: PointerEvent): void => this.#onCarry(m), end = (m: PointerEvent): void => { if (m.pointerId === this.#carry?.pointer) this.#drop(m.type === 'pointerup'); };
-        const key = (k: KeyboardEvent): void => {
-            if (k.key !== 'Escape' || !this.#carry?.on) return;
-            k.preventDefault();
-            k.stopPropagation();
-            this.#drop(false);
-        };
-        const away = (): void => this.#drop(false);
-        window.addEventListener('pointermove', go, true);
-        window.addEventListener('pointerup', end, true);
-        window.addEventListener('pointercancel', end, true);
-        window.addEventListener('keydown', key, true);
-        window.addEventListener('blur', away);
-        this.#offCarry = () => {
-            window.removeEventListener('pointermove', go, true);
-            window.removeEventListener('pointerup', end, true);
-            window.removeEventListener('pointercancel', end, true);
-            window.removeEventListener('keydown', key, true);
-            window.removeEventListener('blur', away);
-        };
+        this.#carry = {id, on: false, at: {x: 0, y: 0}, target: null};
+        this.#offCarry = carry(e, {
+            start: m => {
+                this.#carry!.on = true;
+                this.#closeMenu();
+                // what it is carried over shall not take it for a pointer of its own
+                try { this.#host.root().querySelector('.main')?.setPointerCapture(m.pointerId); } catch { /* it has just been lifted */ }
+            },
+            move: m => this.#onCarry(m),
+            end: put => this.#drop(put),
+        });
     };
     #onCarry(e: PointerEvent): void {
         const c = this.#carry, main = this.#host.root().querySelector<HTMLElement>('.main');
-        if (!c || !main || e.pointerId !== c.pointer) return;
-        if (!c.on) {
-            if (Math.hypot(e.clientX - c.x, e.clientY - c.y) < THRESHOLD) return;
-            c.on = true;
-            this.#closeMenu();
-            getSelection()?.removeAllRanges();
-            // what it is carried over shall not take it for a pointer of its own
-            try { main.setPointerCapture(c.pointer); } catch { /* it has just been lifted */ }
-        }
+        if (!c || !main) return;
         const r = main.getBoundingClientRect();
         c.at = {x: e.clientX - r.left - RAIL_WIDTH, y: e.clientY - r.top};
         c.target = targetAt(this.#now, c.id, c.at);
         this.#host.requestUpdate();
     }
     #drop(place: boolean): void {
-        const c = this.#carry;
-        this.#offCarry?.();
-        this.#offCarry = null;
-        this.#carry = null;
+        const c = this.#carry, off = this.#offCarry;
+        this.#offCarry = this.#carry = null;
+        off?.();
         if (!c?.on) return;
         if (place && c.target) this.#move(c.id, c.target);
         this.#host.requestUpdate();

@@ -1,5 +1,5 @@
 // The storeys as a small section through the house: the roof on top, the storeys stacked, the ground as a line.
-// Beside it slides out what is on a storey: its rooms, each one click to step into. It comes when the pointer rests on a storey,
+// Beside it slides out what is on a storey: its rooms, one click shows each obliquely from above. It comes when the pointer rests on a storey,
 // and with a click (or a tap, or the left arrow key) on the current one, then together with the storey's measures.
 import {css, html, nothing} from 'lit';
 import {fmtArea, language, t} from '../i18n/index.ts';
@@ -7,17 +7,22 @@ import {goToStorey} from '../model/actions.ts';
 import {setLevelHeight} from '../model/commands/index.ts';
 import type {Id, Level} from '../model/types.ts';
 import {addLevelHere, removeLevelHere, sees3d, seesWhole} from './actions.ts';
-import {ShElement, controls, dismissable, shortcutLabel} from './base.ts';
+import {PHONE, ShElement, controls, dismissable, getPrefs, setPrefs, shortcutLabel} from './base.ts';
+import {carry} from './carry.ts';
 import {rowMenu} from './context-menu.ts';
 import {menuOf} from './menus.ts';
-import {placeAt, placesOn, type Place} from './places.ts';
+import {placeAt, placesOn, showPlace, type Place} from './places.ts';
+import {GAP, above, opensTo, placed, readSpot, spotAt, type Size, type Spot} from './spot.ts';
 import './icons.ts';
 import './number-field.ts';
 
 /** The pointer rests before the rooms come, and may cut a corner before they go; from one storey to the next it is quicker. Milliseconds. */
 const REST = 220, OVER = 110, LEAVE = 280;
 /** between the card and the edge of the drawing */
-const EDGE = 12;
+const EDGE = GAP;
+/** how much space the card wants */
+const CARD = 292;
+const USUAL: Spot = {from: 'right', x: EDGE, edge: 'top', y: EDGE};
 
 /** "Erdgeschoss" → "EG", "1. Obergeschoss" → "1.OG", "Keller" → "KG", "Level 2" → "L2", anything else → its first letters. */
 export function levelCode(name: string): string {
@@ -40,9 +45,29 @@ export function levelCode(name: string): string {
 export class LevelBar extends ShElement {
     static override properties = {open: {state: true}, peek: {state: true}};
     static override styles = [controls, css`
-        :host { position: absolute; right: var(--sh-space-3); top: var(--sh-space-3); z-index: 5; display: flex; flex-direction: column; align-items: stretch;
+        :host { position: absolute; left: 0; top: 0; z-index: 5; display: flex; flex-direction: column; align-items: stretch; box-sizing: border-box;
             width: 52px; padding: var(--sh-space-1); background: var(--sh-glass); backdrop-filter: blur(12px); border: 1px solid var(--sh-border);
             border-radius: var(--sh-radius-lg); box-shadow: var(--sh-shadow-1); }
+        :host([folded]) { flex-direction: row; align-items: center; width: auto; max-width: 200px; }
+        :host([carried]) { box-shadow: var(--sh-shadow-3); z-index: 6; }
+        .mover, .roof, .add, .whole, .fan, .lock, .fold { flex: none; }
+        .mover { position: relative; height: 12px; display: flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--sh-radius-sm); cursor: grab; touch-action: none; }
+        .mover::after { content: ''; position: absolute; inset: -5px -5px 0; }
+        .mover i { width: 4px; height: 4px; border-radius: 50%; background: var(--sh-text-muted); opacity: 0.55; }
+        .mover:hover { background: var(--sh-hover); }
+        .mover:hover i, .mover:focus-visible i, :host([carried]) .mover i { background: var(--sh-primary); opacity: 1; }
+        :host([carried]) .mover { cursor: grabbing; }
+        :host([folded]) .mover { width: 14px; height: 28px; flex-direction: column; }
+        :host([folded]) .mover::after { inset: -5px 0 -5px -5px; }
+        .levels { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 36px; padding-top: 1px; overflow: hidden auto; scrollbar-width: none; }
+        .levels > * { flex: none; }
+        .fold { height: 22px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
+        .fold:hover { background: var(--sh-hover); color: var(--sh-text); }
+        .now { flex: 0 1 auto; min-width: 0; height: 28px; display: flex; align-items: center; gap: var(--sh-space-1); padding: 0 var(--sh-space-1) 0 var(--sh-space-2); border-radius: var(--sh-radius-md); font: 600 var(--sh-font-sm) / 1.3 var(--sh-font); }
+        .now:hover { background: var(--sh-hover); }
+        .now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .now sh-icon { flex: none; color: var(--sh-text-muted); }
+        :host([folded]) .lock { width: 28px; margin: 0; }
         .roof { height: 26px; display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text); --sh-icon-accent: var(--sh-primary); }
         .roof:hover { background: var(--sh-hover); }
         .roof[aria-pressed='false'] { color: var(--sh-text-muted); opacity: 0.5; --sh-icon-accent: currentColor; }
@@ -71,7 +96,13 @@ export class LevelBar extends ShElement {
         :host(:hover) .add, .add:focus-visible, :host([open]) .add { opacity: 1; }
         .add:hover { background: var(--sh-hover); color: var(--sh-primary-text); }
         @media (max-width: 720px) and (pointer: coarse) {
-            .roof, .level, .whole, .fan, .lock, .add { height: var(--sh-control-lg); }
+            .roof, .level, .whole, .fan, .lock, .add, .fold { height: var(--sh-control-lg); }
+            /* as large as a thumb without making the bar longer: it reaches beyond its edge */
+            .mover { height: var(--sh-control-lg); margin: -12px 0 -8px; }
+            .mover::after { content: none; }
+            :host([folded]) .mover { width: var(--sh-control-lg); height: var(--sh-control-lg); margin: 0 -4px 0 -8px; }
+            :host([folded]) .lock { width: var(--sh-control-lg); }
+            .now { height: var(--sh-control-lg); }
             /* nothing hovers here */
             .add { opacity: 1; }
         }
@@ -80,21 +111,23 @@ export class LevelBar extends ShElement {
         .card { position: absolute; right: calc(100% + 8px); width: 272px; max-width: calc(100vw - 124px); padding: var(--sh-space-3); display: flex; flex-direction: column; gap: var(--sh-space-2);
             animation: slide var(--sh-duration) var(--sh-ease); }
         @keyframes slide { from { opacity: 0; transform: translateX(8px); } }
+        :host([right]) .card { right: auto; left: calc(100% + 8px); animation-name: slide-right; }
+        :host([right]) .level[aria-haspopup] .hint { left: auto; right: 0; }
+        @keyframes slide-right { from { opacity: 0; transform: translateX(-8px); } }
         .card > * { flex: none; }
         .title { display: flex; justify-content: space-between; align-items: center; gap: var(--sh-space-2); min-height: var(--sh-control-md); padding: 0 var(--sh-space-2); border: 1px solid transparent; }
         .title b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .places { flex: 0 1 auto; min-height: 66px; margin: 0 calc(-1 * var(--sh-space-1)); overscroll-behavior: contain; }
         .places.few { min-height: 0; }
-        .place { display: flex; align-items: center; gap: var(--sh-space-2); width: 100%; min-height: 30px; padding: 0 var(--sh-space-2) 0 var(--sh-space-1); border-radius: var(--sh-radius-sm); text-align: left; }
+        .place { display: flex; align-items: center; gap: var(--sh-space-2); width: 100%; min-height: 30px; padding: 0 var(--sh-space-2); border-radius: var(--sh-radius-sm); text-align: left; }
         .place sh-icon { color: var(--sh-text-muted); --sh-icon-accent: var(--sh-primary); opacity: 0.6; }
         .place .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .place:hover, .place:focus-visible { background: var(--sh-hover); }
         .place:focus-visible { box-shadow: inset 0 0 0 2px var(--sh-primary); }
-        .place:hover sh-icon { opacity: 1; }
         .place[aria-current] { background: var(--sh-primary-soft); color: var(--sh-primary-text); font-weight: 600; }
         .place[aria-current] sh-icon { color: inherit; opacity: 1; }
         .place[aria-current] .num { color: inherit; font-weight: 400; }
-        .outside { padding: var(--sh-space-2) var(--sh-space-1) var(--sh-space-1); color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
+        .outside { padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-1); color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
         .none { padding: 0 var(--sh-space-2); color: var(--sh-text-muted); }
         @media (max-width: 720px) and (pointer: coarse) { .place { min-height: var(--sh-touch); font-size: var(--sh-font-lg); } .places { min-height: 110px; } }
         .pop .row { display: flex; gap: var(--sh-space-1); }
@@ -102,7 +135,7 @@ export class LevelBar extends ShElement {
         .pop .meta { display: flex; justify-content: space-between; color: var(--sh-text-muted); font-size: var(--sh-font-sm); padding: 0 var(--sh-space-1); }
         .danger:hover:not(:disabled) { color: var(--sh-danger); }
     `];
-    protected override watch = ['store:doc', 'store:level', 'settings', 'lang', 'prefs', 'held', 'eye'] as const;
+    protected override watch = ['store:doc', 'store:level', 'settings', 'lang', 'prefs', 'held', 'eye', 'camera'] as const;
     /** the card with the current storey's measures was asked for */
     declare open: boolean;
     /** the storey whose rooms are shown because the pointer rests there */
@@ -110,6 +143,8 @@ export class LevelBar extends ShElement {
     #timer: ReturnType<typeof setTimeout> | undefined;
     /** the room somebody walks in */
     #here: Id | null = null;
+    /** the room last looked at from here, as long as the camera has not been asked elsewhere */
+    #shown: Id | null = null;
     protected override changed(e: string): void {
         if (e === 'eye') {
             const {eye, store} = this.editor, here = eye && placeAt(store.doc, store.levelId, eye.p);
@@ -118,6 +153,10 @@ export class LevelBar extends ShElement {
             // nobody sees it: the next opening draws it anyway
             return this.open || this.peek ? this.requestUpdate() : undefined;
         }
+        if (e === 'camera' || e === 'store:level') {
+            const {cameraRequest: q, settings} = this.editor;
+            this.#shown = e === 'camera' && q?.to === 'room' && settings.camera === 'orbit' ? q.id ?? null : null;
+        }
         if (e !== 'held') return this.requestUpdate();
         const at = this.renderRoot.querySelector<HTMLElement>('.lock');
         at?.classList.remove('nudge');
@@ -125,6 +164,11 @@ export class LevelBar extends ShElement {
         at?.classList.add('nudge');
     }
     #off: (() => void) | null = null;
+    /** The row of storeys, and its list while that stays open. */
+    #covers = (brief: boolean): DOMRect[] => {
+        const card = brief && (this.open || this.peek) ? this.renderRoot.querySelector('.card') : null;
+        return [this.getBoundingClientRect(), ...(card ? [card.getBoundingClientRect()] : [])];
+    };
 
     constructor() {
         super();
@@ -133,11 +177,15 @@ export class LevelBar extends ShElement {
     }
     override connectedCallback(): void {
         super.connectedCallback();
+        this.editor?.floating.add(this.#covers);
         this.addEventListener('pointerleave', this.#away);
         this.addEventListener('keydown', this.#key);
     }
     override disconnectedCallback(): void {
         super.disconnectedCallback();
+        this.#sizes?.disconnect();
+        this.#offCarry?.();
+        this.editor?.floating.delete(this.#covers);
         clearTimeout(this.#timer);
         this.#off?.();
         this.#off = null;
@@ -164,9 +212,92 @@ export class LevelBar extends ShElement {
         clearTimeout(this.#timer);
         if (this.peek) this.#timer = setTimeout(() => (this.peek = null), LEAVE);
     };
+    // --- where it stands -----------------------------------------------------------------------------------------
+    /** in the hand, at this place */
+    #held: Spot | null = null;
+    #offCarry: (() => void) | null = null;
+    #sizes: ResizeObserver | null = null;
+    /** the drawing, without what a phone's sheet covers of it */
+    #room(): Size {
+        const stage = this.offsetParent, r = stage!.getBoundingClientRect(), over = [...this.editor.floating].filter(f => f !== this.#covers).flatMap(f => f(true));
+        return above({w: r.width, h: r.height}, over.map(o => ({x: o.x - r.x, y: o.y - r.y, w: o.width, h: o.height})));
+    }
+    /** Puts it where it belongs, all of it inside the drawing; to be called when something about that has changed. */
+    settle(): void {
+        // put away with the drawing
+        if (!this.offsetParent) return;
+        const room = this.#room();
+        this.style.maxHeight = `${Math.max(120, room.h - 2 * EDGE)}px`;
+        const size = {w: this.offsetWidth, h: this.offsetHeight}, at = placed(this.#held ?? readSpot(getPrefs().levelBar) ?? USUAL, size, room);
+        this.style.left = `${at.x}px`;
+        this.style.top = `${at.y}px`;
+        this.#turn(opensTo(at.x, size, room, CARD) === 'right');
+        this.#place();
+    }
+    /** to the right of it opens what else opens to its left */
+    #right = false;
+    #turn(right: boolean): void {
+        if (right === this.#right) return;
+        this.#right = right;
+        this.toggleAttribute('right', right);
+        this.requestUpdate();
+    }
+    #take = (e: PointerEvent): void => {
+        if (e.button !== 0 || this.#held) return;
+        const r = this.getBoundingClientRect(), dx = e.clientX - r.x, dy = e.clientY - r.y, grip = e.currentTarget as HTMLElement;
+        this.#offCarry = carry(e, {
+            start: () => {
+                this.#close();
+                this.toggleAttribute('carried', true);
+                // what it is carried over shall not take it for a pointer of its own
+                try { grip.setPointerCapture(e.pointerId); } catch { /* it has just been lifted */ }
+            },
+            move: m => {
+                const stage = this.offsetParent?.getBoundingClientRect();
+                if (!stage) return;
+                this.#held = spotAt(m.clientX - dx - stage.x, m.clientY - dy - stage.y, {w: this.offsetWidth, h: this.offsetHeight}, this.#room());
+                this.settle();
+            },
+            end: (put, carried) => {
+                const held = this.#held;
+                this.#held = this.#offCarry = null;
+                if (!carried) return;
+                this.toggleAttribute('carried', false);
+                // on a phone it would lie in the middle of the little there is to see
+                if (put && held) setPrefs({levelBar: PHONE?.matches ? {...held, x: EDGE} : held});
+                this.settle();
+            },
+        });
+    };
+    #gripKey = (e: KeyboardEvent): void => {
+        const by = e.shiftKey ? 64 : 16, step = {ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by]}[e.key];
+        if ((!step && e.key !== 'Enter') || e.ctrlKey || e.metaKey || e.altKey) return;
+        // the arrows would push what is selected as well
+        e.preventDefault();
+        e.stopPropagation();
+        if (!step) return setPrefs({levelBar: null});
+        const room = this.#room(), size = {w: this.offsetWidth, h: this.offsetHeight}, x = this.offsetLeft + step[0]!, y = this.offsetTop + step[1]!;
+        const to = spotAt(x, y, size, room, PHONE?.matches), at = placed(to, size, room);
+        // out of the reach of the edge it has just left
+        if (at.x === this.offsetLeft && step[0]) to.x += by;
+        if (at.y === this.offsetTop && step[1]) to.y += by;
+        setPrefs({levelBar: to});
+    };
+    #fold(on: boolean, e?: MouseEvent): void {
+        this.#close();
+        setPrefs({levelBarFolded: on});
+        // with the keys one goes on where one was
+        if (e?.detail === 0) void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(on ? '.now' : '.fold')?.focus());
+    }
+
     /** The card stands beside its storey, and inside the drawing whatever is in it. */
     protected override updated(): void {
-        this.#place();
+        if (!this.#sizes && this.offsetParent) {
+            this.#sizes = new ResizeObserver(() => this.settle());
+            this.#sizes.observe(this.offsetParent);
+            this.#sizes.observe(this);
+        }
+        this.settle();
         // the field of the height grows a moment later, before anything is painted
         void this.renderRoot.querySelector('sh-number')?.updateComplete.then(() => this.#place());
     }
@@ -176,18 +307,18 @@ export class LevelBar extends ShElement {
         if (!card || !at || !stage) return;
         const room = stage.clientHeight - 2 * EDGE;
         card.style.maxHeight = `${room}px`;
-        card.style.top = `${Math.max(EDGE - this.offsetTop, Math.min(at.offsetTop - EDGE, room + EDGE - this.offsetTop - card.offsetHeight))}px`;
+        card.style.top = `${Math.max(EDGE - this.offsetTop, Math.min(at.offsetTop - (at.parentElement?.scrollTop ?? 0) - EDGE, room + EDGE - this.offsetTop - card.offsetHeight))}px`;
     }
-    #enter(place: Place, e: MouseEvent): void {
+    #look(place: Place, e: MouseEvent): void {
         const store = this.editor.store, mouse = (e as PointerEvent).pointerType === 'mouse', at = store.doc.rooms[place.id] ?? store.doc.zones[place.id];
         store.setHover(null);
         // the pointer lies on the list still: the next room is one click away. Under a finger it would cover what one came to see
         this.#close();
         this.peek = mouse && at ? at.levelId : null;
-        // with the keys one goes on from the storey; the space bar and the arrows of the walk are not for this row
+        // with the keys one goes on from the storey
         if (e.detail === 0) this.#level(at?.levelId)?.focus();
         else (e.currentTarget as HTMLElement).blur();
-        this.editor.stepInto(place.id);
+        showPlace(this.editor, place.id);
     }
     #rows(): HTMLElement[] {
         return [...this.renderRoot.querySelectorAll<HTMLElement>('.place')];
@@ -198,11 +329,12 @@ export class LevelBar extends ShElement {
     #level(id: Id | undefined): HTMLElement | undefined {
         return [...this.renderRoot.querySelectorAll<HTMLElement>('.level')].find(x => x.dataset['level'] === id);
     }
-    /** ← from a storey into its rooms, ↑ ↓ among them, → back. */
+    /** ← from a storey into its rooms, ↑ ↓ among them, → back; the other way round where they open to the right. */
     #key(e: KeyboardEvent): void {
         const at = e.composedPath()[0] as HTMLElement, level = at.dataset['level'];
+        const [into, out] = this.#right ? ['ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowRight'];
         if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-        if (level !== undefined && e.key === 'ArrowLeft') {
+        if (level !== undefined && e.key === into) {
             clearTimeout(this.#timer);
             if (!this.open) {
                 this.peek = level;
@@ -212,7 +344,7 @@ export class LevelBar extends ShElement {
         } else if (at.classList.contains('place') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             const all = this.#rows();
             all[(all.indexOf(at) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-        } else if (at.classList.contains('place') && e.key === 'ArrowRight') {
+        } else if (at.classList.contains('place') && e.key === out) {
             this.#level(this.renderRoot.querySelector<HTMLElement>('.card')?.dataset['of'])?.focus();
             if (!this.open) this.#close();
         } else return;
@@ -222,6 +354,7 @@ export class LevelBar extends ShElement {
     }
     /** The card of the current storey with its name ready to be typed over. */
     rename(): void {
+        if (getPrefs().levelBarFolded) this.#fold(false);
         if (!this.open) this.#show();
         void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLInputElement>('#level-name')?.select());
     }
@@ -276,6 +409,7 @@ export class LevelBar extends ShElement {
     #places(level: Level) {
         const {store, settings} = this.editor, all = placesOn(store.doc, level.id), walking = settings.camera === 'walk';
         if (!all.length) return html`<div class="none">${t('ui.insp.norooms')}</div>`;
+        const here = (x: Place) => x.id === (walking ? this.#here : this.#shown);
         const light = (x: Place | null) => {
             // from outside one sees which room is meant, where its storey is shown
             const kind = x && (store.doc.rooms[x.id] ? 'room' : 'zone');
@@ -283,9 +417,9 @@ export class LevelBar extends ShElement {
         };
         return html`<div class="places scroll ${all.length < 3 ? 'few' : ''}">${all.map((x, i) => html`
             ${x.outside && !all[i - 1]?.outside && i > 0 ? html`<div class="outside">${t('ui.level.outside')}</div>` : nothing}
-            <button class="place" data-place=${x.id} aria-current=${walking && x.id === this.#here ? 'location' : nothing} @click=${(e: MouseEvent) => this.#enter(x, e)}
+            <button class="place" data-place=${x.id} aria-current=${here(x) ? (walking ? 'location' : 'true') : nothing} @click=${(e: MouseEvent) => this.#look(x, e)}
                 @pointerenter=${() => light(x)} @pointerleave=${() => light(null)}>
-                <sh-icon name=${walking && x.id === this.#here ? 'walk' : 'enter'} size="16"></sh-icon><span class="grow">${x.name}</span><span class="num muted">${fmtArea(x.area)}</span></button>`)}</div>`;
+                ${walking && here(x) ? html`<sh-icon name="walk" size="16"></sh-icon>` : nothing}<span class="grow">${x.name}</span><span class="num muted">${fmtArea(x.area)}</span></button>`)}</div>`;
     }
 
     override render() {
@@ -298,27 +432,36 @@ export class LevelBar extends ShElement {
         const {eye} = this.editor;
         this.#here = eye && placeAt(d, store.levelId, eye.p);
         const fmt = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toLocaleString(lang, {minimumFractionDigits: 2, maximumFractionDigits: 2})} m`;
-        return html`
-            <button class="roof" aria-pressed=${settings.showRoof} data-tip=${t(settings.showRoof ? 'ui.level.roof.off' : 'ui.level.roof')} data-tip-side="left" aria-label=${t('ui.level.roof')}
+        const side = this.#right ? 'right' : 'left', folded = getPrefs().levelBarFolded;
+        this.toggleAttribute('folded', folded);
+        // the arrows are its own, on a walk too
+        const grip = html`<button class="mover" data-keys aria-label=${t('ui.level.bar.grip')} data-tip=${t('ui.level.bar.grip.tip')} data-tip-side=${side} @pointerdown=${this.#take} @keydown=${this.#gripKey}
+            @dblclick=${() => setPrefs({levelBar: null})}><i></i><i></i><i></i></button>`;
+        const lock = html`<button class="lock" aria-pressed=${settings.locked} aria-label=${t('lock.on')} data-tip="${t(settings.locked ? 'lock.off' : 'lock.on')}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side=${side}
+                @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${settings.locked ? 'lock' : 'unlock'} size="18"></sh-icon></button>`;
+        if (folded) return html`${grip}<button class="now" aria-expanded="false" aria-label=${t('ui.level.bar.current', {name: current?.name ?? ''})} data-tip=${t('ui.level.bar.unfold')} data-tip-side=${side}
+            @click=${(e: MouseEvent) => this.#fold(false, e)}><span>${current?.name}</span><sh-icon name="chevron-down" size="14"></sh-icon></button>${settings.locked ? lock : nothing}`;
+        return html`${grip}
+            <button class="roof" aria-pressed=${settings.showRoof} data-tip=${t(settings.showRoof ? 'ui.level.roof.off' : 'ui.level.roof')} data-tip-side=${side} aria-label=${t('ui.level.roof')}
                 @click=${() => this.editor.set({showRoof: !settings.showRoof})}>
                 <svg viewBox="0 0 36 16"><path class="a" d="M1.5 13.500h4.500L18 3l12 10.500h4.500"/></svg></button>
-            <button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side="left" aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
+            <button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side=${side} aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
                 <sh-icon name="plus" size="16"></sh-icon></button>
-            <div role="radiogroup" aria-label=${t('ui.view.levels')} style="display: contents">
+            <div class="levels" role="radiogroup" aria-label=${t('ui.view.levels')}>
             ${levels.map((l, i) => html`
                 ${i > 0 && l.elevation < -0.01 && levels[i - 1]!.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}
                 <button class="level" role="radio" data-level=${l.id} aria-checked=${l.id === store.levelId} aria-label="${l.name}, ${fmt(l.elevation)}" aria-haspopup=${l.id === store.levelId ? 'dialog' : nothing} aria-expanded=${l.id === shown?.id}
-                    @click=${(e: MouseEvent) => this.#press(l, e)} @contextmenu=${(e: MouseEvent) => this.#menu(l, e)}>${l.id === store.levelId ? html`<sh-icon class="hint" name="chevron-left" size="12"></sh-icon>` : nothing}${levelCode(l.name)}</button>
+                    @click=${(e: MouseEvent) => this.#press(l, e)} @contextmenu=${(e: MouseEvent) => this.#menu(l, e)}>${l.id === store.levelId ? html`<sh-icon class="hint" name="chevron-${side}" size="12"></sh-icon>` : nothing}${levelCode(l.name)}</button>
                 ${i === levels.length - 1 && l.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}`)}
             </div>
-            <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side="left" aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
+            <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side=${side} aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
                 <sh-icon name="plus" size="16"></sh-icon></button>
-            ${built ? html`<button class="whole" aria-pressed=${whole} aria-label=${t('ui.view.whole')} data-tip="${t('ui.view.whole')}  ${shortcutLabel('Shift+Home', lang)}" data-tip-side="left"
+            ${built ? html`<button class="whole" aria-pressed=${whole} aria-label=${t('ui.view.whole')} data-tip="${t('ui.view.whole')}  ${shortcutLabel('Shift+Home', lang)}" data-tip-side=${side}
                 @click=${() => { this.#close(); this.editor.run('view.whole'); }}><sh-icon name="whole" size="20"></sh-icon></button>` : nothing}
-            ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side="left"
+            ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side=${side}
                 @click=${() => this.editor.fan()}><sh-icon name="layers" size="18"></sh-icon></button>` : nothing}
-            ${built || settings.locked ? html`<button class="lock" aria-pressed=${settings.locked} aria-label=${t('lock.on')} data-tip="${t(settings.locked ? 'lock.off' : 'lock.on')}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side="left"
-                @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${settings.locked ? 'lock' : 'unlock'} size="18"></sh-icon></button>` : nothing}
+            ${built || settings.locked ? lock : nothing}
+            <button class="fold" aria-expanded="true" aria-label=${t('ui.level.bar.fold')} data-tip=${t('ui.level.bar.fold')} data-tip-side=${side} @click=${(e: MouseEvent) => this.#fold(true, e)}><sh-icon name="chevron-up" size="14"></sh-icon></button>
             ${shown && !this.open ? html`<div class="card" role="group" aria-label=${t('ui.level.rooms', {name: shown.name})} data-of=${shown.id}>
                 <div class="title"><b>${shown.name}</b><span class="num muted">${fmt(shown.elevation)}</span></div>${this.#places(shown)}</div>` : nothing}
             ${this.open && current ? html`<div class="pop card" role="dialog" aria-label=${current.name} data-of=${current.id}>

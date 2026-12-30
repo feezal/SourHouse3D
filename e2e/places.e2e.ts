@@ -1,4 +1,4 @@
-// Into a room with one click: from the list that slides out beside the storeys, from the inspector, the menu and the search.
+// A room with one click: from the list that slides out beside the storeys and from the search one looks at it from obliquely above; from the inspector and the menu one steps into it.
 import {expect, test, type Page} from '@playwright/test';
 
 type View = HTMLElementTagNameMap['sh-view3d'];
@@ -25,6 +25,25 @@ const settled = async (page: Page) => {
     await expect.poll(async () => { const now = JSON.stringify(await eye(page)), same = now === last; last = now; return same; }, {intervals: [250], timeout: 15_000}).toBe(true);
 };
 const setting = (page: Page, key: 'camera' | 'layout' | 'levels') => page.evaluate(k => window.sourhouse.editor.settings[k], key);
+/** the room whose middle is in the middle of what is free of the picture, seen from outside; and how steeply (degrees) */
+const looksAt = (page: Page, name: string) => page.locator('sh-view3d').evaluate((v: View, name) => {
+    const {store, settings} = window.sourhouse.editor, d = store.doc;
+    const place = [...Object.values(d.rooms), ...Object.values(d.zones)].find(r => r.name === name)!, y = d.levels.find(l => l.id === place.levelId)!.elevation;
+    const {rig} = v, r = v.getBoundingClientRect(), at = rig.position.clone();
+    const corners = place.polygon.map(p => at.set(p.x, y, p.y).project(rig.camera)).map(q => [r.x + (q.x + 1) / 2 * r.width, r.y + (1 - q.y) / 2 * r.height] as const);
+    return {
+        storey: store.levelId === place.levelId, camera: settings.camera, levels: settings.levels, steep: -rig.pitch * 180 / Math.PI,
+        inView: corners.every(([x, y]) => x > r.x && x < r.right && y > r.y && y < r.bottom),
+        beside: (els => corners.every(([x, y]) => els.every(b => x < b.x || x > b.right || y < b.y || y > b.bottom)))([...document.querySelector('sh-app')!.shadowRoot!.querySelector('sh-level-bar')!.shadowRoot!.querySelectorAll('.card')].map(e => e.getBoundingClientRect())),
+    };
+}, name);
+async function sees(page: Page, name: string): Promise<void> {
+    await settled(page);
+    const s = await looksAt(page, name);
+    expect(s, name).toMatchObject({storey: true, camera: 'orbit', levels: 'current', inView: true, beside: true});
+    expect(s.steep).toBeGreaterThan(30);
+    expect(s.steep).toBeLessThan(75);
+}
 /** the room one stands in, or null when nobody walks */
 const inside = (page: Page) => page.evaluate(async () => {
     const {placeAt} = await import(/* @vite-ignore */ '/src/ui/places.ts' as string) as {placeAt(d: unknown, l: string, p: unknown): string | null};
@@ -38,7 +57,7 @@ const place = (page: Page, name: string) => page.locator('sh-level-bar .place', 
 test('the pointer rests on a storey and its rooms slide out; passing by shows nothing', async ({page}) => {
     const errors = await start(page);
     await settled(page);
-    const before = await eye(page), bar = (await page.locator('sh-level-bar').boundingBox())!;
+    const bar = (await page.locator('sh-level-bar').boundingBox())!;
     // up and down across the bar, without a stop
     await page.evaluate(() => {
         const root = document.querySelector('sh-app')!.shadowRoot!.querySelector('sh-level-bar')!.shadowRoot!;
@@ -53,35 +72,69 @@ test('the pointer rests on a storey and its rooms slide out; passing by shows no
     await level(page, 'DG').hover();
     await expect(card(page)).toBeVisible();
     expect(await page.evaluate(() => window.sourhouse.editor.store.levelId === window.sourhouse.editor.store.doc.levels[0]!.id)).toBe(true);
+    const doc = () => page.evaluate(() => { const {store} = window.sourhouse.editor; return [JSON.stringify(store.doc), store.canUndo] as const; }), was = await doc();
     await place(page, 'Eltern').click();
-    await settled(page);
-    expect([await setting(page, 'camera'), await inside(page)]).toEqual(['walk', 'Eltern']);
-    // the list is still there: on with one click each, and it says where one is
-    await expect(place(page, 'Eltern')).toHaveAttribute('aria-current', 'location');
+    await sees(page, 'Eltern');
+    // the list is still there: on with one click each, and it says what one looks at
+    await expect(place(page, 'Eltern')).toHaveAttribute('aria-current', 'true');
     await place(page, 'Bad').click();
-    await settled(page);
-    expect(await inside(page)).toBe('Bad');
+    await sees(page, 'Bad');
     await expect(page.locator('sh-level-bar [aria-current]')).toHaveCount(1);
-    await expect(place(page, 'Bad')).toHaveAttribute('aria-current', 'location');
+    await expect(place(page, 'Bad')).toHaveAttribute('aria-current', 'true');
     await level(page, 'EG').hover();
+    // the second click while it still travels to the first
+    await place(page, 'Arbeiten').click();
     await place(page, 'Diele').click();
-    await settled(page);
-    expect(await inside(page)).toBe('Diele');
+    await sees(page, 'Diele');
+    await place(page, 'Terrasse').click();
+    await sees(page, 'Terrasse');
+    expect(await doc()).toEqual(was);
     await page.mouse.move(200, 400);
     await expect(card(page)).toHaveCount(0);
-    // W walks, it is no wall
-    const stood = await eye(page);
-    await page.keyboard.down('w');
-    await page.waitForTimeout(500);
-    await page.keyboard.up('w');
-    await settled(page);
-    const went = await eye(page);
-    expect(Math.hypot(went[0]! - stood[0]!, went[2]! - stood[2]!)).toBeGreaterThan(0.2);
-    await page.keyboard.press('Escape');
-    await settled(page);
-    expect(await setting(page, 'camera')).toBe('orbit');
-    (await eye(page)).forEach((v, i) => expect(v).toBeCloseTo(before[i]!, 2));
     expect(errors).toEqual([]);
+});
+
+test('one turns around the room one looks at, and a hand on the picture stops the way there', async ({page}) => {
+    await start(page);
+    await level(page, 'DG').hover();
+    await place(page, 'Kind 1').click();
+    await sees(page, 'Kind 1');
+    const middle = () => page.locator('sh-view3d').evaluate((v: View) => {
+        const d = window.sourhouse.editor.store.doc, r = Object.values(d.rooms).find(r => r.name === 'Kind 1')!, n = r.polygon.length;
+        const q = v.rig.position.clone().set(r.polygon.reduce((a, p) => a + p.x, 0) / n, d.levels.find(l => l.id === r.levelId)!.elevation, r.polygon.reduce((a, p) => a + p.y, 0) / n).project(v.rig.camera);
+        return [q.x, q.y] as const;
+    });
+    const a = await middle(), before = await eye(page);
+    // begun beside the house, on the lawn
+    const view = (await page.locator('sh-view3d').boundingBox())!;
+    await page.mouse.move(view.x + view.width - 200, view.y + view.height - 20);
+    await page.mouse.down({button: 'right'});
+    await page.mouse.move(view.x + view.width - 420, view.y + view.height - 20, {steps: 6});
+    await page.waitForTimeout(150);
+    await page.mouse.up({button: 'right'});
+    await settled(page);
+    const b = await middle(), after = await eye(page);
+    expect(Math.abs(after[3]! - before[3]!)).toBeGreaterThan(0.6);
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(0.25);
+
+    await level(page, 'DG').hover();
+    await place(page, 'Bad').click();
+    await page.mouse.move(view.x + 400, view.y + 300);
+    await page.mouse.down();
+    const held = await eye(page);
+    await page.waitForTimeout(600);
+    expect(await eye(page)).toEqual(held);
+    await page.mouse.up();
+});
+
+test('from the walk one goes outside and looks at the room from there', async ({page}) => {
+    await start(page);
+    await page.evaluate(() => { const {editor} = window.sourhouse; editor.stepInto(Object.values(editor.store.doc.rooms).find(r => r.name === 'Bad')!.id); });
+    await settled(page);
+    expect(await inside(page)).toBe('Bad');
+    await level(page, 'EG').hover();
+    await place(page, 'Arbeiten').click();
+    await sees(page, 'Arbeiten');
 });
 
 test('choosing a storey is as quick as before, and a click on it again shows its measures with the rooms', async ({page}) => {
@@ -109,8 +162,9 @@ test('with the keys: left into the rooms, down, Enter; on a walk the open list h
     await page.keyboard.press('ArrowDown');
     expect(await focused()).toBe('Diele');
     await page.keyboard.press('Enter');
+    await sees(page, 'Diele');
+    await page.evaluate(() => { const {editor} = window.sourhouse; editor.stepInto(Object.values(editor.store.doc.rooms).find(r => r.name === 'Diele')!.id); });
     await settled(page);
-    expect(await inside(page)).toBe('Diele');
     const stood = await eye(page);
     await page.keyboard.press('Enter');
     await expect.poll(focused).toBe('Diele');
@@ -131,10 +185,7 @@ test('from the plan: by search, by the inspector and by the menu; also with the 
     await expect(page.locator('sh-palette .row').first()).toContainText('Dachgeschoss');
     await page.keyboard.press('Enter');
     await expect.poll(() => setting(page, 'layout')).toBe('3d');
-    await settled(page);
-    expect(await inside(page)).toBe('Eltern');
-    await page.keyboard.press('Escape');
-    expect(await setting(page, 'layout')).toBe('2d');
+    await sees(page, 'Eltern');
 
     await page.evaluate(() => {
         const {editor} = window.sourhouse;
@@ -156,24 +207,24 @@ test('from the plan: by search, by the inspector and by the menu; also with the 
     await page.evaluate(() => window.sourhouse.editor.setLocked(true));
     await level(page, 'EG').hover();
     await place(page, 'Terrasse').click();
-    await settled(page);
-    expect(await inside(page)).toBe('Terrasse');
+    await sees(page, 'Terrasse');
     expect(await page.evaluate(() => window.sourhouse.editor.locked)).toBe(true);
 });
 
 test('who wants less motion is there at once', async ({page}) => {
     await page.emulateMedia({reducedMotion: 'reduce'});
     await start(page);
-    await page.evaluate(() => { const {editor} = window.sourhouse; editor.stepInto(Object.values(editor.store.doc.rooms).find(r => r.name === 'Bad')!.id); });
+    await level(page, 'DG').hover();
+    await place(page, 'Bad').click();
     const a = await eye(page);
     await page.waitForTimeout(500);
     expect(await eye(page)).toEqual(a);
-    expect(await inside(page)).toBe('Bad');
+    await sees(page, 'Bad');
 });
 
 test.describe('on a phone', () => {
     test.use({viewport: {width: 360, height: 640}, hasTouch: true, isMobile: true});
-    test('a tap on the chosen storey opens the rooms, a tap goes in; many storeys and rooms fit', async ({page}) => {
+    test('a tap on the chosen storey opens the rooms, a tap shows one; many storeys and rooms fit', async ({page}) => {
         const errors = await start(page);
         await page.locator('sh-app nav [data-tab="3d"]').tap();
         await level(page, 'DG').tap();
@@ -185,11 +236,7 @@ test.describe('on a phone', () => {
         await place(page, 'Eltern').tap();
         // out of the way of what one came to see
         await expect(card(page)).toHaveCount(0);
-        await settled(page);
-        expect(await inside(page)).toBe('Eltern');
-        await page.locator('sh-view3d .walk').tap();
-        await settled(page);
-        expect(await setting(page, 'camera')).toBe('orbit');
+        await sees(page, 'Eltern');
 
         // from the panel of a room, which then makes way
         await page.evaluate(() => { const {store} = window.sourhouse.editor; store.select([{kind: 'room', id: Object.values(store.doc.rooms).find(r => r.name === 'Bad')!.id}]); });

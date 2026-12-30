@@ -7,6 +7,7 @@ import type {StoreEvent} from '../model/store.ts';
 import {onLanguage} from '../i18n/index.ts';
 import type {Finish} from '../model/types.ts';
 import type {LengthUnit} from './parse.ts';
+import type {Spot} from './spot.ts';
 import type {Layout, Sizes} from './dock.ts';
 import type {Side} from './widths.ts';
 
@@ -171,12 +172,15 @@ export interface Prefs {
     /** where the panels stand, if they were moved, and how they share that place */
     dock: Layout | null;
     dockSizes: Sizes;
+    /** where the storey bar stands, if it was moved, and whether it is folded */
+    levelBar: Spot | null;
+    levelBarFolded: boolean;
     recentFinishes: Finish[];
     recentItems: string[];
     welcomed: boolean;
 }
 const PREFS_KEY = 'sh.ui';
-const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, widths: {}, dock: null, dockSizes: {}, recentFinishes: [], recentItems: [], welcomed: false};
+const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, widths: {}, dock: null, dockSizes: {}, levelBar: null, levelBarFolded: false, recentFinishes: [], recentItems: [], welcomed: false};
 let prefs: Prefs = {...DEFAULT_PREFS};
 try {
     prefs = {...DEFAULT_PREFS, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>)};

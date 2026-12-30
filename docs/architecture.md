@@ -110,9 +110,14 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
   the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of
   their mesh; ways are searched over all of it (`wayOver`). Where it does not go on, a line says why, and the storey buttons put one into a room of another storey.
-- **Into a room with one click** (`Editor.stepInto`): the storey bar slides out the rooms of a storey, and of the garden what has a name (`ui/places.ts`; shafts nobody named are left out); the search, the inspector and
-  the menu lead there too. It is the walk, begun in that room, so one leaves it as ever and has the view from before. `view3d/arrive.ts` chooses the place: free floor with headroom, no stair and no stairwell, along the
-  longest view, with a window in the picture and near a door where it can be had; in the garden the eyes are on the house.
+- **A room with one click** (`ui/places.ts`, `showPlace`): the storey bar slides out the rooms of a storey, and of the garden what has a name (shafts nobody named are left out); the search finds them too. The storey is cut open
+  and the ordinary camera travels to where most of the room is seen from obliquely above. `view3d/overview.ts` (pure) tries directions and slopes: the whole outline has to fit into the part of the picture nothing lies over
+  (`Editor.floating` says what does), and what counts is how much of floor and furniture is hidden behind walls that do not give way, tall furniture, stairs, dormers and trees; steeper only where that shows clearly more, and of
+  equal views the one that turns least. `HouseScene.sight` describes the room for it. Afterwards one turns around the room.
+- **The storey bar floats** over the drawing and is moved at its grip with the same carrying as the panels (`ui/carry.ts`). `ui/spot.ts` (pure) keeps it by the corner it is nearest to, inside the drawing whatever the window, the panels or
+  a phone's sheet leave of it, and says to which side its list opens. Place and folding belong to the device, like the arrangement of the panels, and go back with it. On a phone it always comes to rest at the left or right edge.
+- **Into a room on foot** (`Editor.stepInto`, from the inspector and the menu): the walk, begun in that room, so one leaves it as ever and has the view from before. `view3d/arrive.ts` chooses the place: free floor with headroom,
+  no stair and no stairwell, along the longest view, with a window in the picture and near a door where it can be had; in the garden the eyes are on the house.
 - **The desktop application is the same page.** Its main process answers `/api/…` in the words of the optional server, and hands files over as numbers, not paths; the page asks in the same way everywhere. `__DESKTOP__` drops `src/desktop/`
   from every other build. See [desktop.md](desktop.md).
 - **Own project file:** `.sourhouse` = ZIP with `home.json` and `assets/`.

@@ -11,7 +11,9 @@ import {beamOf} from '../catalog/projection.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import type {MeshData} from '../geom/mesh.ts';
 import {openingPlace} from '../geom/openings.ts';
-import {leftOf, lerp, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
+import {isIndoors, levelRooms} from '../geom/rooms.ts';
+import {stairLayoutOf} from '../geom/stairs.ts';
+import {boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
 import {DEFAULTS} from '../model/doc.ts';
 import type {EntityRef, HomeDoc, Id, Level, Wall} from '../model/types.ts';
 import type {Pane} from './daylight.ts';
@@ -23,9 +25,8 @@ import {BODY, covers, footprint, type Print} from './nav.ts';
 import {Crowd, Geometries, geometryOf, refill} from './crowd.ts';
 import {capOf, clipBelow, topOf, type Segment} from './cut.ts';
 import type {Look, MaterialLibrary} from './materials.ts';
+import {CUT, hides, LOW, roomsBeside, type Block, type Fence, type Sight} from './overview.ts';
 
-/** what is left of a wall that is out of the way, and where `cut` cuts */
-const LOW = 0.2, CUT = 1.2;
 const LIFT = 3.6;
 
 interface Entry {
@@ -351,22 +352,55 @@ export class HouseScene {
             pointInPolygon(mid, r.footprint) || r.footprint.some((p, i) => nearestOnSegment(mid, p, r.footprint[(i + 1) % r.footprint.length]!).d < wall.thickness)));
     }
     #inTheWay(doc: HomeDoc, w: WallState, camera: Vector3, lift: number): boolean {
-        // at eye level one looks at the walls, not over them
-        if (camera.y < w.top + lift + (w.away ? 0.1 : 0.5)) return false;
-        const {a, b, thickness} = w.wall;
-        const n = leftOf(norm(sub(b, a))), mid = lerp(a, b, 0.5);
-        const to = {x: camera.x - mid.x, y: camera.z - mid.y};
-        const side = (to.x * n.x + to.y * n.y) / (Math.hypot(to.x, to.y) || 1);
-        // nearly edge on: stay as it is instead of flickering
-        if (Math.abs(side) < 0.1) return w.away;
-        const d = -Math.sign(side) * (thickness / 2 + 0.12);
-        const rooms = Object.values(doc.rooms).filter(r => r.levelId === w.level.id && r.auto);
-        // a room behind a short piece of it (a porch at the long side) is no reason to take the whole wall away
-        const hides = [0.1, 0.3, 0.5, 0.7, 0.9].filter(t => {
-            const q = lerp(a, b, t), p = {x: q.x + n.x * d, y: q.y + n.y * d};
-            return rooms.some(r => pointInPolygon(p, r.polygon));
+        return hides(w.wall, () => roomsBeside(w.wall, Object.values(doc.rooms).filter(r => r.levelId === w.level.id && r.auto).map(r => r.polygon)), w.top + lift, camera, w.away);
+    }
+    /** What one needs to know to look for the best view of a room or a part of the garden: the walls and the things around it, as they are when its storey is cut open. */
+    sight(id: Id): Sight | null {
+        const doc = this.#editor.store.doc, s = this.#editor.settings, place = doc.rooms[id] ?? doc.zones[id], level = doc.levels.find(l => l.id === place?.levelId);
+        if (!place || !level) return null;
+        const room = doc.rooms[id], indoors = !!room && isIndoors(doc, room), floor = level.elevation;
+        const auto = Object.values(doc.rooms).filter(r => r.levelId === level.id && r.auto).map(r => r.polygon);
+        const walls: Fence[] = [...this.#walls.values()].filter(w => w.level === level && !w.wall.hidden).map(w => {
+            const open = !this.#covered(w);
+            return {
+                a: w.wall.a, b: w.wall.b, thickness: w.wall.thickness, z0: floor + Math.min(w.wall.base ?? 0, w.wall.baseB ?? w.wall.base ?? 0), top: w.top, stands: open && s.wallView === 'cut' ? Math.min(w.top, floor + CUT) : w.top,
+                beside: open && s.wallView === 'auto' ? roomsBeside(w.wall, auto) : null,
+            };
         });
-        return hides.length >= 3;
+        const without = indoors ? [] : levelRooms(doc, level.id).exteriors, blocks: Block[] = [], pieces: Block[] = [];
+        if (s.showFurniture) for (const i of Object.values(doc.items)) {
+            const type = itemType(i.type), z0 = (doc.levels.find(l => l.id === i.levelId)?.elevation ?? floor) + i.elevation;
+            // a tree reaches past the storey it stands on; what hangs on a wall goes with it
+            if ((i.levelId !== level.id && (z0 > floor || z0 + i.h < floor + 0.3)) || i.hidden || (type?.mount === 'wall' && i.elevation > 0.9) || i.h < 0.06) continue;
+            const here = i.levelId === level.id && type?.mount !== 'ceiling' && pointInPolygon(i, place.polygon) && !without.some(r => pointInPolygon(i, r));
+            // under a crown and under a sunshade one sees through
+            const from = /^tree-/.test(i.type) ? 0.25 : /^parasol/.test(i.type) ? 0.75 : /^(pergola|carport)/.test(i.type) ? 0.9 : 0, k = /^tree-/.test(i.type) ? 0.75 : 1;
+            (here ? pieces : blocks).push({x: i.x, y: i.y, hw: (i.w / 2) * k, hd: (i.d / 2) * k, rotation: i.rotation, z0: z0 + from * i.h, z1: z0 + i.h});
+        }
+        for (const x of Object.values(doc.stairs)) if (x.levelId === level.id && !x.hidden) for (const step of stairLayoutOf(doc, x).steps) {
+            const b = boundsOf(step.polygon);
+            if (b) blocks.push({x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, hw: (b.maxX - b.minX) / 2, hd: (b.maxY - b.minY) / 2, rotation: 0, z0: step.z - 0.3, z1: step.z});
+        }
+        for (const b of Object.values(doc.barriers)) {
+            if (b.levelId !== level.id || b.hidden || (b.kind !== 'hedge' && b.kind !== 'fence')) continue;
+            b.points.forEach((p, i) => {
+                const q = b.points[i + 1] ?? (b.closed ? b.points[0] : undefined);
+                if (q) walls.push({a: p, b: q, thickness: b.kind === 'hedge' ? 0.5 : 0.1, z0: floor + b.elevation, top: floor + b.elevation + b.height, stands: floor + b.elevation + b.height, beside: null});
+            });
+        }
+        // the roof is only a hint there, the windows in it are not
+        for (const [kind, all] of [['dormer', doc.dormers], ['roofWindow', doc.roofWindows]] as const) for (const x of Object.values(all)) {
+            const box = this.bounds([{kind, id: x.id}]);
+            if (box.isEmpty()) continue;
+            const c = box.getCenter(new Vector3()), h = box.getSize(new Vector3()).multiplyScalar(0.5);
+            blocks.push({x: c.x, y: c.z, hw: h.x, hd: h.z, rotation: 0, z0: box.min.y, z1: box.max.y});
+        }
+        const {groundElevation: y} = doc.site, deep = new Set(doc.levels.filter(l => l.elevation < y - 0.5).map(l => l.id));
+        const rooms = Object.values(doc.rooms).filter(r => deep.has(r.levelId)), around = Object.values(doc.walls).filter(w => deep.has(w.levelId));
+        return {
+            outline: place.polygon, without, floor, above: floor + (indoors ? level.height + 0.5 : 2.5), height: indoors ? Math.min(1.8, level.height) : 0, walls, blocks, pieces,
+            ...(deep.has(level.id) ? {ground: {y, open: p => rooms.some(r => pointInPolygon(p, r.polygon)) || around.some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2)}} : {}),
+        };
     }
 
     /** The camera is in a room, under its ceiling: then there is something over it, whatever is chosen for the view from above. */

@@ -94,6 +94,8 @@ export class Editor {
     toast: Toast | null = null;
     /** asks the 3D view (and the plan) to move there; set, then emitted as 'camera' */
     cameraRequest: {to: 'fit' | 'top' | 'selection' | 'north' | 'south' | 'east' | 'west' | 'room'; id?: Id; /** asked for by hand: asked twice in a row, the plan shows everything there is */ press?: boolean} | null = null;
+    /** What floats over the views and asks not to be looked through (window coordinates): a view that has to show something shows it beside. `brief`: also what is open only for the moment. */
+    readonly floating = new Set<(brief: boolean) => readonly DOMRect[]>();
     /** what the view has to say in the hint line, instead of the tool */
     viewHint: string | null = null;
     /** the last pointer position over a view, for the HUD and for pasting */

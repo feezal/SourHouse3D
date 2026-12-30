@@ -6,7 +6,7 @@ import {language, t} from '../i18n/index.ts';
 import {ShElement, controls, shortcutLabel} from './base.ts';
 import {commands} from './commands.ts';
 import {chooseFinish} from './painting.ts';
-import {placesOn} from './places.ts';
+import {placesOn, showPlace} from './places.ts';
 import {placeItem} from './start.ts';
 import './icons.ts';
 
@@ -57,7 +57,7 @@ export class Palette extends ShElement {
         }
         const {doc} = editor.store;
         for (const l of doc.levels) for (const x of placesOn(doc, l.id)) {
-            out.push({group: 'ui.search.places', label: x.name, hay: `${x.name} ${l.name} ${t('view.enter')} ${t('view.enter.words')}`, icon: 'enter', hint: l.name, run: () => editor.stepInto(x.id)});
+            out.push({group: 'ui.search.places', label: x.name, hay: `${x.name} ${l.name} ${t('ui.search.places.words')}`, icon: 'cube', hint: l.name, run: () => showPlace(editor, x.id)});
         }
         for (const x of offeredTypes(doc)) {
             out.push({group: 'ui.search.items', label: x.name[lang], hay: `${x.name.de} ${x.name.en} ${x.keywords?.join(' ') ?? ''} ${x.id}`, icon: 'item',

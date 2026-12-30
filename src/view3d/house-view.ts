@@ -2,7 +2,7 @@
 import {LitElement, css, html, nothing, render, svg} from 'lit';
 import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Ray, Vector3} from 'three';
 import type {Editor, EditorEvent, Settings} from '../app/editor.ts';
-import {DEG} from '../geom/vec.ts';
+import {DEG, pointInPolygon} from '../geom/vec.ts';
 import {onLanguage, t} from '../i18n/index.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import type {HouseModel, Part} from '../build/types.ts';
@@ -24,6 +24,7 @@ import {MaterialLibrary} from './materials.ts';
 import type {PlacedChip} from '../tools/chips.ts';
 import {drawOverlay, Projector, targetAt, type Target} from './overlay.ts';
 import {HouseScene, isHouse, type Hit} from './scene.ts';
+import {freePart, overviewOf} from './overview.ts';
 import {Picture, type PictureOptions} from './picture.ts';
 import {halton, Stage} from './stage.ts';
 import './strings.ts';
@@ -47,6 +48,8 @@ const SLOW = 42;
 const FANNED = -0.36;
 const REFINE = {low: 0, medium: 24, high: 64}, HEAD = 6;
 const SKY_SHARE = 0.4;
+/** to a room and from one to the next (ms) */
+const TRAVEL = 700;
 /** this near (px) a line of the roof is meant; what is small keeps a click on itself */
 const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'roofWindow']);
 
@@ -533,6 +536,7 @@ export class HouseView extends LitElement {
         this.#house.sync();
         this.#untouched = false;
         this.#leaveHome();
+        this.#waiting = false;
         const r = this.rig, north = this.editor.store.doc.site.north * DEG;
         const go = (box: Box3 | readonly Vector3[], yaw: number, pitch: number, margin?: number) => {
             const {pose, focus} = r.frame(box, yaw, pitch, margin);
@@ -556,17 +560,30 @@ export class HouseView extends LitElement {
                 break;
             }
             case 'room': {
-                const s = this.editor.store, room = q.id ? s.doc.rooms[q.id] : undefined;
-                const level = s.doc.levels.find(l => l.id === room?.levelId);
-                if (!room || !level) break;
-                const box = new Box3();
-                for (const p of room.polygon) box.expandByPoint(new Vector3(p.x, level.elevation, p.y));
-                box.max.y += 1;
-                go(box, r.yaw, Math.min(-0.8, r.pitch));
+                // still behind the plan: how large the picture is, is known when it is shown
+                this.#waiting = !this.#width;
+                if (this.#width && q.id) this.#overview(q.id);
                 break;
             }
         }
         this.invalidate();
+    }
+
+    /** a room was asked for while the view was not on the screen */
+    #waiting = false;
+    /** The room one looks at: one turns around it, until the camera is taken somewhere else. */
+    #around: {id: Id; at: Vector3; outline: readonly Pt[]; /** nobody has moved the camera since */ still: boolean} | null = null;
+    /** Obliquely from above, where most of a room is seen. */
+    #overview(id: Id, ms = TRAVEL): void {
+        const sight = this.#house!.sight(id), r = this.rig;
+        if (!sight) return;
+        const own = this.getBoundingClientRect(), over = [...this.editor.floating].flatMap(f => f(true));
+        // compass, sun and the figure
+        for (const x of this.renderRoot.querySelectorAll('.compass, sh-sun, .feet')) over.push(x.getBoundingClientRect());
+        const v = overviewOf(sight, {tan: Math.tan(r.camera.fov * DEG / 2), aspect: r.camera.aspect, free: freePart(own, over)}, r.heading.yaw);
+        r.fly({position: new Vector3(v.eye.x, v.eye.y, v.eye.z), yaw: v.yaw, pitch: v.pitch}, v.focus, ms);
+        const at = new Vector3(v.target.x, v.target.y, v.target.z);
+        this.#around = {id, at, outline: sight.outline, still: true};
     }
 
     // --- pointer -------------------------------------------------------------------------------------------------
@@ -581,6 +598,7 @@ export class HouseView extends LitElement {
     #leaveHome(): void {
         this.#unfanned = null;
         this.#home = false;
+        this.#around = null;
     }
     #lastRay: Ray | null = null;
     #ray(e: {clientX: number; clientY: number}): Ray {
@@ -690,6 +708,8 @@ export class HouseView extends LitElement {
             if (this.#touches.size > 1) return;
         } else if (this.#mode !== 'none') return;
         this.#flushMove();
+        // a hand on the picture holds the camera where it is
+        if (this.#around) this.rig.stop();
         const pointer = this.#pointer(e);
         this.#press = {id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, pointer};
         if (this.#walker!.active) this.#mode = 'look';
@@ -717,9 +737,11 @@ export class HouseView extends LitElement {
         return this.editor.store.isSelected(p.hit.kind, p.hit.id);
     }
     #startTurn(e: {clientX: number; clientY: number}): void {
+        const room = this.#around;
         this.#untouched = false;
         this.#leaveHome();
-        this.rig.startTurn(this.#pivot(e));
+        this.rig.startTurn(room?.at ?? this.#pivot(e));
+        this.#around = room && {...room, still: false};
         this.#mode = 'turn';
     }
 
@@ -888,11 +910,15 @@ export class HouseView extends LitElement {
             this.invalidate();
             return;
         }
-        const now = performance.now();
+        const now = performance.now(), room = this.#around;
         this.#untouched = false;
         this.#leaveHome();
         // one turn of the wheel keeps its point, even while the house moves under the pointer
-        if (now - this.#wheel.t > 220) this.#wheel.at = this.#under(e);
+        if (now - this.#wheel.t > 220) {
+            const at = this.#under(e);
+            this.#wheel.at = room && !pointInPolygon({x: at.x, y: at.z}, room.outline) ? room.at.clone() : at;
+        }
+        this.#around = room && {...room, still: false};
         this.#wheel.t = now;
         this.rig.zoom(-d * (e.ctrlKey ? 0.012 : 0.0019), this.#wheel.at);
         this.invalidate();
@@ -935,6 +961,8 @@ export class HouseView extends LitElement {
             const {yaw, pitch} = this.rig.heading, {pose, focus} = this.rig.frame(this.#whole(), yaw, pitch, this.#margin());
             this.rig.fly(pose, focus, 0);
         }
+        if (this.#waiting) this.#request();
+        else if (other && !this.#walker!.active && this.#around?.still) this.#overview(this.#around.id, 0);
         // at once: waiting for the next frame would show an empty canvas
         this.#draw(performance.now());
     }

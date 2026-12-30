@@ -125,6 +125,8 @@ export class AppShell extends ShElement {
                 openPanel: p => { if (this.panel === p) this.#dock.front('side'); else this.#setPanel(p); }, rename: what => void this.#rename(what),
             });
             this.#share();
+            // on a phone the panels lie over the drawing instead of beside it
+            this.editor.floating.add(() => (PHONE?.matches ? [...this.renderRoot.querySelectorAll('sh-inspector, sh-catalog-panel, sh-materials-panel')].map(x => x.getBoundingClientRect()) : []));
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
@@ -164,6 +166,8 @@ export class AppShell extends ShElement {
         this.#booted = false;
     }
     protected override updated(): void {
+        // a sheet over the drawing, or its end
+        this.renderRoot.querySelector('sh-level-bar')?.settle();
         const main = this.renderRoot.querySelector<HTMLElement>('.main');
         if (main) this.#dock.watch(main);
     }

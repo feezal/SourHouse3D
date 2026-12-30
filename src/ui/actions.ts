@@ -119,6 +119,8 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'view.catalog', label: 'ui.catalog', icon: 'item', group: 'view', checked: () => host.panel() === 'catalog', run: () => host.setPanel('catalog'), show: () => host.openPanel('catalog')},
         {id: 'view.materials', label: 'ui.materials', icon: 'paint', group: 'view', checked: () => host.panel() === 'materials', run: () => host.setPanel('materials'), show: () => host.openPanel('materials')},
         {id: 'view.panels.reset', label: 'dock.reset', words: 'dock.reset.words', icon: 'panel', group: 'view', enabled: () => host.arranged, run: () => host.resetPanels()},
+        {id: 'view.levels.fold', label: 'ui.level.bar.fold', words: 'ui.level.bar.words', icon: 'layers', group: 'view', checked: () => getPrefs().levelBarFolded, run: () => setPrefs({levelBarFolded: !getPrefs().levelBarFolded})},
+        {id: 'view.levels.home', label: 'ui.level.bar.home', words: 'ui.level.bar.words', icon: 'layers', group: 'view', enabled: () => !!getPrefs().levelBar, run: () => setPrefs({levelBar: null})},
         {id: 'view.assistant', label: 'ai.name', words: 'ai.open', icon: 'assistant', group: 'view', shortcut: 'Ctrl+I', checked: () => host.assistant, run: () => host.toggleAssistant()},
         {id: 'edit.rename', label: 'edit.rename', icon: 'edit', shortcut: 'F2', group: 'edit', enabled: () => editor.store.selection.length === 1, run: () => host.rename('selection')},
         {id: 'edit.replace', label: 'edit.replace', words: 'edit.replace.words', icon: 'replace', group: 'object', enabled: () => replaceable(editor).length > 0, run: () => {
