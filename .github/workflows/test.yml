@@ -54,6 +54,18 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: scripts/try-package.sh "$RUNNER_TEMP"/sourhouse3d-*.tgz
 
+  image:
+    name: The container image
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # only release.yml publishes it; but what cannot be built has to show before npm has the version already
+      - run: scripts/try-image.sh
+
   browser:
     name: Browser tests
     if: github.server_url == 'https://github.com'

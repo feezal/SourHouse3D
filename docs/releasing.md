@@ -2,7 +2,7 @@
 
 The version stands in `package.json` and nowhere else; the page (end of the menu at the top right), `sourhouse3d --version` and `/api/status` read it from there.
 
-The first version is `1.0.0-dev.0`. Until then `"private": true` in `package.json` stopped `npm publish` and the release workflow; put back, it does so again.
+The first release is `1.0.0-dev.1` (`-dev.0` came no further than npm). Until then `"private": true` in `package.json` stopped `npm publish` and the release workflow; put back, it does so again.
 
 ## Counting
 
@@ -26,7 +26,7 @@ The first version is `1.0.0-dev.0`. Until then `"private": true` in `package.jso
    It becomes the text of the GitHub release.
 2. `npm version <version> --no-git-tag-version` (changes `package.json` and the lock file), then `npm run check`, `npm run build`, and `npm run test:e2e` on a machine with a graphics
    card: GitHub's have none and run only some of the browser tests (`test:e2e:ci`). *Actions → Desktop application → Run workflow* gives installers to try, without publishing.
-3. Look at what would go out: `npm pack --dry-run`; and try it: `npm pack && scripts/try-package.sh sourhouse3d-<version>.tgz`.
+3. Look at what would go out: `npm pack --dry-run`; and try it: `npm pack && scripts/try-package.sh sourhouse3d-<version>.tgz`. The container image: `scripts/try-image.sh`.
 4. Commit, tag, push the tag: `git tag -a v<version> -m v<version> && git push origin v<version>`.
 
 The tag starts `.github/workflows/release.yml`:

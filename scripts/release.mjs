@@ -58,7 +58,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
         list.push(...problems({pkg, changelog}));
         const {npm} = list.length ? {} : plan(pkg.version), given = process.env.npm_config_tag ?? 'latest';
         if (npm && given !== npm) list.push(`${pkg.version} belongs to the dist-tag "${npm}", not "${given}": npm publish --tag ${npm}`);
-    } else if (what === 'notes') console.log(notes(changelog, pkg.version));
+    } else if (what === 'notes') {
+        // on the page of a release a link to a file of the repository would lead nowhere
+        const files = `${pkg.repository.url.replace(/^git\+|\.git$/g, '')}/blob/v${pkg.version}/`;
+        console.log(notes(changelog, pkg.version).replace(/\]\((?!https?:|#)/g, `](${files}`));
+    }
     else if (what === 'files' && tag) {
         const all = desktopFiles(pkg.version), wanted = process.argv[4] ? all[process.argv[4]] ?? [] : Object.values(all).flat();
         const there = existsSync(tag) ? readdirSync(tag).filter(f => /\.(exe|dmg|zip|AppImage|deb)$/.test(f)) : [];

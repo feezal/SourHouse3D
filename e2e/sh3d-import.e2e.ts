@@ -8,6 +8,11 @@ const ready = async (page: Page) => {
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('sh-app') !== null);
 };
+/** A hint with a button goes after seven seconds. Without a graphics card the first picture of the house takes longer than that, and nobody could press it. */
+const hintsStay = (page: Page) => page.addInitScript(() => {
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((run: () => void, ms?: number) => later(run, ms === 7000 ? 120_000 : ms)) as typeof window.setTimeout;
+});
 const pick = async (page: Page, action: string, name: string, bytes: Uint8Array) => {
     page.once('filechooser', c => void c.setFiles({name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)}));
     await page.evaluate(id => void window.sourhouse.editor.run(id), action);
@@ -17,6 +22,7 @@ const doc = (page: Page) => page.evaluate(() => window.sourhouse.editor.store.do
 test('a Sweet Home 3D home opens, says what it did, and is whole after a reload', async ({page}) => {
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
+    await hintsStay(page);
     await ready(page);
     await pick(page, 'file.import.sh3d', 'Probe.sh3d', sh3d());
     await expect.poll(async () => Object.keys((await doc(page)).walls).length).toBe(6);

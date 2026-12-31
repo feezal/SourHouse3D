@@ -2,9 +2,9 @@
 
 What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
 
-## 1.0.0-dev.0 (2026-12-31)
+## 1.0.0-dev.1 (2026-12-31)
 
-The first version with a number. A development version: the file format may still change, so keep an exported copy of what you care about.
+The first version for everybody, as an application, on npm and as a container image. A development version: the file format may still change, so keep an exported copy of what you care about.
 
 - **An application for Windows, macOS and Linux:** the same program in a window of its own, with real files (`.sourhouse` and `.sourmodel`, double click, recent files), the system's menus, and the
   assistant's key in the system's keyring. It works for itself or connects to your own server. It is not signed yet; the [README](README.md#the-first-start) says how to start it.
@@ -109,3 +109,7 @@ The first version with a number. A development version: the file format may stil
   Whoever is refused while a large house is still on its way (signed out meanwhile, say) gets the answer now instead of a broken connection.
 - **On a server of your own:** installation as an npm package with the command `sourhouse3d`, as a systemd service, as a container, or as plain files on any web server.
 - The version stands at the end of the menu at the top right, with the licences of everything that is built in.
+
+## 1.0.0-dev.0 (2026-12-31)
+
+Only on npm: the container image could not be built, so there was no release. The program is the same as in 1.0.0-dev.1.

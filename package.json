@@ -1,6 +1,6 @@
 {
   "name": "sourhouse3d",
-  "version": "1.0.0-dev.0",
+  "version": "1.0.0-dev.1",
   "description": "Model your own house in 3D: the page and the server for your home network, for the browser on every device (there is a desktop application too)",
   "type": "module",
   "license": "AGPL-3.0-only",

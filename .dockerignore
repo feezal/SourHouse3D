@@ -11,6 +11,12 @@
 !src
 !scripts
 !server
+# what the app gives to other AIs to read
+!docs
+docs/*
+!docs/models
+docs/models/*
+!docs/models/for-ai.md
 server/node_modules
 server/house.mjs
 server/models.mjs
