@@ -4,6 +4,7 @@ import {itemType} from '../catalog/index.ts';
 import {chargerOf, isPlugged} from '../catalog/charging.ts';
 import {CANDLES} from '../catalog/types.ts';
 import {openingSpecs} from '../geom/openings.ts';
+import {foldStair, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
 import {isModelStair, modelStair, removeUnderlay, roofAsRamp, roofToRamp, turnSlope, usualLook} from '../model/commands/index.ts';
@@ -73,6 +74,17 @@ export function registerObjectActions(editor: Editor): void {
         const r = store.selection.length === 1 && store.selection[0]!.kind === 'roof' ? store.doc.roofs[store.selection[0]!.id] : undefined;
         return r && !r.locked && !store.busy ? roofAsRamp(store.doc, r.id) && r.id : null;
     };
+    const ladders = (out?: boolean) => store.selection.flatMap(r => {
+        const s = r.kind === 'stair' ? store.doc.stairs[r.id] : undefined;
+        return s && isFolding(s) && !s.locked && (out === undefined || isFoldedOut(s) !== out) ? [s.id] : [];
+    });
+    const fold = (id: string, out: boolean): Action => ({
+        id, label: id, words: 'stair.fold.words', icon: 'stair-folding', group: 'object', enabled: () => ladders(out).length > 0,
+        run: () => {
+            const ids = ladders(out);
+            store.update(t(id), d => { for (const x of ids) foldStair(d.stairs[x]!, out); });
+        },
+    });
     editor.registerAction(
         plugs('charger.plug', true), plugs('charger.unplug', false),
         turn('ramp.turn', 180), turn('ramp.across', 90),
@@ -97,6 +109,14 @@ export function registerObjectActions(editor: Editor): void {
             run: () => {
                 const s = stair()!;
                 store.update(t('stair.mirror'), d => void Object.assign(d.stairs[s.id]!, flipStair(s)));
+            },
+        },
+        fold('stair.foldOut', true), fold('stair.foldUp', false),
+        {
+            id: 'stair.hang', label: 'stair.hang', words: 'stair.fold.words', icon: 'flip', group: 'object', enabled: () => ladders().length > 0,
+            run: () => {
+                const ids = ladders();
+                store.update(t('stair.hang'), d => { for (const id of ids) Object.assign(d.stairs[id]!, flipStair(d.stairs[id]!)); });
             },
         },
         {

@@ -3,6 +3,8 @@ import {describe as tell} from '../src/assistant/describe.ts';
 import {Bench, carryOut, OPERATIONS, operationSchema} from '../src/assistant/operations.ts';
 import {Refs} from '../src/assistant/refs.ts';
 import {followRoofs} from '../src/catalog/on-roofs.ts';
+import {HouseBuilder} from '../src/build/house.ts';
+import {roofCover} from '../src/geom/roof.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {holdKnees} from '../src/model/commands/index.ts';
 import {stairStrip} from '../src/geom/stairs.ts';
@@ -13,6 +15,8 @@ import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
 import {importModel} from '../src/io/sh3d-import/read-asset.ts';
 import {namelessTable} from './sh3d-import-home.ts';
 import {emptyHome} from '../src/model/doc.ts';
+import {openingPlace} from '../src/geom/openings.ts';
+import type {Wall} from '../src/model/types.ts';
 import {Store} from '../src/model/store.ts';
 
 function bench() {
@@ -154,6 +158,102 @@ describe('the operations of the assistant', () => {
         const text = tell(b.doc, b.refs, b.levelId);
         expect(text).toContain('frame #ffffff, leaf wood species=oak-white, handle metal kind=brass');
         expect(text).toContain('trim wood species=larch');
+    });
+    it('has the roof cut a wall with a height, unless it is to stand through it', () => {
+        const {b, go} = bench();
+        go(HOUSE);
+        const attic = b.doc.levels[1]!, floor = attic.elevation;
+        const top = (wall: string) => Math.max(...new HouseBuilder().build(b.doc).parts.filter(p => p.ref.kind === 'wall' && p.ref.id === wall).flatMap(p => [...p.mesh.positions].filter((_, i) => i % 3 === 1))) - floor;
+        // beside the eaves, where the roof begins at 0.8 m
+        const r = go({op: 'walls', level: attic.name, points: [[4, 0.365], [4, 2]], height: 2.5}, {op: 'walls', level: attic.name, points: [[6, 0.365], [6, 4]], height: 1.1});
+        expect(r.lines.join()).not.toContain('NOTE');
+        const [high, low] = Object.values(b.doc.walls).filter(w => w.levelId === attic.id && w.height !== undefined).map(w => w.id) as [string, string];
+        // at y = 2 the slope is at 0.8 + 2 · tan 42°, less than the height that was asked for would be at the eaves
+        const doc = b.doc, out = new HouseBuilder().build(doc).parts.filter(p => p.ref.kind === 'wall' && p.ref.id === high), cover = roofCover(doc, attic.id);
+        for (const p of out) for (let i = 0; i < p.mesh.positions.length; i += 3) {
+            expect(p.mesh.positions[i + 1]!).toBeLessThan(cover.at({x: p.mesh.positions[i]!, y: p.mesh.positions[i + 2]!})! + 0.003);
+        }
+        expect(top(low)).toBeCloseTo(1.1, 2);
+        // an outer wall that is made low stays low too, and goes back up when it is told to
+        const eave = Object.values(b.doc.walls).find(w => w.levelId === attic.id && w.a.y < 1 && w.b.y < 1)!, gable = Object.values(b.doc.walls).find(w => w.levelId === attic.id && w.a.x < 1 && w.b.x < 1)!, before = top(gable.id);
+        const name = (x: string) => b.refs.name('wall', x);
+        go({op: 'set_wall', wall: name(gable.id), height: 0.5});
+        expect(top(gable.id)).toBeCloseTo(0.5, 2);
+        go({op: 'set_wall', wall: name(gable.id), usual_height: true});
+        expect(b.doc.walls[gable.id]).toEqual(gable);
+        expect(top(gable.id)).toBeCloseTo(before, 6);
+        // the one case left is said, with the place and by how much
+        const said = go({op: 'set_wall', wall: name(eave.id), height: 2, through_roof: true}).lines[0]!, thick = 0.28 / Math.cos(42 * Math.PI / 180);
+        expect(said).toMatch(/NOTE: w\d+ stands [\d.]+ out of the roof at \(/);
+        expect(Number(/stands ([\d.]+)/.exec(said)![1])).toBeCloseTo(2 - 0.8 - thick, 1);
+        expect(b.doc.walls[eave.id]!.toRoof).toBe(false);
+        expect(tell(b.doc, b.refs, attic.id)).toContain('stands out of the roof');
+        go({op: 'set_wall', wall: name(eave.id), through_roof: false});
+        expect(b.doc.walls[eave.id]).toMatchObject({height: 2, ownHeight: true});
+        expect('toRoof' in b.doc.walls[eave.id]!).toBe(false);
+        expect(go({op: 'set_wall', wall: name(low), height: 1, usual_height: true}).lines[0]).toContain('LEFT OUT');
+    });
+    it('paints a long wall in one of its rooms only', () => {
+        const {b, go} = bench();
+        // the wall at the top runs past two rooms, with a window in each; the one in the middle past two on either side
+        go({op: 'walls', points: [[0, 0], [9, 0], [9, 8], [0, 8]], closed: true, line: 'outside', thickness: 0.3}, {op: 'walls', points: [[0.2, 4], [8.8, 4]]}, {op: 'walls', points: [[3, 0.2], [3, 4]]}, {op: 'walls', points: [[6, 4], [6, 7.8]]},
+            {op: 'opening', type: 'window', at: [1.5, 0.1]}, {op: 'opening', type: 'window', at: [6, 0.1]}, {op: 'facade', finish: {material: 'brick'}});
+        const wall = (y: number) => Object.values(b.doc.walls).filter(w => Math.abs(w.a.y - y) < 0.2 && Math.abs(w.b.y - y) < 0.2);
+        const rooms = () => Object.values(b.doc.rooms).map(r => [r.name, area(r.polygon)]), was = rooms(), places = () => Object.values(b.doc.openings).map(o => openingPlace(o, b.doc.walls[o.wallId]!).p.x).toSorted(), at = places();
+        const inside = (w: Wall) => (w.a.x < w.b.x ? w.finishRight : w.finishLeft)?.color, outside = (w: Wall) => (w.a.x < w.b.x ? w.finishLeft : w.finishRight)?.material;
+        const blue = {material: 'paint', color: '#335577'}, top = b.refs.name('wall', wall(0.15)[0]!.id);
+        const r = go({op: 'set_wall', wall: top, finish: blue, seen_from: [1.5, 2], only_this_room: true});
+        expect(r.lines[0]).toMatch(/divided where the room ends: w\d+ .*, w\d+ .*; painted: w\d+$/);
+        const north = wall(0.15).toSorted((p, q) => p.a.x + p.b.x - q.a.x - q.b.x);
+        expect(north.map(inside)).toEqual(['#335577', undefined]);
+        expect(north.map(outside)).toEqual(['brick', 'brick']);
+        expect(north.map(w => Object.values(b.doc.openings).filter(o => o.wallId === w.id).length)).toEqual([1, 1]);
+        expect(rooms()).toEqual(was);
+        expect(places().map(x => x.toFixed(4))).toEqual(at.map(x => x.toFixed(4)));
+        // a second colour in the same room needs no cut any more
+        const count = Object.keys(b.doc.walls).length;
+        expect(go({op: 'paint', target: b.refs.name('wall', north[0]!.id), finish: {...blue, color: '#111111'}, seen_from: [1.5, 2], only_this_room: true}).lines[0]).not.toContain('divided');
+        expect(Object.keys(b.doc.walls)).toHaveLength(count);
+        // from the room below: another cut, at another place, and the other side stays as it is
+        const middle = wall(4)[0]!;
+        go({op: 'paint', target: b.refs.name('wall', middle.id), finish: blue, seen_from: [8, 6], only_this_room: true});
+        const across = wall(4).toSorted((p, q) => p.a.x + p.b.x - q.a.x - q.b.x);
+        expect(across).toHaveLength(2);
+        expect(across.map(w => [w.finishLeft?.color, w.finishRight?.color].filter(Boolean))).toEqual([[], ['#335577']]);
+        expect(rooms()).toEqual(was);
+        for (const bad of [{seen_from: [1, -3]}, {seen_from: [8, 7]}, {}]) expect(go({op: 'paint', target: top, finish: blue, only_this_room: true, ...bad}).failed).toBe(1);
+        expect(go({op: 'paint', target: top, finish: blue, seen_from: [8, 2]}).failed).toBe(0);
+    });
+    it('says which room an operation opened or closed, and which two became one', () => {
+        const {b, go} = bench();
+        go({op: 'walls', points: [[0, 0], [9, 0], [9, 8], [0, 8]], closed: true, line: 'outside', thickness: 0.3}, {op: 'walls', points: [[4, 0.2], [4, 7.8]], as: 'mid'}, {op: 'set_room', at: [2, 2], name: 'Bad'}, {op: 'set_room', at: [6, 2], name: 'Flur'});
+        const gone = go({op: 'remove', targets: ['mid']}).lines[0]!;
+        expect(gone).toMatch(/1 removed — NOTE: the room r\d+ "Bad" is one with r\d+ "Flur" now: its floor, ceiling and name are gone$/);
+        const right = b.refs.name('wall', Object.values(b.doc.walls).find(w => w.a.x > 8 && w.b.x > 8)!.id);
+        expect(go({op: 'set_wall', wall: right, thickness: 0.24}).lines[0]).not.toContain('room');
+        expect(go({op: 'remove', targets: [right]}).lines[0]).toMatch(/NOTE: the room r\d+ "Flur" is not closed any more: its floor, ceiling and name are gone$/);
+        const again = go({op: 'walls', points: [[8.85, 0.15], [8.85, 7.85]], thickness: 0.3}).lines[0]!;
+        expect(again.match(/around/g)).toHaveLength(1);
+        // a wall that comes to stand in a room by another way than `walls`
+        expect(go({op: 'room', x: 0.3, y: 0.3, width: 2, depth: 2}).lines[0]).toMatch(/new room|r\d+ /);
+        // a storey takes its rooms along: nothing to say
+        go({op: 'storey', where: 'above', as: 'og'});
+        expect(go({op: 'remove', targets: ['og']}).lines[0]).toBe('1 remove: 1 removed');
+    });
+    it('lets walls be named in the same step, in the order of the points', () => {
+        for (const points of [[[0, 0], [9, 0], [9, 8], [0, 8]], [[0, 0], [0, 8], [9, 8], [9, 0]]]) {
+            const {b, go} = bench(), r = go({op: 'walls', points, closed: true, line: 'outside', thickness: 0.3, as: 'aus'}, {op: 'walls', points: [[4, 0.2], [4, 7.8]], as: 'mid'}, {op: 'set_wall', wall: ['mid', 'aus1'], finish: {material: 'paint', color: '#112233'}, seen_from: [2, 4]});
+            expect(r.failed).toBe(0);
+            expect(r.lines[0]).toMatch(/walls aus1 = w\d+ .*, aus2 = w\d+ .*, aus4 = w\d+/);
+            points.forEach((p, i) => {
+                const w = b.doc.walls[b.refs.get(b.doc, 'wall', `aus${i + 1}`)]!, q = points[(i + 1) % 4]!, near = (s: {x: number; y: number}, t: number[]) => Math.hypot(s.x - t[0]!, s.y - t[1]!) < 0.3;
+                expect((near(w.a, p) && near(w.b, q)) || (near(w.a, q) && near(w.b, p)), `aus${i + 1}`).toBe(true);
+            });
+        }
+        const {b, go} = bench();
+        go({op: 'walls', points: [[0, 0], [4, 0], [4, 3], [9, 3]], as: 'x'});
+        expect([1, 2, 3].map(i => b.doc.walls[b.refs.get(b.doc, 'wall', `x${i}`)]!.thickness)).toEqual([0.115, 0.115, 0.115]);
+        expect(go({op: 'walls', points: [[0, 5], [4, 5]], as: 'H1'}).failed).toBe(1);
     });
     it('has a schema with a text for every operation', () => {
         for (const op of Object.keys(OPERATIONS)) expect(operationSchema(op).required).toContain('op');

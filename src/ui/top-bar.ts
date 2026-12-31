@@ -12,6 +12,7 @@ import {leave} from './sign-in.ts';
 import {ICONS} from './icons.ts';
 import '../assistant/strings.ts';
 import './open-house.ts';
+import './mouse3d.ts';
 import './view-options.ts';
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -184,7 +185,8 @@ export class TopBar extends ShElement {
                     <div class="head">${t('ui.language')}</div>
                     <div class="row"><div class="seg fill" style="flex:1" role="radiogroup" data-key="language">
                         ${(['de', 'en'] as const).map(x => html`<button role="radio" data-value=${x} aria-checked=${lang === x}
-                            @click=${() => this.editor.run(`view.language.${x}`)}>${x === 'de' ? 'Deutsch' : 'English'}</button>`)}</div></div>`;
+                            @click=${() => this.editor.run(`view.language.${x}`)}>${x === 'de' ? 'Deutsch' : 'English'}</button>`)}</div></div>
+                    <sh-mouse3d .editor=${this.editor}></sh-mouse3d>`;
         const shown = phone && settings.layout === 'split' ? '2d' : settings.layout;
         return html`
             <div class="brand" aria-hidden="true"><sh-icon name="house" size="24"></sh-icon></div>

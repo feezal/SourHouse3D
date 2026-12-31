@@ -208,10 +208,68 @@ test('view options reach the settings', async ({page}) => {
     await page.locator('sh-top-bar #view').click();
     const options = page.locator('sh-view-options');
     await options.locator('[data-key=wallView] [data-value=cut]').click();
-    await options.locator('[data-key=showRoof]').click();
+    await options.locator('[data-key=showRoof] [data-value=sheer]').click();
+    await expect(page.locator('sh-level-bar .roof')).toHaveAttribute('aria-pressed', 'mixed');
+    await options.locator('[data-key=showRoof] [data-value=false]').click();
     await options.locator('input[type=range]').fill('20');
     expect(await ed(page, 'return [editor.settings.wallView, editor.settings.showRoof, editor.settings.time]')).toEqual(['cut', false, 20]);
     await expect(page.locator('sh-level-bar .roof')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('the roof in the storey bar: shown, see-through, hidden, and round again', async ({page}) => {
+    await start(page);
+    const roof = page.locator('sh-level-bar .roof'), now = () => ed(page, 'return editor.settings.showRoof'), tips = new Set<string | null>();
+    for (const [state, pressed] of [[true, 'true'], ['sheer', 'mixed'], [false, 'false']] as const) {
+        expect(await now()).toBe(state);
+        await expect(roof).toHaveAttribute('aria-pressed', pressed);
+        tips.add(await roof.getAttribute('data-tip'));
+        await roof.click();
+    }
+    expect(tips.size).toBe(3);
+    expect(await now()).toBe(true);
+    await page.keyboard.press('Shift+D');
+    expect(await now()).toBe('sheer');
+});
+
+test('the walls in the storey bar: whole, half, low, in line with the view menu, and out of a closed house into the storey', async ({page}) => {
+    await start(page);
+    const walls = page.locator('sh-level-bar .walls'), now = () => ed(page, 'return editor.settings.wallView'), tips = new Set<string | null>();
+    // the house is closed: the first press opens it as well
+    await page.evaluate(() => window.sourhouse.editor.showWhole());
+    expect(await now()).toBe('auto');
+    await walls.click();
+    expect(await ed(page, 'return [editor.settings.wallView, editor.settings.levels]')).toEqual(['full', 'current']);
+    for (const [state, name] of [['full', 'Volle Höhe'], ['half', 'Halb abgesenkt'], ['auto', 'Ganz abgesenkt']] as const) {
+        expect(await now()).toBe(state);
+        await expect(walls).toHaveAccessibleName(`Wände: ${name}`);
+        await expect(walls).toHaveAttribute('data-walls', state);
+        tips.add(await walls.getAttribute('data-tip'));
+        await walls.click();
+    }
+    expect(tips.size).toBe(3);
+    expect(await now()).toBe('full');
+    await page.keyboard.press('Shift+W');
+    expect(await now()).toBe('half');
+    await page.locator('sh-top-bar #view').click();
+    const step = (v: string) => page.locator(`sh-view-options [data-key=wallView] [data-value=${v}]`);
+    await expect(step('half')).toHaveAttribute('aria-checked', 'true');
+    // no word runs out of its button
+    expect(await page.locator('sh-view-options [data-key=wallView] button').evaluateAll(all => all.every(b => b.scrollWidth <= b.clientWidth))).toBe(true);
+    await step('cut').click();
+    await expect(walls).toHaveAccessibleName('Wände: Alle geschnitten');
+    await page.keyboard.press('Escape');
+    await walls.click();
+    expect(await now()).toBe('full');
+    // it outlives a reload, and the search knows the steps; an example nobody has touched would not be there again
+    await ed(page, "editor.store.update('Test', d => { d.name = 'Haus'; })");
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('Control+k');
+    await page.locator('sh-palette input').fill('Wände im Weg halb');
+    await page.keyboard.press('Enter');
+    expect(await now()).toBe('half');
+    await page.reload();
+    await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+    await expect.poll(now).toBe('half');
 });
 
 test('pulling a label changes the measure in one step', async ({page}) => {

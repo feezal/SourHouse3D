@@ -9,12 +9,12 @@ Every way below brings both. It runs with Node.js 20.19, 22.12, 24 or later; the
 ## npm
 
 ```sh
-npm install -g sourhouse3d@dev
+npm install -g sourhouse3d
 sourhouse3d                    # http://localhost:5274
 sourhouse3d --help
 ```
 
-Trial versions have the tag `dev` or `next`, finished ones come with plain `sourhouse3d` ([how versions are counted](releasing.md#counting)).
+Trial versions have the tag `dev` or `next`, the others come with plain `sourhouse3d` ([how versions are counted](releasing.md#counting)).
 
 ## Docker
 

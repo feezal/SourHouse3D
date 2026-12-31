@@ -5,7 +5,7 @@ import {levelOf} from '../model/doc.ts';
 import {knownOf, news, overview, said, selectionText, type Known} from './describe.ts';
 import {systemText} from './knowledge.ts';
 import type {Aside, Draft, Keeper, Kept, Unkept} from './keep.ts';
-import type {Photo} from './photos.ts';
+import {pictureOfSvg, type Photo} from './photos.ts';
 import {HOLDS, ProviderError, type Content, type Dump, type Hearing, type Provider, type Result, type Session, type Trouble, type Usage} from './provider.ts';
 import type {About, Library} from './others.ts';
 import {firstWrite, MATTERS, recap, sizeOf, TAKEN_BACK, tokensOf, type Way} from './recap.ts';
@@ -24,6 +24,19 @@ export type Piece =
 export type End = 'done' | 'spent' | 'stopped' | 'cut' | 'full' | 'refused' | 'long' | 'lost' | Trouble;
 /** nothing is wrong with what was said, only the way was blocked: it can go on from there */
 const RESUMABLE: readonly (End | undefined)[] = ['lost', 'spent', 'limit', 'offline', 'nonet', 'server', 'line', 'login', 'rate', 'busy', 'key', 'credit'];
+/** the way itself was blocked, not the account */
+const NO_WAY: readonly End[] = ['offline', 'nonet', 'server', 'line', 'login', 'rate', 'busy'];
+
+/** Roughly how much the page held, in numbers only: things in the house, photos and the assistant's pictures in the conversation, and megabytes. */
+export interface Load { things: number; photos: number; pictures: number; /** of photos and pictures */ said: number; /** of the 3D view, on the graphics card */ view?: number }
+/**
+ * Where an answer broke off. `anew`: the page was loaded anew in the middle of it, and nobody had left or reloaded it. That is all that is known: a phone does
+ * so when it is short of memory, but a browser that crashed looks the same. `left`: somebody did. Else what the way to the model said.
+ */
+export interface Break { at: number; why: 'anew' | 'left' | Trouble; /** was the page on the screen? A phone takes one in the background much sooner */ front?: boolean; load?: Load }
+const BREAKS = 20;
+/** every so often a page that answers writes down that it is still there: so much of its time can be missing when it is thrown away */
+const SIGN = 3000;
 
 export interface Mine {
     who: 'me';
@@ -52,8 +65,10 @@ export interface Answer {
     usage: Usage;
     /** missing in answers from before they were kept */
     rounds?: Round[];
-    /** how long it took altogether, tools included (ms) */
+    /** how long it took altogether, tools included, without the pauses where it was broken off (ms) */
     ms?: number;
+    /** missing where nothing broke off, and in answers from before it was kept */
+    breaks?: Break[];
     /** it had cost so much when the person last said it may go on (dollars) */
     granted?: number;
     /** so many pieces belong to turns the model knows it has finished */
@@ -99,10 +114,12 @@ function sum(a: Usage, b: Usage): Usage {
  * without a word. Whoever left or reloaded the page themselves has not lost anything unawares; that is told by `pagehide`, which does not come then.
  */
 export interface Going { read(): Broken | null; write(b: Broken | null): void }
-interface Broken { house: Id; id: number; at: number; /** so many times it has gone on by itself */ times: number }
-/** After so long somebody else may have gone on, or nobody is waiting any more; and a page that is thrown away again and again is left alone. */
-const SOON = 600_000, TIMES = 3;
+interface Broken { house: Id; id: number; at: number; /** so many times it has gone on by itself */ times: number; /** how long it had taken by then */ ms?: number; front?: boolean; load?: Load; /** the person has left or reloaded the page */ left?: true }
+/** After so long somebody else may have gone on, or nobody is waiting any more; and a page that is thrown away once more is left alone: going on may be what it dies of. */
+const SOON = 600_000, TIMES = 1;
 const inPage = (): Going => {
+    // a page that is left is told so before it is told that nobody sees it: what it writes down after that is not the last word
+    let gone = false;
     const KEY = 'sh.answering', going: Going = {
         read() {
             try {
@@ -112,6 +129,7 @@ const inPage = (): Going => {
             }
         },
         write(b) {
+            if (gone) return;
             try {
                 if (b) sessionStorage.setItem(KEY, JSON.stringify(b));
                 else sessionStorage.removeItem(KEY);
@@ -119,7 +137,13 @@ const inPage = (): Going => {
         },
     };
     // kept in memory for the way back it is still going on
-    if (typeof window !== 'undefined') addEventListener('pagehide', e => { if (!e.persisted) going.write(null); });
+    if (typeof window !== 'undefined') {
+        addEventListener('pagehide', e => {
+            const b = e.persisted ? null : going.read();
+            if (b) going.write({...b, left: true});
+            gone = !e.persisted;
+        });
+    }
     return going;
 };
 
@@ -176,6 +200,12 @@ export class Chat {
     #off: () => void;
     readonly #going: Going;
     #times = 0;
+    /** while an answer is given: writes down how long it has taken so far */
+    #clock: (() => void) | null = null;
+    /** what the 3D view holds (MB), if somebody can say it */
+    viewLoad: (() => number) | null = null;
+    /** the page may have died of its start: nothing goes on by itself, until somebody asks for something */
+    quiet = false;
 
     constructor(editor: Editor, provider: Provider, photograph: Photograph, keeper: Keeper | null = null, where: Where | null = null, sharing: Sharing | null = null, library: Library | null = null, ask: () => number = () => 0, going: Going = inPage()) {
         this.#going = going;
@@ -288,12 +318,42 @@ export class Chat {
         await this.#moving;
         const broken = this.#going.read();
         await this.#load();
+        if (!broken) return;
+        this.#explain(broken);
         await this.#goOn(broken);
+    }
+    /** Keeps with the answer what is known of why it broke off, so that it can be told from a lost network later. */
+    #explain(b: Broken): void {
+        const last = this.entries.at(-1);
+        if (b.house !== this.#house) return;
+        // told once, whatever becomes of it
+        this.#going.write(null);
+        if (last?.who !== 'it' || last.id !== b.id || last.end !== 'lost') return;
+        // the last words of the page are younger than what was kept after its last step
+        last.ms = Math.max(last.ms ?? 0, b.ms ?? 0);
+        this.#broke(last, {at: b.at, why: b.left ? 'left' : 'anew', ...(b.front === undefined ? {} : {front: b.front}), ...(b.load ? {load: b.load} : {})});
+        void this.#keep();
+        this.#tell();
+    }
+    #broke(a: Answer, b: Break): void {
+        a.breaks = [...a.breaks ?? [], b].slice(-BREAKS);
+    }
+    /** Numbers only: nothing of what was said, and no names. */
+    #weigh(): Load {
+        let said = 0, pictures = 0;
+        for (const p of this.photos.values()) said += p.data.length;
+        for (const e of this.entries) if (e.who === 'it') for (const p of e.pieces) {
+            if (p.kind !== 'step' || !p.picture) continue;
+            pictures++;
+            said += p.picture.length;
+        }
+        const view = this.viewLoad?.();
+        return {things: Object.keys(this.#editor.store.doc.items).length, photos: this.photos.size, pictures, said: Math.round(said / 1e6), ...(view === undefined ? {} : {view: Math.round(view)})};
     }
     /** The page was thrown away while an answer was given: it goes on, as nobody has stopped it. */
     async #goOn(b: Broken | null): Promise<void> {
         const last = this.entries.at(-1);
-        if (!b || b.house !== this.#house || b.times >= TIMES || Date.now() - b.at > SOON || last?.who !== 'it' || last.id !== b.id || last.end !== 'lost') return;
+        if (!b || b.left || this.quiet || b.house !== this.#house || b.times >= TIMES || Date.now() - b.at > SOON || last?.who !== 'it' || last.id !== b.id || last.end !== 'lost') return;
         this.#times = b.times + 1;
         await this.resume(last);
         this.#times = 0;
@@ -444,6 +504,7 @@ export class Chat {
     }
     async #keep(): Promise<void> {
         if (!this.#keeper || !this.#session) return;
+        this.#clock?.();
         const {head, said: words} = this.#session.dump(), last = this.entries.at(-1);
         const memory: Memory = {
             usage: this.usage, count: this.#count, refs: this.#refs.dump(), known: mark(this.#known), seen: this.#known ? knownOf(this.#known, this.#refs) : this.#seen, after: mark(last?.who === 'it' ? last.after : null), session: head,
@@ -611,6 +672,7 @@ export class Chat {
             this.#known = this.#editor.store.doc;
         }
         if (a.end === 'spent') a.granted = a.usage.usd ?? 0;
+        else if (a.end && NO_WAY.includes(a.end)) this.#broke(a, {at: Date.now(), why: a.end as Trouble});
         delete a.end;
         delete a.detail;
         await this.#run(session, a);
@@ -621,7 +683,7 @@ export class Chat {
         return projectId === this.#house || cameFrom === this.#house;
     }
     #place(): Workplace {
-        return {editor: this.#editor, refs: this.#refs, levelId: this.#editor.store.levelId, photos: this.photos, photograph: this.#photograph, library: this.#library, still: () => this.#here};
+        return {editor: this.#editor, refs: this.#refs, levelId: this.#editor.store.levelId, photos: this.photos, photograph: this.#photograph, draw: pictureOfSvg, library: this.#library, still: () => this.#here};
     }
     /** What is left hanging is no longer going on. */
     #close(a: Answer, end: End): void {
@@ -638,10 +700,18 @@ export class Chat {
         let end: End;
         const house = this.#house;
         this.#taken = false;
-        const times = this.#times, here = (): void => this.#going.write({house, id: answer.id, at: Date.now(), times});
+        this.quiet = false;
+        // it may be the second stretch of an answer
+        const before = answer.ms ?? 0, clock = (): number => (answer.ms = before + Date.now() - began);
+        const front = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+        const times = this.#times, here = (): void => {
+            if (this.#running === run) this.#going.write({house, id: answer.id, at: Date.now(), times, ms: clock(), front: front(), load: this.#weigh()});
+        };
         this.#times = 0;
+        this.#clock = clock;
         here();
-        const beat = setInterval(here, AGAIN);
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', here, {signal: run.signal});
+        const beat = setInterval(here, SIGN);
         clearInterval(this.#again);
         const again = this.#sharing && setInterval(() => void this.#sharing!.hold(this.#house).then(r => { if (this.#running === run && (r === 'changed' || r === 'running')) this.#yield(); }), AGAIN);
         if (again) this.#again = again;
@@ -659,11 +729,13 @@ export class Chat {
         }
         if (again) clearInterval(again);
         clearInterval(beat);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', here);
+        clock();
+        if (this.#clock === clock) this.#clock = null;
         if (this.#running === run) this.#going.write(null);
         // the house was left, not the answer: it can go on when somebody comes back
         if (end === 'stopped' && (this.#taken || !this.#here)) end = 'lost';
         this.#close(answer, end);
-        answer.ms = (answer.ms ?? 0) + Date.now() - began;
         this.#wait();
         // another conversation has begun meanwhile: this one is not kept any more
         if (this.#running !== run) return;
@@ -784,6 +856,7 @@ export class Chat {
             },
             again: () => {
                 answer.pieces.length = from;
+                this.#broke(answer, {at: Date.now(), why: 'line'});
                 this.#tell();
             },
         };

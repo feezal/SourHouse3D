@@ -55,7 +55,7 @@ const day = (time: number): string => {
 };
 export const title = (c: Pick<Card, 'name' | 'tag'>): string => (c.tag ? `${c.name} (${c.tag})` : c.name);
 const line = (c: Card, refs: Refs): string => [
-    `${c.open ? 'the open house, the one you work on (no short name)' : refs.other(c.id, c.name).house} ${said(c.name)}`, `last changed ${day(c.saved)}${c.by ? ` by ${said(c.by)}` : ''}${c.kind ? ` on ${word(c.kind)}` : ''}`,
+    `${c.open ? (refs.self ? `${refs.self}, the open house, the only one that can be changed,` : 'the open house, the one you work on (no short name)') : refs.other(c.id, c.name).house} ${said(c.name)}`, `last changed ${day(c.saved)}${c.by ? ` by ${said(c.by)}` : ''}${c.kind ? ` on ${word(c.kind)}` : ''}`,
     `begun ${day(c.created)}${c.from ? ` on ${word(c.from)}` : ''}${c.owner ? ` by ${said(c.owner)}` : ''}`, c.here ? 'in this browser' : 'only on the server',
 ].join(', ');
 const LIMITS: Record<Shelf['state'], string> = {

@@ -2,7 +2,7 @@ import {Box3, Vector3} from 'three';
 import {describe, expect, it} from 'vitest';
 import {MeshBuilder} from '../src/geom/mesh.ts';
 import {CameraRig} from '../src/view3d/camera.ts';
-import {capOf, clipBelow, topOf, type Segment} from '../src/view3d/cut.ts';
+import {capOf, clipBelow, topOf, type Segment} from '../src/geom/level-cut.ts';
 import {sunDirection, sunPosition} from '../src/view3d/sun.ts';
 
 describe('sun', () => {

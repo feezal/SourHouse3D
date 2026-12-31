@@ -1,6 +1,7 @@
 // The roof on the plan: eaves and verges, ridges, hips and valleys, where the water runs and how steep it is.
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {dormerFrame, faceLines, roofSurfaces, roofWindowFrame, type RoofLineKind, type SurfaceFace} from '../geom/roof.ts';
+import {windowStorey} from '../geom/roof-storeys.ts';
 import {riseOf, slopeEnds, slopeFrame} from '../geom/slope.ts';
 import {add, area, boundsOf, deg, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, sub} from '../geom/vec.ts';
 import {language} from '../i18n/index.ts';
@@ -22,8 +23,10 @@ export function windowRect(doc: HomeDoc, id: Id, levelId: Id): Pt[] | null {
     const x = windowInDormer(doc, id), f = x && dormerFace(doc, x.dormer.id), b = f?.places[x!.index]?.built;
     return f && b && f.levelId === levelId ? windowBox(f, b) : null;
 }
-export function roofWindowRect(doc: HomeDoc, x: RoofWindow): Pt[] | null {
+/** With `levelId` only on the plans it belongs to: that of its roof, and that of the storey it lights when the roof goes on over the attic. */
+export function roofWindowRect(doc: HomeDoc, x: RoofWindow, levelId?: Id): Pt[] | null {
     const owner = doc.roofs[x.roofId];
+    if (levelId !== undefined && (x.hidden || (owner?.levelId !== levelId && windowStorey(doc, x)?.level.id !== levelId))) return null;
     return (owner && roofWindowFrame(x, owner, elevationOf(doc, x.roofId))?.rect) ?? null;
 }
 

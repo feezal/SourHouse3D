@@ -9,6 +9,7 @@ import {footOf, hangs} from '../geom/hanging.ts';
 import {overRoof, slitAtRoof} from '../geom/roofline.ts';
 import {levelRooms, levelThresholds, type Threshold} from '../geom/rooms.ts';
 import {planeAt, roofCover, type Plane, type RoofCover} from '../geom/roof.ts';
+import {wallCover, wallsToRoof, type Ledge} from '../geom/wall-tops.ts';
 import {splitConvex} from '../geom/clip.ts';
 import {region, under, type Piece, type Rings} from '../geom/region.ts';
 import {openingDepths, openingHole, openingPlace} from '../geom/openings.ts';
@@ -42,6 +43,8 @@ export interface WallSetting {
     cutBy?: readonly WallOutline[];
     /** a hanging wall ends at a roof that was drawn a few millimetres away from its face: how far, and on which side */
     slit?: {side: 1 | -1; width: number} | null;
+    /** where it is the parapet under a dormer */
+    ledges?: readonly Ledge[];
 }
 
 /**
@@ -410,9 +413,20 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
         } else part(name, name, 'wall', mesher, given ?? (room ? DEFAULTS.wallInside : DEFAULTS.wallOutside));
     }
 
+    /** the side of the higher part of the wall beside a ledge, from the ledge up */
+    const ledgeEnd = (mesher: Mesher, p: Pt, q: Pt, into: Pt, z: number): void => {
+        const len = dist(p, q), n: V3 = [-into.x, 0, -into.y];
+        const vs = topLine(p, q, into, s, base, z - e).map(([u, y]) => { const w = lerp(p, q, u / len); return {low: [w.x, z, w.y] as V3, top: [w.x, e + y, w.y] as V3, u, y}; });
+        for (let i = 1; i < vs.length; i++) {
+            const a = vs[i - 1]!, b = vs[i]!, y0 = z - e;
+            mesher.tri(a.low, b.low, b.top, n, n, n, n, [a.u, y0], [b.u, y0], [b.u, b.y]);
+            mesher.tri(a.low, b.top, a.top, n, n, n, n, [a.u, y0], [b.u, b.y], [a.u, a.y]);
+        }
+    };
+
     // the top: flat, or lying under the roof plane by plane
     const zb = foot ? -99 : -Math.max(s.dropLeft, s.dropRight, ...(s.feet ?? []).map(f => Math.max(f.left, f.right)));
-    const topMesh = new Mesher();
+    const topMesh = new Mesher(), ledges = (s.ledges ?? []).map(l => ({...l, mesher: new Mesher()}));
     const across = leftOf(chord);
     for (const piece of under([o.polygon], s.cover, base, s.raise, cutters)) {
         const n = norm3([-piece.plane.a, 1, -piece.plane.b]);
@@ -427,13 +441,19 @@ export function wallParts(o: WallOutline, s: WallSetting): Part[] {
             const r = sub(p, wall.a);
             return {p: [p.x, Math.max(e + zb, planeAt(piece.plane, p)), p.y] as V3, uv: [dot(r, chord), dot(r, across)] as [number, number]};
         });
+        const into = (piece.roof && !piece.plane.a && !piece.plane.b && ledges.find(l => l.z === piece.plane.c)?.mesher) || topMesh;
         for (let i = 0; i < piece.tris.length; i += 3) {
             const a = vs[piece.tris[i]!]!, b = vs[piece.tris[i + 1]!]!, c = vs[piece.tris[i + 2]!]!;
-            topMesh.tri(a.p, b.p, c.p, n, n, n, n, a.uv, b.uv, c.uv);
+            into.tri(a.p, b.p, c.p, n, n, n, n, a.uv, b.uv, c.uv);
         }
     }
     const topFinish = wall.finishTop ?? DEFAULTS.wallTop;
     part('top', 'top', 'wall-top', topMesh, topFinish);
+    // one looks at it from the room: it wears what the wall wears there
+    ledges.forEach((l, i) => {
+        for (const {p, q, into} of l.ends) ledgeEnd(l.mesher, p, q, into, l.z);
+        part(`ledge${i || ''}`, l.side, 'wall', l.mesher, (l.side === 'left' ? wall.finishLeft : wall.finishRight) ?? DEFAULTS.wallInside);
+    });
 
     // the ends: the free ones show; the ones at a joint show where the neighbour is lower or gone
     const ends = new Mesher();
@@ -498,10 +518,10 @@ function openingsOf(ctx: BuildContext): Map<string, Opening[]> {
     }
     return map;
 }
-const NONE: Opening[] = [];
+const NONE: Opening[] = [], NOBODY: ReadonlySet<string> = new Set();
 
 /** The rooms the document has for the rooms found: by their outline, which the reconciler wrote. */
-export function roomsFound(ctx: BuildContext, levelId: string): (Room | undefined)[] {
+export function roomsFound(ctx: Pick<BuildContext, 'doc'>, levelId: string): (Room | undefined)[] {
     const found = levelRooms(ctx.doc, levelId).rooms;
     const mine: Room[] = [];
     for (const id in ctx.doc.rooms) if (ctx.doc.rooms[id]!.levelId === levelId && ctx.doc.rooms[id]!.auto) mine.push(ctx.doc.rooms[id]!);
@@ -511,7 +531,7 @@ export function roomsFound(ctx: BuildContext, levelId: string): (Room | undefine
 interface Built { o: WallOutline; setting: WallSetting; deps: readonly unknown[] }
 /** Of two walls that go through each other the one that stays whole: it must be as high as the other one everywhere. null: neither is. */
 function stronger(a: Built, b: Built): Built | null {
-    if (a.setting.cover !== b.setting.cover) return null;
+    if (!a.setting.cover !== !b.setting.cover) return null;
     const over = (p: Built, q: Built): boolean => {
         const [hp, hq] = [p, q].map(({o: {wall}, setting}) => { const h = wall.height ?? setting.level.height; return [h, wall.heightB ?? h]; }) as [number[], number[]];
         if (Math.max(...footOf(p.o.wall)) > Math.min(...footOf(q.o.wall)) + 1e-6) return false;
@@ -532,6 +552,7 @@ export function buildWalls(ctx: BuildContext): void {
         if (graph.outlines.size === 0) return;
         const thresholds = levelThresholds(doc, level.id);
         const cover = roofCover(doc, level.id), docRooms = roomsFound(ctx, level.id);
+        const toRoof = cover.cells.length ? wallsToRoof(doc, level, i => docRooms[i]?.openCeiling === true) : NOBODY;
         // an upper storey's outer faces go down over the edge of its own slab; a storey at the ground (the lowest one, or
         // the one over a cellar) stands in the ground, so that no gap shows where its floor is above the lawn
         const lowest = index === 0;
@@ -545,7 +566,7 @@ export function buildWalls(ctx: BuildContext): void {
             if (wall.hidden) continue;
             const stretches = rooms.stretches.get(wall.id) ?? [];
             // one finish per side: a side is "inside" when rooms lie along most of it
-            let lenLeft = 0, lenRight = 0, len = 0, open = false, outside = stretches.length === 0;
+            let lenLeft = 0, lenRight = 0, len = 0;
             const feet: {u: number; left: number; right: number}[] = [];
             const overCellar = wall.sagitta ? [] : under.flatMap(x => spansInside(wall.a, wall.b, x)).map(([t0, t1]) => [t0 * o.length, t1 * o.length] as const);
             const dropAt = (u: number): number => (overCellar.some(([a, b]) => u > a && u < b) || (wall.sagitta && under.some(x => pointInPolygon(o.axis[o.axis.length >> 1]!, x))) ? level.slab : deep);
@@ -555,8 +576,6 @@ export function buildWalls(ctx: BuildContext): void {
                 len += l;
                 if (st.left >= 0) lenLeft += l;
                 if (st.right >= 0) lenRight += l;
-                if (st.left < 0 || st.right < 0) outside = true;
-                if ((st.left >= 0 && docRooms[st.left]?.openCeiling) || (st.right >= 0 && docRooms[st.right]?.openCeiling)) open = true;
                 // decided piece by piece: a side stands in the ground (or covers the slab's edge) where no room lies at it
                 const from = [st.u0, ...overCellar.flat().filter(u => u > st.u0 + 1e-3 && u < st.u1 - 1e-3).toSorted((a, b) => a - b)];
                 from.forEach((u, i) => {
@@ -569,12 +588,9 @@ export function buildWalls(ctx: BuildContext): void {
             const up = hangs(wall), roofLeft = up && overRoof(doc, wall, 'left'), roofRight = up && overRoof(doc, wall, 'right');
             const roomLeft = lenLeft > len / 2 && !roofLeft, roomRight = lenRight > len / 2 && !roofRight;
             const width = roofLeft !== roofRight ? slitAtRoof(doc, wall) : 0;
-            if (up) {
-                feet.length = 0;
-                if (!roomLeft || !roomRight) outside = true;
-            }
-            const raise = outside || open;
-            const use = wall.toRoof === false || cover.cells.length === 0 ? null : cover;
+            if (up) feet.length = 0;
+            const raise = toRoof.has(wall.id);
+            const met = wall.toRoof === false || cover.cells.length === 0 ? null : wallCover(doc, wall), use = met && met.cover;
             const dropLeft = up ? 0 : feet[0]?.left ?? drop, dropRight = up ? 0 : feet[0]?.right ?? drop;
             const given = byWall.get(wall.id) ?? NONE, openings: Opening[] = [];
             const top = {level, cover: use, raise};
@@ -586,7 +602,7 @@ export function buildWalls(ctx: BuildContext): void {
             shown.set(wall.id, openings);
             const steps = openings.map(x => { const t = thresholds.get(x.id); return t ? `${t.left >= 0}${t.right >= 0}${t.meet}` : ''; }).join('|');
             const key = feet.length > 1 ? feet.map(f => `${f.u}:${f.left}:${f.right}`).join('|') : '';
-            const setting: WallSetting = {level, cover: use, raise, roomLeft, roomRight, dropLeft, dropRight, ...(feet.length > 1 ? {feet} : {}), ...(width > 0 ? {slit: {side: roofLeft ? 1 : -1, width}} : {}), openings, thresholds};
+            const setting: WallSetting = {level, cover: use, raise, roomLeft, roomRight, dropLeft, dropRight, ...(feet.length > 1 ? {feet} : {}), ...(width > 0 ? {slit: {side: roofLeft ? 1 : -1, width}} : {}), ...(met?.ledges.length ? {ledges: met.ledges} : {}), openings, thresholds};
             todo.push({o, setting, deps: [o, level, use, raise, roomLeft, roomRight, dropLeft, dropRight, key, width, roofLeft, steps, openings.map(x => `${x.id}:${x.sill}:${x.height}`).join('|'), ...given]});
         }
         const byId = new Map(todo.map(x => [x.o.wall.id, x])), cuts = new Map<string, WallOutline[]>();

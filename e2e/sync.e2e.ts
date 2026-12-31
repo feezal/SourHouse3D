@@ -269,6 +269,8 @@ test('deleted on one device: gone on the other, and can be brought back', async 
 });
 test('an empty house and the untouched demo do not go to the server', async ({browser}) => {
     const a = await device(browser);
+    // all pages of a browser share one drawing process: without a graphics card the house in 3D keeps it so busy that the other device waits half a minute for its start
+    await a.evaluate(() => window.sourhouse.editor.set({layout: '2d'}));
     await a.locator('sh-welcome #demo').click();
     await expect.poll(async () => Object.keys(await walls(a)).length).toBeGreaterThan(3);
     await a.waitForTimeout(2500);
@@ -296,6 +298,8 @@ test('an earlier state from another device can be had back', async ({browser}) =
 });
 test('changed on another device: the whole house, the storey, the camera, the selection and an open field stay', async ({browser}) => {
     const a = await device(browser);
+    // here the camera counts, not the picture: without a graphics card the fine one takes the frames the camera needs to arrive
+    await a.evaluate(() => window.sourhouse.editor.set({quality: 'low'}));
     await a.locator('sh-welcome #demo').click();
     await expect.poll(async () => Object.keys(await walls(a)).length).toBeGreaterThan(3);
     await a.evaluate(() => window.sourhouse.editor.store.update('t', d => void (d.name = 'Testhaus')));

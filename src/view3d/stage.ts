@@ -293,6 +293,19 @@ export class Stage {
         if (!rest.has(share)) rest.set(share, this.sky.environment(this.renderer, 1 - share));
         this.scene.environment = rest.get(share)!;
     }
+    /** The graphics card has forgotten everything: the next `setTime` makes the light again. */
+    reload(): void {
+        this.sky.reload();
+        this.#skyKey = '';
+    }
+    /** Nobody looks: the shadows are thrown anew for the next picture. */
+    rest(): void {
+        for (const l of [this.sun, this.#skylight]) {
+            l.shadow.map?.dispose();
+            l.shadow.map = null;
+            l.shadow.needsUpdate = true;
+        }
+    }
     dispose(): void {
         this.sky.dispose();
         this.#white.dispose();

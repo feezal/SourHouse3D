@@ -111,6 +111,7 @@ jobs:
             desktop/out/*.zip
             desktop/out/*.AppImage
             desktop/out/*.deb
+            desktop/out/*.mcpb
       - name: Start it
         env:
           SH_APP: ${{ github.workspace }}/desktop/out/${{ matrix.app }}

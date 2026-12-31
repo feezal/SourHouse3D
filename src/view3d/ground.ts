@@ -4,9 +4,12 @@ import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {groundHoles, inHouse} from '../geom/outside.ts';
+import {isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {levelRooms} from '../geom/rooms.ts';
+import {stairLayoutOf} from '../geom/stairs.ts';
 import {add, dot, mul, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
 import {isModelStair} from '../model/commands/stair-model.ts';
+import {levelAbove} from '../model/doc.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {isDoor} from './arrive.ts';
 
@@ -59,6 +62,13 @@ export class Ground {
             if (!stair && !['floor', 'slab', 'zone', 'board'].includes(p.role)) continue;
             if (p.role === 'floor') floored.add(p.levelId);
             this.#lay(p, stair ? {kind: 'stair', levelId: p.levelId, item: p.ref.id} : {kind: 'floor', levelId: p.levelId});
+        }
+        // the lid of an attic stair that is folded up closes its opening: one walks over it, and it holds
+        for (const s of Object.values(doc.stairs)) {
+            const above = isFolding(s) && !s.hidden && !isFoldedOut(s) ? levelAbove(doc, s.levelId) : undefined;
+            if (!above || above.hidden) continue;
+            const [a, b, c, d] = stairLayoutOf(doc, s).hatch!.map(p => [p.x, above.elevation, p.y]) as [number[], number[], number[], number[]];
+            for (const f of [{a, b, c}, {a, b: c, c: d}]) this.#put({...f, f: {kind: 'floor', levelId: above.id}});
         }
         this.#lastSteps();
         // walls that enclose nothing yet have no floor to be seen, and one walks there all the same

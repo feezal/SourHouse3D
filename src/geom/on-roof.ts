@@ -205,13 +205,13 @@ function keepIn(r: Region, p: Pt, u: Pt, v: Pt, hu: number, hv: number): Pt {
 
 // ---- what stands in a roof (a chimney) ----
 
-/** The upper surface of the roofs over p as a world height, and how thick that roof is measured upright; null under open sky. */
-export function roofTopAt(doc: HomeDoc, p: Pt): {z: number; deep: number; levelId: Id} | null {
+/** The upper surface of the roofs over p as a world height, and how thick that roof is measured upright; null under open sky. With `storey` only of that storey's roofs. */
+export function roofTopAt(doc: HomeDoc, p: Pt, storey?: Id): {z: number; deep: number; levelId: Id; roofId: Id} | null {
     // on a ridge or a hip a point is in neither face: a hair beside it is
-    const at = faceAt(doc, p) ?? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => faceAt(doc, {x: p.x + a! * 1e-3, y: p.y + b! * 1e-3})).find(f => f !== null);
+    const at = faceAt(doc, p, storey) ?? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => faceAt(doc, {x: p.x + a! * 1e-3, y: p.y + b! * 1e-3}, storey)).find(f => f !== null);
     if (!at) return null;
     const {plane, m} = at.face.face;
-    return {z: planeAt(plane, p), deep: at.face.body.roof.thickness * Math.hypot(1, m), levelId: at.face.body.level.id};
+    return {z: planeAt(plane, p), deep: at.face.body.roof.thickness * Math.hypot(1, m), levelId: at.face.body.level.id, roofId: at.face.body.owner.id};
 }
 
 type Standing = Pick<Item, 'x' | 'y' | 'w' | 'd' | 'rotation'>;
@@ -220,11 +220,11 @@ const cornersOf = (i: Standing): Pt[] => [[1, 1], [1, -1], [-1, -1], [-1, 1]].ma
     return {x: i.x + q.x, y: i.y + q.y};
 });
 /** The roof around something upright: its lowest and its highest point along the thing's outline (world heights). Null: no roof is over it. */
-export function roofAround(doc: HomeDoc, i: Standing): {low: number; high: number; deep: number; levelId: Id} | null {
-    const mid = roofTopAt(doc, i), all = [mid, ...cornersOf(i).map(p => roofTopAt(doc, p))].filter(x => x !== null);
+export function roofAround(doc: HomeDoc, i: Standing, storey?: Id): {low: number; high: number; deep: number; levelId: Id; roofId: Id} | null {
+    const mid = roofTopAt(doc, i, storey), all = [mid, ...cornersOf(i).map(p => roofTopAt(doc, p, storey))].filter(x => x !== null);
     if (!all.length) return null;
     const first = mid ?? all[0]!;
-    return {low: Math.min(...all.map(a => a.z)), high: Math.max(...all.map(a => a.z)), deep: first.deep, levelId: first.levelId};
+    return {low: Math.min(...all.map(a => a.z)), high: Math.max(...all.map(a => a.z)), deep: first.deep, levelId: first.levelId, roofId: first.roofId};
 }
 /** how far a chimney ends above the roof when nobody says, and how deep it begins in it */
 export const STACK = {above: 0.8, below: 0.3};

@@ -64,7 +64,7 @@ export function stairSvg(layout: StairLayout, cut: number | null): string {
     let s = '';
     for (const l of stairSymbol(layout, cut)) s += p(l.style + (l.above ? ' above' : ''), path(l.points, l.closed ?? false));
     const start = layout.walkingLine[0];
-    if (start) s += `<circle class="start" cx="${n(start.x)}" cy="${n(start.y)}" r="0.045"/>`;
+    if (start && layout.steps.length && !(layout.hatch && cut === null)) s += `<circle class="start" cx="${n(start.x)}" cy="${n(start.y)}" r="0.045"/>`;
     return `<g class="stair">${s}</g>`;
 }
 

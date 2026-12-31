@@ -166,6 +166,7 @@ export type OpeningOptions = Partial<Omit<Opening, 'id' | 'wallId' | 'pos'>>;
 
 export class OpeningTool extends BaseTool {
     readonly id = 'opening';
+    readonly onRoofs = true;
     readonly builds = true;
     readonly shows = 'storey';
     #newId: Id = '';

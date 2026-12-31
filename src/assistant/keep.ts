@@ -119,6 +119,18 @@ const bare = (p: Photo): Flat => ({...p, original: {bytes: new ArrayBuffer(0), t
 const flat = async (p: Photo): Promise<Flat> => ({...p, original: {bytes: await patient(p.original.arrayBuffer()), type: p.original.type}});
 const unflat = (p: Photo | Flat): Photo => (p.original instanceof Blob ? p as Photo : {...p, original: new Blob([p.original.bytes], {type: p.original.type})});
 
+/** The bytes of a photo stand in what was said too. In the page they are one text for both; read from the database they would be two, a megabyte each. */
+function once(said: readonly unknown[], photos: Photo[]): Photo[] {
+    const long = new Map<number, string[]>(), look = (v: unknown): void => {
+        if (typeof v === 'string') {
+            if (v.length > 50_000) long.set(v.length, [...long.get(v.length) ?? [], v]);
+        } else if (typeof v === 'object' && v !== null) for (const x of Object.values(v)) look(x);
+    };
+    look(said);
+    for (const p of photos) p.data = long.get(p.data.length)?.find(x => x === p.data) ?? p.data;
+    return photos;
+}
+
 /** The one conversation there was before every house had its own. */
 async function before(doc: Id): Promise<{kept: Kept | null; draft: Draft; done(): Promise<void>; close(): void} | null> {
     const d = await connection<Before>('sourhouse-assistant', 1, x => {
@@ -302,7 +314,7 @@ export function keeper(): LocalKeeper {
     const read = async (d: Db, house: Id): Promise<{row: Row; kept: Kept | null} | null> => {
         const tx = d.transaction(['heads', 'said', 'photos']);
         const [row, said, photos] = await Promise.all([tx.objectStore('heads').get(house), tx.objectStore('said').getAll(of(house)), tx.objectStore('photos').getAll(of(house))]);
-        return row ? {row, kept: row.head === null ? null : {head: row.head, said, photos: photos.map(unflat)}} : null;
+        return row ? {row, kept: row.head === null ? null : {head: row.head, said, photos: once(said, photos.map(unflat))}} : null;
     };
     /** The conversation as the page has it, else as it lies in the database. */
     const have = async (house: Id): Promise<Held | null> => {

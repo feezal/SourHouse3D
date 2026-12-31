@@ -9,8 +9,10 @@ import {t} from '../i18n/index.ts';
 import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, insistInspector, inspectorShown, setPrefs, setSidePanel} from './base.ts';
 import {closeMenu, openMenu, type MenuPlace} from './context-menu.ts';
 import {deepActive, installKeyboard} from './keyboard.ts';
+import {installMouse3d} from './mouse3d.ts';
 import {menuOf} from './menus.ts';
 import {installPictures} from './hang-pictures.ts';
+import {LIGHT} from './light-start.ts';
 import {installTooltips} from './tooltip.ts';
 import {competes, type PanelId} from './dock.ts';
 import {Docking, dockStyles} from './docking.ts';
@@ -35,6 +37,7 @@ import './inspector.ts';
 import './assistant-panel.ts';
 import {anthropic} from '../assistant/anthropic.ts';
 import {Chat} from '../assistant/chat.ts';
+import type {Photograph} from '../assistant/tools.ts';
 import {readSettings} from '../assistant/settings.ts';
 import {session, sync} from '../io/index.ts';
 import {library} from '../io/library.ts';
@@ -135,10 +138,11 @@ export class AppShell extends ShElement {
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
-            const offPictures = installPictures(this.editor), offKeys = installKeyboard(this.editor, () => this.#closeOverlay(), () => this.#menuKey());
+            const offPictures = installPictures(this.editor), offKeys = installKeyboard(this.editor, () => this.#closeOverlay(), () => this.#menuKey()), offMouse3d = installMouse3d(this.editor);
             this.#offKeys = () => {
                 offPictures();
                 offKeys();
+                offMouse3d();
             };
             this.#empty = this.#isEmpty();
             // an empty lawn asks for a house: the first drag builds one
@@ -210,13 +214,20 @@ export class AppShell extends ShElement {
         const there = sync();
         return this.#sharing ??= there && new Sharing(this.#keeper, there);
     }
+    /** A picture of the house in 3D for the assistant, or for a program of the person's own (mcp/); the view is made for it if there is none yet. */
+    readonly photograph: Photograph = async (shot, w, h) => {
+        await this.#build3d();
+        return this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? null;
+    };
     #toggleAssistant(): void {
         if (!this.#chat) {
-            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), (shot, w, h) => this.renderRoot.querySelector('sh-view3d')?.photograph(shot, w, h) ?? Promise.resolve(null), this.#keeper, session(), this.#share(), session() && sync() && library(session()!, sync()!), () => readSettings().ask);
+            const chat = this.#chat = new Chat(this.editor, anthropic(readSettings), this.photograph, this.#keeper, session(), this.#share(), session() && sync() && library(session()!, sync()!), () => readSettings().ask);
             // another device's state of the house waits until the answer is done
             const s = session();
             if (s) s.held = () => chat.busy;
             chat.subscribe(() => this.#awake?.want(chat.busy && (PHONE?.matches ?? false)));
+            chat.viewLoad = () => this.renderRoot.querySelector('sh-view3d')?.holds ?? 0;
+            chat.quiet = this.#light;
             void chat.wake();
         }
         this.assistant = !this.assistant;
@@ -315,10 +326,23 @@ export class AppShell extends ShElement {
         },
     });
 
+    /** The page before this one died soon after its start: a phone begins with the conversation alone, and 3D is built when somebody wants it. */
+    #light = LIGHT && (PHONE?.matches ?? false);
+    async #build3d(): Promise<void> {
+        if (!this.#light) return;
+        this.#light = false;
+        if (this.#chat) this.#chat.quiet = false;
+        this.requestUpdate();
+        await this.updateComplete;
+        await this.renderRoot.querySelector('sh-view3d')?.updateComplete;
+    }
     /** A phone shows one thing at a time. */
     #go(to: 'chat' | '2d' | '3d'): void {
         if ((to === 'chat') !== this.assistant) this.#toggleAssistant();
-        if (to !== 'chat') this.editor.set({layout: to});
+        if (to !== 'chat') {
+            if (to === '3d') void this.#build3d();
+            this.editor.set({layout: to});
+        }
     }
     #tabs(shown: 'chat' | '2d' | '3d') {
         return html`<nav role="tablist" aria-label=${t('ui.view')}>
@@ -354,7 +378,7 @@ export class AppShell extends ShElement {
                     <sh-plan .editor=${editor}></sh-plan>
                     ${layout === 'split' ? html`<div class="divider" role="separator" aria-orientation="vertical" @pointerdown=${this.#divide} @pointermove=${this.#divide}
                         @pointerup=${this.#divide} @pointercancel=${this.#divide}></div>` : nothing}
-                    <sh-view3d .editor=${editor}></sh-view3d>
+                    ${this.#light && (chat || layout === '2d') ? nothing : html`<sh-view3d .editor=${editor}></sh-view3d>`}
                     <sh-level-bar .editor=${editor}></sh-level-bar>
                     <sh-kind-strip .editor=${editor}></sh-kind-strip>
                     ${this.#empty && !this.panel ? html`<sh-welcome .editor=${editor}></sh-welcome>` : nothing}

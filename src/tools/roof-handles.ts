@@ -1,5 +1,6 @@
 // What one pulls at on a dormer and a roof window: its sides, its front, its height.
 import {dormerFrame, planeAt, roofWindowFrame, type EdgeFrame, type Plane} from '../geom/roof.ts';
+import {windowStorey} from '../geom/roof-storeys.ts';
 import {add, dist, dot, mul, r4, sub} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {levelOf} from '../model/doc.ts';
@@ -15,7 +16,7 @@ type Ref = {kind: 'dormer' | 'roofWindow'; id: Id};
 interface Place {
     x: Dormer | RoofWindow;
     frame: EdgeFrame;
-    /** world height of the storey's floor */
+    /** world height of the storey's floor, of a window that of the one it lights */
     floor: number;
     /** the tiles, in world heights */
     tiles: Plane;
@@ -33,9 +34,9 @@ function placeOf(doc: HomeDoc, ref: Ref): Place | null {
     const a = roof.footprint[x.edge], b = roof.footprint[(x.edge + 1) % roof.footprint.length];
     const d = 'setback' in x ? dormerFrame(x, roof, level.elevation) : null, w = 'sill' in x ? roofWindowFrame(x, roof, level.elevation) : null, frame = d ?? w;
     if (!a || !b || !frame) return null;
-    const near = d?.f0 ?? w!.rect[0]!, far = d ? d.roof.footprint[2]! : w!.rect[2]!, into = (p: Pt) => dot(sub(p, frame.a), frame.n);
+    const storey = 'sill' in x ? windowStorey(doc, x)?.level ?? level : level, near = d?.f0 ?? w!.rect[0]!, far = d ? d.roof.footprint[2]! : w!.rect[2]!, into = (p: Pt) => dot(sub(p, frame.a), frame.n);
     return {
-        x, frame, floor: level.elevation, tiles: {...frame.plane, c: frame.plane.c + roof.thickness * Math.sqrt(1 + frame.m * frame.m)},
+        x, frame, floor: storey.elevation, tiles: {...frame.plane, c: frame.plane.c + roof.thickness * Math.sqrt(1 + frame.m * frame.m)},
         length: dist(a, b), from: into(near), to: into(far), eave: d?.roof.eave ?? null,
     };
 }
@@ -175,7 +176,7 @@ export function dragWindowEdge(ctx: Context, start: PlanPointer, id: Id, edge: '
     const p = placeOf(ctx.doc, {kind: 'roofWindow', id}), x = ctx.doc.roofWindows[id];
     if (!p || !x) return null;
     const {frame} = p, slope = Math.sqrt(1 + frame.m * frame.m), on = (e: PlanPointer) => dot(onPlane(e, p.tiles), frame.n), first = on(start), s0 = edge === 'sill' ? -1 : 1;
-    const limit = (edge === 'sill' ? p.to : frame.reach - p.from) * slope, clamp = (v: number) => Math.min(limit, Math.max(0.3, v));
+    const least = Math.min(x.sill, windowStorey(ctx.doc, x)?.up ?? 0), limit = (edge === 'sill' ? p.to : frame.reach - p.from) * slope, clamp = (v: number) => Math.min(limit, Math.max(0.3, v));
     const marks: Mark[] = [...new Set([0.78, 0.98, 1.18, 1.4, 1.6, ...Object.values(ctx.doc.roofWindows).filter(o => o.id !== id).map(o => o.height)])].map(v => ({at: v, word: 'equal', rank: 1}));
     let height = x.height, held: string | null = null, word: Word | null = null, typed = false;
     return {
@@ -192,7 +193,7 @@ export function dragWindowEdge(ctx: Context, start: PlanPointer, id: Id, edge: '
             if (!y) return;
             y.height = r4(height);
             // the upper edge stays where it is
-            if (edge === 'sill') y.sill = r4(Math.max(0, x.sill + (x.height - height) * frame.m / slope));
+            if (edge === 'sill') y.sill = r4(Math.max(least, x.sill + (x.height - height) * frame.m / slope));
         },
         fields: () => [{id: 'height', label: t('hud.height'), value: height, unit: 'm', fixed: typed}],
         set(_id, v) {

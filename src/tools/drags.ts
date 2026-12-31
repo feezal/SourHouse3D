@@ -16,6 +16,7 @@ import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts'
 import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
 import {liftWindows} from '../model/commands/dormers.ts';
 import {dormerLimit} from '../geom/roof.ts';
+import {windowStorey} from '../geom/roof-storeys.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
 import {clearSpan, fitPos, headroomMarks, inwards, openingMarks, otherStoreysOpenings, pointOn, roundFrom, wallAt} from './opening.ts';
@@ -23,6 +24,7 @@ import {angleOf, buildScene, inGarden, snapBox, snapPoint, snapValue, turn, type
 import {beamsAt} from './aim.ts';
 import {isSeat, seatAt} from './seats.ts';
 import {TUNE} from './tuning.ts';
+import {atHatch, clearOf, hatchPlace, isFolding} from '../geom/folding-stair.ts';
 import type {HudField, OverlayShape, PlanPointer} from './types.ts';
 import {shownAngle, typedDir} from './wall.ts';
 
@@ -353,7 +355,7 @@ export function outlineOf(doc: HomeDoc, r: EntityRef): Pt[] {
         }
         case 'stair': {
             const s = doc.stairs[r.id];
-            return s ? stairLayoutOf(doc, s).outline : [];
+            return s ? stairLayoutOf(doc, s).hatch ?? stairLayoutOf(doc, s).outline : [];
         }
         case 'room': return doc.rooms[r.id]?.polygon ?? [];
         case 'zone': return doc.zones[r.id]?.polygon ?? [];
@@ -491,21 +493,24 @@ export function dragRotate(ctx: Context, start: PlanPointer, ref: EntityRef & {k
     const x = entityOf(ctx.doc, ref) as {x: number; y: number; rotation: number}, scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false});
     const item = ref.kind === 'item' ? ctx.doc.items[ref.id]! : null, roof = item && itemType(item.type)?.onRoof ? gripPlane(ctx.doc, item) : null;
     const up = item && !roof ? raisedAt(ctx, start, item) : null;
+    // a folding stair turns about its hatch: that is what sits between the walls
+    const stair = ref.kind === 'stair' ? ctx.doc.stairs[ref.id]! : null, hatch = stair && isFolding(stair) ? hatchPlace(stair) : null, middle: Pt = hatch?.c ?? x;
     let last = start.p;
     const at = (e: PlanPointer): Pt => {
+        if (hatch) return atHeight(e, ctx.floor + clearOf(ctx.doc, stair!.levelId));
         if (roof) return onPlane(e, roof.plane);
         if (up === null) return e.p;
         // towards the horizon its height is out of reach: then it stays where it was
         const q = atHeight(e, up);
         return q === e.p || dist(q, x) > 30 ? last : (last = q);
     };
-    const first = angleOf(sub(at(start), x));
+    const first = angleOf(sub(at(start), middle));
     let rotation = x.rotation, typed = false, held: string | null = null;
     return {
         label: t('drag.rotate'),
         move(e) {
             if (typed) return;
-            const raw = x.rotation + turn(first, angleOf(sub(at(e), x)));
+            const raw = x.rotation + turn(first, angleOf(sub(at(e), middle)));
             const marks: {at: number; tol: number; rank: number}[] = [{at: Math.round((raw - scene.frame) / 45) * 45 + scene.frame, tol: 7, rank: 0}];
             for (const q of scene.directions) marks.push({at: Math.round((raw - q) / 90) * 90 + q, tol: 6, rank: 0});
             const near = marks.toSorted((a, b) => Math.abs(a.at - raw) - Math.abs(b.at - raw))[0]!;
@@ -516,7 +521,8 @@ export function dragRotate(ctx: Context, start: PlanPointer, ref: EntityRef & {k
         },
         recipe(d) {
             const y = entityOf(d, ref) as {rotation: number} | undefined;
-            if (y) y.rotation = Math.round((((rotation % 360) + 360) % 360) * 100) / 100;
+            if (y && hatch) Object.assign(y, atHatch({...hatch, rotation}, stair!.hatch));
+            else if (y) y.rotation = Math.round((((rotation % 360) + 360) % 360) * 100) / 100;
         },
         fields: () => [{id: 'rotation', label: t('hud.rotation'), value: ((rotation % 360) + 360) % 360, unit: '°', fixed: typed}],
         set(_id, v) {
@@ -697,6 +703,8 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
     const peers = [...Object.values(ctx.doc.dormers), ...Object.values(ctx.doc.roofWindows)].filter(p => p.roofId === roof.id && p.edge === x.edge && p.id !== x.id);
     const marks: Mark[] = [{at: l / 2, word: 'middle', rank: 1}, ...peers.map(p => ({at: p.along, word: 'level' as const, rank: 1})), ...peers.map(p => ({at: l - p.along, word: 'gap' as const, rank: 1}))];
     for (const p of otherStoreysOpenings(ctx, ctx.levelId)) if (Math.abs(cross(d, sub(p, a))) < 0.8) marks.push({at: dot(sub(p, a), d), word: 'window', rank: 1});
+    // one in the attic stays above the floor there
+    const least = 'sill' in x ? Math.min(x.sill, windowStorey(ctx.doc, x)?.up ?? 0) : 0;
     let along = x.along, up = 0, held: string | null = null, word: Word | null = null;
     return {
         label: t('drag.move'),
@@ -718,7 +726,7 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
                 y.eave = r4(y.eave + by);
                 liftWindows(y, by);
                 y.setback = to;
-            } else y.sill = r4(Math.max(0, y.sill + up * Math.tan(pitch * Math.PI / 180)));
+            } else y.sill = r4(Math.max(least, y.sill + up * Math.tan(pitch * Math.PI / 180)));
         },
         fields: () => [{id: 'along', label: t('hud.along'), value: along - x.width / 2, unit: 'm'}],
         set: (_id, v) => { along = v + x.width / 2; },

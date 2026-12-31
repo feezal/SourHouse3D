@@ -1,8 +1,8 @@
 # SourHouse3D as a container: http://localhost:5274/
 services:
   sourhouse3d:
-    # the newest trial version. Built from a checkout instead:  docker build -t sourhouse3d .   and here   image: sourhouse3d
-    image: ghcr.io/feezal/sourhouse3d:dev
+    # the newest version. Built from a checkout instead:  docker build -t sourhouse3d .   and here   image: sourhouse3d
+    image: ghcr.io/feezal/sourhouse3d:latest
     restart: unless-stopped
     # Only for this machine. Behind a web server with HTTPS leave it so, or give both one network and drop "ports".
     ports: ["127.0.0.1:5274:5274"]

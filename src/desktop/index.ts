@@ -9,6 +9,8 @@ import {deepActive} from '../ui/keyboard.ts';
 import type {DeskFile, PageState} from './bridge.ts';
 import {DeskDisk} from './disk.ts';
 import {menusOf} from './menu.ts';
+import {answerPrograms} from './programs.ts';
+import './mcp-strings.ts';
 import {speakAsApp, speakWithoutServer} from './strings.ts';
 
 const desktop = window.sourhouseDesktop;
@@ -35,6 +37,10 @@ export function arrive(editor: Editor): void {
         {id: 'file.server', label: 'desktop.server', words: 'desktop.server.words', icon: 'gear', group: 'file', run: async () => {
             const {ServerDialog} = await import('./server-dialog.ts');
             if (!document.querySelector('sh-server')) document.body.append(new ServerDialog());
+        }},
+        {id: 'file.programs', label: 'mcp.open', words: 'mcp.open.words', icon: 'assistant', group: 'file', run: async () => {
+            const {McpDialog} = await import('./mcp-dialog.ts');
+            if (!document.querySelector('sh-mcp')) document.body.append(new McpDialog());
         }},
         {id: 'help.about', label: 'desktop.about', group: 'help', run: () => desktop.about()},
     );
@@ -87,6 +93,8 @@ export function arrive(editor: Editor): void {
     session()!.subscribe(soon);
     onLanguage(soon);
     soon();
+
+    answerPrograms(desktop, editor);
 
     desktop.onClosing(() => void (async () => {
         for (let asked = false; ; asked = true) {

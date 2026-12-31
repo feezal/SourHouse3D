@@ -6,7 +6,7 @@ import {PHONE, ShElement, controls, inspectorShown} from './base.ts';
 import './icons.ts';
 import './sun.ts';
 
-type Shown = 'showRoof' | 'showCeilings' | 'showFurniture' | 'showDimensions' | 'showGrid' | 'showFloors';
+type Shown = 'showCeilings' | 'showFurniture' | 'showDimensions' | 'showGrid' | 'showFloors';
 
 export class ViewOptions extends ShElement {
     static override styles = [controls, css`
@@ -16,6 +16,8 @@ export class ViewOptions extends ShElement {
         h4:first-child { margin-top: 0; }
         /* the words differ a lot in length ("Alle", "Aufgefächert"): each gets its own width plus a share of the rest */
         .seg.fill button { flex: 1 1 auto; padding: 0 var(--sh-space-2); }
+        /* four with two words each: two rows of two */
+        .seg[data-key='wallView'] { display: grid; grid-template-columns: 1fr 1fr; }
         .chips { display: flex; flex-wrap: wrap; gap: var(--sh-space-1); }
         .chips.walk { margin-top: var(--sh-space-2); }
         .chip { height: 28px; padding: 0 var(--sh-space-3) 0 var(--sh-space-2); border-radius: var(--sh-radius-full); border: 1px solid var(--sh-border);
@@ -27,7 +29,7 @@ export class ViewOptions extends ShElement {
     `];
     protected override watch = ['settings', 'lang', 'prefs'] as const;
 
-    #seg<K extends 'levels' | 'wallView' | 'quality'>(key: K, values: readonly Settings[K][], prefix: string) {
+    #seg<K extends 'levels' | 'wallView' | 'showRoof' | 'quality'>(key: K, values: readonly Settings[K][], prefix: string) {
         const s = this.editor.settings;
         return html`<div class="seg fill" role="radiogroup" data-key=${key}>${values.map(v => html`<button role="radio" data-value=${String(v)}
             aria-checked=${s[key] === v} @click=${() => this.editor.set({[key]: v} as Partial<Settings>)}>${t(`${prefix}.${String(v)}`)}</button>`)}</div>`;
@@ -60,10 +62,12 @@ export class ViewOptions extends ShElement {
                 <button class="chip" data-key="lock" aria-pressed=${s.locked} data-tip=${t('lock.what')} @click=${() => this.editor.run('building.lock')}>
                     <sh-icon name=${s.locked ? 'lock' : 'unlock'} size="16"></sh-icon>${t(s.locked ? 'lock.is' : 'lock.on')}</button></div>
             <h4>${t('ui.view.walls')}</h4>
-            ${this.#seg('wallView', ['auto', 'cut', 'full'], 'ui.view.walls')}
+            ${this.#seg('wallView', ['full', 'half', 'auto', 'cut'], 'ui.view.walls')}
+            <h4>${t('ui.view.roof')}</h4>
+            ${this.#seg('showRoof', [true, 'sheer', false], 'ui.view.roof')}
             <h4>${t('ui.view.show')}</h4>
             <div class="chips">
-                ${this.#chip('showRoof', 'ui.view.roof')}${this.#chip('showCeilings', 'ui.view.ceilings')}${this.#chip('showFurniture', 'ui.view.furniture')}
+                ${this.#chip('showCeilings', 'ui.view.ceilings')}${this.#chip('showFurniture', 'ui.view.furniture')}
                 ${this.#chip('showFloors', 'ui.view.floors')}${this.#chip('showDimensions', 'ui.view.dimensions')}${this.#chip('showGrid', 'ui.view.grid')}
                 ${all?.enabled?.() ? html`<button class="chip" data-key="all-on" @click=${() => { this.editor.run('edit.showAll'); this.requestUpdate(); }}><sh-icon name="eye-off" size="16"></sh-icon>${t('edit.showAll')}</button>` : ''}
             </div>

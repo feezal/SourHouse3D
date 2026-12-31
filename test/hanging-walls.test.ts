@@ -12,7 +12,6 @@ import {levelRooms, reconcileRooms, roomFacts} from '../src/geom/rooms.ts';
 import {wallOutlines} from '../src/geom/walls.ts';
 import {readHome} from '../src/io/validate.ts';
 import {wallPieces} from '../src/io/sh3d-walls.ts';
-import {roofCover} from '../src/geom/roof.ts';
 import {finishAt, hangOnRoof, measuresOf, mergeCollinear, mirror, setBase, splitWall} from '../src/model/commands/index.ts';
 import {Store} from '../src/model/store.ts';
 import type {HomeDoc, Opening, Wall} from '../src/model/types.ts';
@@ -187,7 +186,7 @@ describe('the cheek of a bay over a lean-to', () => {
     });
     it('goes to Sweet Home 3D as a piece, not as a wall', () => {
         const doc = houses['cheeks']!(), l = doc.levels[1]!;
-        expect(wallPieces(doc, l, roofCover(doc, l.id)).some(p => p.wall.id === 'cheek-l')).toBe(false);
+        expect(wallPieces(doc, l).some(p => p.wall.id === 'cheek-l')).toBe(false);
     });
 });
 

@@ -123,6 +123,7 @@ test('with a server of one\'s own: signed in in a window of its own, the houses 
     expect(await b.page.evaluate(() => window.sourhouse.editor.store.doc.name)).toBe('Aus der App');
     await choose(b, 'file.server');
     await b.page.locator('sh-server #leave').click();
-    await expect.poll(() => b.page.evaluate(() => fetch('/api/status').then(r => r.json()))).toMatchObject({login: false, key: false});
+    // the page loads anew when one leaves, and whoever asks in that moment gets no answer
+    await expect.poll(() => b.page.evaluate(() => fetch('/api/status').then(r => r.json())).catch(() => null)).toMatchObject({login: false, key: false});
     await b.close();
 });

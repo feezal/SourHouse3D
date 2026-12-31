@@ -5,8 +5,13 @@ import {freeOf, type Edges} from '../geom/free.ts';
 import {boundsOf, centroid, leftOf, lerp, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
 import type {Pt} from '../model/types.ts';
 
-/** what is left of a wall that is out of the way, and where `cut` cuts */
+/** what is left of a wall that is out of the way; where all are cut, and what is left when they give way only half */
 export const LOW = 0.2, CUT = 1.2;
+/** How much of a wall of the storey is left, over its floor: of one that hides a room from the camera (`away`), and of the others. */
+export function remains(view: 'full' | 'half' | 'auto' | 'cut', away: boolean): number {
+    if (view === 'cut') return CUT;
+    return !away || view === 'full' ? Infinity : view === 'half' ? CUT : LOW;
+}
 
 export interface Eye { x: number; y: number; z: number }
 interface Line { a: Pt; b: Pt; thickness: number }
@@ -33,7 +38,7 @@ export function hides({a, b}: Line, beside: () => {left: boolean; right: boolean
 
 /** A box that stands upright: middle, half its breadth and depth, degrees clockwise on the plan, from `z0` to `z1`. */
 export interface Block { x: number; y: number; hw: number; hd: number; rotation: number; z0: number; z1: number }
-export interface Fence extends Line { z0: number; top: number; /** how high it stands while it does not give way (cut walls: lower than `top`) */ stands: number; /** null: it never gives way */ beside: {left: boolean; right: boolean} | null }
+export interface Fence extends Line { z0: number; top: number; /** how high it stands while it does not give way (cut walls: lower than `top`), and when it does */ stands: number; low: number; /** null: it never gives way */ beside: {left: boolean; right: boolean} | null }
 export interface Sight {
     outline: readonly Pt[];
     /** parts of it that are no floor: the house in its garden */
@@ -143,7 +148,7 @@ export function overviewOf(s: Sight, lens: Lens, yaw: number): Overview {
     // a big piece counts for more, but a wardrobe is not ten chairs
     const weight = pieces.map(b => Math.min(1.2, 0.15 + 4 * b.hw * b.hd)), all = weight.reduce((a, w) => a + w, 0);
     const edge = s.outline.map((p): {p: Pt; walls: Fence[]} => ({p, walls: s.walls.filter(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.06)}));
-    const standing = (w: Fence, eye: Eye): number => (w.beside && hides(w, () => w.beside!, w.top, eye, false) ? w.z0 + LOW : w.stands);
+    const standing = (w: Fence, eye: Eye): number => (w.beside && hides(w, () => w.beside!, w.top, eye, false) ? w.low : w.stands);
     const best: {score: number; view: Overview | null} = {score: -Infinity, view: null};
 
     const judge = (eye: Eye, way: number, pitch: number): void => {

@@ -121,6 +121,10 @@ register({
 
     'ai.end.stopped': {de: 'Angehalten. Was schon gebaut ist, bleibt stehen.', en: 'Stopped. What has been built stays.'},
     'ai.end.lost': {de: 'Hier wurde die Seite unterbrochen. Was schon gebaut ist, steht.', en: 'The page was interrupted here. What has been built stands.'},
+    'ai.light': {de: 'Die Seite wurde gerade von selbst neu geladen. Sie zeigt deshalb erst einmal nur das Gespräch; 3D kommt, wenn du es antippst.', en: 'The page was just loaded anew by itself. So for now it shows only the conversation; 3D comes when you tap it.'},
+    'ai.end.anew': {de: 'Die Seite wurde hier von selbst neu geladen. Was schon gebaut ist, steht.', en: 'The page was loaded anew here, all by itself. What has been built stands.'},
+    'ai.anew.one': {de: 'Zwischendurch wurde die Seite von selbst neu geladen.', en: 'In between, the page was loaded anew by itself.'},
+    'ai.anew.more': {de: 'Zwischendurch wurde die Seite {n}-mal von selbst neu geladen.', en: 'In between, the page was loaded anew by itself {n} times.'},
     'ai.end.cut': {de: 'Die Antwort war zu lang und bricht hier ab. Schreib „weiter“, dann geht es weiter.', en: 'The answer was too long and breaks off here. Write “go on” to continue.'},
     'ai.end.full': {de: 'Das Gespräch ist zu lang geworden. Fang bitte ein neues an, das Haus bleibt, wie es ist.', en: 'The conversation has become too long. Please start a new one; the house stays as it is.'},
     'ai.end.refused': {de: 'Darauf wollte das Modell nicht antworten. Versuch es mit anderen Worten.', en: 'The model would not answer that. Try other words.'},

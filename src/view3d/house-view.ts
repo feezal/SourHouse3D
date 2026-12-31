@@ -1,7 +1,8 @@
 // The 3D view: brings scene, light, camera, tools and overlay together. Draws only when something has changed.
 import {LitElement, css, html, nothing, render, svg} from 'lit';
-import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Ray, Vector3} from 'three';
+import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Material, type Mesh, type Ray, Vector3} from 'three';
 import type {Editor, EditorEvent, Settings} from '../app/editor.ts';
+import {driveOf, stepsOf} from '../app/mouse3d.ts';
 import {itemType} from '../catalog/index.ts';
 import {DEG, pointInPolygon} from '../geom/vec.ts';
 import {onLanguage, t} from '../i18n/index.ts';
@@ -54,6 +55,8 @@ const SKY_SHARE = 0.4;
 const TRAVEL = 700;
 /** this near (px) a line of the roof is meant; what is small keeps a click on itself */
 const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'dormerWindow', 'roofWindow']);
+/** what a roof takes with it when it goes up with the storey under it */
+const ON_LID: ReadonlySet<EntityRef['kind']> = new Set(['roof', 'dormer', 'dormerWindow', 'roofWindow']);
 
 export class HouseView extends LitElement {
     static override properties = {editor: {attribute: false}};
@@ -72,22 +75,17 @@ export class HouseView extends LitElement {
         .compass .needle { fill: var(--sh-danger); }
         .compass .tail { fill: var(--sh-border-strong); }
         sh-sun { position: absolute; left: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
-        .feet { position: absolute; display: flex; gap: var(--sh-space-2); left: calc(var(--sh-space-4) + 64px + 2 * 40px + 3 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
-        .bare { position: absolute; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); width: 40px; padding: 0; }
-        .bare::after { content: ''; position: absolute; inset: -4px; }
+        .feet { position: absolute; display: flex; gap: var(--sh-space-2); left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); bottom: calc(var(--sh-space-4) + 12px); }
         @media (max-width: 720px) {
-            .feet { flex-direction: column-reverse; left: calc(var(--sh-space-4) + 64px + 40px + 2 * var(--sh-space-2)); }
-            /* on foot the words of its neighbour need the width */
-            .bare { left: calc(var(--sh-space-4) + 12px); bottom: calc(var(--sh-space-4) + 64px + var(--sh-space-2)); }
+            .feet { flex-direction: column-reverse; }
         }
-        .walk, .home, .bare { height: 40px; min-width: 40px; box-sizing: border-box;
+        .walk, .home { height: 40px; min-width: 40px; box-sizing: border-box;
             display: inline-flex; align-items: center; justify-content: center; gap: var(--sh-space-2); border-radius: var(--sh-radius-full); cursor: pointer; outline: none;
             background: var(--sh-surface); color: var(--sh-text); border: 1px solid var(--sh-border); box-shadow: var(--sh-shadow-1); font: 500 var(--sh-font-sm) var(--sh-font); white-space: nowrap; }
-        .walk:hover, .home:hover, .bare:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
+        .walk:hover, .home:hover { background: linear-gradient(var(--sh-primary-soft), var(--sh-primary-soft)) var(--sh-surface); color: var(--sh-primary-text); }
         .home { width: 40px; }
-        .walk:focus-visible, .home:focus-visible, .bare:focus-visible { box-shadow: var(--sh-focus); }
+        .walk:focus-visible, .home:focus-visible { box-shadow: var(--sh-focus); }
         .walk[aria-pressed='true'], .walk[aria-pressed='true']:hover { padding: 0 var(--sh-space-4) 0 var(--sh-space-3); background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
-        .bare[aria-pressed='true'], .bare[aria-pressed='true']:hover { background: var(--sh-primary-fill); border-color: var(--sh-primary-fill); color: var(--sh-on-primary); }
         .line, .dim { fill: none; stroke-width: 1.5px; stroke-linejoin: round; stroke-linecap: round; stroke: var(--c); }
         .line.dash { stroke-dasharray: 5 4; }
         .line.accent, .line.preview { stroke-width: 2px; }
@@ -175,7 +173,7 @@ export class HouseView extends LitElement {
             ${this.#compass()}
             ${this.editor ? html`<sh-sun .editor=${this.editor} @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${(e: Event) => e.stopPropagation()}
                 @pointerdown=${(e: Event) => e.stopPropagation()} @pointerup=${(e: Event) => e.stopPropagation()} @dblclick=${(e: Event) => e.stopPropagation()} @wheel=${(e: Event) => e.stopPropagation()}></sh-sun>
-                ${this.#walkButton()}${this.#furnitureButton()}` : nothing}
+                ${this.#walkButton()}` : nothing}
             ${this.editor ? html`<sh-hud .editor=${this.editor} view="3d"></sh-hud>` : nothing}`;
     }
 
@@ -229,28 +227,29 @@ export class HouseView extends LitElement {
                 }}><sh-icon name="house"></sh-icon></div>` : nothing}</div>`;
     }
 
-    /** what the button shows */
-    #bare = false;
-    /** Empty rooms with one press; pressed while the furniture is away. */
-    #furnitureButton() {
-        const away = this.#bare = !this.editor.settings.showFurniture, stop = (e: Event) => e.stopPropagation(), label = t(away ? 'view3d.furniture.show' : 'view3d.furniture.hide');
-        return html`<button class="bare" aria-pressed=${away} aria-label=${label} data-tip=${label} data-tip-side="up"
-            @pointerenter=${() => this.editor.store.setHover(null)} @pointermove=${stop} @pointerdown=${stop} @pointerup=${stop} @dblclick=${stop} @wheel=${stop}
-            @click=${(e: Event) => {
-                // the next space bar is not for the button
-                (e.currentTarget as HTMLElement).blur();
-                this.editor.run('view.furniture');
-            }}><sh-icon name="item"></sh-icon></button>`;
-    }
-
     override firstUpdated(): void {
         const canvas = this.renderRoot.querySelector('canvas')!;
         this.tabIndex = -1;
         this.#stage = new Stage(canvas);
         this.#picture = new Picture(this.#stage.renderer);
-        this.#materials = new MaterialLibrary(() => this.#outdated(), WEAK ? 128 : 256);
+        this.#materials = new MaterialLibrary(() => this.#outdated(), WEAK ? 128 : 256, WEAK ? {
+            upload: t => this.#stage!.renderer.initTexture(t),
+            worn: () => {
+                const all = new Set<Material>();
+                this.#stage!.scene.traverse(o => {
+                    for (const m of [(o as Mesh).material ?? []].flat()) all.add(m);
+                });
+                return all;
+            },
+        } : null);
         this.#materials.anisotropy = Math.min(16, this.#stage.renderer.capabilities.getMaxAnisotropy());
-        this.#stage.renderer.domElement.addEventListener('webglcontextrestored', () => this.#materials?.own.reload());
+        this.#stage.renderer.domElement.addEventListener('webglcontextrestored', () => {
+            this.#materials?.reload();
+            // the light from all around and the pits in the lawn were painted by the card itself
+            this.#stage?.reload();
+            this.#lightStale = true;
+            this.#outdated();
+        });
         this.#house = new HouseScene(this.editor, this.#materials);
         // a lamp that is hidden with the furniture goes on lighting its room, or that would be black in the evening; a fire, a candle or a screen nobody sees does not
         const lit = (id: Id): boolean => {
@@ -279,6 +278,7 @@ export class HouseView extends LitElement {
         for (const off of this.#offs.splice(0)) off();
         cancelAnimationFrame(this.#frame);
         clearTimeout(this.#restTimer);
+        clearTimeout(this.#dozing);
         this.#frame = 0;
     }
 
@@ -298,6 +298,7 @@ export class HouseView extends LitElement {
         on('pointerleave', () => {
             this.#move = null;
             if (this.#mode !== 'none') return;
+            this.#pointed = null;
             this.#hot = null;
             this.#near = this.#ring = null;
             this.editor.store.setHover(null);
@@ -457,6 +458,8 @@ export class HouseView extends LitElement {
     #editorEvent(e: EditorEvent): void {
         // our own news
         if (e === 'eye') return;
+        // while it is pushed every picture asks for the next one
+        if (e === 'cap' && !this.editor.cap) return;
         if (e === 'camera') this.#request();
         if (e === 'settings') {
             const walk = this.editor.settings.camera === 'walk', w = this.#walker!;
@@ -489,10 +492,6 @@ export class HouseView extends LitElement {
             this.#lightStale = true;
             this.#house!.applyVisibility();
             this.#house!.changed = true;
-            if (this.#bare === this.editor.settings.showFurniture) {
-                this.#bare = !this.#bare;
-                this.requestUpdate();
-            }
         }
         if (e === 'tool') {
             // whoever takes a tool wants to build, and that is done from outside
@@ -530,9 +529,28 @@ export class HouseView extends LitElement {
         const s = this.editor.store;
         return s.doc.levels.find(l => l.id === s.levelId)?.elevation ?? 0;
     }
-    /** the current floor where it is drawn (lifted in the exploded view) */
+    /** the current floor where it is drawn (lifted in the exploded view), or would be if its storey were lifted like the thing in hand */
     #base(): number {
-        return this.#floor() + (this.#house?.lift(this.editor.store.levelId) ?? 0);
+        return this.#floor() + this.#lift();
+    }
+    /** how a tool that works on roofs finds the one under the pointer lifted */
+    #lid: number | null = null;
+    /** the same of the piece under the pointer of a thing that is cut, and of the one that is being pulled at */
+    #pulls: number | null = null;
+    #grip: number | null = null;
+    /** How much higher than it is everything is drawn that the tool in hand deals with: pointer, handles and measures go by it. */
+    #lift(): number {
+        const house = this.#house, {store, tool} = this.editor;
+        if (!house) return 0;
+        if (tool && tool.id !== 'select') return (tool.onRoofs ? this.#lid : null) ?? house.lift(store.levelId);
+        // what is selected may belong to another storey, or be on a roof that went up with one
+        const all = new Set(store.selection.map(r => house.liftOf(r)));
+        return all.size === 1 ? [...all][0]! : house.lift(store.levelId);
+    }
+    /** What is in hand when it is cut while the storeys are apart, a roof or a dormer: its pieces are drawn at different heights. */
+    #cut(): EntityRef | null {
+        const {store: {selection: [one, ...more]}, tool} = this.editor;
+        return one && !more.length && (!tool || tool.id === 'select') && this.#house?.cutsOf(one).length ? one : null;
     }
 
     // --- camera --------------------------------------------------------------------------------------------------
@@ -682,7 +700,11 @@ export class HouseView extends LitElement {
         const ray = this.#ray(e), {x, y} = this.#local(e);
         this.#near = {x, y};
         let hit = this.#house!.pick(ray);
-        const base = this.#base();
+        this.#lid = hit && (ON_LID.has(hit.ref.kind) || hit.part.role === 'roof') ? hit.lift : this.editor.tool?.onRoofs && this.editor.settings.showRoof === 'sheer' ? this.#house!.lidAt(ray) : null;
+        // of a thing that is cut the piece counts that the hand is on, and it keeps that as long as it pulls
+        const cut = this.#cut(), target = targetAt(this.#targets, x, y), on = cut && (target ? this.#lift() + (target.lift ?? 0) : hit?.ref.kind === cut.kind && hit.ref.id === cut.id ? hit.lift : null);
+        const up = (this.#mode === 'tool' ? this.#grip : null) ?? on ?? this.#lift(), base = this.#floor() + up;
+        this.#pulls = on;
         let q = ray.intersectPlane(new Plane(UP, -base), new Vector3());
         // towards the horizon the floor runs away: hold it at a distance one can still work with
         const far = Math.max(60, this.rig.focus * 4);
@@ -691,11 +713,12 @@ export class HouseView extends LitElement {
         const {editor} = this, held = editor.held(top) ? top : null;
         // a locked building lets the pointer through where one sees through it, and nowhere else: what stands behind a wall was not meant
         if (held && editor.held(hit?.ref)) hit = this.#through(ray);
-        const lift = hit ? this.#house!.lift(hit.part.levelId) : 0, first = held ? hit?.ref ?? null : top;
+        const first = held ? hit?.ref ?? null : top;
         return {
-            p: {x: q.x, y: q.z}, hit: first, held, under: () => first ? [first, ...this.#house!.pickAll(ray).filter(r => r.id !== first.id && !editor.held(r))] : [], ...(hit ? {world: [hit.point.x, hit.point.y - lift, hit.point.z]} : {}),
-            ray: {origin: ray.origin.toArray(), dir: ray.direction.toArray()},
-            handle: targetAt(this.#targets, x, y)?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
+            p: {x: q.x, y: q.z}, hit: first, held, under: () => first ? [first, ...this.#house!.pickAll(ray).filter(r => r.id !== first.id && !editor.held(r))] : [], ...(hit ? {world: [hit.point.x, hit.point.y - hit.lift, hit.point.z]} : {}),
+            // tools know nothing of lifted storeys: they get the ray that meets things where they are
+            ray: {origin: [ray.origin.x, ray.origin.y - up, ray.origin.z], dir: ray.direction.toArray()},
+            handle: target?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
             clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button),
         };
     }
@@ -708,20 +731,30 @@ export class HouseView extends LitElement {
         const far = hit ? hit.distanceTo(ray.origin) + 0.3 : Infinity;
         let best: Id | null = null, near = ROOF_LINE;
         for (const level of doc.levels) {
-            const lift = this.#house!.lift(level.id), shown = new Map<Id, boolean>();
+            const shown = new Map<Id, boolean>();
             for (const l of roofLinesOn(doc, level.id)) {
                 if (!shown.has(l.roofId)) shown.set(l.roofId, !doc.roofs[l.roofId]?.hidden && this.#house!.meshesOf({kind: 'roof', id: l.roofId}).length > 0);
                 if (!shown.get(l.roofId)) continue;
-                a.set(l.a.x, l.za + lift, l.a.y);
-                b.set(l.b.x, l.zb + lift, l.b.y);
-                // where the ray comes nearest to it, and how far apart the two are in the picture
-                ray.distanceSqToSegment(a, b, undefined, p);
-                if (p.clone().sub(ray.origin).dot(ray.direction) <= 0 || p.distanceTo(ray.origin) > far) continue;
-                p.project(eye);
-                const d = Math.hypot((p.x + 1) / 2 * this.#width - x, (1 - p.y) / 2 * this.#height - y);
-                if (d <= near) {
-                    near = d;
-                    best = l.roofId;
+                const ref = {kind: 'roof', id: l.roofId} as const, rise = l.zb - l.za;
+                // lifted apart, a verge or a hip goes on in the next storey
+                const at = [0, ...(Math.abs(rise) < 1e-6 ? [] : this.#house!.cutsOf(ref).map(h => (h - l.za) / rise).filter(t => t > 0 && t < 1).sort((t, u) => t - u)), 1];
+                for (let i = 0; i + 1 < at.length; i++) {
+                    const mid = l.za + rise * (at[i]! + at[i + 1]!) / 2, lift = this.#house!.liftOf(ref, mid);
+                    if (mid > this.#house!.endOf(ref)) continue;
+                    a.set(l.a.x, l.za + lift, l.a.y);
+                    b.set(l.b.x, l.zb + lift, l.b.y);
+                    const from = a.clone();
+                    a.lerp(b, at[i]!);
+                    b.lerpVectors(from, b, at[i + 1]!);
+                    // where the ray comes nearest to it, and how far apart the two are in the picture
+                    ray.distanceSqToSegment(a, b, undefined, p);
+                    if (p.clone().sub(ray.origin).dot(ray.direction) <= 0 || p.distanceTo(ray.origin) > far) continue;
+                    p.project(eye);
+                    const d = Math.hypot((p.x + 1) / 2 * this.#width - x, (1 - p.y) / 2 * this.#height - y);
+                    if (d <= near) {
+                        near = d;
+                        best = l.roofId;
+                    }
                 }
             }
         }
@@ -729,6 +762,7 @@ export class HouseView extends LitElement {
     }
 
     #down(e: PointerEvent): void {
+        this.#pointed = e;
         // in the field at the pointer the button is the browser's
         if (e.button === 2 && e.composedPath()[0] instanceof HTMLInputElement) return;
         this.focus({preventScroll: true});
@@ -754,6 +788,7 @@ export class HouseView extends LitElement {
         else if (e.button === 0) {
             if (this.#belongsToTool(pointer)) {
                 this.#mode = 'tool';
+                this.#grip = this.#pulls;
                 this.rig.stop();
                 this.editor.pointer('down', pointer);
             } else this.#mode = 'maybe';
@@ -778,6 +813,7 @@ export class HouseView extends LitElement {
     }
 
     #moved(e: PointerEvent): void {
+        this.#pointed = e;
         if (this.#touches.has(e.pointerId)) this.#touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
         if (this.#mode === 'touch') {
             this.#pinch();
@@ -955,6 +991,44 @@ export class HouseView extends LitElement {
         this.rig.zoom(-d * (e.ctrlKey ? 0.012 : 0.0019), this.#wheel.at);
         this.invalidate();
     }
+    /** where the pointer was last, as long as it is over the view */
+    #pointed: PointerEvent | null = null;
+    /** when the cap of a 3D mouse was last followed, and what the house turns around meanwhile */
+    #cap = {t: 0, pivot: null as Vector3 | null, turned: false};
+    /** The camera goes on as the cap is pushed. True as long as it is. */
+    #byCap(t: number): boolean {
+        const own = this.#cap, cap = this.editor.cap, push = cap?.view === '3d' ? cap.push : null, w = this.#walker!, rig = this.rig;
+        w.drive(push && w.active ? stepsOf(push) : null);
+        if (!cap || !push || w.active) {
+            this.#cap = {t: 0, pivot: null, turned: false};
+            return push !== null;
+        }
+        // a slow machine draws fewer pictures and gets just as far; after a long pause nothing jumps
+        const dt = own.t ? Math.min(0.25, Math.max(0, (t - own.t) / 1000)) : 1 / 60, turned = !!(push.turn || push.tilt);
+        own.t = t;
+        const seen = (p: Vector3): boolean => {
+            const q = p.clone().project(rig.camera);
+            return Math.abs(q.x) < 0.95 && Math.abs(q.y) < 0.95 && q.z < 1;
+        };
+        const room = this.#around && seen(this.#around.at) ? this.#around : null;
+        if (room) own.pivot = room.at.clone();
+        // what is in the middle of the picture, or the house beside it: kept while one turns, or the house would swim
+        else if (!own.pivot || (turned && !own.turned) || !seen(own.pivot)) {
+            const r = this.getBoundingClientRect();
+            own.pivot = this.#pivot({clientX: r.left + r.width / 2, clientY: r.top + r.height / 2});
+        }
+        own.turned = turned;
+        if (!rig.drive(driveOf(push, cap.moves), own.pivot, dt)) return true;
+        this.#untouched = false;
+        this.#leaveHome();
+        this.#around = room && {...room, still: false};
+        // the other hand keeps what it holds: the ground under the pointer, or what a tool draws or pulls there
+        const e = this.#pointed, tool = this.editor.tool?.id;
+        if (e && this.#mode === 'pan') rig.pan(this.#ray(e));
+        else if (e && e.pointerType !== 'touch' && (this.#mode === 'tool' || (this.#mode === 'none' && tool && tool !== 'select'))) this.#move ??= e;
+        rig.apply();
+        return true;
+    }
     #showCursor(): void {
         const target = this.#hot ? this.#targets.find(t => t.id === this.#hot) : null;
         this.style.cursor = this.#mode === 'turn' || this.#mode === 'pan' ? 'grabbing' : target ? (target.button ? 'pointer' : 'grab') : (this.editor.tool?.cursor ?? 'default');
@@ -968,11 +1042,32 @@ export class HouseView extends LitElement {
         c.fov = fov;
         c.updateProjectionMatrix();
     }
+    /** Roughly what this view holds on the graphics card (MB): the pictures of the finishes, and what is drawn into. */
+    get holds(): number {
+        if (!this.#stage) return 0;
+        const {width, height} = this.#picture!.size, {sun} = this.#stage;
+        // the scene with four samples of 12 bytes, resolved, summed up and marked: about 100 bytes for each pixel
+        return (this.#materials!.bytes + width * height * 100 + (sun.shadow.map ? sun.shadow.mapSize.width ** 2 * 8 : 0)) / 1e6;
+    }
+    #dozing: ReturnType<typeof setTimeout> | undefined;
+    /** A phone shows the chat or the plan, and needs the memory: what is there only for the next picture is given back, and made again with it. */
+    #doze(): void {
+        if (this.#width || !this.#stage) return;
+        const r = this.#stage.renderer;
+        r.setPixelRatio(1);
+        r.setSize(4, 4, false);
+        this.#picture!.resize(4, 4);
+        this.#stage.rest();
+        this.#lamps!.rest();
+        this.#mirrors.rest();
+    }
     #resize(): void {
         const w = this.clientWidth, h = this.clientHeight;
         if (!this.#stage) return;
         // hidden behind the plan: nothing is drawn, everything is kept, also the height: a drag that ends now still asks for pixels per metre
+        clearTimeout(this.#dozing);
         if (!w || !h) {
+            if (WEAK) this.#dozing = setTimeout(() => this.#doze(), 10_000);
             this.#width = 0;
             cancelAnimationFrame(this.#frame);
             this.#frame = 0;
@@ -1069,6 +1164,7 @@ export class HouseView extends LitElement {
         if (!this.#width) return;
         const dt = Math.min(0.05, Math.max(0.001, (t - this.#last) / 1000));
         this.#last = t;
+        const pushed = !this.#shot && this.#byCap(t);
         this.#flushMove();
         const apart = this.editor.store.busy && this.editor.lastPointer?.view === '2d';
         if (!apart) {
@@ -1101,7 +1197,8 @@ export class HouseView extends LitElement {
             }
         }
         if (!this.#walker!.active) this.rig.floor = Math.min(site.groundElevation, this.#floor()) + 0.25;
-        let busy = !this.#shot && this.rig.update(dt);
+        let busy = pushed;
+        if (!this.#shot && this.rig.update(dt)) busy = true;
         if (this.#walker!.active && this.#walker!.update(dt)) busy = true;
         if (house.openDoors(this.#walker!.active ? this.#walker!.feet : null, this.#walker!.going, dt, this.rig.reduced)) busy = true;
         this.rig.apply();
@@ -1138,7 +1235,8 @@ export class HouseView extends LitElement {
             if (this.#contact.plane.visible) this.#contact.keep(house.standing(this.#standsOn()).key);
         }
         if (s.quality !== 'high' && this.#contact.keep('')) this.#stale = true;
-        if (this.#mirrors.place(this.rig.position, s.quality, stage.renderer.domElement.height)) this.#stale = true;
+        const {width, height} = stage.renderer.domElement, kept = WEAK && this.#shot;
+        if (this.#mirrors.place(this.rig.position, s.quality, kept ? {width: this.#width, height: this.#height, kept} : {width, height, kept})) this.#stale = true;
         const cam = this.rig.camera;
         const near = Math.min(1, Math.max(0.04, this.rig.focus * 0.01));
         if (Math.abs(cam.near - near) / near > 0.2) {
@@ -1160,10 +1258,10 @@ export class HouseView extends LitElement {
         // on a slow machine the moving picture does without the corners' shade; at rest it comes back
         const pace = t - this.#before, steady = this.#stirred === this.#before && !apart;
         this.#before = t;
-        if (this.#stale && steady && (this.#mode !== 'none' || this.#walker!.active) && pace < 1000) this.#pace += (Math.min(pace, 250) - this.#pace) * 0.1;
+        if (this.#stale && steady && (pushed || this.#mode !== 'none' || this.#walker!.active) && pace < 1000) this.#pace += (Math.min(pace, 250) - this.#pace) * 0.1;
         if (apart) Object.assign(this.#cost, {rest: 3, worst: 0});
         // not while a house is being opened: that is slow everywhere
-        else if (this.#stale && steady && this.#mode !== 'none' && this.#pace > SLOW) this.editor.ease(true);
+        else if (this.#stale && steady && (pushed || this.#mode !== 'none') && this.#pace > SLOW) this.editor.ease(true);
         const slow = this.#pace > 34;
         const corners = s.quality === 'low' || (slow && this.#stale) ? 'none' : s.quality === 'high' ? 'deep' : 'soft';
         const o: PictureOptions = {corners, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark, weight: 1, turn: 0};
@@ -1256,7 +1354,7 @@ export class HouseView extends LitElement {
         // from outside the windows on this side count, else what is looked at
         if (settings.levels !== 'all' || settings.camera === 'walk') at.addScaledVector(this.rig.forward(), this.rig.focus);
         const before = [...lamps.windows].join();
-        const other = lamps.place(at, id => h.lift(id), id => h.shows(id), changed, () => h.panes());
+        const other = lamps.place(at, ref => h.liftOf(ref), id => h.shows(id), changed, () => h.panes());
         if ([...lamps.windows].join() !== before) h.relight();
         return other;
     }
@@ -1270,7 +1368,8 @@ export class HouseView extends LitElement {
         const turn = this.editor.store.doc.site.north - this.rig.yaw / DEG;
         this.renderRoot.querySelector('.rose')?.setAttribute('transform', `rotate(${turn.toFixed(1)})`);
         for (const x of this.renderRoot.querySelectorAll<SVGElement>('.upright')) x.setAttribute('transform', `rotate(${(-turn - Number(x.dataset.turn)).toFixed(1)} 0 -21)`);
-        const pr = new Projector(this.rig.camera, this.#width, this.#height, this.#base());
+        const cut = walk ? null : this.#cut(), floor = this.#floor(), up = this.#lift();
+        const pr = new Projector(this.rig.camera, this.#width, this.#height, floor + up, cut && (e => this.#house!.liftOf(cut, floor + e) - up));
         const {content, targets, chips} = drawOverlay(shapes, pr, this.#hot, this.#touch, {
             pointer: this.#near, subject: shapes.length ? this.editor.tool?.subject?.() ?? null : null, before: this.#chips,
         });

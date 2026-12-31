@@ -63,7 +63,7 @@ function tabIsForViews(): boolean {
  * change of the dialog's page: then they arrive at the page, and Delete must not reach the house behind the dialog, nor
  * Esc be taken from the dialog. The dialogs are appended to the body, each in its own shadow root.
  */
-const modalOpen = (): boolean => [...document.body.children].some(el => el.shadowRoot?.querySelector('dialog:modal'));
+export const modalOpen = (): boolean => [...document.body.children].some(el => el.shadowRoot?.querySelector('dialog:modal'));
 
 /** `closeOverlay` closes the topmost menu or dialog of the shell and says whether there was one; `menu` opens the one of what has the focus or is selected. */
 export function installKeyboard(editor: Editor, closeOverlay: () => boolean, menu: () => void = () => {}): () => void {

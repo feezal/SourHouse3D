@@ -1,4 +1,5 @@
 // The house in words and numbers, for a model that cannot see it.
+import {outOfRoof} from '../geom/wall-tops.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
 import {allItemTypes, itemType} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
@@ -11,6 +12,8 @@ import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {lampsOf, lightName} from '../io/entities.ts';
 import {dormerPlaces} from '../geom/dormer-windows.ts';
+import {hatchOf, hatchPlace, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
+import {windowStorey} from '../geom/roof-storeys.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
@@ -20,7 +23,7 @@ import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel, windowInDormer} from '../model/doc.ts';
-import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Note, Id, Pt, Roof, RoofFoot, Room, Zone, ZoneSlope} from '../model/types.ts';
+import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Note, Id, Pt, Roof, RoofFoot, RoofWindow, Room, Stair, Zone, ZoneSlope} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -101,7 +104,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     for (const w of walls) {
         const outer = outerSide(walls, w), raw = doc.walls[w.id]!;
         const finishes = [raw.finishLeft && `left ${finishText(raw.finishLeft)}`, raw.finishRight && `right ${finishText(raw.finishRight)}`].filter(Boolean).join('; ');
-        out.push(`- ${refs.name('wall', w.id)} ${at(w.a)}→${at(w.b)} t ${n(w.thickness)}${outer ? `, outer wall, outside on its ${outer}` : ''}${raw.height ? `, height ${n(raw.height)}` : ''}${hangs(raw) ? `, hangs, lower edge ${n(footOf(raw)[0])}${raw.baseB === undefined ? '' : `→${n(raw.baseB)}`}` : ''}${raw.sagitta ? `, curved ${n(raw.sagitta)}` : ''}${finishes ? `, ${finishes}` : ''}`);
+        out.push(`- ${refs.name('wall', w.id)} ${at(w.a)}→${at(w.b)} t ${n(w.thickness)}${outer ? `, outer wall, outside on its ${outer}` : ''}${raw.height ? `, height ${n(raw.height)}` : ''}${outOfRoof(doc, raw) ? ', stands out of the roof' : ''}${hangs(raw) ? `, hangs, lower edge ${n(footOf(raw)[0])}${raw.baseB === undefined ? '' : `→${n(raw.baseB)}`}` : ''}${raw.sagitta ? `, curved ${n(raw.sagitta)}` : ''}${finishes ? `, ${finishes}` : ''}`);
         for (const o of Object.values(doc.openings)) {
             if (o.wallId !== w.id) continue;
             const s = sashesOf(o);
@@ -116,6 +119,10 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     const stairs = onLevel(doc.stairs, levelId);
     if (stairs.length) out.push('Stairs:');
     for (const s of stairs) {
+        if (isFolding(s)) {
+            out.push(`- ${refs.name('stair', s.id)} ${atticStairText(doc, s)}`);
+            continue;
+        }
         const {outline: shape, facts} = stairLayoutOf(doc, s), b = boundsOf(shape), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
         out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}${s.handrail && s.railing !== 'none' ? ', only a handrail without bars' : ''}`);
     }
@@ -136,10 +143,11 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
             out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${x.covering ? `, covering ${finishText(x.covering)}` : ''}${x.cheeks ? `, cheeks ${finishText(x.cheeks)}` : ''}${x.fasciaColor ? `, trim ${finishText(x.fasciaColor)}` : ''}${x.overhang === undefined ? '' : `, overhang ${n(x.overhang)}`}${x.overhangGable === undefined ? '' : `, overhang_front ${n(x.overhangGable)}`}${footText(x)}${dormerWindowsText(doc, x.id)}`);
         }
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) {
-            const up = (x.sill - r.eave) / Math.tan(rad(Math.max(1, r.edges[x.edge]?.pitch ?? 45)));
-            out.push(`  - ${refs.name('roofWindow', x.id)} roof window at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill)}${x.frameColor ? `, frame ${finishText(x.frameColor)}` : ''}`);
+            out.push(`  - ${refs.name('roofWindow', x.id)} ${roofWindowText(doc, x, refs)}`);
         }
     }
+    const lights = Object.values(doc.roofWindows).filter(x => doc.roofs[x.roofId]?.levelId !== levelId && windowStorey(doc, x)?.level.id === levelId);
+    if (lights.length) out.push('Windows in the roof over this storey, which belongs to one below:', ...lights.map(x => `- ${refs.name('roofWindow', x.id)} ${roofWindowText(doc, x, refs)}`));
     for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${isSloped(z) ? slopeText(z) : Math.abs(z.height - (ZONE_DEFAULTS[z.kind]?.height ?? 0)) > 0.005 ? ` height ${n(z.height)}` : ''} ${finishText(z.finish)}${off(z)}`);
     for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
     return out.length ? out : ['Nothing on this storey yet.'];
@@ -148,6 +156,18 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
 /** A ramp in as few words as it takes. */
 export const slopeText = (z: Zone & {slope: ZoneSlope}): string => `, ramp from ${n(z.height)} up to ${n(z.slope.high)} towards ${facing(z.slope.rotation + 180)}, ${n(riseOf(z).percent)} %${z.slope.cross ? `, cross fall ${n(z.slope.cross)} %` : ''}`;
 /** Where a front with this rotation looks on the plan. */
+/** A folding attic stair as the operation attic_stair takes it. */
+export function atticStairText(doc: HomeDoc, s: Stair): string {
+    const h = hatchPlace(s), {facts} = stairLayoutOf(doc, s), {open, guard, lid, frame} = hatchOf(s), side = facing(s.rotation);
+    return `folding attic stair, hatch ${n(h.length)}×${n(h.width)} with its middle at ${at(h.c)}, ladder towards ${side.endsWith('°') ? `${n((s.rotation + 180) % 360)}°` : side}, reach ${n(h.reach)}, ${n(Math.round(facts.pitch * 10) / 10)}° steep, ${
+        isFoldedOut(s) ? 'folded out' : open ? 'half folded out' : 'closed'}, treads ${finishText(s.treads)}${s.railing === 'none' ? '' : `, handrail ${s.railing}`}${guard ? ', railing round the hatch above' : ''}${lid ? `, lid ${finishText(lid)}` : ''}${frame ? `, frame ${finishText(frame)}` : ''}`;
+}
+/** A roof window; its sill above the floor of the storey it lights. */
+export function roofWindowText(doc: HomeDoc, x: RoofWindow, refs: Refs): string {
+    const r = doc.roofs[x.roofId]!, s = windowStorey(doc, x), up = (x.sill - r.eave) / Math.tan(rad(Math.max(1, r.edges[x.edge]?.pitch ?? 45)));
+    return `${x.type === 'hatch' ? 'roof hatch (kind hatch)' : 'roof window'} at ${at(onSlope(r, x.edge, x.along, Math.max(0.1, up)))}, ${n(x.width)}×${n(x.height)}, sill ${n(x.sill - (s?.up ?? 0))}${s && s.level.id !== r.levelId ? ` above the floor of ${refs.name('level', s.level.id)}` : ''}${
+        x.open ? `, open ${n(x.open)}` : ''}${x.hinge && x.hinge !== 'top' ? `, hinge ${x.hinge}` : ''}${x.reveal ? '' : ', reveal plumb'}${x.reveal === 'flared' ? ', reveal flared' : ''}${x.frameColor ? `, frame ${finishText(x.frameColor)}` : ''}`;
+}
 export function facing(rotation: number): string {
     const r = ((rotation % 360) + 360) % 360, names = {0: 'bottom', 90: 'left', 180: 'top', 270: 'right'} as Record<number, string>;
     return names[Math.round(r * 10) / 10] ?? `${n(Math.round(r * 10) / 10)}°`;

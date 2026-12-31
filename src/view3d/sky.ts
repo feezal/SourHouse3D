@@ -183,6 +183,11 @@ export class SkyLight {
     forget(): void {
         for (const t of this.#targets.splice(0)) t.dispose();
     }
+    /** What it keeps between two is gone with the graphics card's memory. */
+    reload(): void {
+        this.#pmrem?.dispose();
+        this.#pmrem = null;
+    }
     dispose(): void {
         this.forget();
         this.#pmrem?.dispose();

@@ -13,15 +13,17 @@ import '../model/strings.ts';
 import {Store} from '../model/store.ts';
 import type {EntityRef, Id, Item, Pt} from '../model/types.ts';
 import type {Hud, PlanPointer, Tool} from '../tools/types.ts';
+import type {Mouse3dSettings, Push} from './mouse3d.ts';
 
 export interface Settings {
     layout: '2d' | '3d' | 'split';
     theme: 'light' | 'dark' | 'auto';
     /** which storeys the 3D view shows: the current one (and what is below it), all, all lifted apart */
     levels: 'current' | 'all' | 'exploded';
-    /** walls of the shown storey: whole, cut at 1.2 m, or lowered automatically between the camera and the room */
-    wallView: 'full' | 'cut' | 'auto';
-    showRoof: boolean;
+    /** walls of the shown storey: whole; those between the camera and a room lowered, to 1.2 m (`half`) or nearly to the floor (`auto`); or all of them cut at 1.2 m */
+    wallView: 'full' | 'half' | 'auto' | 'cut';
+    /** 'sheer': its faces are see-through, their edges are drawn; the plan shows it like a whole one */
+    showRoof: boolean | 'sheer';
     showCeilings: boolean;
     showFurniture: boolean;
     showGrid: boolean;
@@ -52,7 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** what the 3D view changes by itself to show what one works on */
 const FOLLOWING = ['levels', 'showRoof'] as const;
-export type KeptSettings = Partial<Settings> & {chosen?: (typeof FOLLOWING)[number][]};
+export type KeptSettings = Partial<Settings>;
 
 /** Something the user can do: a toolbar button, a menu entry, a shortcut, a line in the command palette. */
 export interface Action {
@@ -73,7 +75,7 @@ export interface Action {
     show?(): void;
 }
 
-export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye' | 'held';
+export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye' | 'held' | 'cap';
 
 export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: Offer; /** a second way out */ other?: Offer }
 export interface Offer { label: string; run(): void }
@@ -115,6 +117,13 @@ export class Editor {
         if (a === eye || (a && eye && a.p.x === eye.p.x && a.p.y === eye.p.y && a.yaw === eye.yaw && a.fov === eye.fov)) return;
         this.eye = eye;
         this.emit('eye');
+    }
+    /** How the cap of a 3D mouse is pushed just now, and which view that moves; null while it rests. The views read it with every picture; the event 'cap' only tells that it begins or ends, or that the device came or went. */
+    cap: {push: Push; view: '2d' | '3d'; moves: Mouse3dSettings['moves']} | null = null;
+    setCap(cap: Editor['cap']): void {
+        const news = !cap !== !this.cap || cap?.view !== this.cap?.view;
+        this.cap = cap;
+        if (news) this.emit('cap');
     }
     /** Into the house on foot; without a place into the selected room or the biggest one, and out again when one is in it already. */
     walk(at?: {p?: Pt; into?: Id}): void {
@@ -164,6 +173,12 @@ export class Editor {
         for (const k of FOLLOWING) this.#chosen.delete(k);
         this.#apply({levels: 'all', showRoof: true, camera: 'orbit'});
     }
+    /** Another house has been opened: it is seen from outside with its roof, however the last one, or this one last time, was looked at. An empty lawn shows the storey one will draw on. */
+    arrive(): void {
+        const {walls, items, roofs, zones} = this.store.doc;
+        this.showWhole();
+        if ([walls, items, roofs, zones].every(x => !Object.keys(x).length)) this.#apply({levels: 'current'});
+    }
     /** Lifts the storeys apart, or puts them together again as they were before. */
     fan(): void {
         if (this.#settings.levels !== 'exploded') return this.set({levels: 'exploded', camera: 'orbit'});
@@ -189,7 +204,8 @@ export class Editor {
         }
         if (one?.kind === 'room') return doc.rooms[one.id]?.auto ? 'storey' : undefined;
         const roof = one?.kind === 'roof' ? doc.roofs[one.id] : one?.kind === 'dormer' || one?.kind === 'dormerWindow' ? doc.roofs[doc.dormers[one.kind === 'dormer' ? one.id : one.id.slice(0, one.id.lastIndexOf(':'))]?.roofId ?? '']
-            : one?.kind === 'roofWindow' ? doc.roofs[doc.roofWindows[one.id]?.roofId ?? ''] : undefined;
+            : undefined;
+        if (one?.kind === 'roofWindow') return levelIdOf(doc, one) === levelId ? undefined : 'house';
         return roof && roof.levelId !== levelId ? 'house' : undefined;
     }
 
@@ -248,18 +264,17 @@ export class Editor {
     get settings(): Readonly<Settings> {
         return this.#settings;
     }
-    /** What is worth keeping for the next start: all settings, but the view that follows the work only where the user has decided about it. */
+    /** What is worth keeping for the next start: all settings, but not which part of the house was looked at (`arrive`). */
     get keep(): KeptSettings {
-        const kept: KeptSettings = {...this.#settings, chosen: FOLLOWING.filter(k => this.#chosen.has(k))};
-        for (const k of FOLLOWING) if (!this.#chosen.has(k)) delete kept[k];
+        const kept: KeptSettings = {...this.#settings};
+        for (const k of FOLLOWING) delete kept[k];
         // nobody wakes up in a room
         delete kept.camera;
         return kept;
     }
     /** Takes `keep` back, from whichever version of the program. */
     restore(kept: KeptSettings): void {
-        const chosen: readonly string[] = Array.isArray(kept.chosen) ? kept.chosen : [];
-        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'camera' && (chosen.includes(k) || !(FOLLOWING as readonly string[]).includes(k)));
+        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'camera' && !(FOLLOWING as readonly string[]).includes(k));
         if (known.length) this.set(Object.fromEntries(known));
     }
     /** By the user, or in the user's name. */

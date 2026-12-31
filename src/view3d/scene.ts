@@ -1,23 +1,30 @@
 // The house as three.js objects. Kept in step with the model part by part: an unchanged part is not touched.
 import {
-    Box3, Euler, Group, Matrix4, Mesh, Raycaster, Vector3, type Material, type Object3D, type Ray,
+    Box3, DoubleSide, Euler, Group, Matrix4, Mesh, Raycaster, Vector3, type Material, type Object3D, type Ray,
 } from 'three';
 import {hangs} from '../geom/hanging.ts';
 import type {Editor} from '../app/editor.ts';
-import {poseOf} from '../build/motion.ts';
+import {hungOn, Layers} from '../build/layers.ts';
+import {poseOf, type PartPose} from '../build/motion.ts';
+import {isEdge, roofEdges} from '../build/roof-edges.ts';
 import {isGround, type HouseModel, type Part} from '../build/types.ts';
 import {isShown} from '../catalog/fixed.ts';
 import {itemType, lightsOf} from '../catalog/index.ts';
 import {beamOf} from '../catalog/projection.ts';
+import {cutDormer, dormerPlace, type DormerPlace} from '../geom/dormer-place.ts';
 import {dormerWindows, pointedAt, windowPart} from '../geom/dormer-windows.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
+import {capOf, clipBelow, topOf, type Segment} from '../geom/level-cut.ts';
 import type {MeshData} from '../geom/mesh.ts';
 import {openingPlace} from '../geom/openings.ts';
-import {isIndoors, levelRooms} from '../geom/rooms.ts';
+import {roofCover, DORMER_WALL} from '../geom/roof.ts';
+import {roofCuts} from '../geom/roof-storeys.ts';
+import {isBelowStorey, isIndoors, levelRooms} from '../geom/rooms.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
-import {boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {area, boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {levelIdOf} from '../model/commands/index.ts';
 import {DEFAULTS} from '../model/doc.ts';
-import type {EntityRef, HomeDoc, Id, Level, Wall} from '../model/types.ts';
+import type {EntityRef, HomeDoc, Id, Level, Pt, Room, Wall} from '../model/types.ts';
 import type {Pane} from './daylight.ts';
 import {isDoor} from './arrive.ts';
 import {cornersOf} from './camera.ts';
@@ -25,14 +32,13 @@ import type {Standing} from './contact.ts';
 import {Ground} from './ground.ts';
 import {BODY, covers, footprint, type Print} from './nav.ts';
 import {Crowd, Geometries, geometryOf, refill} from './crowd.ts';
-import {capOf, clipBelow, topOf, type Segment} from './cut.ts';
 import type {Look, MaterialLibrary} from './materials.ts';
-import {CUT, hides, LOW, roomsBeside, type Block, type Fence, type Sight} from './overview.ts';
-
-const LIFT = 3.6;
+import {hides, remains, roomsBeside, type Block, type Fence, type Sight} from './overview.ts';
 
 interface Entry {
     part: Part;
+    /** the storey it belongs to: lifted apart, a piece of it may go with a higher one */
+    home: Id;
     mesh: Mesh;
     /** the whole form, in the state it is in, before any cut */
     shape: MeshData;
@@ -50,9 +56,19 @@ interface Entry {
     /** a door that opens for whoever walks: how far, instead of what the document says */
     ajar?: number;
 }
+/** What hangs together and is drawn in one go. */
+interface Seat { group: Group; crowd: Crowd }
+/** `loft`: what is not its own but goes with it while the storeys are apart, the upper pieces of roofs and gables; it is seen as long as the storey that is from is. */
+interface Storey extends Seat { loft: Seat; lift: number; goal: number }
 interface WallState { wall: Wall; level: Level; top: number; now: number; goal: number; away: boolean; cap: Mesh | null; parts: Entry[]; /** what the cut was made of */ cut: string }
 
-export interface Hit { ref: EntityRef; point: Vector3; /** of the surface, in the world */ normal: Vector3; part: Part }
+export interface Hit { ref: EntityRef; point: Vector3; /** of the surface, in the world */ normal: Vector3; part: Part; /** how much higher than it is it is drawn */ lift: number }
+/** seconds an attic stair takes from the ceiling to the floor */
+const FOLD_TIME = 2.2;
+/** How a part stands where it is, without its scale. */
+const poseMatrix = (part: Part, pose: PartPose = poseOf(part), out = new Matrix4()): Matrix4 =>
+    out.makeRotationFromEuler(new Euler(pose.rotationX, pose.rotationY, 0, 'YXZ')).setPosition(...pose.position);
+
 /** The building itself, without furniture and garden. */
 export const isHouse = (p: Part): boolean => !['item', 'barrier'].includes(p.ref.kind) && !isGround(p);
 
@@ -68,6 +84,14 @@ const idOf = (m: MeshData): number => {
 
 /** By the light of a day a ceiling is a little lighter than the walls, a slope a little darker. */
 const isRoof = ({role, ref}: Part): boolean => role === 'roof' || role === 'roof-trim' || role === 'roof-lining' || ref.kind === 'roofWindow' || ref.kind === 'dormer';
+/** Front, cheeks and windows of a dormer: the walls of the room behind them, which stay when only the roof is taken off. */
+const isDormerWall = ({role, ref}: Part): boolean => ref.kind === 'dormer' && role !== 'roof' && role !== 'roof-trim' && (role !== 'roof-lining' || ref.part === 'inside');
+/** so much of the roof is seen while one works under it */
+const HINT = 0.06;
+/** a see-through roof: three faces behind each other still leave what is behind them */
+const SHEER = 0.16;
+/** how far the storeys go apart */
+const LIFT = 3.6;
 const TONE: Partial<Record<Part['role'], number>> = {ceiling: 1.05, 'roof-lining': 0.96};
 
 export class HouseScene {
@@ -75,13 +99,26 @@ export class HouseScene {
     /** something visible has changed: shadows and pictures are out of date */
     changed = true;
     #entries = new Map<string, Entry>();
-    #levels = new Map<Id, {group: Group; crowd: Crowd; lift: number; goal: number}>();
+    #levels = new Map<Id, Storey>();
+    /** the house cut into its storeys, for as long as that is seen: nothing of it is kept beyond that */
+    #layers: Layers | null = null;
+    /** every piece of it with its storey; else only what is over the chosen storey has been cut off the dormers */
+    #sorted = false;
     #walls = new Map<Id, WallState>();
     #model: HouseModel | null = null;
     /** the furniture before the gesture that is going on */
     #placed: HomeDoc['items'] = {};
     #doc: HomeDoc | null = null;
     #roof = {now: 1, goal: 1};
+    /** the roof is switched off: what is left of the dormers stands at its storey, like the walls there */
+    #bare = false;
+    /** the roof is see-through: its faces are a tint, its edges are drawn */
+    #sheer = false;
+    /** the chosen storey is shown with its own piece of the roof (`#opens`) */
+    #open = false;
+    /** what is shown, before it is cut */
+    #given: {model: readonly Part[]; edges: readonly Part[] | null; all: readonly Part[]} = {model: [], edges: null, all: []};
+    #places: {doc: HomeDoc | null; all: Map<Id, DormerPlace | null>} = {doc: null, all: new Map()};
     #veils = new Map<Material, Material>();
     #editor: Editor;
     #materials: MaterialLibrary;
@@ -96,6 +133,8 @@ export class HouseScene {
     #rev = 0;
     /** doors that stand open for whoever walks */
     #ajar = new Set<Id>();
+    /** sections of an attic stair on their way */
+    readonly #folding = new Set<Entry>();
 
     constructor(editor: Editor, materials: MaterialLibrary) {
         this.#editor = editor;
@@ -118,9 +157,19 @@ export class HouseScene {
         this.#model = model;
         this.#doc = doc;
         this.#syncLevels(doc);
+        const cut = this.#layer();
         this.#materials.begin();
+        this.#pour(force);
+        if (docChanged || force || cut) this.#syncWalls(doc);
+        this.#materials.end();
+        this.applyVisibility();
+        this.changed = true;
+    }
+    /** The meshes for the parts as they are now. */
+    #pour(force: boolean): void {
+        const parts = this.#layers?.parts ?? this.#parts();
         const seen = new Set<string>();
-        for (const part of model.parts) {
+        for (const part of parts) {
             seen.add(part.key);
             const e = this.#entries.get(part.key);
             if (e && e.part === part && !force) {
@@ -131,10 +180,50 @@ export class HouseScene {
             else this.#add(part);
         }
         for (const [key, e] of this.#entries) if (!seen.has(key)) this.#remove(key, e);
-        if (docChanged || force) this.#syncWalls(doc);
-        this.#materials.end();
-        this.applyVisibility();
-        this.changed = true;
+    }
+    #apart(): boolean {
+        const s = this.#editor.settings;
+        return s.levels === 'exploded' && !(s.camera === 'walk' || this.#within || this.whole);
+    }
+    /** Cuts the house into its storeys as soon as they go apart, and puts it together when they have met again. True: other parts are to be shown. */
+    #layer(): boolean {
+        const doc = this.#doc, model = this.#model;
+        if (!doc || !model) return false;
+        const before = this.#given.all, parts = this.#parts();
+        const apart = this.#apart() || [...this.#levels.values()].some(l => l.lift), above = apart ? [] : this.#above(doc);
+        if (!apart && !above.length) {
+            const had = this.#layers;
+            this.#layers = null;
+            return !!had || parts !== before;
+        }
+        const layers = this.#layers ??= new Layers();
+        this.#sorted = apart;
+        return layers.make(doc, parts, this.#editor.store.busy, apart ? null : above, this.#sheer, this.#sheer || this.#open);
+    }
+    /** The house, and the edges of the roof while that is see-through. */
+    #parts(): readonly Part[] {
+        const model = this.#model?.parts ?? [], edges = this.#sheer && this.#doc ? roofEdges(this.#doc) : null, old = this.#given;
+        if (old.model !== model || old.edges !== edges) this.#given = {model, edges, all: edges ? [...model, ...edges] : model};
+        return this.#given.all;
+    }
+    /** The storeys over the chosen one, when that is looked at by itself: of a wall, a dormer and the roof over both it has only what lies under their floor. */
+    #above(doc: HomeDoc): Id[] {
+        const s = this.#editor.settings, current = doc.levels.find(l => l.id === this.#editor.store.levelId);
+        if (!current || s.levels !== 'current' || (s.showRoof === true && !this.#open) || s.camera === 'walk' || this.#within || this.whole) return [];
+        return doc.levels.filter(l => l.elevation > current.elevation + 1e-6).map(l => l.id);
+    }
+    /** Is the roof over the chosen storey cut at the floor of the next one? Then its piece of it is open above and in nobody's way. */
+    #opens(doc: HomeDoc, current: Level | undefined): boolean {
+        const s = this.#editor.settings;
+        if (!current || s.levels !== 'current' || s.showRoof !== true || s.camera === 'walk' || this.#within || this.whole) return false;
+        // nothing comes or goes in the middle of a gesture
+        if (this.#editor.store.busy) return this.#open;
+        const height = (id: Id): number => doc.levels.find(l => l.id === id)?.elevation ?? Infinity;
+        return [...roofCuts(doc)].some(([id, cuts]) => height(doc.roofs[id]!.levelId) <= current.elevation + 1e-6 && cuts.some(c => height(c.levelId) > current.elevation + 1e-6));
+    }
+    /** Is it a piece that goes by its own storey, and not with the dormer or the wall it is of? */
+    #loose(part: Part): boolean {
+        return !!this.#layers && (this.#sorted || this.#homeOf(part) !== part.levelId);
     }
 
     #look(part: Part): Look {
@@ -144,7 +233,7 @@ export class HouseScene {
     }
     #add(part: Part): void {
         const mesh = new Mesh(this.#geometries.take(part.mesh), this.#materials.get(part.finish, this.#look(part)));
-        const e: Entry = {part, mesh, shape: part.mesh, box: null, veiled: false, top: topOf(part.mesh), cutAt: Infinity, shared: part.mesh, rev: 0, wallId: null};
+        const e: Entry = {part, home: part.levelId, mesh, shape: part.mesh, box: null, veiled: false, top: topOf(part.mesh), cutAt: Infinity, shared: part.mesh, rev: 0, wallId: null};
         mesh.matrixAutoUpdate = false;
         mesh.userData.entry = e;
         mesh.name = part.key;
@@ -154,6 +243,11 @@ export class HouseScene {
     #update(e: Entry, part: Part): void {
         const old = e.part;
         e.part = part;
+        // folded out or up with a click: it is seen how it gets there
+        if (part.motion?.type === 'fold' && old.state !== part.state) {
+            e.ajar ??= old.state ?? 0;
+            this.#folding.add(e);
+        }
         if (old.mesh !== part.mesh || old.state !== part.state) this.#reshape(e, poseOf(part).mesh);
         this.#dress(e);
     }
@@ -164,9 +258,46 @@ export class HouseScene {
         const see = (mesh.material as Material).transparent;
         mesh.castShadow = !see && !this.#inOwnLight(part);
         mesh.receiveShadow = !see;
-        const group = this.#levels.get(part.levelId)?.group ?? this.root;
-        if (mesh.parent !== group) group.add(mesh);
+        this.#hang(e);
         this.#pose(e);
+    }
+    #hang(e: Entry): void {
+        const {part, mesh} = e, seat = this.#seatOf(part);
+        // a piece that goes with another storey is seen as long as its own is
+        e.home = this.#homeOf(part);
+        const group = (seat && (this.#layers && e.home !== part.levelId ? seat.loft : seat).group) ?? this.root;
+        if (mesh.parent !== group) group.add(mesh);
+    }
+    #seatOf(part: Part): Storey | undefined {
+        const place = !this.#loose(part) && isDormerWall(part) ? this.#placeOf(part.ref) : null;
+        return this.#levels.get(place?.levelId ?? this.#storeyOf(part));
+    }
+    /**
+     * The storey a part goes with. A folded up attic stair lies in the floor above and goes with it. As long as it moves it is one with
+     * the storey it hangs down into, and so it is while it is in hand and the floor above is not there.
+     */
+    #storeyOf(part: Part): Id {
+        if (part.ref.kind !== 'stair' || part.ref.part === 'guard') return part.levelId;
+        const doc = this.#doc ?? this.#editor.store.doc, s = doc.stairs[part.ref.id];
+        if (!s || s.levelId === part.levelId) return part.levelId;
+        if (part.motion && (this.#entries.get(part.key)?.ajar ?? 0) > 0) return s.levelId;
+        const seen = this.#levels.get(part.levelId)?.group.visible ?? true;
+        return !seen && ((s.hatch?.open ?? 0) > 0 || this.#editor.store.selection.some(r => r.kind === 'stair' && r.id === s.id)) ? s.levelId : part.levelId;
+    }
+    #homeOf({ref, levelId}: Part): Id {
+        const doc = this.#layers ? this.#doc : null;
+        if (!doc) return levelId;
+        const {kind, id} = ref, roof = kind === 'roof' ? id : kind === 'dormer' ? doc.dormers[id]?.roofId : kind === 'roofWindow' ? doc.roofWindows[id]?.roofId : undefined;
+        return (roof ? doc.roofs[roof]?.levelId : kind === 'wall' ? doc.walls[id]?.levelId : kind === 'opening' ? doc.walls[doc.openings[id]?.wallId ?? '']?.levelId : kind === 'item' ? doc.items[id]?.levelId : kind === 'room' ? doc.rooms[id]?.levelId : undefined) ?? levelId;
+    }
+    /** Where a dormer stands without the roof; null as long as that is there. */
+    #placeOf({kind, id}: EntityRef): DormerPlace | null {
+        if (!this.#bare || (kind !== 'dormer' && kind !== 'dormerWindow')) return null;
+        const doc = this.#doc ?? this.#editor.store.doc, dormer = kind === 'dormer' ? id : id.slice(0, id.lastIndexOf(':'));
+        if (this.#places.doc !== doc) this.#places = {doc, all: new Map()};
+        const {all} = this.#places;
+        if (!all.has(dormer)) all.set(dormer, dormerPlace(doc, dormer));
+        return all.get(dormer)!;
     }
     /** A lamp must not stand in its own light; a tree with candles only while they burn. */
     #inOwnLight({ref}: Part): boolean {
@@ -178,7 +309,7 @@ export class HouseScene {
         const {part, mesh} = e;
         if (!part.node) return;
         const pose = poseOf(part, e.ajar ?? part.state);
-        mesh.matrix.makeRotationFromEuler(new Euler(pose.rotationX, pose.rotationY, 0, 'YXZ')).setPosition(...pose.position);
+        poseMatrix(part, pose, mesh.matrix);
         if (part.node.mirrored) mesh.matrix.multiply(new Matrix4().makeScale(-1, 1, 1));
         mesh.matrixWorldNeedsUpdate = true;
         if (pose.mesh !== e.shape) this.#reshape(e, pose.mesh);
@@ -208,6 +339,7 @@ export class HouseScene {
         else own.dispose();
     }
     #remove(key: string, e: Entry): void {
+        this.#folding.delete(e);
         e.mesh.removeFromParent();
         this.#form(e, null, false);
         this.#entries.delete(key);
@@ -220,14 +352,19 @@ export class HouseScene {
             const group = new Group();
             group.name = l.id;
             this.root.add(group);
-            const crowd = new Crowd();
+            const crowd = new Crowd(), loft = {group: new Group(), crowd: new Crowd()};
             group.add(crowd.group);
-            this.#levels.set(l.id, {group, crowd, lift: 0, goal: 0});
+            loft.group.name = `${l.id}:loft`;
+            loft.group.add(loft.crowd.group);
+            this.root.add(loft.group);
+            this.#levels.set(l.id, {group, crowd, loft, lift: 0, goal: 0});
         }
         for (const [id, l] of this.#levels) {
             if (ids.has(id)) continue;
-            l.group.removeFromParent();
-            l.crowd.dispose();
+            for (const s of [l, l.loft]) {
+                s.group.removeFromParent();
+                s.crowd.dispose();
+            }
             this.#levels.delete(id);
         }
     }
@@ -241,30 +378,43 @@ export class HouseScene {
         this.changed = true;
     }
 
+    /** Everything meshes hang in. */
+    #seats(): Seat[] {
+        return [...this.#levels.values()].flatMap(l => [l, l.loft]);
+    }
+
     // --- walls that give way -------------------------------------------------------------------------------------
     #syncWalls(doc: HomeDoc): void {
         const before = this.#walls;
         this.#walls = new Map();
-        for (const wall of Object.values(doc.walls)) {
-            const level = doc.levels.find(l => l.id === wall.levelId);
-            if (!level) continue;
-            const old = before.get(wall.id);
-            before.delete(wall.id);
-            this.#walls.set(wall.id, {
-                wall, level, top: 0, now: old && old.now < old.top - 1e-3 ? old.now : Infinity, goal: old?.goal ?? Infinity, away: old?.away ?? false, cap: old?.cap ?? null, parts: [], cut: old?.cut ?? '',
-            });
+        const state = (key: string, levelId: Id, wall: () => Wall | null | undefined): WallState | undefined => {
+            const known = this.#walls.get(key), level = known ? null : doc.levels.find(l => l.id === levelId), of = level ? wall() : null;
+            if (known || !level || !of) return known;
+            const old = before.get(key), w: WallState = {
+                wall: of, level, top: 0, now: old && old.now < old.top - 1e-3 ? old.now : Infinity, goal: old?.goal ?? Infinity, away: old?.away ?? false, cap: old?.cap ?? null, parts: [], cut: old?.cut ?? '',
+            };
+            before.delete(key);
+            this.#walls.set(key, w);
+            return w;
+        };
+        for (const wall of Object.values(doc.walls)) state(wall.id, wall.levelId, () => wall);
+        const parts = new Map<Entry, WallState>();
+        for (const e of this.#entries.values()) {
+            const id = this.#wallOf(doc, e.part), wall = id ? doc.walls[id] : undefined, place = id ? this.#placeOf(e.part.ref) : null, {levelId} = !place || this.#loose(e.part) ? e.part : place;
+            // the piece of a gable that went up with the attic is a wall there; a front without a wall under it gives way by itself
+            e.wallId = id && (levelId === (wall ?? place)?.levelId ? id : `${id}@${levelId}`);
+            const w = e.wallId ? state(e.wallId, levelId, () => wall ?? (place && {id: id!, levelId, a: place.a, b: place.b, thickness: DORMER_WALL})) : undefined;
+            if (w) parts.set(e, w);
         }
         for (const w of before.values()) this.#dropCap(w);
         for (const e of this.#entries.values()) {
-            const id = this.#wallOf(doc, e.part);
-            e.wallId = id;
-            const w = id ? this.#walls.get(id) : undefined;
+            const w = parts.get(e);
             if (!w) {
                 if (e.cutAt !== Infinity) this.#cutEntry(e, Infinity, []);
                 continue;
             }
             w.parts.push(e);
-            if (e.part.ref.kind === 'wall') w.top = Math.max(w.top, e.top);
+            if (e.part.ref.kind === 'wall' || (isDormerWall(e.part) && !e.part.node)) w.top = Math.max(w.top, e.top);
         }
         for (const w of this.#walls.values()) this.#cutWall(w);
     }
@@ -272,20 +422,13 @@ export class HouseScene {
         const {kind, id} = part.ref;
         if (kind === 'wall') return id;
         if (kind === 'opening') return doc.openings[id]?.wallId ?? null;
-        if (kind !== 'item') return null;
-        // what hangs on a wall goes with it
-        const it = doc.items[id];
-        if (!it || it.elevation < 0.25 || itemType(it.type)?.mount !== 'wall') return null;
-        let best: Id | null = null, near = 0.08;
-        for (const w of Object.values(doc.walls)) {
-            if (w.levelId !== it.levelId) continue;
-            const d = nearestOnSegment({x: it.x, y: it.y}, w.a, w.b).d - w.thickness / 2 - Math.min(it.d, it.w) / 2;
-            if (d < near) {
-                near = d;
-                best = w.id;
-            }
+        if (kind === 'dormer') {
+            const place = isDormerWall(part) ? this.#placeOf(part.ref) : null;
+            // lifted apart, what of it goes with another storey is not on that wall
+            return place && ((this.#loose(part) && part.levelId !== place.levelId ? null : place.wallId) ?? id);
         }
-        return best;
+        // what hangs on a wall goes with it
+        return kind === 'item' ? hungOn(doc, doc.items[id]) : null;
     }
     #dropCap(w: WallState): void {
         w.cap?.removeFromParent();
@@ -308,16 +451,18 @@ export class HouseScene {
         const cut = `${height}|${w.parts.length}|${w.parts.reduce((n, e) => Math.max(n, e.rev), 0)}`;
         if (cut === w.cut) return;
         w.cut = cut;
-        const edges: Segment[] = [];
+        const edges: Segment[] = [], fronts: Pt[][] = [];
         for (const e of w.parts) {
             if (e.part.ref.kind === 'item') continue;
             const own: Segment[] = [];
             this.#cutEntry(e, height, own);
             if (e.part.ref.kind === 'wall') edges.push(...own);
+            const place = e.part.role === 'wall' ? this.#placeOf(e.part.ref) : null;
+            if (place) fronts.push(...cutDormer(place, own));
         }
         this.#dropCap(w);
         if (whole) return;
-        const cap = capOf(edges, height);
+        const cap = capOf(edges, height, fronts);
         if (!cap) return;
         const mesh = new Mesh(geometryOf(cap), this.#materials.get(DEFAULTS.wallTop));
         mesh.receiveShadow = true;
@@ -336,11 +481,11 @@ export class HouseScene {
             let goal = Infinity;
             const lift = this.#levels.get(w.level.id)?.lift ?? 0;
             const shown = inside && (s.levels === 'exploded' || w.level.id === this.#editor.store.levelId) && !this.#covered(w);
-            if (shown && s.wallView === 'cut') goal = w.level.elevation + CUT;
-            else if (shown && s.wallView === 'auto') {
-                w.away = this.#inTheWay(doc, w, camera, lift);
+            if (shown) {
+                const gives = s.wallView === 'auto' || s.wallView === 'half';
+                if (gives) w.away = this.#inTheWay(doc, w, camera, lift);
                 // of one that hangs nothing is left at that height, not even something to pull at: while it is selected it stays
-                if (w.away && !(hangs(w.wall) && this.#editor.store.isSelected('wall', w.wall.id))) goal = w.level.elevation + LOW;
+                goal = w.level.elevation + remains(s.wallView, gives && w.away && !(hangs(w.wall) && this.#editor.store.isSelected('wall', w.wall.id)));
             }
             const g = Math.min(goal, w.top);
             if (w.now === Infinity || w.now > w.top) w.now = w.top;
@@ -349,26 +494,48 @@ export class HouseScene {
         }
         return moving;
     }
-    /** A solid roof lies over it: one looks at the house from outside. */
+    /** A solid roof lies over it: one looks at the house from outside. What goes with the next storey does not count: lifted apart it has gone up, and with one storey chosen it is not shown. */
     #covered({wall, level}: WallState): boolean {
-        const mid = lerp(wall.a, wall.b, 0.5), ground = groundRoofs(this.#editor.store.doc);
-        return this.#roof.goal > 0.5 && Object.values(this.#editor.store.doc.roofs).some(r => r.levelId === level.id && !r.hidden && !ground.has(r.id) && (
-            pointInPolygon(mid, r.footprint) || r.footprint.some((p, i) => nearestOnSegment(mid, p, r.footprint[(i + 1) % r.footprint.length]!).d < wall.thickness)));
+        const doc = this.#editor.store.doc, mid = lerp(wall.a, wall.b, 0.5), ground = groundRoofs(doc), apart = this.#apart() ? this.#layers : null, all = apart ? null : roofCuts(doc);
+        if (this.#roof.goal <= 0.5) return false;
+        return Object.values(doc.roofs).some(r => {
+            if (r.hidden || ground.has(r.id) || !(pointInPolygon(mid, r.footprint) || r.footprint.some((p, i) => nearestOnSegment(mid, p, r.footprint[(i + 1) % r.footprint.length]!).d < wall.thickness))) return false;
+            const cuts = apart?.cutsOf({kind: 'roof', id: r.id}) ?? all?.get(r.id) ?? [], at = cuts.findIndex(c => c.levelId === level.id);
+            if (at < 0 && r.levelId !== level.id) return false;
+            const next = cuts[at + 1];
+            return !next || (roofCover(doc, level.id).at(mid) ?? -Infinity) < next.y;
+        });
     }
     #inTheWay(doc: HomeDoc, w: WallState, camera: Vector3, lift: number): boolean {
-        return hides(w.wall, () => roomsBeside(w.wall, Object.values(doc.rooms).filter(r => r.levelId === w.level.id && r.auto).map(r => r.polygon)), w.top + lift, camera, w.away);
+        return hides(w.wall, () => roomsBeside(w.wall, this.#inner(doc, w.level.id)), w.top + lift, camera, w.away);
     }
+    /** The rooms one wants to look into, found between walls or drawn by hand; a terrace is seen without any wall giving way. */
+    #inner(doc: HomeDoc, levelId: Id): Pt[][] {
+        if (this.#rooms.doc !== doc) this.#rooms = {doc, of: new Map()};
+        let of = this.#rooms.of.get(levelId);
+        if (!of) {
+            // walls that do not quite meet, as they come out of an import, make no outline; under the house above a room is indoors all the same
+            const here = doc.levels.find(l => l.id === levelId), above = doc.levels.filter(l => here && !l.hidden && l.elevation > here.elevation + 1).map(l => ({outlines: levelRooms(doc, l.id).exteriors}));
+            const within = (r: Room): boolean => isIndoors(doc, r) || isBelowStorey(r, above, 0.5 * area(r.polygon));
+            of = Object.values(doc.rooms).filter(r => r.levelId === levelId && (r.auto || (!r.hidden && r.polygon.length >= 3)) && within(r)).map(r => r.polygon);
+            this.#rooms.of.set(levelId, of);
+        }
+        return of;
+    }
+    #rooms: {doc: HomeDoc | null; of: Map<Id, Pt[][]>} = {doc: null, of: new Map()};
     /** What one needs to know to look for the best view of a room or a part of the garden: the walls and the things around it, as they are when its storey is cut open. */
     sight(id: Id): Sight | null {
         const doc = this.#editor.store.doc, s = this.#editor.settings, place = doc.rooms[id] ?? doc.zones[id], level = doc.levels.find(l => l.id === place?.levelId);
         if (!place || !level) return null;
         const room = doc.rooms[id], indoors = !!room && isIndoors(doc, room), floor = level.elevation;
-        const auto = Object.values(doc.rooms).filter(r => r.levelId === level.id && r.auto).map(r => r.polygon);
+        const inner = this.#inner(doc, level.id), gives = s.wallView === 'auto' || s.wallView === 'half';
         const walls: Fence[] = [...this.#walls.values()].filter(w => w.level === level && !w.wall.hidden).map(w => {
-            const open = !this.#covered(w);
+            const open = !this.#covered(w), z0 = floor + Math.min(w.wall.base ?? 0, w.wall.baseB ?? w.wall.base ?? 0);
+            // of one that hangs higher than that nothing is left
+            const left = (away: boolean): number => Math.max(z0, Math.min(w.top, open ? floor + remains(s.wallView, away) : Infinity));
             return {
-                a: w.wall.a, b: w.wall.b, thickness: w.wall.thickness, z0: floor + Math.min(w.wall.base ?? 0, w.wall.baseB ?? w.wall.base ?? 0), top: w.top, stands: open && s.wallView === 'cut' ? Math.min(w.top, floor + CUT) : w.top,
-                beside: open && s.wallView === 'auto' ? roomsBeside(w.wall, auto) : null,
+                a: w.wall.a, b: w.wall.b, thickness: w.wall.thickness, z0, top: w.top, stands: left(false), low: left(true),
+                beside: open && gives ? roomsBeside(w.wall, inner) : null,
             };
         });
         const without = indoors ? [] : levelRooms(doc, level.id).exteriors, blocks: Block[] = [], pieces: Block[] = [];
@@ -390,13 +557,18 @@ export class HouseScene {
             if (b.levelId !== level.id || b.hidden || (b.kind !== 'hedge' && b.kind !== 'fence')) continue;
             b.points.forEach((p, i) => {
                 const q = b.points[i + 1] ?? (b.closed ? b.points[0] : undefined);
-                if (q) walls.push({a: p, b: q, thickness: b.kind === 'hedge' ? 0.5 : 0.1, z0: floor + b.elevation, top: floor + b.elevation + b.height, stands: floor + b.elevation + b.height, beside: null});
+                if (q) walls.push({a: p, b: q, thickness: b.kind === 'hedge' ? 0.5 : 0.1, z0: floor + b.elevation, top: floor + b.elevation + b.height, stands: floor + b.elevation + b.height, low: floor + b.elevation + b.height, beside: null});
             });
         }
         // the roof is only a hint there, the windows in it are not
         for (const [kind, all] of [['dormer', doc.dormers], ['roofWindow', doc.roofWindows]] as const) for (const x of Object.values(all)) {
-            const box = this.bounds([{kind, id: x.id}]);
+            // without the roof its front is one of the walls above
+            const box = kind === 'dormer' && this.#bare ? new Box3() : this.bounds([{kind, id: x.id}]);
             if (box.isEmpty()) continue;
+            const up = this.liftOf({kind, id: x.id});
+            // where it is, not where it is drawn while the storeys are still coming together
+            box.min.y -= up;
+            box.max.y -= up;
             const c = box.getCenter(new Vector3()), h = box.getSize(new Vector3()).multiplyScalar(0.5);
             blocks.push({x: c.x, y: c.z, hw: h.x, hd: h.z, rotation: 0, z0: box.min.y, z1: box.max.y});
         }
@@ -427,18 +599,45 @@ export class HouseScene {
         const current = doc.levels.find(l => l.id === e.store.levelId);
         const walk = s.camera === 'walk' || this.#within || this.whole, held = this.#held();
         this.#switch(doc, held);
+        const bare = !walk && s.showRoof !== true, sheer = !walk && s.showRoof === 'sheer';
+        if (sheer !== this.#sheer) {
+            this.#sheer = sheer;
+            this.#dropVeils();
+        }
+        if (bare !== this.#bare) {
+            this.#bare = bare;
+            if (this.#doc) this.#syncWalls(this.#doc);
+        }
+        const apart = this.#apart();
+        this.#open = this.#opens(doc, current);
+        if (this.#layer()) {
+            this.#pour(false);
+            if (this.#doc) this.#syncWalls(this.#doc);
+            this.changed = true;
+        }
         doc.levels.forEach((l, i) => {
             const g = this.#levels.get(l.id);
             if (!g) return;
             g.group.visible = !l.hidden && (walk || s.levels !== 'current' || !current || l.elevation <= current.elevation + 1e-6);
-            g.goal = s.levels === 'exploded' && !walk ? i * LIFT : 0;
+            g.goal = apart ? i * LIFT : 0;
         });
         // a hint of the roof stays over the storey under it
-        this.#roof.goal = walk ? 1 : !s.showRoof ? 0 : this.#insideWork() ? 0.06 : 1;
+        this.#roof.goal = walk ? 1 : sheer ? SHEER : !s.showRoof ? 0 : !this.#open && this.#insideWork() ? HINT : 1;
         for (const x of this.#entries.values()) {
             const {role, ref} = x.part;
             let on = true;
-            if (isRoof(x.part)) {
+            if (isDormerWall(x.part) || ref.kind === 'stair') this.#hang(x);
+            if (isDormerWall(x.part) && this.#roof.goal !== HINT) this.#veil(x, 1);
+            else if (sheer && isRoof(x.part)) {
+                // the tiles are a tint; boards, gutters and what lies on the roof would only be in the way. A roof window keeps its frame.
+                const window = ref.kind === 'roofWindow' && role !== 'roof-lining', tint = role === 'roof' && ref.part !== 'ridge' && ref.kind !== 'item';
+                on = isEdge(x.part) || window || tint || (role !== 'roof-lining' && this.#roof.now > SHEER + 0.02);
+                // all of one finish share one see-through copy of it, so all of them get the same opacity
+                this.#veil(x, isEdge(x.part) || window ? 1 : this.#roof.now);
+                // the lines would lie on the floor a second time
+                if (isEdge(x.part)) x.mesh.castShadow = false;
+            }
+            else if (isRoof(x.part)) {
                 on = this.#roof.now > 0.02 && !(role === 'roof-lining' && this.#roof.now < 0.98);
                 // a dormer and a roof window are the attic's windows: they stay, to be seen and taken, when the roof is out of the way
                 this.#veil(x, s.showRoof && (ref.kind === 'roofWindow' || ref.kind === 'dormer') ? 1 : this.#roof.now);
@@ -447,8 +646,11 @@ export class HouseScene {
             else if (ref.kind === 'item') {
                 on = this.whole || !this.#gone.has(ref.id);
                 const w = x.wallId ? this.#walls.get(x.wallId) : undefined;
-                if (on && w && w.now < Math.min(w.top - 0.02, w.level.elevation + (doc.items[ref.id]?.elevation ?? 0) + 0.1)) on = held.has(ref.id);
+                // with less than half of it before the wall that is left it would hang in the air
+                const {elevation = 0, h = 0} = doc.items[ref.id] ?? {};
+                if (on && w && w.now < Math.min(w.top - 0.02, w.level.elevation + elevation + Math.max(0.1, h / 2))) on = held.has(ref.id);
             }
+            if (on && x.home !== x.part.levelId && !this.#levels.get(this.#sorted ? x.home : x.part.levelId)?.group.visible) on = false;
             if (x.mesh.visible !== on) {
                 x.mesh.visible = on;
                 this.changed = true;
@@ -485,8 +687,10 @@ export class HouseScene {
     #insideWork(): boolean {
         const e = this.#editor;
         if (e.settings.levels !== 'current' || /roof|dormer/.test(e.tool?.id ?? '')) return false;
-        const ground = groundRoofs(e.store.doc);
-        return !e.store.selection.some(r => (r.kind === 'roof' && !ground.has(r.id)) || r.kind === 'dormer' || r.kind === 'dormerWindow' || r.kind === 'roofWindow');
+        const doc = e.store.doc, ground = groundRoofs(doc), {levelId, selection} = e.store;
+        // an attic under a roof that begins further down is looked at with its roof until one does something in there
+        if ((e.tool?.id ?? 'select') === 'select' && !selection.some(r => levelIdOf(doc, r) === levelId) && [...roofCuts(doc).values()].some(c => c.some(x => x.levelId === levelId))) return false;
+        return !selection.some(r => (r.kind === 'roof' && !ground.has(r.id)) || r.kind === 'dormer' || r.kind === 'dormerWindow' || r.kind === 'roofWindow');
     }
     /** A roof on its way in or out is see-through and lets the sun in. */
     #veil(x: Entry, now: number): void {
@@ -502,11 +706,18 @@ export class HouseScene {
             thin = whole.clone();
             thin.transparent = true;
             thin.depthWrite = false;
+            // from above one looks at some slopes from inside: they are the ceilings of the rooms
+            if (this.#sheer) thin.side = DoubleSide;
             this.#veils.set(whole, thin);
         }
         thin.opacity = whole.opacity * now;
         x.mesh.material = thin;
         x.mesh.castShadow = false;
+    }
+
+    #dropVeils(): void {
+        for (const m of this.#veils.values()) m.dispose();
+        this.#veils.clear();
     }
 
     /** One step of everything that moves by itself; true while something still does. */
@@ -517,7 +728,7 @@ export class HouseScene {
             if (l.lift === l.goal) continue;
             l.lift += (l.goal - l.lift) * k;
             if (Math.abs(l.goal - l.lift) < 0.002) l.lift = l.goal;
-            l.group.position.y = l.lift;
+            l.group.position.y = l.loft.group.position.y = l.lift;
             busy = true;
         }
         for (const w of this.#walls.values()) {
@@ -527,11 +738,18 @@ export class HouseScene {
             this.#cutWall(w);
             busy = true;
         }
-        const r = this.#roof;
-        if (r.now === 1) {
-            for (const m of this.#veils.values()) m.dispose();
-            this.#veils.clear();
+        for (const e of this.#folding) {
+            const goal = e.part.state ?? 0, now = e.ajar ?? goal, step = still ? 1 : dt / FOLD_TIME, next = Math.abs(goal - now) <= step ? goal : now + Math.sign(goal - now) * step;
+            if (next === goal) {
+                delete e.ajar;
+                this.#folding.delete(e);
+            } else e.ajar = next;
+            e.rev = ++this.#rev;
+            this.#pose(e);
+            busy = true;
         }
+        const r = this.#roof;
+        if (r.now === 1) this.#dropVeils();
         if (r.now !== r.goal) {
             r.now += (r.goal - r.now) * k;
             if (Math.abs(r.now - r.goal) < 0.02) r.now = r.goal;
@@ -587,13 +805,13 @@ export class HouseScene {
 
     /** To be called when something has changed, before a picture is drawn. */
     arrange(): void {
-        const by = new Map<Id, Entry[]>();
+        const by = new Map<Object3D | null, Entry[]>();
         for (const e of this.#entries.values()) {
-            const list = by.get(e.part.levelId);
+            const list = by.get(e.mesh.parent);
             if (list) list.push(e);
-            else by.set(e.part.levelId, [e]);
+            else by.set(e.mesh.parent, [e]);
         }
-        for (const [id, l] of this.#levels) l.crowd.arrange(by.get(id) ?? []);
+        for (const s of this.#seats()) s.crowd.arrange(by.get(s.group) ?? []);
     }
 
     /** Everything on levels whose floor lies below an elevation: there the ground is dug away. */
@@ -603,7 +821,7 @@ export class HouseScene {
     }
     /** The furniture of a storey, and a key that is another one whenever something of it has moved. */
     standing(levelId: Id): Standing {
-        const list = [...this.#entries.values()].filter(e => e.part.levelId === levelId && e.part.ref.kind === 'item' && e.part.role !== 'glass' && e.mesh.visible && e.mesh.parent?.visible);
+        const list = [...this.#entries.values()].filter(e => e.part.levelId === levelId && e.part.ref.kind === 'item' && e.part.role !== 'glass' && e.mesh.visible && e.mesh.parent?.visible && e.home === levelId);
         const l = this.#levels.get(levelId), floor = (this.#editor.store.doc.levels.find(x => x.id === levelId)?.elevation ?? 0) + (l?.lift ?? 0);
         return {meshes: list.map(e => e.mesh), key: [levelId, floor.toFixed(3), list.length, ...list.map(e => `${e.mesh.id}.${e.rev}`)].join(), floor};
     }
@@ -631,7 +849,7 @@ export class HouseScene {
             const {ref} = e.part, dormer = ref.kind === 'dormer' ? doc.dormers[ref.id] : undefined, own = windowPart(ref.part ?? '').id;
             const shutter = dormer ? dormerWindows(dormer).find(w => w.id === own)?.shutter : (o ?? doc.roofWindows[id])?.shutter;
             return [{
-                id, levelId: e.part.levelId, centre: box.getCenter(new Vector3()), normal, open: 1 - (shutter?.closed ?? 0),
+                id, levelId: e.part.levelId, lift: this.lift(e.part.levelId), centre: box.getCenter(new Vector3()), normal, open: 1 - (shutter?.closed ?? 0),
                 // an open leaf reaches into the room: the hole in the wall counts
                 width: o?.width ?? across[0]!, height: o?.height ?? Math.hypot(size.y, across[1]!),
             }];
@@ -647,8 +865,21 @@ export class HouseScene {
     get within(): boolean {
         return this.#within;
     }
+    /** How much higher than it is a storey is drawn; `liftOf` for a thing, which may be on a roof that went up with another storey. */
     lift(levelId: Id): number {
         return this.#levels.get(levelId)?.lift ?? 0;
+    }
+    /** With `y`, a height in the house, of what is cut there: the piece in which that lies; without, a roof counts at its eaves. */
+    liftOf(ref: EntityRef, y?: number): number {
+        return this.lift(this.#layers?.storeyOf(ref, y) ?? levelIdOf(this.#doc ?? this.#editor.store.doc, ref) ?? '');
+    }
+    /** The heights at which a thing is cut while the storeys are apart, upwards. */
+    cutsOf(ref: EntityRef): number[] {
+        return this.#layers?.cutsOf(ref).map(c => c.y) ?? [];
+    }
+    /** Up to where a thing is seen: with one storey chosen, a see-through roof ends at the floor of the next. */
+    endOf(ref: EntityRef): number {
+        return this.#layers && !this.#sorted ? this.#layers.cutsOf(ref)[0]?.y ?? Infinity : Infinity;
     }
 
     // --- asking --------------------------------------------------------------------------------------------------
@@ -660,26 +891,30 @@ export class HouseScene {
         const seen = new Set<Id>();
         return [...this.#hits(ray, 1000)].map(h => h.ref).filter(r => !seen.has(r.id) && seen.add(r.id));
     }
-    *#hits(ray: Ray, far: number, only?: (part: Part) => boolean): Generator<Hit, undefined> {
+    /** How much higher than it is the roof under the pointer is drawn, also a see-through one, for what is put on it; null: there is none. */
+    lidAt(ray: Ray): number | null {
+        return this.#hits(ray, 1000, p => p.role === 'roof' && p.ref.kind !== 'item', true).next().value?.lift ?? null;
+    }
+    *#hits(ray: Ray, far: number, only?: (part: Part) => boolean, veiled = false): Generator<Hit, undefined> {
         this.#raycaster.ray.copy(ray);
         this.#raycaster.near = 0.01;
         this.#raycaster.far = far;
         const list: Object3D[] = [];
-        for (const g of this.#levels.values()) if (g.group.visible) {
-            for (const c of g.group.children) if (c.visible && !(c.userData.entry as Entry | undefined)?.veiled && (!only || (c.userData.entry && only((c.userData.entry as Entry).part)))) list.push(c);
+        for (const g of this.#seats()) if (g.group.visible) {
+            for (const c of g.group.children) if (c.visible && (veiled || !(c.userData.entry as Entry | undefined)?.veiled) && (!only || (c.userData.entry && only((c.userData.entry as Entry).part)))) list.push(c);
         }
         this.root.updateMatrixWorld();
         for (const h of this.#raycaster.intersectObjects(list, false)) {
             const e = h.object.userData.entry as Entry | undefined;
             const normal = h.normal?.clone().transformDirection(h.object.matrixWorld) ?? new Vector3(0, 1, 0);
             if (e) {
-                yield {ref: pointedAt(e.part.ref), point: h.point, normal, part: e.part};
+                yield {ref: pointedAt(e.part.ref), point: h.point, normal, part: e.part, lift: this.lift(this.#storeyOf(e.part))};
                 continue;
             }
             const wallId = h.object.userData.wallId as Id | undefined;
             const w = wallId ? this.#walls.get(wallId) : undefined;
-            const part = w?.parts[0]?.part;
-            if (w && part) yield {ref: {kind: 'wall', id: w.wall.id, part: 'top'}, point: h.point, normal, part};
+            const own = w && this.#doc?.walls[w.wall.id], part = (w?.parts.find(x => x.part.ref.kind === 'wall') ?? w?.parts[0])?.part;
+            if (w && part) yield {ref: !own ? pointedAt(part.ref) : {kind: 'wall', id: w.wall.id, part: 'top'}, point: h.point, normal, part, lift: this.lift(part.levelId)};
         }
         return undefined;
     }
@@ -698,14 +933,14 @@ export class HouseScene {
             if (item && this.#gone.has(ref.id)) continue;
             if (!item && !['stair', 'wall', 'glass', 'frame', 'railing', 'barrier', 'roof-lining'].includes(role)) continue;
             // its sides are closed anyway (Walker), and its posts stand beside the way onto it
-            if (role === 'railing' && ref.kind === 'stair') continue;
+            if (role === 'railing' && ref.kind === 'stair' && ref.part !== 'guard') continue;
             if (e.part.node && ref.kind === 'opening' && isDoor(doc.openings[ref.id])) continue;
             // one brushes it aside, and it hangs before the way to the terrace
             if (item && doc.items[ref.id]?.type === 'curtain') continue;
             // one steps over the cable of a wall box
             if (e.part.cable !== undefined && e.part.key.includes(':plug')) continue;
             // what lies on a roof is tilted, and nobody walks there
-            if (Math.abs(e.mesh.matrixWorld.elements[5]! - 1) > 1e-3) continue;
+            if (e.part.motion?.type !== 'fold' && Math.abs(e.mesh.matrixWorld.elements[5]! - 1) > 1e-3) continue;
             const key = item ? ref.id : e.part.key, all = things.get(key);
             if (all) all.push(e);
             else things.set(key, [e]);
@@ -714,16 +949,18 @@ export class HouseScene {
         const hanging = (ref: EntityRef): boolean => ref.kind === 'wall' && !!doc.walls[ref.id] && hangs(doc.walls[ref.id]!);
         for (const all of things.values()) {
             const {role, ref} = all[0]!.part, item = ref.kind === 'item', from = floor + (item ? 0.25 : 0.45), to = floor + (item || role === 'stair' || hanging(ref) ? 1.75 : 1.35);
-            const boxes = all.map(e => new Box3().setFromArray(e.part.mesh.positions).applyMatrix4(e.mesh.matrixWorld)), box = new Box3();
+            // a ladder counts where it ends up, not where it is just now
+            const folds = all[0]!.part.motion?.type === 'fold', stands = all.map(e => (folds ? poseMatrix(e.part) : e.mesh.matrixWorld));
+            const boxes = all.map((e, i) => new Box3().setFromArray(e.part.mesh.positions).applyMatrix4(stands[i]!)), box = new Box3();
             const near = all.filter((_, i) => !boxes[i]!.isEmpty() && boxes[i]!.max.y >= from && boxes[i]!.min.y <= to);
             for (const [i, e] of all.entries()) if (near.includes(e)) box.union(boxes[i]!);
             if (box.isEmpty()) continue;
             box.expandByScalar(1.5 * BODY);
-            const first = near[0]!.mesh.matrixWorld, m = first.elements, y = m[13]!, back = first.clone().invert();
+            const at = (e: Entry): Matrix4 => stands[all.indexOf(e)]!, first = folds ? new Matrix4() : at(near[0]!), m = first.elements, y = m[13]!, back = first.clone().invert();
             let p: Print | null | undefined;
             const hit = (x: number, z: number): boolean => {
                 if (p === undefined) {
-                    const pieces = near.map(e => ({mesh: e.part.mesh, matrix: back.clone().multiply(e.mesh.matrixWorld).elements}));
+                    const pieces = near.map(e => ({mesh: e.part.mesh, matrix: back.clone().multiply(at(e)).elements}));
                     const key = [(from - y).toFixed(2), item, ...pieces.map(q => `${idOf(q.mesh)}:${q.matrix.map(v => v.toFixed(3)).join()}`)].join('|');
                     let known = prints.get(pieces[0]!.mesh);
                     if (!known) prints.set(pieces[0]!.mesh, known = new Map());
@@ -747,8 +984,7 @@ export class HouseScene {
     meshesOf(ref: EntityRef): Mesh[] {
         const out: Mesh[] = [];
         for (const e of this.#entries.values()) if ((e.part.ref.kind === ref.kind && e.part.ref.id === ref.id || ref.kind === 'dormerWindow' && pointedAt(e.part.ref).id === ref.id) && e.mesh.visible && e.mesh.parent?.visible) out.push(e.mesh);
-        const cap = ref.kind === 'wall' ? this.#walls.get(ref.id)?.cap : null;
-        if (cap) out.push(cap);
+        if (ref.kind === 'wall') for (const w of this.#walls.values()) if (w.cap && w.wall.id === ref.id) out.push(w.cap);
         return out;
     }
     bounds(refs?: readonly EntityRef[], levelId?: Id, only?: (part: Part) => boolean): Box3 {
@@ -778,14 +1014,14 @@ export class HouseScene {
     /** What the picture has to hold: the outline of the house as it is, not of a box around it; storeys where they will come to rest. `plot`: with its garden. */
     outline(plot = false): Vector3[] {
         const out: Vector3[] = [];
-        const lifts = new Map([...this.#levels.values()].map(l => [l.group as Object3D, l.goal - l.lift]));
+        const lifts = new Map([...this.#levels.values()].flatMap(l => [l, l.loft].map(s => [s.group as Object3D, l.goal - l.lift] as const)));
         // trees and garden chairs do not count: the house is what one wants to see
         const built = [...this.#entries.values()].some(e => e.part.ref.kind === 'wall' && e.mesh.visible && e.mesh.parent?.visible);
         this.root.updateMatrixWorld(true);
         for (const e of this.#entries.values()) {
             const {role, ref, mesh} = e.part;
             // a roof on its way in belongs to the picture already, one on its way out no longer
-            const seen = isRoof(e.part) ? this.#roof.goal > 0.02 : e.mesh.visible;
+            const seen = isRoof(e.part) && !isDormerWall(e.part) ? this.#roof.goal > 0.02 : e.mesh.visible;
             if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (isGround(e.part) || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
             const p = e.shape.positions, still = lifts.get(e.mesh.parent) ?? 0, from = out.length;
             if (p.length < 1200 && ref.kind !== 'item') {
@@ -801,7 +1037,7 @@ export class HouseScene {
     dispose(): void {
         for (const [k, e] of this.#entries) this.#remove(k, e);
         for (const w of this.#walls.values()) this.#dropCap(w);
-        for (const l of this.#levels.values()) l.crowd.dispose();
+        for (const s of this.#seats()) s.crowd.dispose();
     }
 }
 

@@ -132,6 +132,7 @@ register({
     'tool.roof.hint': {de: 'Klick aufs Haus: Dach darüber · Aufziehen: eigenes Dach · Zahl: Dachneigung', en: 'Click the house: a roof over it · drag: a roof of its own · number: pitch'},
     'tool.stair.step': {de: 'Treppe einsetzen', en: 'Place stairs'},
     'tool.stair.steps': {de: '{n} Steigungen à {cm} cm', en: '{n} rises of {cm} cm'},
+    'tool.stair.ladder': {de: 'Leiter {angle}°', en: 'Ladder {angle}°'},
     'tool.stair.hint': {de: 'Klick: hinstellen · Ziehen: Richtung nach oben · R: drehen · F: spiegeln', en: 'Click: place · drag: the way up · R: turn · F: mirror'},
     'tool.dormer.step': {de: 'Gaube einsetzen', en: 'Place dormer'},
     'tool.dormer.hint': {de: 'Auf eine Dachfläche halten und klicken · Umschalt+Klick: noch eine', en: 'Point at a slope and click · Shift+click: another one'},

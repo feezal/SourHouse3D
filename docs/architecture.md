@@ -24,6 +24,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | `io/` | autosave, project files, Sweet Home 3D import/export, GLB for feezal | `index.ts` |
 | `assistant/` | the AI assistant: what it can do to a house, its conversation, the way to the model | `chat.ts` |
 | `server/` (beside `src/`) | the optional server: login, the assistant's key, the houses and the conversations for all devices | `server.mjs`, `projects.mjs`, `chats.mjs`, `access.mjs` (who may do what: only there), `README.md`; and what makes it a program of its own: `cli.mjs` (the command), `pages.mjs` (delivers the page), `service.mjs` (systemd) |
+| `mcp/` | a person's own AI program works on the open house (MCP): the server that runs in the page of the desktop application, over the same tools as the assistant | `contract.ts` (what page and main process say to each other), `work.ts`, `server.ts` |
 | `desktop/` in `src/`, and `desktop/` beside it | the desktop application (Electron): what the page does only there, and the main process with the packing. A package of its own | [desktop.md](desktop.md) |
 | `app/` | the `Editor` object everybody gets, and the start | `editor.ts`, `boot.ts` |
 
@@ -44,6 +45,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   without it (the lintel of an open front) it still bounds one. The roof's underside at a wall is found by `geom/roofline.ts` (`roofLineAt`, `baseOnRoof`), the command is `hangOnRoof`;
   the numbers are stored, so the edge does not follow when the roof changes later. A slit of up to 5 cm between the wall's face and the roof's footprint is closed in 3D (`seal`), never in the document.
   Sweet Home 3D has no such wall: the export writes it as a piece with the wall's own mesh.
+- **How high a wall goes** (`geom/wall-tops.ts`; 3D and the Sweet Home 3D export ask the same): outer walls and those of a room open to the roof go up to it (`wallsToRoof`), but whatever has another storey's floor over both its sides ends
+  under that floor. "No room on this side" is not yet outside: `Stretch.outside` says so only of the outline around the walls. Of a given height there are three kinds: cut by the roof, and raised to it where it is an outer wall (nothing stored);
+  cut, but never raised (`Wall.ownHeight`, what the assistant makes); neither (`toRoof: false`, what a height typed by hand makes under a roof); `outOfRoof` says where such a one stands out of the tiles.
+- **Under a dormer the outer wall is the parapet** (`wallCover`): where the front stands in or on it, the wall ends level where the slope would meet its inner face, or at the lowest window sill if that is lower, and the front and the cheeks close
+  the room above. The ledge is a part of its own in the finish of the inside. A wall that stands wholly behind the front goes up to the dormer's roof.
 - **An opening is shown as far as there is a wall for it:** walls side by side leave each other's openings open (`guestsOf`), and one that is higher than its wall
   (a gable's window when the roof is gone) is cut in the picture only (`fitOpening`, `HouseModel.fitted`; the inspector says so). Exports read `fitted` too.
 - **A window that reaches below the ground outside has a light shaft** (`geom/shafts.ts`): derived from window, wall and ground, never stored; `Opening.shaft: false` leaves
@@ -67,6 +73,26 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   They are no `Opening`s: those hang on a wall, and half of the program reads that wall. To be clicked and changed one by one they have a reference of their own, `dormerWindow` with the id `<dormer>:w2`
   (`windowRef`, `windowInDormer` in `model/doc.ts`; `entityOf` gives a copy to read). Built parts keep the reference of the dormer; the views turn what was hit into the window (`pointedAt`), the brush turns it
   back (`builtAs`). `dormerFace` is the front as a line to work on, `tools/front.ts` has its snapping, pulls and handles. The plan draws the windows only while their dormer is in hand.
+- **A house opens whole** (`Editor.arrive`, called by `io/session.ts` wherever another document is opened, also at the start): all storeys, roof on, from outside. Which storeys are shown and the roof are therefore not kept with
+  the settings. A document that follows another device, or a version that is brought back, is no opening and changes nothing about the view.
+- **Storeys lifted apart** (`Settings.levels: 'exploded'`): a roof that lies over more storeys than its own is cut level at each of them, in the plane of the slab's underside, where the walls and rooms below end.
+  `geom/roof-storeys.ts` (`roofCuts`) says which storeys lie under it (rooms, else walls, half a metre or more under it), so a low side roof stays whole; roofs that run into each other are cut in the same planes.
+  `build/layers.ts` (`Layers`) makes the pieces: parts with the storey they go with as `levelId`, clipped on the CPU (`geom/level-cut.ts`), with a face that closes the section on both sides. Windows, gutters and what stands on the
+  roof go whole with the piece in which their middle or their foot lies; gable walls and rooms open to the roof are cut like the roof. `HouseScene` shows these parts instead of the model's only for as long as the storeys are not
+  together, and keeps nothing of them afterwards. A piece of another storey hangs in that storey's `loft`, so it is seen as long as its own storey is. Whoever asks how much higher a thing is drawn asks `liftOf(ref, height)` or takes
+  `Hit.lift`; `lift(level)` is for storeys. Tools know nothing of all this: the view gives them pointer, ray and overlay in the house's own heights, shifted like the piece under the hand (`HouseView` `#lift`, `#cut`, `Projector.raise`);
+  a tool that works on roofs says so with `onRoofs`. During a gesture nothing changes its storey.
+- **The roof switched off** (`showRoof: false`) takes away what slopes, not the dormers' fronts, cheeks and windows (`isDormerWall` in `view3d/scene.ts`). `geom/dormer-place.ts` says which storey they open onto (with an attic
+  under the same roof not always the one the roof is kept with) and which wall stands under the front. In 3D they then hang in that storey's group and are parts of that wall: lowered, cut and lifted with it, with a cap of
+  their own (`cutDormer`). Without a wall under it a front is cut by itself. Lifted apart, what of a front lies over the next floor goes up with that, with the roof on and off.
+  The same holds while one storey is looked at without the one above: then `Layers` cuts only walls and dormers, only at the first storey that is not shown, and what is over that is not seen. With the roof shown, the roofs are cut there too and get their closing faces (`#opens`): the chosen
+  storey has the piece it has when the storeys are lifted, solid, as that is open above. A roof with nothing above the chosen storey would close it: it gives way to a hint (`HINT`) while one works below it. Under a roof that begins further down
+  (an attic) that only happens with a tool or something of that storey in hand (`#insideWork`).
+  A wall is made of several parts (sides, ends, top); the face that closes its cut comes from the edges of all of them together (`#wallFaces`).
+- **The roof see-through** (`showRoof: 'sheer'`; `true` and `false` mean what they always did, the plan takes it like `true`) is the roof switched off as far as walls, dormers and storeys go, plus a tint and lines. The upper faces are
+  drawn with little opacity, from both sides and without shadow; boards, linings, gutters, closing faces of cuts and things on the roof are left out. `build/roof-edges.ts` makes the edges as thin bars from the same surfaces, `Layers` cuts
+  them with the rest and adds the line along each cut; they exist only in this state. A ray passes the tint and hits the edges, the dormers and the roof windows. A tool that works on roofs still meets the slope (`lidAt`). All meshes of one
+  finish share one see-through copy of its material, so they must all be given the same opacity.
 - **A flared foot** (`foot` of a roof or a dormer) is two short flatter planes below the slope (`footPlanes`). The eave keeps its height, so the slope and the ridge lie a little lower.
 - **A roof nobody can be under is ground** (`geom/ground-roofs.ts`, the rule in its head comment). Drives and ramps used to be drawn as a flat roof that begins at the ground, and Sweet Home 3D has nothing else for them. Such a one
   is found, never stored: `RoofBody.ground`, and its parts have the role `zone` (`isGround`). It stays when roofs give way, neither covers nor cuts anything, is a surface on the plan and an outdoor piece in the exports.
@@ -118,6 +144,11 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Candles belong to their tree** (`catalog/kit/tree-candles.ts`): how many there are is a parameter of the conifers that can have some, so moving, turning, sizing, copying, deleting and undo need nothing of their own. The tree says
   where its boughs are, the candles choose among those places. For others they are a lamp of their own (`ItemType.lamp` names its slots, `Item.lightName` its name): the exports split them off, or a home automation that switches the candles would
   make the whole tree shine. They give one real light; what each flame does to the boughs around it is painted by the shader (`ItemPart.gleam`, `view3d/shade.ts`). A type is a lamp when `lightsOf` says so, not when it has a `light`.
+- **A folding attic stair is a stair of the preset `folding`** (`geom/folding-stair.ts`, `build/folding-stair.ts`): one flight whose length is the ladder's reach, and `hatch` for the opening, the lid and how far it is folded out
+  (`open`). `x`, `y` is the foot as with every stair, but what is held on to is the opening (`hatchPlace`, `atHatch`). It belongs to the storey below and cuts only its hatch into the floor above. A `fold` motion turns lid and
+  sections one within the other; closed, the parts go with the floor above. One can climb it only when it is folded out, and one walks over the closed lid.
+- **A roof window belongs to the storey its middle lies in** (`windowStorey`), also when its roof was drawn on the one below: there its sill is told, its handles stand and the plan shows it. The stored `sill` stays above the
+  floor of the roof's own storey. It is where the opening begins on the inside; `reveal` says how it goes through, and without it (older houses) it is plumb.
 - `handrail` of a stair: a rail on brackets, without posts and bars. A stair that is switched off has no hole in the floor above.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
@@ -133,6 +164,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   without a motion, drawn as they stand. `extension` sets the states; the file for feezal names shoulder, hand, elbow direction and length so that a reader can stand the arms anew ([feezal-format.md](feezal-format.md#awnings)).
 - **Machines at work** (`ItemType.work`, `ItemPart.work`; the 3D printer): the parts are modelled where their ways begin and carry these ways into the file for feezal; in our own view nothing moves by itself.
   What the machine is making (`making`) is for our own view only. An appliance with a light in it (`ItemType.device`) is no lamp: it does not go on in the dark and stays furniture in the exports.
+- **A 3D mouse is read as a gamepad** (`ui/mouse3d.ts`; pure in `app/mouse3d.ts`: which device, dead zone, curve, what each axis means). `getGamepads()` is asked only while such a device is connected and the page is
+  seen, seldom while the cap rests, and it counts only in the window with the focus. What the hand does stands in `Editor.cap`; the event `cap` tells only that a push begins or ends, and the view that is shown (3D before the plan) reads it with
+  each of its pictures and asks for the next one until it is null, so a cap at rest draws nothing. `CameraRig.drive`, `Walker.drive` and the plan turn it into movement by the time that has passed, within their usual limits. The camera
+  lets a flight come to its end first, or the hand on the cap would break off what the button beside it began. A thing in the other hand gets its pointer's place again after each step. Settings are part of `Prefs`.
+  - Devices are recognised by USB vendor `256f`, or by `046d` with a product that is known to have six axes; everything else, also what a driver emulates, is ignored.
+  - The driver may send keys and turns of the wheel of its own besides. A page cannot tell them from real ones, so nothing is filtered: they are switched off in the driver, and the settings say so.
 - **On foot one always stands on something** (`view3d/ground.ts`): floors, the ground outside, doorways, imported stairs, asked for from the height one is at. A place further up or down than a
   step (0.45 m) is no way, so nobody falls through a crack and no storey is reached but over steps; it does not depend on the length of a frame. Before a door that lies up to 1.25 m over (or under)
   the ground outside there are steps although nobody drew them; higher up it is a balcony door. Our own stairs are walked on their walking line (`climb.ts`), imported ones from tread to tread of
@@ -141,6 +178,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   and the ordinary camera travels to where most of the room is seen from obliquely above. `view3d/overview.ts` (pure) tries directions and slopes: the whole outline has to fit into the part of the picture nothing lies over
   (`Editor.floating` says what does), and what counts is how much of floor and furniture is hidden behind walls that do not give way, tall furniture, stairs, dormers and trees; steeper only where that shows clearly more, and of
   equal views the one that turns least. `HouseScene.sight` describes the room for it. Afterwards one turns around the room.
+- **Walls in the way** (`Settings.wallView`): `full`, `half` and `auto` (nearly to the floor) are the steps of one button, `cut` cuts all walls of the storey whether they are in the way or not. `remains` in `view3d/overview.ts` is the one
+  place that says how much is left; `HouseScene.aimWalls` draws by it and `sight` reckons with it. In the way is a wall between the camera and a room that is indoors (`isIndoors`), found between walls or drawn by hand.
 - **The storey bar floats** over the drawing and is moved at its grip with the same carrying as the panels (`ui/carry.ts`). `ui/spot.ts` (pure) keeps it by the corner it is nearest to, inside the drawing whatever the window, the panels or
   a phone's sheet leave of it, and says to which side its list opens. Place and folding belong to the device, like the arrangement of the panels, and go back with it. On a phone it always comes to rest at the left or right edge.
 - **Into a room on foot** (`Editor.stepInto`, from the inspector and the menu): the walk, begun in that room, so one leaves it as ever and has the view from before. `view3d/arrive.ts` chooses the place: free floor with headroom,
@@ -189,7 +228,8 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   are built of four boards, so the grain runs along each. Shutters have a colour only.
 - **The switch for the furniture** (`showFurniture`) asks `catalog/fixed.ts` what belongs to the building and stays. `isShown` is the one rule for the 3D view, the plan, its export and the pointer; a
   selected piece is always seen. The 3D view keeps what is away in one set (`view3d/scene.ts` `#gone`), so nobody bumps into it on foot; hidden lamps of a room go on giving light, screens and fires
-  do not. `Editor.welcome` shows the furniture again when a piece is taken in hand.
+  do not. `Editor.welcome` shows the furniture again when a piece is taken in hand. Its button is in the
+  storey bar like the roof's; the folded bar shows it only while the furniture is away, as it does with the lock.
 - **A piece made of compartments** (`catalog/grid.ts`) keeps its structure in one parameter, as one line of text: widths of the columns, then per row its height and a word per
   cell (`400 800 / 200 drawer drawer#93a08c / 400 - flap`). So undo, copying, files, the server and the assistant need nothing of their own for it. The inspector shows it
   as a front view (`ui/grid-editor.ts`). The outside size always follows from it: typing one stretches the lines, or offers the nearest there are.
@@ -208,6 +248,20 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **Which surfaces a chosen finish is meant for** is decided in `model/commands/surfaces.ts` (`surfacesOf`): of walls both sides or the faces clicked in 3D (`EntityRef.from`), of
   rooms every wall face that looks into them, no face twice. The inspector's picker, the material panel and the command palette all go through it and through
   `ui/painting.ts`, which makes everything tried on the same things one step to undo.
+- **MCP: the port is in the main process, the server in the page** (`mcp/contract.ts`). The house lives in the page, so that is where the tools are carried out. The main process listens on 127.0.0.1 only, knows
+  the programs by a checksum of their keys, checks key, `Host` and `Origin`, and hands over whole requests (`onMcp`: id, method, headers, body, program); the page hands back whole answers (`mcpAnswer`), never a stream.
+  `onMcpGone` says that nobody waits any more. The settings go the other way, through one function (`mcp('state' | 'on' | 'add' | 'change' | 'remove' | 'port' | 'package')`). The page trusts `program` and never sees a key.
+- **What a program of one's own does is what the assistant does** (`mcp/work.ts` over `assistant/tools.ts`), except where a call from outside is different. Each stands for itself, so a change has to name its house
+  (`house: "H2"`) and is refused when another one is open; a storey that is not named is the one the program read last, wherever the person looks now; and what others have changed since then is told with the
+  answer. A change is one step that bears the program's name, and a hint says so. Nothing is lost when several work at once, because between reading the document and taking over the new one nothing else can run.
+  `mcp/work.ts` gets pictures, storage and the open house from outside and runs in Node; `mcp/page.ts` is what ties it to the browser.
+- **For programs the short names belong to the house** (`mcp/names.ts`): a book for each house in a database of its own (`sourhouse-mcp`), written before the answer goes out, never in the house or its file. A name never
+  goes to another thing. Another house's things carry its number in front (`H1:w3`), and have the same names without it when it is opened. The assistant's names still hold for one conversation.
+- **Small models get other tools, not fewer words** (`mcp/short.ts`): flat ones that do one thing each and speak of rooms and sides. Where a thing or a window goes is found here, by trying the same operations on a copy
+  (`trial`) until nothing is in the way; what does not fit anywhere is refused with the reason. They do not ask which house is meant: nothing is changed in a house other than the one the program has read last. What
+  helped was measured with real models ([mcp.md](mcp.md)): every answer that refuses says what to do instead, and every length that a tool can work out is not asked for.
+- **The protocol is the official SDK's** (`mcp/server.ts`), for the present version and those with `initialize`. It is loaded with the first request and is in no build but the desktop application's. It works under the page's policy without
+  `eval`; its schema library is told not to try (`mcp/page.ts`). Programs cut long instructions, so `mcp/guide.ts` says what matters in the first 512 characters and hands out the rest by topic, taken from the assistant's own.
 - **The assistant works with operations, not with the document** (`assistant/operations.ts`): house, room, opening, item…, in plan coordinates and sides of
   the plan. Which way a wall runs, where its left is and how a thing stands against it is worked out here. Each operation is checked and carried out on its own
   on a derived document (`store.derive`); one call is one step to undo (`store.adopt`). A new kind of thing in the house needs an operation, a line in `describe.ts`,
@@ -263,5 +317,13 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A menu on right click has nothing of its own** (`ui/menus.ts`): its entries are names of commands from `ui/commands.ts`, which is what the palette lists and the rail
   shows; `test/menus.test.ts` fails when one is not there. A new function is an `Action` first, then a line in `MENUS`. The views only say that a menu was asked for and where
   (`sh-menu`, when the right button was let go without a drag); the shell opens it, and only over a tool that has `menu()`: whoever draws gets none. Lists use `rowMenu`.
+- **What a phone has room for** (`view3d/weak.ts` `WEAK`; a page that needs too much memory is thrown away without a word). The 3D view stays behind the chat with its context, but ten seconds after nobody has looked
+  at it, it gives back what only its next picture needs (`#doze`: what is drawn into, shadows, reflections). Painted patterns lie on the graphics card only (`Sparing` in `view3d/materials.ts`), go when nothing wears them and are painted again
+  when they are wanted or the card has forgotten them (`reload`); on every machine colours of one material share their relief. The small renderer of the catalogue's pictures closes when it has nothing to do.
+  A request to the model is put together from bytes made once per message (`bodyOf` in `assistant/anthropic.ts`): as one text a conversation with photos would be there three times for a moment, at each step.
+- **An answer knows why it broke off** (`Answer.breaks`): `anew` is a page that was loaded anew without anybody having left it (its last sign, whether it was on the screen, and how much it held, in numbers only), `left` one that somebody
+  left or reloaded, everything else what the way to the model said. That a phone was short of memory is likely with `anew`, but nobody tells the page, so the program does not say so either.
+- **A page that dies must not die again of the same** (`ui/light-start.ts` `LIGHT`): when the page before ended within two minutes of its start and without `pagehide`, a phone begins without the 3D view and with `Chat.quiet`, until somebody
+  taps 3D or asks for something. The list of the conversation holds small pictures, and only near the screen (`ui/near-pictures.ts`).
 - **It looks at its own work** (`HouseView.photograph`): the camera is lent out for one synchronous task, by day and with the whole house shown, and is back
   before the browser paints. Photos of the person are drawn anew before they are sent (size, no metadata); the originals stay here for `zoom_photo`.

@@ -217,6 +217,9 @@ export class ItemTool extends BaseTool {
         if (!type || type.category === 'plants') return undefined;
         return type.category === 'outdoor' || type.category === 'vehicles' ? 'house' : 'storey';
     }
+    get onRoofs(): boolean {
+        return Boolean(this.#type?.onRoof || this.#type?.inRoof);
+    }
     #newId: Id = '';
     /** every plant grows its own way */
     #seed = 1;

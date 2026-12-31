@@ -18,8 +18,6 @@ register({
     'view3d.walk.no.hole': {de: 'Über dieser Treppe ist keine Öffnung in der Decke. Andere Stockwerke wählst du rechts in der Leiste.', en: 'There is no opening in the ceiling above this stair. Other storeys are in the bar on the right.'},
     'view3d.walk.no.climb': {de: 'Über diese Treppe führt kein Weg. Andere Stockwerke wählst du rechts in der Leiste.', en: 'There is no way over this stair. Other storeys are in the bar on the right.'},
     'view3d.walk.no.none': {de: 'Dorthin führt kein Weg. Andere Stockwerke wählst du rechts in der Leiste.', en: 'There is no way there on foot. Other storeys are in the bar on the right.'},
-    'view3d.furniture.hide': {de: 'Möbel ausblenden', en: 'Hide the furniture'},
-    'view3d.furniture.show': {de: 'Möbel einblenden', en: 'Show the furniture'},
     'view3d.n': {de: 'N', en: 'N'},
     'view3d.e': {de: 'O', en: 'E'},
     'view3d.s': {de: 'S', en: 'S'},

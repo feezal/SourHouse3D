@@ -20,6 +20,7 @@ import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
 import type {Action} from '../app/editor.ts';
+import {ROOF_HATCH_SIZES, WINDOW_SIZES} from '../tools/onroof.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
@@ -30,6 +31,7 @@ import {stairGaps} from '../build/stairs.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {isCovered} from '../geom/overlap.ts';
+import {atHatch, clearOf, foldOf, HATCHES, hatchOf, hatchPlace, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel, windowInDormer} from '../model/doc.ts';
@@ -572,7 +574,32 @@ export class Inspector extends ShElement {
         return html`<div class="row stack" data-field="stair-${end}"><span>${label}</span><div class="seg fill" role="radiogroup" aria-label=${label} data-tip=${t('ui.insp.stair.sides')}>
             ${(['left', 'straight', 'right'] as const).map(x => html`<button role="radio" data-end=${x} aria-checked=${now[end] === x} @click=${() => this.#apply(label, d => setStairEnd(d, id, end, x))}>${t(`ui.insp.stair.${end}.${x}`)}</button>`)}</div></div>`;
     }
+    /** A folding attic stair: out or up, from which end, and the hatch it hangs in. */
+    #foldingStair(s: Stair, ref: EntityRef): TemplateResult {
+        const doc = this.editor.store.doc, row = this.#rows(ref), out = isFoldedOut(s), facts = stairFactsOf(doc, s), {length} = hatchOf(s);
+        const f = foldOf(s, floorToFloor(doc, s.levelId), clearOf(doc, s.levelId)), near = (a: number, b: number) => Math.abs(a - b) < 1e-3, cm = (v: number) => Math.round(v * 100);
+        return html`
+            <section data-section="form">
+                <button class="btn outline" data-field="fold" aria-pressed=${out} ?disabled=${s.locked === true} @click=${() => this.editor.run(out ? 'stair.foldUp' : 'stair.foldOut')}><sh-icon name="stair-folding" size="16"></sh-icon>${t(out ? 'ui.insp.folding.up' : 'ui.insp.folding.down')}</button>
+                <button class="btn outline" data-field="hang" ?disabled=${s.locked === true} data-tip=${t('ui.insp.folding.turn.tip')} @click=${() => this.editor.run('stair.hang')}><sh-icon name="flip" size="16"></sh-icon>${t('ui.insp.folding.turn')}</button>
+            </section>
+            <section data-section="facts" class="facts">
+                <div class="fact"><span>${t('ui.insp.folding.treads')}</span><span class="num">${f.treads.length}</span></div>
+                <div class="fact"><span>${t('ui.insp.folding.last')}</span><span class="num">${fmtLength(f.rise - (f.treads.at(-1)?.z ?? 0))}</span></div>
+                ${facts.hints.map(h => html`<div class="hint" data-hint=${h}><i class="dot"></i>${tx(stairHintText[h])}</div>`)}
+            </section>
+            <section data-section="sizes"><h4>${t('ui.insp.folding.sizes')}</h4><div class="chips">
+                ${HATCHES.map(([l, w]) => html`<button class="num" data-size-of="${cm(l)}x${cm(w)}" aria-pressed=${near(l, length) && near(w, s.width)} @click=${() => this.#apply(t('ui.insp.folding.sizes'), d => {
+                    const x = d.stairs[s.id]!;
+                    Object.assign(x, atHatch({...hatchPlace(x), length: l, width: w}, x.hatch));
+                })}>${cm(l)} × ${cm(w)}</button>`)}
+            </div></section>
+            ${this.#measures(ref)}
+            <section data-section="options"><h4>${t('ui.insp.options')}</h4>${row('railing')}${row('guard')}</section>
+            <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${row('treads')}${row('structure')}${row('lid')}${row('frame')}${row('railing-finish')}</section>`;
+    }
     #stair(s: Stair, ref: EntityRef): TemplateResult {
+        if (isFolding(s)) return this.#foldingStair(s, ref);
         const get = (d: HomeDoc) => d.stairs[s.id]!;
         const doc = this.editor.store.doc, lang = language(), row = this.#rows(ref);
         const facts = stairFactsOf(doc, s), better = betterSteps(doc, s), strip = stairStrip(s);
@@ -877,6 +904,11 @@ export class Inspector extends ShElement {
         const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId), row = this.#rows(ref);
         return html`${roof && level && roofWindowFrame(x, roof, level.elevation)?.moved
             ? html`<section><div class="hint" data-hint="roofwindow-moved"><i class="dot"></i>${t('ui.insp.roofwindow.moved')}</div></section>` : nothing}
+            <section data-section="form">${row('type')}${row('open')}${row('hinge')}${row('reveal')}</section>
+            <section data-section="sizes"><h4>${t('ui.insp.roofwindow.sizes')}</h4><div class="chips">
+                ${(x.type === 'hatch' ? ROOF_HATCH_SIZES : WINDOW_SIZES).map(([w, h]) => html`<button class="num" data-size-of="${Math.round(w * 100)}x${Math.round(h * 100)}" aria-pressed=${Math.abs(w - x.width) < 1e-3 && Math.abs(h - x.height) < 1e-3}
+                    @click=${() => this.#apply(t('ui.insp.roofwindow.sizes'), d => void Object.assign(d.roofWindows[x.id]!, {width: w, height: h}))}>${Math.round(w * 100)} × ${Math.round(h * 100)}</button>`)}
+            </div></section>
             ${this.#measures(ref)}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${row('frame')}${row('shutter-color')}</section>`;
     }

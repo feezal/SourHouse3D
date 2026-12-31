@@ -25,7 +25,8 @@ test('passes on the sets of its folder, found without a restart, and only reads'
     expect(await (await get(b)).json()).toEqual({sets: []});
     fill(b);
     expect(await (await get(b)).json()).toEqual({sets: [{id: 'one'}]});
-    expect(b.log()).toContain('broken.json');
+    // the log comes through a pipe of its own and may arrive after the answer
+    await expect.poll(() => b.log()).toContain('broken.json');
     for (const method of ['PUT', 'POST', 'DELETE']) expect((await fetch(`${b.url}/api/sets`, {method, headers: {'x-sourhouse': '1'}})).status).toBe(404);
     for (const path of ['sets/one', 'sets/..%2fanthropic-key']) expect((await fetch(`${b.url}/api/${path}`, {headers: {'x-sourhouse': '1'}})).status).toBe(404);
     expect((await get(b, {})).status).toBe(403);

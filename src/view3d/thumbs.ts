@@ -9,6 +9,7 @@ import type {Part} from '../build/types.ts';
 import {MaterialLibrary} from './materials.ts';
 import {geometryOf} from './crowd.ts';
 import {SkyLight} from './sky.ts';
+import {WEAK} from './weak.ts';
 
 export interface ThumbnailOptions {
     /** width, depth, height; default: the type's own */
@@ -28,6 +29,19 @@ interface Studio { renderer: WebGLRenderer; scene: Scene; camera: PerspectiveCam
 let studio: Studio | null = null;
 const done = new Map<string, Promise<string | null>>();
 let queue: Promise<unknown> = Promise.resolve();
+let closing: ReturnType<typeof setTimeout> | undefined;
+/** A second graphics context with patterns and shadows of its own: a phone gets it back when no picture has been asked for in a while. The pictures stay. */
+function closeSoon(): void {
+    if (!WEAK) return;
+    clearTimeout(closing);
+    closing = setTimeout(() => {
+        const s = studio;
+        studio = null;
+        s?.materials.dispose();
+        s?.renderer.dispose();
+        s?.renderer.forceContextLoss();
+    }, 15_000);
+}
 
 /** A square that fades towards its rim, for the shade between a piece and what it stands on. */
 function softPatch(): DataTexture {
@@ -88,6 +102,7 @@ export function renderThumbnail(typeId: string, pixels = 160, options: Thumbnail
             return null;
         });
         queue = p;
+        void p.then(closeSoon);
         done.set(key, p);
     }
     return p;
@@ -99,6 +114,7 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     const type = itemType(typeId);
     // of a model that is not read yet there is nothing to see
     if (!type || type.pending) return null;
+    clearTimeout(closing);
     // let the page breathe between two pictures
     await new Promise(go => setTimeout(go, 0));
     const {renderer, scene, camera, lamps, ground, materials, idle} = (studio ??= open());

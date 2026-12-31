@@ -49,7 +49,7 @@ const dormerWindow = shape({width: pos, height: pos, sashes: pos}, {id: v => str
 const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
     walls: {
         need: {levelId: str, a: point, b: point, thickness: pos},
-        may: {sagitta: num, height: pos, heightB: nonNeg, base: nonNeg, baseB: nonNeg, toRoof: bool, finishLeft: finish, finishRight: finish, finishTop: finish},
+        may: {sagitta: num, height: pos, heightB: nonNeg, base: nonNeg, baseB: nonNeg, toRoof: bool, ownHeight: bool, finishLeft: finish, finishRight: finish, finishTop: finish},
     },
     openings: {
         need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},
@@ -75,7 +75,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     roofWindows: {
         need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},
-        may: {open: num, frameColor: coat, shutter},
+        may: {open: num, frameColor: coat, shutter, type: str, reveal: str, hinge: str},
     },
     stairs: {
         need: {
@@ -84,7 +84,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
                 || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
         },
-        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, handrail: bool, barGap: pos, cutsFloor: bool},
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, handrail: bool, barGap: pos, cutsFloor: bool, hatch: shape({length: pos}, {open: num, lid: finish, frame: finish, guard: bool})},
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},

@@ -3,6 +3,7 @@
 // by stairs, or because another storey was chosen. That does not depend on how long a picture takes.
 import {Ray, Vector3} from 'three';
 import type {Editor} from '../app/editor.ts';
+import type {Steps} from '../app/mouse3d.ts';
 import type {Part} from '../build/types.ts';
 import {stairLayoutOf, type StairLayout} from '../geom/stairs.ts';
 import {levelAbove} from '../model/doc.ts';
@@ -43,6 +44,8 @@ export class Walker {
     #rig: CameraRig;
     #house: HouseScene;
     #keys = new Set<string>();
+    /** how the cap of a 3D mouse is pushed */
+    #push: Steps | null = null;
     #feet = new Vector3();
     /** the height of what one stands on; the feet follow it softly */
     #base = 0;
@@ -147,6 +150,7 @@ export class Walker {
     }
     leave(): void {
         this.active = false;
+        this.#push = null;
         this.#keys.clear();
         const b = this.#back;
         if (!b) return;
@@ -175,6 +179,12 @@ export class Walker {
         r.yaw -= dx * 0.0032;
         r.pitch = Math.max(-1.35, Math.min(1.35, r.pitch + dy * 0.0032));
     }
+    /** By a 3D mouse, until it is told otherwise; null: it rests. */
+    drive(push: Steps | null): void {
+        this.#push = push;
+        if (push && (push.right || push.ahead)) this.#halt();
+        else if (push) this.#gaze = null;
+    }
     face(yaw: number): void {
         this.#gaze = null;
         this.#rig.yaw = yaw;
@@ -191,6 +201,8 @@ export class Walker {
         const wall = part?.role === 'wall';
         this.#halt();
         if (part && this.#byStair(p, normal, part)) return;
+        const ladder = this.#on ? undefined : this.#flights().find(f => f.below === this.#editor.store.levelId && f.behind(this.#rig.position, p));
+        if (ladder && this.#take(ladder, true, null)) return;
         // on a stair one only turns to what one clicked
         if (this.#on) {
             this.#gaze = {at: {x: p.x, y: p.z}, yaw: null, down: 0};
@@ -449,7 +461,11 @@ export class Walker {
             this.#arriving -= dt;
             return true;
         }
-        const r = this.#rig, keys = this.#keys, turning = this.#look(dt);
+        const r = this.#rig, keys = this.#keys, push = this.#push, turning = this.#look(dt);
+        if (push) {
+            r.yaw += push.yaw * dt;
+            r.pitch = Math.max(-1.35, Math.min(1.35, r.pitch + push.pitch * dt));
+        }
         const f = new Vector3(Math.sin(r.yaw), 0, -Math.cos(r.yaw)), side = new Vector3(Math.cos(r.yaw), 0, Math.sin(r.yaw));
         const want = new Vector3();
         if (this.#climb) this.#along(dt);
@@ -464,7 +480,9 @@ export class Walker {
         if (keys.has('l')) want.sub(side);
         const stairs = !this.#on && this.#under?.kind === 'stair', pace = stairs ? CLIMB : keys.has('run') ? RUN : SPEED;
         if (want.lengthSq() > 0) want.normalize().multiplyScalar(pace);
-        else if (this.#way.length) {
+        // as fast as the cap is pushed, together with the keys
+        if (push && (push.right || push.ahead)) want.addScaledVector(f, push.ahead).addScaledVector(side, push.right).clampLength(0, stairs ? CLIMB : RUN);
+        else if (!want.lengthSq() && this.#way.length) {
             const last = this.#way.length === 1, d = this.#way[0]!.clone().sub(this.#feet).setY(0);
             if (this.#stuck > 0.35) {
                 const again = this.#again, way = again?.find();
@@ -502,7 +520,7 @@ export class Walker {
         const s = this.#editor.store, stoop = eyeAt(s.doc, s.levelId, {x: this.#feet.x, y: this.#feet.z}, this.#feet.y) - this.#eye;
         this.#eye += Math.abs(stoop) < 0.001 ? stoop : stoop * (1 - Math.exp(-dt / 0.07));
         r.position.set(this.#feet.x, this.#feet.y + this.#eye, this.#feet.z);
-        return this.#speed.lengthSq() > 0 || this.#way.length > 0 || Math.abs(rise) > 0.001 || Math.abs(stoop) > 0.001 || keys.size > 0 || turning;
+        return this.#speed.lengthSq() > 0 || this.#way.length > 0 || Math.abs(rise) > 0.001 || Math.abs(stoop) > 0.001 || keys.size > 0 || turning || push !== null;
     }
     /** At the end of the way the eyes go to what was clicked. True while they turn. */
     #look(dt: number): boolean {

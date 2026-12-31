@@ -97,6 +97,8 @@ export interface Tool {
     readonly shows?: 'house' | 'storey' | undefined;
     /** it draws a part of the building: taking it unlocks that */
     readonly builds?: boolean;
+    /** it works on the faces of roofs and dormers: over one of them the 3D view goes by where that is drawn when the storeys are lifted apart */
+    readonly onRoofs?: boolean;
     activate?(editor: Editor, options?: unknown): void;
     deactivate?(): void;
     down?(e: PlanPointer): void;

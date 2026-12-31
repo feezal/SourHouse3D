@@ -8,7 +8,7 @@ import type {MenuId, MenuItem, MenuLine} from './bridge.ts';
 type Entry = string | null | 'recent' | {label: string; of: string};
 export const ORDER: Record<MenuId, Entry[]> = {
     file: ['file.new', 'file.open', 'recent', 'file.projects', 'file.demo', null, 'file.save', 'file.saveAs', 'file.duplicate', null, 'file.import.sh3d', 'file.import.model', 'file.underlay', null,
-        {label: 'desktop.export', of: 'file.export.'}, null, 'file.server'],
+        {label: 'desktop.export', of: 'file.export.'}, null, 'file.server', 'file.programs'],
     edit: ['edit.undo', 'edit.redo', null, 'edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete', null, 'edit.selectAll', 'edit.rename'],
     object: ['edit.rotate', 'edit.rotate.back', 'edit.mirror', 'edit.mirror.y', 'edit.replace', null, {label: 'desktop.align', of: 'edit.align.'}, {label: 'desktop.distribute', of: 'edit.distribute.'}, null, 'edit.lock', 'edit.hide', 'edit.showAll', null],
     view: ['view.layout.2d', 'view.layout.split', 'view.layout.3d', 'view.layout.toggle', null, 'view.fit', 'view.selection', 'view.whole', 'view.walk', null,

@@ -19,7 +19,7 @@ import {
     carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragVertex, dragWall, floorSeen, outlineOf, pointsOf,
     sizeItem, sizeOpening, type Drag,
 } from './drags.ts';
-import {bendPoint, dragBase, dragBend, dragEaves, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
+import {bendPoint, dragBase, dragBend, dragEaves, dragFoot, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragSlopeEnd} from './ramp.ts';
 import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
 import {dragFrontWindow, dragFrontWindowEdge, frontWindowBody, frontWindowHandles, frontWindows, sizeFrontWindow} from './front.ts';
@@ -27,6 +27,7 @@ import {dormerFace} from '../geom/dormer-windows.ts';
 import {otherStoreysOpenings} from './opening.ts';
 import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
+import {clearOf, hatchPlace, isFolding} from '../geom/folding-stair.ts';
 import {flipStair, stairStrip} from '../geom/stairs.ts';
 import {TUNE} from './tuning.ts';
 import type {Hud, MenuAsk, OverlayShape, PlanPointer, Tool} from './types.ts';
@@ -244,6 +245,7 @@ export class SelectTool extends BaseTool {
             case 'line': return dragWall(ctx, e, arg || one.id);
             case 'front': return dragFront(ctx, e, one.id);
             case 'sill': case 'head': return one.kind === 'dormerWindow' ? dragFrontWindowEdge(ctx, e, one.id, what) : dragWindowEdge(ctx, e, one.id, what);
+            case 'foot': return dragFoot(ctx, e, one.id);
             case 'size': if (one.kind === 'stair') return sizeStair(ctx, e, one.id, arg[0] === 'l' ? 'length' : 'width', arg[1] === '+' ? 1 : -1);
                 if (one.kind === 'dormerWindow') return sizeFrontWindow(ctx, e, one.id, arg === '+' ? 1 : -1);
                 if (one.kind === 'dormer' || one.kind === 'roofWindow') return sizeOnRoof(ctx, e, one as {kind: 'dormer' | 'roofWindow'; id: Id}, arg === '+' ? 1 : -1);
@@ -588,6 +590,18 @@ export class SelectTool extends BaseTool {
             }
             case 'stair': {
                 const s = doc.stairs[r.id]!;
+                if (isFolding(s)) {
+                    const q = hatchPlace(s), at = (x: number, y: number) => add(q.c, rotate({x, y: -y}, q.rotation));
+                    // beyond the end where the lid hangs: the foot is at the other one
+                    handle('rotate', at(0, q.length / 2 + this.#px(34)), 'rotate', q.rotation, 'drag.rotate');
+                    for (const k of [1, -1] as const) {
+                        handle(`size:l${k > 0 ? '+' : '-'}`, at(k > 0 ? 0 : q.width * 0.3, k * q.length / 2), 'edge', q.rotation, 'drag.size');
+                        handle(`size:w${k > 0 ? '+' : '-'}`, at(k * q.width / 2, 0), 'edge', q.rotation + 90, 'drag.size');
+                    }
+                    for (const x of out) x.elevation = clearOf(doc, s.levelId);
+                    handle('foot', {x: s.x, y: s.y}, 'corner', q.rotation, 'measure.reach');
+                    break;
+                }
                 handle('rotate', add(s, rotate({x: 0, y: this.#px(34)}, s.rotation)), 'rotate', s.rotation, 'drag.rotate');
                 const strip = stairStrip(s);
                 if (strip && (strip.bottom !== 'straight' || strip.top !== 'straight')) {

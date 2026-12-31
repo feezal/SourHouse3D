@@ -9,3 +9,5 @@ declare module '*/desktop/main/pages.mjs';
 declare module '*/desktop/main/texts.mjs';
 declare module '*/desktop/scripts/icons.mjs';
 declare module '*/desktop/scripts/mac-identity.mjs';
+declare module '*/desktop/main/mcp.mjs';
+declare module '*/desktop/scripts/mcpb.mjs';

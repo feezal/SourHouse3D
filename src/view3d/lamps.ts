@@ -60,7 +60,7 @@ export class Lamps {
     }
 
     /** Hands the real lights to the lamps nearest to `focus`. `changed`: the house is another one, the shadows are out of date. */
-    place(focus: Vector3, lift: (levelId: string) => number, shown: (levelId: string) => boolean, changed: boolean, panes: () => Pane[]): boolean {
+    place(focus: Vector3, lift: (ref: EntityRef) => number, shown: (levelId: string) => boolean, changed: boolean, panes: () => Pane[]): boolean {
         const {settings: s, store} = this.#editor, n = COUNT[s.quality];
         // from the garden no storey comes first
         const level = s.levels === 'all' && s.camera === 'orbit' ? null : store.levelId;
@@ -79,7 +79,7 @@ export class Lamps {
             } else joined.push({l, at: [...l.position], power: l.power, n: 1, of: [l]});
         }
         const all = joined
-            .map(j => ({color: j.l.color, of: j.of, tall: tall.has(j.l.ref.id), power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.levelId), j.at[2] / j.n] as const, level: j.l.levelId,
+            .map(j => ({color: j.l.color, of: j.of, tall: tall.has(j.l.ref.id), power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.ref), j.at[2] / j.n] as const, level: j.l.levelId,
                 room: roomAt(store.doc, {x: j.at[0] / j.n, y: j.at[1] / j.n, z: j.at[2] / j.n}, j.l.levelId)}))
             .map(j => ({...j, far: Math.hypot(j.at[0] - focus.x, j.at[1] - focus.y, j.at[2] - focus.z) + (!level || j.level === level ? 0 : 4)}))
             .toSorted((a, b) => a.far - b.far);
@@ -97,14 +97,14 @@ export class Lamps {
         const list = lit.flatMap(j => {
             if (!j.tall || lit.length + spent + j.of.length - 1 > n) return [j];
             spent += j.of.length - 1;
-            return j.of.map((l): typeof j => ({...j, power: j.power / j.of.length, at: [l.position[0], l.position[1] + lift(j.level), l.position[2]]}));
+            return j.of.map((l): typeof j => ({...j, power: j.power / j.of.length, at: [l.position[0], l.position[1] + lift(l.ref), l.position[2]]}));
         });
         const dim = new Map(all.filter(j => j.room && !perRoom.has(j.room)).map(j => [j.room!, j.color]));
         const placed = `${[...dim].flat().toSorted().join()}|${this.#dark > 0.45}`;
         if (placed !== this.#placed || changed) {
             this.#placed = placed;
             this.windows = new Map(dim.size && this.#dark > 0.45 ? panes().flatMap(p => {
-                const room = [0.45, -0.45].map(d => roomAt(store.doc, p.centre.clone().addScaledVector(p.normal, d), p.levelId)).find(r => r && dim.has(r));
+                const room = [0.45, -0.45].map(d => roomAt(store.doc, p.centre.clone().setY(p.centre.y - p.lift).addScaledVector(p.normal, d), p.levelId)).find(r => r && dim.has(r));
                 return room ? [[p.id, dim.get(room)!] as const] : [];
             }) : []);
         }
@@ -139,6 +139,14 @@ export class Lamps {
             p.shadow.needsUpdate = true;
         });
         return true;
+    }
+    /** Nobody looks: their shadows, six sides each, are thrown anew when somebody does. */
+    rest(): void {
+        for (const p of this.#pool) {
+            p.shadow.map?.dispose();
+            p.shadow.map = null;
+            p.shadow.needsUpdate = true;
+        }
     }
     dispose(): void {
         for (const p of this.#pool) p.dispose();

@@ -31,6 +31,8 @@ const RIDGE = 0.095;
 
 const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const add3 = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+const sub3 = (a: V3, b: V3): V3 => add3(a, b, -1);
+const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const on = (plane: Plane, p: Pt): V3 => [p.x, planeAt(plane, p), p.y];
 
 /** All parts of all roofs: they cut each other, so they are built together. */
@@ -548,7 +550,6 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
     };
     const W = win.width, H = win.height, OUT = 0.03, FIX = 0.04, SASH = 0.05;
     const frame = new MeshBuilder(), sash = new MeshBuilder(), glass = new MeshBuilder(), shaft = new MeshBuilder();
-    ring(frame, world, -OUT, -OUT, W + OUT, H + OUT, OUT + FIX, -0.02, 0.05);
     // what moves is modelled around its node: the node stands in the middle of the window and is turned so that its
     // x axis runs along the eave; the slope is in the mesh
     const yaw = Math.atan2(-fr.d.y, fr.d.x);
@@ -556,18 +557,39 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
     const ly = toLocal(ey), lz = toLocal(ez);
     const local = (x: number, y: number, z: number): Basis => ({o: add3(add3([x, 0, 0], ly, y), lz, z), x: [1, 0, 0], y: ly, z: lz});
     const pivot = add3(add3(add3(o, ex, W / 2), ey, H / 2), ez, 0.03);
-    const mid = local(-W / 2, -H / 2, -0.03);
-    ring(sash, mid, FIX + 0.004, FIX + 0.004, W - FIX - 0.004, H - FIX - 0.004, SASH, 0, 0.065);
-    box(glass, mid, FIX + SASH, FIX + SASH, 0.022, W - FIX - SASH, H - FIX - SASH, 0.042);
     // the lower edge swings outwards: about the local x axis, in the sense that depends on which way the slope faces
     const sense = Math.sign(ly[2]) || 1;
-    const swing = {node: {position: pivot, rotationY: yaw}, motion: {type: 'tilt' as const, turn: sense * 0.75}, state: Math.min(1, Math.max(0, win.open ?? 0))};
-    // the shaft: straight down through the roof
-    const centre = {x: (fr.rect[0]!.x + fr.rect[2]!.x) / 2, y: (fr.rect[0]!.y + fr.rect[2]!.y) / 2};
-    fr.rect.forEach((p, i) => {
-        const q = fr.rect[(i + 1) % 4]!;
-        const m = {x: (p.x + q.x) / 2, y: (p.y + q.y) / 2};
-        shaft.polygon([on(fr.plane, p), on(fr.plane, q), on(topPlane, q), on(topPlane, p)], {normal: [centre.x - m.x, 0, centre.y - m.y]});
+    const state = Math.min(1, Math.max(0, win.open ?? 0));
+    let swing: Pick<Part, 'node' | 'motion' | 'state'> = {node: {position: pivot, rotationY: yaw}, motion: {type: 'tilt', turn: sense * 0.75}, state};
+    if (win.type === 'hatch') {
+        // a kerb that stands up through a sheet between the tiles, and over it a light lid with one pane in a thin rim
+        const RIM = 0.03, KERB = 0.075, LID = 0.028, over = 0.012;
+        ring(frame, world, -0.11, -0.11, W + 0.11, H + 0.11, 0.11, -0.02, 0.012);
+        ring(frame, world, 0, 0, W, H, 0.018, -0.02, KERB);
+        const side = win.hinge === 'left' || win.hinge === 'right' ? win.hinge : null;
+        // seen from the inside: is the left one where x begins?
+        const begins = dot3(ex, cross3(ey, ez)) > 0 ? side === 'right' : side === 'left', hx = side ? (begins ? 0 : W) : W / 2, hy = side ? H / 2 : H;
+        const lid = local(-hx, -hy, 0);
+        ring(sash, lid, -over, -over, W + over, H + over, over + RIM, 0, LID);
+        // what it is pushed up with and held open by
+        box(sash, lid, W / 2 - 0.012, 0.03, -0.022, W / 2 + 0.012, Math.min(H - 0.05, 0.3), -0.012);
+        box(glass, lid, RIM - 0.004, RIM - 0.004, 0.01, W - RIM + 0.004, H - RIM + 0.004, 0.016);
+        const out = Math.sign(dot3(cross3(ly, [1, 0, 0]), lz)) || 1;
+        swing = {
+            node: {position: add3(add3(add3(o, ex, hx), ey, hy), ez, KERB), rotationY: yaw}, state,
+            motion: side ? {type: 'tilt', turn: (begins ? 1 : -1) * out * 1.75, axis: ly} : {type: 'tilt', turn: sense * 1.05},
+        };
+    } else {
+        const mid = local(-W / 2, -H / 2, -0.03);
+        ring(frame, world, -OUT, -OUT, W + OUT, H + OUT, OUT + FIX, -0.02, 0.05);
+        ring(sash, mid, FIX + 0.004, FIX + 0.004, W - FIX - 0.004, H - FIX - 0.004, SASH, 0, 0.065);
+        box(glass, mid, FIX + SASH, FIX + SASH, 0.022, W - FIX - SASH, H - FIX - SASH, 0.042);
+    }
+    // the shaft through the roof, to where the opening is on the inside
+    const outer = fr.rect.map(p => on(topPlane, p)), inner = fr.inner.map(p => on(fr.plane, p)), into = add3(o, ex, W / 2);
+    outer.forEach((p, i) => {
+        const k = (i + 1) % 4, a = inner[i]!, across = cross3(sub3(outer[k]!, p), sub3(a, p));
+        shaft.polygon([a, inner[k]!, outer[k]!, p], {normal: dot3(across, sub3(add3(into, ey, H / 2), p)) < 0 ? neg(across) : across});
     });
     const ref = {kind: 'roofWindow' as const, id: win.id}, levelId = body.level.id;
     const dark = roofWindowCoat(win);

@@ -5,6 +5,7 @@ import {footAt} from '../geom/hanging.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {roofCover} from '../geom/roof.ts';
 import {levelRooms} from '../geom/rooms.ts';
+import {isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {stairHoleOf, stairLayoutOf} from '../geom/stairs.ts';
 import {area, boundsOf, centroid, dist, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {levelBelow} from '../model/doc.ts';
@@ -121,9 +122,9 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt, there: (i: Item) 
         const q = rotate(sub(p, i), -i.rotation);
         return i.elevation + i.h > top && Math.abs(q.x) < i.w / 2 && Math.abs(q.y) < i.d / 2;
     });
-    const stairs = Object.values(doc.stairs).filter(x => x.levelId === room.levelId && !x.hidden).map(x => stairLayoutOf(doc, x).outline);
+    const stairs = Object.values(doc.stairs).filter(x => x.levelId === room.levelId && !x.hidden && !(isFolding(x) && !isFoldedOut(x))).map(x => stairLayoutOf(doc, x).outline);
     // where the stair from below comes up there is no floor, but one looks over it
-    const below = levelBelow(doc, room.levelId)?.id, holes = [...(room.holes ?? []), ...Object.values(doc.stairs).flatMap(x => (x.levelId === below && !x.hidden ? [stairHoleOf(doc, x) ?? []] : []))];
+    const below = levelBelow(doc, room.levelId)?.id, holes = [...(room.holes ?? []), ...Object.values(doc.stairs).flatMap(x => (x.levelId === below && !x.hidden && !(isFolding(x) && !isFoldedOut(x)) ? [stairHoleOf(doc, x) ?? []] : []))];
     // a thin partition that ends in the room is part of its outline and slips between the places that are looked at
     const walls = Object.values(doc.walls).filter(w => w.levelId === room.levelId && !w.hidden && !w.sagitta && (w.height ?? EYE) >= EYE);
     const walled = (p: Pt, head: number) => walls.some(w => footAt(w, nearestOnSegment(p, w.a, w.b).t) < head && nearestOnSegment(p, w.a, w.b).d < Math.max(w.thickness / 2, 0.6 * CELL));

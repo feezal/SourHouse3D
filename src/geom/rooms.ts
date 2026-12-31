@@ -13,6 +13,7 @@ import {hangs} from './hanging.ts';
 
 export interface FoundRoom { polygon: Pt[]; holes: Pt[][] }
 
+export interface Stretch { u0: number; u1: number; left: number; right: number; outside?: boolean }
 export interface LevelRooms {
     /** inner outlines (clockwise on the plan), biggest first */
     rooms: FoundRoom[];
@@ -22,9 +23,10 @@ export interface LevelRooms {
     sides: Map<Id, {left: number; right: number}>;
     /**
      * per wall, piece by piece between its joints (from `u0` to `u1` along the axis): the room on each side, −1 for none.
-     * A wall another house body docks to is inside along one part and outside along the rest.
+     * A wall another house body docks to is inside along one part and outside along the rest. `outside`: one of its sides belongs to the outline
+     * around the walls; without it a side that has no room looks into a gap between them.
      */
-    stretches: Map<Id, {u0: number; u1: number; left: number; right: number}[]>;
+    stretches: Map<Id, Stretch[]>;
     /** per wall: does its left / right face belong to a house outline (`exteriors`)? */
     outer: Map<Id, {left: boolean; right: boolean}>;
 }
@@ -136,17 +138,18 @@ export function roomsOfGraph(graph: WallGraph): LevelRooms {
     const order = made.map((_, i) => i).sort((p, q) => made[q]!.area - made[p]!.area);
     const sides = new Map<Id, {left: number; right: number}>();
     for (const o of graph.outlines.keys()) sides.set(o, {left: -1, right: -1});
-    const piece = new Map<Spoke, {u0: number; u1: number; left: number; right: number}>();
+    const piece = new Map<Spoke, Stretch>();
     const stretches: LevelRooms['stretches'] = new Map();
     for (const node of graph.nodes) for (const s of node.spokes) {
         if (!s.forward) continue;
-        const p = {u0: s.at, u1: s.twin.at, left: -1, right: -1};
+        const p: Stretch = {u0: s.at, u1: s.twin.at, left: -1, right: -1};
         piece.set(s, p);
         const list = stretches.get(s.wall.id);
         if (list) list.push(p);
         else stretches.set(s.wall.id, [p]);
     }
     for (const list of stretches.values()) list.sort((p, q) => p.u0 - q.u0);
+    for (const o of outers) if (!hostOf(o, faces)) for (const s of o.spokes) piece.get(s.forward ? s : s.twin)!.outside = true;
     order.forEach((k, index) => {
         for (const c of made[k]!.cycles) for (const s of c.spokes) {
             const e = sides.get(s.wall.id)!;

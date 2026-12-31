@@ -130,6 +130,30 @@ function driveHouse(old = false): HomeDoc {
     return m.done();
 }
 
+/**
+ * A storey with a knee wall of 1.2 m and an attic above it, both under one roof: outer walls of `outer`, partitions at x = 5 and y = 4.5, two dormers whose
+ * fronts stand `setback` behind the facade (the one at x = 2.5 a gable with its window, the one at x = 7.5 a lean-to with two).
+ */
+export function atticHouse(setback = 0.2, outer = 0.3, pitch = 45): HomeDoc {
+    const m = new HouseMaker(), g = m.ground, up = m.level('Spitzboden', 1.8), W = 10, D = 9, h = outer / 2;
+    m.doc.levels[0]!.name = 'Obergeschoss';
+    const ring = (y0: number, y1: number): [number, number][] => [[h, y0], [W - h, y0], [W - h, y1], [h, y1]];
+    m.loop(g, ring(h, D - h), outer);
+    m.wall(g, 5, h, 5, D - h, 0.115, {id: 'middle'});
+    m.wall(g, h, 4.5, 5, 4.5, 0.115, {id: 'across'});
+    // the attic is narrower: it ends where one cannot sit any more
+    m.loop(up, ring(2.2, D - 2.2), 0.115);
+    m.doc.roofs['roof'] = {
+        id: 'roof', levelId: g, footprint: [{x: 0, y: 0}, {x: W, y: 0}, {x: W, y: D}, {x: 0, y: D}], edges: [slope(pitch), gable, slope(pitch), gable], eave: 1.2,
+        thickness: 0.28, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles', color: '#a4503c'},
+    };
+    // high enough for a window of 0.7 m over the tiles before it, whatever the pitch
+    const window = {width: 1, height: 1, sashes: 1}, t = (pitch * Math.PI) / 180, eave = 1.2 + Math.tan(t) * setback + 0.28 / Math.cos(t) + 0.85;
+    m.doc.dormers['d1'] = {id: 'd1', roofId: 'roof', edge: 2, along: 7.5, setback, width: 1.8, eave, kind: 'gable', pitch: 40, window};
+    m.doc.dormers['d2'] = {id: 'd2', roofId: 'roof', edge: 2, along: 2.5, setback, width: 3, eave: eave + 0.1, kind: 'shed', pitch: 12, window, moreWindows: [{id: 'w2', ...window}]};
+    return m.done();
+}
+
 export const houses: Record<string, () => HomeDoc> = {
     drives: () => driveHouse(),
     'old-drive': () => driveHouse(true),
@@ -164,6 +188,8 @@ export const houses: Record<string, () => HomeDoc> = {
         for (const r of Object.values(m.done().rooms)) if (r.levelId === m.ground) r.ceiling = {material: 'paint', color: '#c9d8e6'};
         return m.doc;
     },
+    /** a storey with a knee wall and dormers, an attic above it */
+    attic: () => atticHouse(),
     /** a bay of full height between two lean-tos, its cheeks full walls with a passage */
     bay() {
         return bayHouse();

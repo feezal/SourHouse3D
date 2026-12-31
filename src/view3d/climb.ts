@@ -49,6 +49,16 @@ export class Flight {
         }
         return this.nearest(lerp(a, b, 0.5), from, this.line.length);
     }
+    /** Does one point through an attic ladder, between its treads? Whoever does means the ladder. */
+    behind(eye: {x: number; y: number; z: number}, to: {x: number; y: number; z: number}): boolean {
+        const {hatch, left, right, facts} = this.layout, [foot, end] = this.layout.walkingLine;
+        if (!hatch || !foot || !end) return false;
+        const d = norm(sub(end, foot)), half = dist(left[0]!, right[0]!) / 2, over = (p: typeof eye): number => p.y - this.base - dot(sub({x: p.x, y: p.z}, foot), d) * Math.tan(facts.pitch * Math.PI / 180);
+        const a = over(eye), b = over(to);
+        if (a * b >= 0) return false;
+        const q = sub(lerp({x: eye.x, y: eye.z}, {x: to.x, y: to.z}, a / (a - b)), foot), s = dot(q, d);
+        return s > 0 && s < dist(foot, end) && Math.abs(cross(d, q)) < half;
+    }
     get last(): number {
         return this.layout.steps.length - 1;
     }
@@ -97,8 +107,8 @@ export class Flight {
     }
     /** Is there no floor of this storey at a place, but the hole or the lowest steps? The higher ones stand in the way by themselves. */
     sides(x: number, y: number, storey: Id): boolean {
-        const p = {x, y}, {steps, outline} = this.layout;
-        return storey === this.above ? pointInPolygon(p, outline) : storey === this.below && steps.some(s => s.z < 0.5 && pointInPolygon(p, s.polygon));
+        const p = {x, y}, {steps, outline, hatch} = this.layout;
+        return storey === this.above ? pointInPolygon(p, hatch ?? outline) : storey === this.below && steps.some(s => s.z < 0.5 && pointInPolygon(p, s.polygon));
     }
     /** From a floor onto the stair, over the front of its first step or the back of its last. */
     enter(p: Pt, q: Pt, storey: Id): number | null {

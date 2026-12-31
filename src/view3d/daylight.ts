@@ -7,7 +7,7 @@ import type {HouseScene} from './scene.ts';
 import {halton} from './stage.ts';
 
 /** a hole with sky behind it */
-export interface Pane { id: Id; levelId: Id; centre: Vector3; /** unit vector, to either side */ normal: Vector3; width: number; height: number; /** 0…1, what the shutter leaves */ open: number }
+export interface Pane { id: Id; levelId: Id; /** how much higher than it is it is drawn, which is where `centre` is */ lift: number; centre: Vector3; /** unit vector, to either side */ normal: Vector3; width: number; height: number; /** 0…1, what the shutter leaves */ open: number }
 
 const ANGLE = 1.32;
 

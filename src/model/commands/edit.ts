@@ -5,10 +5,11 @@ import {withSize, writeGrid, type Grid} from '../../catalog/grid.ts';
 import {stairLayoutOf} from '../../geom/stairs.ts';
 import {copyWindow, liftWindows, removeWindow, slideWindow} from './dormers.ts';
 import {dormerFace, wishedPlaces} from '../../geom/dormer-windows.ts';
+import {windowStorey} from '../../geom/roof-storeys.ts';
 import type {ParamSpec} from '../../catalog/types.ts';
 import {clone, COLLECTION, newId, windowInDormer} from '../doc.ts';
 import {entityOf} from '../store.ts';
-import type {Asset, DormerWindowEntity, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, RefKind, StairSegment} from '../types.ts';
+import type {Asset, DormerWindowEntity, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, RefKind, RoofWindow, StairSegment} from '../types.ts';
 import {axisLength, isStraight, openingsOf, plainWall, plainWalls} from './lines.ts';
 import {itemCorners} from './reshape.ts';
 import {dropRoof} from './house.ts';
@@ -24,6 +25,8 @@ export const sitsInAnother = (k: RefKind): boolean => isHosted(k) || k === 'dorm
 /** The storey a thing is on, also for doors, windows and dormers. */
 export function levelIdOf(doc: HomeDoc, ref: EntityRef): Id | undefined {
     const e = entityOf(doc, ref) as (EntityBase & {levelId?: Id; wallId?: Id; roofId?: Id; dormerId?: Id}) | undefined;
+    // one in the attic is told and seen with the attic, whatever storey its roof was drawn on
+    if (ref.kind === 'roofWindow') return e && windowStorey(doc, e as RoofWindow)?.level.id;
     if (e?.dormerId) return levelIdOf(doc, {kind: 'dormer', id: e.dormerId});
     return e?.levelId ?? (e?.wallId ? doc.walls[e.wallId]?.levelId : e?.roofId ? doc.roofs[e.roofId]?.levelId : undefined);
 }
@@ -322,7 +325,11 @@ export function pointsOf(doc: HomeDoc, ref: EntityRef): Pt[] {
         case 'zone': return doc.zones[ref.id]?.polygon ?? [];
         case 'barrier': return doc.barriers[ref.id]?.points ?? [];
         case 'dimension': return doc.dimensions[ref.id] ? [doc.dimensions[ref.id]!.a, doc.dimensions[ref.id]!.b] : [];
-        case 'stair': return doc.stairs[ref.id] ? stairLayoutOf(doc, doc.stairs[ref.id]!).outline : [];
+        case 'stair': {
+            // a folding one is where its hatch is, folded out or not
+            const l = doc.stairs[ref.id] && stairLayoutOf(doc, doc.stairs[ref.id]!);
+            return l ? l.hatch ?? l.outline : [];
+        }
         case 'underlay': return doc.underlays[ref.id] ? [{x: doc.underlays[ref.id]!.x, y: doc.underlays[ref.id]!.y}] : [];
         case 'opening': {
             const o = doc.openings[ref.id], w = o && doc.walls[o.wallId];

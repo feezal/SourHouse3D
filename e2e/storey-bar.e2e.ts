@@ -150,4 +150,17 @@ test.describe('on a phone', () => {
         await expect.poll(async () => { const b = await box(page), t = await box(page, '.stage'); return b.x >= t.x && b.y >= t.y && b.x + b.width <= t.x + t.width && b.y + b.height <= t.y + t.height; }).toBe(true);
         await expect(bar(page).locator('.now')).toBeVisible();
     });
+    for (const [width, height] of [[390, 660], [430, 740]] as const) test(`with many storeys every switch is in it and in reach, ${width} × ${height}`, async ({page}) => {
+        await page.setViewportSize({width, height});
+        await start(page);
+        await page.locator('sh-app nav [data-tab="3d"]').tap();
+        for (let i = 0; i < 5; i++) await page.evaluate(() => window.sourhouse.editor.run('level.add.above'));
+        await expect.poll(() => bar(page).evaluate((e: HTMLElement) => {
+            const own = e.getBoundingClientRect(), stage = e.offsetParent!.getBoundingClientRect(), root = e.shadowRoot!;
+            const all = ['.roof', '.levels', '.walls', '.furnished', '.whole', '.fan', '.lock', '.fold'].map(s => root.querySelector(s)!.getBoundingClientRect());
+            return own.top >= stage.top && own.bottom <= stage.bottom && all.every((r, i) => r.height >= 24 && r.top >= (all[i - 1]?.bottom ?? own.top) - 0.5 && r.bottom <= own.bottom);
+        })).toBe(true);
+        await bar(page).locator('.walls').tap();
+        expect(await page.evaluate(() => window.sourhouse.editor.settings.wallView)).toBe('full');
+    });
 });

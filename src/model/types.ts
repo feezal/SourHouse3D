@@ -83,6 +83,8 @@ export interface Wall extends EntityBase, OnLevel {
     baseB?: number;
     /** cut by (and, under a roof, raised to) the roof above; undefined = true. False: keeps `height` whatever roof is there */
     toRoof?: boolean;
+    /** cut by the roof like any other, but never raised to it: a low wall stays low also where it is an outer one. Says nothing when `toRoof` is false */
+    ownHeight?: boolean;
     finishLeft?: Finish;
     finishRight?: Finish;
     /** the visible top and the free ends */
@@ -269,6 +271,12 @@ export interface RoofWindow extends EntityBase {
     open?: number;
     frameColor?: Coat;
     shutter?: Shutter;
+    /** 'hatch': a small light of metal or plastic with one pane, for a cold attic (Dachluke); undefined: a window with a sash */
+    type?: 'hatch';
+    /** how the opening goes through the roof: square to the slope, or level above and plumb below (more light); undefined: plumb all round */
+    reveal?: 'square' | 'flared';
+    /** where the pane of a hatch hangs; undefined: at the top */
+    hinge?: 'top' | 'left' | 'right';
 }
 
 /** A stair is a walking line of flights and turns, from the bottom up. */
@@ -289,6 +297,8 @@ export type StairPreset =
     | 'winder-ends'
     | 'curved'
     | 'spiral'
+    /** a ladder on the lid of a hatch in the ceiling, see `Stair.hatch`. Who does not know it draws a steep straight stair */
+    | 'folding'
     | 'custom';
 
 export interface Stair extends EntityBase, OnLevel {
@@ -316,6 +326,24 @@ export interface Stair extends EntityBase, OnLevel {
     barGap?: number;
     /** cut the floor above; undefined = true */
     cutsFloor?: boolean;
+    /** of a folding attic stair */
+    hatch?: StairHatch;
+}
+
+/**
+ * The hatch of a folding attic stair (preset 'folding'). The stair's `width` is that of the hatch, its one flight reaches from the
+ * ladder's foot to the end of the hatch where the lid hangs; from the storey's height follows how steep that is. The stair's `treads`
+ * are the ladder's wood, `structure` its two sides, `railing` 'left' or 'right' a handrail on that side.
+ */
+export interface StairHatch {
+    /** of the opening in the ceiling, along the way up */
+    length: number;
+    /** 0 = closed (undefined), 1 = folded out, with the ladder on the floor */
+    open?: number;
+    lid?: Finish;
+    frame?: Finish;
+    /** a guard rail around the opening on the floor above */
+    guard?: boolean;
 }
 
 /** Furniture, appliances, lamps, plants… `type` is the id in the catalogue (catalog/) or 'asset:<asset id>'. */

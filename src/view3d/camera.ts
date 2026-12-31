@@ -156,6 +156,24 @@ export class CameraRig {
         this.apply();
     }
 
+    // --- by a 3D mouse -------------------------------------------------------------------------------------------
+    /**
+     * A moment of a push, `dt` seconds long: along the picture and into it as shares of the distance to the pivot, around it in radians, all a second.
+     * What a hand on the mouse does at the same time goes on; a flight is let to its end. False when nothing was moved.
+     */
+    drive(v: {right: number; up: number; ahead: number; yaw: number; pitch: number}, pivot: Vector3, dt: number): boolean {
+        if (this.#flight) return false;
+        if (v.yaw || v.pitch) this.#turnBy(v.yaw * dt, v.pitch * dt, pivot);
+        const f = this.forward(), right = new Vector3(Math.cos(this.yaw), 0, Math.sin(this.yaw)), up = new Vector3().crossVectors(right, f);
+        // close to a wall the steps stay useful and lead through it, as with the wheel
+        const away = Math.max(1.4, pivot.clone().sub(this.position).dot(f)), step = away * (1 - Math.exp(-v.ahead * dt));
+        this.position.addScaledVector(right, v.right * away * dt).addScaledVector(up, v.up * away * dt).addScaledVector(f, step);
+        this.focus = Math.min(FURTHEST, Math.max(0.8, this.focus - step));
+        this.#limit();
+        this.apply();
+        return true;
+    }
+
     // --- zoom ----------------------------------------------------------------------------------------------------
     /** amount > 0 = closer, in natural-log steps, towards a point */
     zoom(amount: number, at: Vector3): void {
@@ -274,9 +292,9 @@ export class CameraRig {
     }
 
     #limit(): void {
-        if (this.position.y < this.floor) this.position.y = this.floor;
         const d = this.position.clone().sub(this.centre);
         if (d.length() > FURTHEST) this.position.copy(this.centre).add(d.setLength(FURTHEST));
+        if (this.position.y < this.floor) this.position.y = this.floor;
     }
     #note(yaw: number, pitch: number, pan = new Vector3()): void {
         const t = performance.now();

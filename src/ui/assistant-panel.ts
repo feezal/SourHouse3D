@@ -13,6 +13,7 @@ import '../assistant/strings.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import {ShElement, controls, dismissable} from './base.ts';
 import {HOLD, holding} from './hold.ts';
+import {near} from './near-pictures.ts';
 import './icons.ts';
 import './open-house.ts';
 
@@ -142,6 +143,7 @@ export class AssistantPanel extends ShElement {
         /* it says how long there is still to hold, so it runs where motion is reduced too */
         #stop[data-held] .fill circle { stroke-dashoffset: 0; transition: stroke-dashoffset var(--hold) linear; }
         .fine { display: flex; justify-content: space-between; gap: var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding: var(--sh-space-2) var(--sh-space-1) 0; }
+        .light { padding: 0 var(--sh-space-1) var(--sh-space-2); color: var(--sh-text-muted); font-size: var(--sh-font-sm); line-height: 1.4; }
         .fault { color: var(--sh-danger); font-size: var(--sh-font-sm); }
         .drop { position: absolute; inset: var(--sh-space-2); border: 2px dashed var(--sh-primary); border-radius: var(--sh-radius-lg); background: var(--sh-primary-soft); pointer-events: none; z-index: 2; }
         .setup { flex: 1; min-height: 0; padding: var(--sh-space-4); display: flex; flex-direction: column; gap: var(--sh-space-4); line-height: 1.5; }
@@ -413,6 +415,11 @@ export class AssistantPanel extends ShElement {
         const text = [a.usage.usd ? t('ai.about', {sum: this.#money(a.usage.usd)}) : '', took].filter(Boolean).join(' · ');
         return a.end && a.usage.usd ? html`<div class="spent num" title=${t('ai.answer.tip')}>${text}</div>` : nothing;
     }
+    /** Why an answer took so long, or something in it is there twice. */
+    #anewed(a: Answer) {
+        const n = a.end && a.end !== 'lost' ? a.breaks?.filter(b => b.why === 'anew').length ?? 0 : 0;
+        return n ? html`<div class="spent anew">${n === 1 ? t('ai.anew.one') : t('ai.anew.more', {n})}</div>` : nothing;
+    }
     /** The conversation has been left for a while: one click says how it goes on, and writing on without one takes the first way. */
     #pause() {
         const {chat} = this, {pause} = chat;
@@ -527,7 +534,7 @@ export class AssistantPanel extends ShElement {
             <div><span class=${p.tool === 'change_house' ? 'built' : ''}>${p.summary || other || (known ? t(`ai.step.${p.tool}`) : p.tool)}</span>
                 ${p.summary && other ? html`<small class="other">${other}</small>` : nothing}
                 ${p.state === 'partly' || (p.state === 'failed' && !['none', 'away', 'gone'].includes(about?.what ?? '')) ? html`<small>${t(`ai.step.${p.state}`)}</small>` : nothing}
-                ${p.picture ? html`<button class="shot ${large ? 'large' : ''}" aria-label=${t('ai.step.picture')} aria-expanded=${large} @click=${() => (this.large = large ? null : p.id)}><img src=${p.picture} alt=""></button>` : nothing}
+                ${p.picture ? html`<button class="shot ${large ? 'large' : ''}" aria-label=${t('ai.step.picture')} aria-expanded=${large} @click=${() => (this.large = large ? null : p.id)}><img ${near(p.picture, large)} alt=""></button>` : nothing}
             </div></div>`;
     }
     #answer(a: Answer) {
@@ -535,13 +542,14 @@ export class AssistantPanel extends ShElement {
         return html`<div class="it">
             ${a.pieces.map(p => this.#piece(p))}
             ${quiet ? html`<div class="step"><span class="mark"><span class="spin"></span></span>${t('ai.thinks')}</div>` : nothing}
-            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost', 'spent', 'limit'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end}`, {sum: this.#money(a.usage.usd ?? 0)})}</div>` : nothing}
+            ${a.end && a.end !== 'done' ? html`<div class="end ${['stopped', 'cut', 'full', 'long', 'lost', 'spent', 'limit'].includes(a.end) ? '' : 'bad'}" role="alert">${t(`ai.end.${a.end === 'lost' && a.breaks?.at(-1)?.why === 'anew' ? 'anew' : a.end}`, {sum: this.#money(a.usage.usd ?? 0)})}</div>` : nothing}
             ${a.end === 'full' && !this.chat.elsewhere ? html`<button class="btn outline take" @click=${this.#anew}>${t('ai.new')}</button>` : nothing}
             ${a.end === 'key' || a.end === 'model' || a.end === 'limit' ? html`<button class="btn outline take" @click=${() => this.#openSetup()}>${t('ai.settings')}</button>` : nothing}
             ${a.end === 'login' && !letIn(this.server) ? html`<button class="btn primary go" id="sign-again" @click=${() => void signIn(this.editor)}>${t('sign.in')}</button>` : goOn ? html`<button class="btn primary go" @click=${() => { this.#follow = true; void this.chat.resume(a); }}><sh-icon name="redo" size="16"></sh-icon>${t('ai.resume')}</button>` : nothing}
             ${this.phone && a.end && a.steps && !a.undone ? html`<button class="btn outline go show" @click=${() => this.dispatchEvent(new CustomEvent('sh-show', {bubbles: true, composed: true, detail: this.chat.canUndo(a) ? a.steps : 0}))}><sh-icon name="cube" size="16"></sh-icon>${t('ai.show')}</button>` : nothing}
             ${a.detail ? html`<details><summary>${t('ai.detail')}</summary>${a.detail}</details>` : nothing}
             ${a.undone ? html`<div class="end">${t('ai.undone')}</div>` : this.chat.canUndo(a) ? html`<button class="btn outline take undo" @click=${() => this.chat.undo(a)}><sh-icon name="undo" size="16"></sh-icon>${t('ai.undo')}</button>` : nothing}
+            ${this.#anewed(a)}
             ${this.#spent(a)}
         </div>`;
     }
@@ -595,6 +603,7 @@ export class AssistantPanel extends ShElement {
         return html`<div class="setup scroll">
             ${this.phone && this.chat.entries.length && !this.chat.elsewhere ? html`<div>${this.#new()}<p class="sure">${t(this.#shared ? 'ai.new.tip.all' : 'ai.new.tip')}</p></div>` : nothing}
             <p>${t('ai.setup.why')}</p>
+            ${this.editor.actions.has('file.programs') ? html`<button class="link" id="own-program" @click=${() => this.editor.run('file.programs')}>${t('mcp.instead')}</button>` : nothing}
             ${this.server ? this.#serverKey(this.server) : this.#ownKey()}
             <div role="radiogroup" aria-label=${t('ai.setup.model')}><span class="label">${t('ai.setup.model')}</span>
                 ${MODELS.map(m => html`<button class="model" role="radio" data-model=${m.id} aria-checked=${s.model === m.id} @click=${() => this.#set({model: m.id})}>
@@ -657,6 +666,7 @@ export class AssistantPanel extends ShElement {
             <footer><div class="above scroll">
                 ${letIn(this.server) && !this.server.key && this.settings.key && !this.settings.here ? this.#move() : nothing}
                 ${chat.elsewhere ? html`<div class="elsewhere" role="status"><span class="spin"></span>${t('ai.elsewhere', {who: [chat.elsewhere.by, chat.elsewhere.kind].filter(Boolean).join(', ')})}</div>` : nothing}
+                ${chat.quiet ? html`<div class="light" role="status">${t('ai.light')}</div>` : nothing}
                 ${this.#kept()}
                 ${this.#pause()}
                 ${this.faults.map(f => html`<div class="fault" role="alert">${f}</div>`)}</div>

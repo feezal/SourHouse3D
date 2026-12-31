@@ -20,6 +20,7 @@ import {contentSeen} from './plan-bounds.ts';
 import {OVER, UNDER, planScene, shapeOf, type Layer, type PlanNode, type Scene} from './scene.ts';
 import {n, n2} from './svg.ts';
 import {dimensionsSvg, textsSvg, type Ruler} from './text.ts';
+import {slideOf} from '../app/mouse3d.ts';
 import {between, extent, fitted, holding, MIN_SCALE, niceStep, panned, shows, toPlan, toScreen, zoomed, type Insets, type Seen, type Viewport} from './viewport.ts';
 import './strings.ts';
 
@@ -146,7 +147,8 @@ export class PlanView extends LitElement {
         window.removeEventListener('keyup', this.#onKey);
         for (const f of this.#off.splice(0)) f();
         cancelAnimationFrame(this.#frame);
-        this.#frame = 0;
+        cancelAnimationFrame(this.#slide);
+        this.#frame = this.#slide = 0;
         this.#stop();
         if (this.#push) cancelAnimationFrame(this.#push.frame);
         this.#push = null;
@@ -165,6 +167,7 @@ export class PlanView extends LitElement {
                 else if (e === 'tool') { this.#leaveHome(); this.#putDown = this.#gaveWay && (!ed.tool || ed.tool.id === 'select'); this.#mark('overlay'); this.#cursor(); this.#paints(); this.#roofsInHand(); }
                 else if (e === 'settings') this.#mark('scene', 'overlay', 'view');
                 else if (e === 'camera') this.#camera();
+                else if (e === 'cap') this.#byCap();
             }),
             ed.store.subscribe(e => {
                 if (e === 'doc' || e === 'level') this.#mark('scene', 'marks', 'overlay');
@@ -236,7 +239,7 @@ export class PlanView extends LitElement {
         const s = this.editor.settings;
         const keep = this.editor.store.busy ? new Map(this.#scene.texts.map(x => [x.key, x.p])) : undefined;
         return {
-            furniture: s.showFurniture, roof: s.showRoof, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
+            furniture: s.showFurniture, roof: s.showRoof !== false, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
             ...(keep ? {keep} : {}), ...(s.showFurniture ? {} : {held: this.editor.inHand}),
         };
     }
@@ -439,6 +442,26 @@ export class PlanView extends LitElement {
         this.#look();
         this.#mark('view');
     }
+    /** Moved by a 3D mouse, picture by picture, while the plan is there alone. */
+    #slide = 0;
+    #byCap(): void {
+        if (this.#slide || this.editor.cap?.view !== '2d') return;
+        let last = performance.now();
+        const step = (): void => {
+            this.#slide = 0;
+            const {cap} = this.editor, now = performance.now(), dt = Math.min(0.25, (now - last) / 1000), {w, h} = this.#size;
+            if (cap?.view !== '2d' || !this.isConnected) return;
+            last = now;
+            // a glide somewhere is let to its end
+            if (this.#shown && !this.#gliding) {
+                const s = slideOf(cap.push, cap.moves), px = Math.max(w, h) * dt;
+                this.setViewport(zoomed(panned(this.#view, s.x * px, s.y * px), {x: w / 2, y: h / 2}, Math.exp(s.zoom * dt)));
+                this.#again();
+            }
+            this.#slide = requestAnimationFrame(step);
+        };
+        this.#slide = requestAnimationFrame(step);
+    }
     /** Show all of the level, or a piece of empty ground that a house fits on. False when there is nothing to show. */
     fit(): boolean {
         if (!this.#size.w) return false;
@@ -470,7 +493,7 @@ export class PlanView extends LitElement {
     }
     #content(): ReturnType<typeof contentSeen> {
         const {doc, levelId} = this.editor.store, s = this.editor.settings;
-        return contentSeen(doc, levelId, s.showDimensions, s.showRoof, s.showFurniture, true);
+        return contentSeen(doc, levelId, s.showDimensions, s.showRoof !== false, s.showFurniture, true);
     }
     #camera(): void {
         const q = this.editor.cameraRequest, {doc, levelId, selection} = this.editor.store;
@@ -758,7 +781,7 @@ export class PlanView extends LitElement {
         this.#cursorOf(target ?? number);
         const o = {
             tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture,
-            roof: this.editor.settings.showRoof, roofsInHand: this.#roofs, selection: store.selection,
+            roof: this.editor.settings.showRoof !== false, roofsInHand: this.#roofs, selection: store.selection,
         };
         const top = pick(store.doc, store.levelId, p, o);
         // everything lies open on a plan: what is locked lets the pointer through to what stands below its lines

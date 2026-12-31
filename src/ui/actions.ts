@@ -1,4 +1,5 @@
 // The shell's own actions (view, layout, theme, language, storeys to walk through) and the settings that outlive a reload.
+import {mouse3dSettings} from '../app/mouse3d.ts';
 import type {Action, Editor, KeptSettings, Settings} from '../app/editor.ts';
 import {levelOf} from '../model/doc.ts';
 import type {Item} from '../model/types.ts';
@@ -13,7 +14,7 @@ import type {PanelId} from './dock.ts';
 
 const SETTINGS_KEY = 'sh.settings';
 /** How one house is looked at, as opposed to how this person likes to work. */
-const SCENE = ['time', 'day', 'levels', 'wallView', 'showRoof', 'showCeilings', 'showFurniture', 'showFloors', 'locked'] as const;
+const SCENE = ['time', 'day', 'wallView', 'showCeilings', 'showFurniture', 'showFloors', 'locked'] as const;
 
 function applyTheme(theme: Settings['theme']): void {
     const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -65,10 +66,14 @@ export function removeLevelHere(editor: Editor): void {
 
 /** Is the 3D view on the screen? A phone has no room for two views and shows the plan of them. */
 export const sees3d = (editor: Editor): boolean => editor.settings.layout === '3d' || (editor.settings.layout === 'split' && !PHONE?.matches);
+/** Round and round: shown, see-through, hidden. */
+export const nextRoof = (now: Settings['showRoof']): Settings['showRoof'] => (now === true ? 'sheer' : now === 'sheer' ? false : true);
+/** Round and round: whole, half lowered, lowered to the floor. All of them cut is no step of it, from there it begins anew. */
+export const nextWalls = (now: Settings['wallView']): Settings['wallView'] => (now === 'full' ? 'half' : now === 'half' ? 'auto' : 'full');
 /** Is the whole house to be seen from outside, with its roof? */
 export const seesWhole = (editor: Editor): boolean => {
     const {levels, showRoof, camera} = editor.settings;
-    return levels === 'all' && showRoof && camera === 'orbit' && sees3d(editor);
+    return levels === 'all' && showRoof === true && camera === 'orbit' && sees3d(editor);
 };
 export function showWholeHouse(editor: Editor): void {
     editor.showWhole();
@@ -80,7 +85,7 @@ export function showWholeHouse(editor: Editor): void {
 export function registerUiActions(editor: Editor, host: ShellHost): void {
     try {
         const kept = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as KeptSettings;
-        // an empty lawn is a new beginning: how the last house was looked at (night, storeys lifted apart, roof off) does not lie over it
+        // an empty lawn is a new beginning: how the last house was looked at (night, walls cut, furniture away) does not lie over it
         const d = editor.store.doc;
         if ([d.walls, d.items, d.roofs, d.zones].every(x => Object.keys(x).length === 0)) for (const k of SCENE) delete kept[k];
         editor.restore(kept);
@@ -101,16 +106,22 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         id: `view.${key === 'wallView' ? 'walls' : key}.${String(value)}`, label, group: 'view', ...(shortcut ? {shortcut} : {}),
         checked: () => s()[key] === value, run: () => editor.set({[key]: value} as Partial<Settings>),
     });
-    const toggle = (id: string, key: 'showRoof' | 'showCeilings' | 'showFurniture' | 'showGrid' | 'showFloors' | 'showDimensions' | 'snap', label: string, shortcut?: string): Action => ({
+    const toggle = (id: string, key: 'showCeilings' | 'showFurniture' | 'showGrid' | 'showFloors' | 'showDimensions' | 'snap', label: string, shortcut?: string): Action => ({
         id, label, group: 'view', ...(shortcut ? {shortcut} : {}), checked: () => s()[key], run: () => editor.set({[key]: !s()[key]}),
     });
     const list: Action[] = [
         choice('layout', '2d', 'ui.layout.2d'), choice('layout', 'split', 'ui.layout.split'), choice('layout', '3d', 'ui.layout.3d'),
         {id: 'view.layout.toggle', label: 'ui.layout.toggle', group: 'view', shortcut: 'Tab', run: () => editor.set({layout: s().layout === '3d' ? '2d' : '3d'})},
         choice('theme', 'light', 'ui.theme.light'), choice('theme', 'dark', 'ui.theme.dark'), choice('theme', 'auto', 'ui.theme.auto'),
-        choice('wallView', 'full', 'ui.view.walls.full'), choice('wallView', 'cut', 'ui.view.walls.cut'), choice('wallView', 'auto', 'ui.view.walls.auto'),
+        {id: 'view.walls', label: 'ui.level.walls', words: 'ui.level.walls.words', icon: 'walls-auto', group: 'view', shortcut: 'Shift+W', run: () => {
+            editor.set({wallView: nextWalls(s().wallView)});
+            // no wall gives way in a closed house: who asks for it wants to look in
+            editor.lookInto();
+        }},
+        ...(['full', 'half', 'auto', 'cut'] as const).map(v => ({...choice('wallView', v, `ui.level.walls.${v}`), words: 'ui.level.walls.words', icon: `walls-${v}`})),
         choice('levels', 'current', 'ui.view.levels.current'), choice('levels', 'all', 'ui.view.levels.all'), {...choice('levels', 'exploded', 'ui.view.levels.exploded'), icon: 'layers', run: () => editor.fan()},
-        {...toggle('view.roof', 'showRoof', 'ui.view.roof', 'Shift+D'), icon: 'roof'}, toggle('view.ceilings', 'showCeilings', 'ui.view.ceilings'),
+        {id: 'view.roof', label: 'ui.view.roof', icon: 'roof', group: 'view', shortcut: 'Shift+D', checked: () => s().showRoof !== false, run: () => editor.set({showRoof: nextRoof(s().showRoof)})},
+        choice('showRoof', true, 'ui.level.roof'), choice('showRoof', 'sheer', 'ui.level.roof.sheer'), choice('showRoof', false, 'ui.level.roof.off'), toggle('view.ceilings', 'showCeilings', 'ui.view.ceilings'),
         toggle('view.furniture', 'showFurniture', 'ui.view.furniture'), toggle('view.floors', 'showFloors', 'ui.view.floors'), toggle('view.grid', 'showGrid', 'ui.view.grid', '#'),
         toggle('view.dimensions', 'showDimensions', 'ui.view.dimensions', 'Shift+M'), toggle('view.snap', 'snap', 'ui.view.snap', 'Shift+S'),
         {id: 'view.walk', label: 'ui.view.walk', words: 'ui.view.walk.words', icon: 'walk', group: 'view', shortcut: 'N', checked: () => s().camera === 'walk', run: at => editor.walk(at && {p: at.p})},
@@ -135,6 +146,10 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         }},
         {id: 'edit.another', label: 'edit.another', words: 'edit.another.words', icon: 'plus', group: 'object', enabled: () => another(editor) !== undefined, run: () => { const i = another(editor); if (i) placeLike(editor, i); }},
         {id: 'level.rename', label: 'level.rename', icon: 'edit', group: 'level', run: () => host.rename('level')},
+        {id: 'view.mouse3d', label: 'mouse3d.name', words: 'mouse3d.words', icon: 'mouse3d', group: 'view', enabled: () => mouse3dSettings(getPrefs().mouse3d).seen, checked: () => mouse3dSettings(getPrefs().mouse3d).on, run: () => {
+            const now = mouse3dSettings(getPrefs().mouse3d);
+            setPrefs({mouse3d: {...now, on: !now.on}});
+        }},
         {id: 'view.palette', label: 'ui.search', group: 'help', shortcut: 'Ctrl+K', run: () => host.openPalette()},
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},
         {id: 'view.language.de', label: 'Deutsch', group: 'view', checked: () => language() === 'de', run: () => setLanguage('de')},
@@ -156,7 +171,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     };
     const svg = (): string => planSvg(editor.store.doc, editor.store.levelId, {
-        furniture: s().showFurniture, roof: s().showRoof, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden,
+        furniture: s().showFurniture, roof: s().showRoof !== false, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden,
     });
     list.push(
         {id: 'file.export.svg', label: 'ui.file.export.svg', group: 'file', run: () => download(new Blob([svg()], {type: 'image/svg+xml'}), 'svg')},

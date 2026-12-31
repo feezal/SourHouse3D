@@ -6,7 +6,9 @@ import {itemType, lacksLook, lightsOf, reshaped, resolveParams} from '../catalog
 import {CANDLE_LIGHT, LOOK} from '../catalog/types.ts';
 import type {ParamSpec, Text} from '../catalog/types.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
+import {hatchFrame, hatchLid, ladderSides} from '../build/folding-stair.ts';
 import {stairGaps} from '../build/stairs.ts';
+import {foldStair, hatchOf, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
 import {stemOf} from '../catalog/on-roofs.ts';
@@ -103,7 +105,7 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
     switch (ref.kind) {
         case 'wall': {
             const w = doc.walls[id];
-            if (w) out.push({...field('toRoof', 'ui.insp.toRoof'), type: 'toggle', value: w.toRoof !== false, set: (d, on) => { if (on) delete d.walls[id]!.toRoof; else d.walls[id]!.toRoof = false; }});
+            if (w) out.push({...field('toRoof', 'ui.insp.toRoof'), type: 'toggle', value: w.toRoof !== false && !w.ownHeight, set: (d, on) => { const x = d.walls[id]!; delete x.ownHeight; if (on) delete x.toRoof; else x.toRoof = false; }});
             break;
         }
         case 'opening': {
@@ -160,6 +162,20 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
         case 'stair': {
             const s = doc.stairs[id];
             if (!s) break;
+            if (isFolding(s)) {
+                const hatch = (d: HomeDoc) => (d.stairs[id]!.hatch ??= {...hatchOf(d.stairs[id]!)}), part = (p: 'treads' | 'structure' | 'lid' | 'frame', label: string, value: Finish) =>
+                    out.push({...field(p, label, 'finishes'), type: 'finish', value, use: 'joinery', surface: {kind: 'stair', id, part: p}});
+                // a single one has a button for it
+                out.push({...field('out', 'ui.insp.folding.out'), many: true, type: 'toggle', value: isFoldedOut(s), set: (d, on) => foldStair(d.stairs[id]!, on)},
+                    {...field('railing', 'ui.insp.folding.handrail'), type: 'choice', value: s.railing, options: names('ui.insp.railing', ['none', 'left', 'right', 'both']), set: (d, v) => void (d.stairs[id]!.railing = v as 'none')},
+                    {...field('guard', 'ui.insp.folding.guard'), type: 'toggle', value: s.hatch?.guard === true, set: (d, on) => { if (on) hatch(d).guard = true; else delete hatch(d).guard; }});
+                part('treads', 'ui.insp.folding.wood', s.treads);
+                part('structure', 'ui.insp.folding.sides', ladderSides(s));
+                part('lid', 'ui.insp.folding.lid', hatchLid(s));
+                part('frame', 'ui.insp.folding.frame', hatchFrame(s));
+                if (s.railing !== 'none' || s.hatch?.guard) coat('railing', 'ui.insp.folding.rail', 'railing', {id: 'railing-finish'});
+                break;
+            }
             out.push({...field('style', 'ui.insp.stairStyle'), type: 'choice', row: true, value: s.style, options: names('ui.insp.stair', ['closed', 'open', 'solid']), set: (d, v) => void (d.stairs[id]!.style = v as 'closed')},
                 {...field('railing', 'ui.insp.railing'), type: 'choice', value: s.railing, options: names('ui.insp.railing', ['none', 'left', 'right', 'both']), set: (d, v) => void (d.stairs[id]!.railing = v as 'none')});
             // a single one has buttons for them beside its form
@@ -239,6 +255,19 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
         case 'roofWindow': {
             const x = doc.roofWindows[id];
             if (!x) break;
+            const get = (d: HomeDoc) => d.roofWindows[id]!, hatch = x.type === 'hatch';
+            out.push({...field('type', 'ui.insp.type'), type: 'choice', value: x.type ?? 'window', options: [['window', t('ui.kind.roofwindow')], ['hatch', t('ui.kind.roofhatch')]], set: (d, v) => {
+                if (v === 'hatch') get(d).type = 'hatch';
+                else { delete get(d).type; delete get(d).hinge; }
+            }}, {...field('open', 'ui.insp.open'), type: 'number', value: Math.round((x.open ?? 0) * 100), unit: '%', min: 0, max: 100, step: 5, set: (d, v) => void (get(d).open = v / 100)});
+            if (hatch) out.push({...field('hinge', 'ui.insp.roofwindow.hinge'), type: 'choice', row: true, value: x.hinge ?? 'top', options: names('ui.insp.roofwindow.hinge', ['left', 'top', 'right']), set: (d, v) => {
+                if (v === 'top') delete get(d).hinge;
+                else get(d).hinge = v as 'left';
+            }});
+            out.push({...field('reveal', 'ui.insp.roofwindow.reveal'), type: 'choice', value: x.reveal ?? 'plumb', options: names('ui.insp.roofwindow.reveal', ['square', 'flared', 'plumb']), set: (d, v) => {
+                if (v === 'plumb') delete get(d).reveal;
+                else get(d).reveal = v as 'square';
+            }});
             coat('frame', 'ui.insp.frame', 'roof-window', {anywhere: true});
             slats(x.shutter, d => d.roofWindows[id]!);
             break;

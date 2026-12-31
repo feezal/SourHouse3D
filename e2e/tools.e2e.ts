@@ -352,7 +352,7 @@ test('the 3D view opens for the stair after the house', async ({page}) => {
     expect(await levels()).toBe('current');
 });
 
-test('after a reload the 3D view still follows the tools, and still leaves alone what was chosen by hand', async ({page}) => {
+test('after a reload the 3D view still follows the tools; what was chosen by hand holds for this visit', async ({page}) => {
     await open(page);
     const levels = () => page.evaluate(() => (window as unknown as {sourhouse: {editor: {settings: {levels: string}}}}).sourhouse.editor.settings.levels);
     const reload = async () => {
@@ -369,10 +369,13 @@ test('after a reload the 3D view still follows the tools, and still leaves alone
     expect(await levels()).toBe('current');
 
     await page.evaluate(() => (window as unknown as Win).sourhouse.editor.set({levels: 'all'}));
+    await tool(page, 'roof');
+    await page.keyboard.press('w');
+    expect(await levels()).toBe('all');
     await reload();
     expect(await levels()).toBe('all');
     await page.keyboard.press('w');
-    expect(await levels()).toBe('all');
+    expect(await levels()).toBe('current');
 });
 
 test('Alt moves this one wall and leaves a house; the numbers go with the drag', async ({page}) => {

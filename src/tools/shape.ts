@@ -2,10 +2,11 @@
 import {footAt, footOf} from '../geom/hanging.ts';
 import {roofLineAt} from '../geom/roofline.ts';
 import {fitStair, resizeStrip, stairLayoutOf, stairPreset, stairStrip, stripStair} from '../geom/stairs.ts';
+import {angleOfReach, atHatch, clearOf, FOLDING, fitReach, hatchPlace, HATCHES, isFolding, reachFor, resizeHatch} from '../geom/folding-stair.ts';
 import {add, cross, dist, dot, leftOf, lerp, mul, norm, rotate, sub} from '../geom/vec.ts';
 import {fmtLength, t, tx} from '../i18n/index.ts';
 import {DEFAULTS, levelOf, wallsOf} from '../model/doc.ts';
-import type {HomeDoc, Id, Pt, Roof, Wall} from '../model/types.ts';
+import type {HomeDoc, Id, Pt, Roof, Stair, Wall} from '../model/types.ts';
 import {notes, say} from './base.ts';
 import {kneeInside, moveCorner, ridgeOf, setBase, setEavesHeight, setRidge, shapeForHeight} from './commands.ts';
 import {travel, type Context, type Drag} from './drags.ts';
@@ -202,6 +203,7 @@ export function dragStairEnd(ctx: Context, start: PlanPointer, id: Id): Drag | n
 /** One side of a stair that fills a rectangle is pulled, the opposite one stays. */
 export function sizeStair(ctx: Context, start: PlanPointer, id: Id, axis: 'length' | 'width', side: 1 | -1): Drag | null {
     const stair = ctx.doc.stairs[id], strip = stair && stairStrip(stair);
+    if (stair && isFolding(stair)) return sizeHatch(ctx, start, stair, axis, side);
     if (!strip) return null;
     const dir = rotate(axis === 'length' ? {x: 0, y: -side} : {x: side, y: 0}, strip.rotation), way = travel(start), size = strip[axis];
     const middle = add(strip.start, rotate({x: 0, y: -strip.length / 2}, strip.rotation));
@@ -230,6 +232,59 @@ export function sizeStair(ctx: Context, start: PlanPointer, id: Id, axis: 'lengt
             word = null;
         },
         note: () => say(word),
+    };
+}
+/** A side of the hatch of a folding stair is pulled, the opposite one stays; the foot goes with the end the lid hangs from. */
+function sizeHatch(ctx: Context, start: PlanPointer, stair: Stair, axis: 'length' | 'width', side: 1 | -1): Drag {
+    const was = hatchPlace(stair), dir = rotate(axis === 'length' ? {x: 0, y: -side} : {x: side, y: 0}, was.rotation), way = travel(start, ctx.floor + clearOf(ctx.doc, stair.levelId)), size = was[axis];
+    const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false, skip: new Set([stair.id])});
+    const wall = freeSpace(scene, {w: was.width, d: was.length, rotation: was.rotation}, was.c, 10).find(f => dot(norm(sub(f.b, f.a)), dir) > 0.99);
+    const usual = [...new Set(HATCHES.map(([l, w]) => (axis === 'length' ? l : w)))];
+    const marks: Mark[] = [...usual.map((at): Mark => ({at, word: 'edge', rank: 1})), ...(wall ? [{at: size + dist(wall.a, wall.b), word: 'touch' as const, rank: 0}] : [])];
+    const to = (v: number) => resizeHatch(was, axis, v, side > 0 ? -1 : 1);
+    let now = was, held: string | null = null, typed = false;
+    return {
+        label: t('drag.size'),
+        move(e) {
+            if (typed) return;
+            const s = snapValue(size + dot(way(e), dir), marks, {...ctx.options(e), held});
+            now = to(s.v);
+            held = s.key;
+        },
+        recipe(d) {
+            const x = d.stairs[stair.id];
+            if (x) Object.assign(x, atHatch(now, x.hatch));
+        },
+        fields: () => [{id: axis, label: t(axis === 'length' ? 'hud.length' : 'hud.width'), value: now[axis], unit: 'm', fixed: typed}],
+        set(_id, v) {
+            typed = true;
+            now = to(v);
+        },
+    };
+}
+/** The foot of a folding ladder is pulled nearer or farther: it stands steeper or flatter, the hatch stays. */
+export function dragFoot(ctx: Context, start: PlanPointer, id: Id): Drag | null {
+    const stair = ctx.doc.stairs[id];
+    if (!stair) return null;
+    const was = hatchPlace(stair), clear = clearOf(ctx.doc, stair.levelId), way = travel(start, ctx.floor), dir = rotate({x: 0, y: 1}, was.rotation);
+    let now = was, typed = false;
+    const angle = (): number => angleOfReach(now.reach, clear);
+    return {
+        label: t('drag.size'),
+        move(e) {
+            if (typed) return;
+            const s = snapValue(was.reach + dot(way(e), dir), [{at: reachFor(FOLDING.angle, clear), word: 'edge', rank: 0}], {...ctx.options(e), held: null});
+            now = {...was, reach: fitReach(s.v, clear)};
+        },
+        recipe(d) {
+            const x = d.stairs[id];
+            if (x) Object.assign(x, atHatch(now, x.hatch));
+        },
+        fields: () => [{id: 'reach', label: t('measure.reach'), value: now.reach, unit: 'm', fixed: typed}, {id: 'angle', label: t('measure.ladder'), value: angle(), unit: '°'}],
+        set(field, v) {
+            typed = true;
+            now = {...was, reach: field === 'angle' ? reachFor(v, clear) : fitReach(v, clear)};
+        },
     };
 }
 /** Where one steps off at the top. */

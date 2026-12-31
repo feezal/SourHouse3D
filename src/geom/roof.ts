@@ -553,18 +553,29 @@ export interface WindowFrame extends EdgeFrame {
     window: RoofWindow;
     /** on the plan: lower left, lower right, upper right, upper left as seen from outside looking up the slope */
     rect: Pt[];
+    /** the same corners where the opening comes out of the slope on the inside */
+    inner: Pt[];
     /** its slope ends lower (or higher) than its sill asks for, e.g. after the pitch changed: it is built at the nearest place that is on the slope */
     moved: boolean;
 }
+/**
+ * The sill is where the opening begins in the room: square through the slope it meets the inside further up than the window lies in the
+ * tiles, plumb straight below it.
+ */
 export function roofWindowFrame(win: RoofWindow, owner: Roof, levelElevation: number): WindowFrame | null {
     const ef = edgeFrame(owner, win.edge, levelElevation);
     if (!ef || win.width <= 0.05 || win.height <= 0.05) return null;
     const deep = win.height / Math.sqrt(1 + ef.m * ef.m), wish = (levelElevation + win.sill - planeAt(ef.plane, ef.a)) / ef.m;
-    const x0 = Math.max(0, Math.min(ef.reach - deep, wish)), x1 = x0 + deep;
+    const slope = Math.sqrt(1 + ef.m * ef.m), up = win.reveal === 'square' ? squareShift(owner.thickness, ef.m) : 0;
+    const x0 = Math.max(0, Math.min(ef.reach - deep - up, wish - up)), x1 = x0 + deep;
+    // level inwards from its upper edge until it meets the inside
+    const head = win.reveal === 'flared' ? Math.min(ef.reach, x1 + (owner.thickness * slope) / ef.m) : x1 + up;
     const at = (u: number, x: number): Pt => ({x: ef.a.x + ef.d.x * u + ef.n.x * x, y: ef.a.y + ef.d.y * u + ef.n.y * x});
     const u0 = win.along - win.width / 2, u1 = win.along + win.width / 2;
-    return {...ef, window: win, rect: [at(u0, x0), at(u1, x0), at(u1, x1), at(u0, x1)], moved: Math.abs(x0 - wish) > 1e-3};
+    return {...ef, window: win, rect: [at(u0, x0), at(u1, x0), at(u1, x1), at(u0, x1)], inner: [at(u0, x0 + up), at(u1, x0 + up), at(u1, head), at(u0, head)], moved: Math.abs(x0 + up - wish) > 1e-3};
 }
+/** How much further in an opening meets the inside of a slope that goes square through it. */
+export const squareShift = (thickness: number, m: number): number => (thickness * m) / Math.sqrt(1 + m * m);
 
 /** The usual pitch of a dormer's own roof. A lean-to roof only meets the slope behind it when it is flatter. */
 export const dormerPitch = (kind: Dormer['kind'], slope: number): number =>
@@ -606,7 +617,7 @@ export function roofWindowDefaults(roof: Roof, edge: number, along: number): Omi
     const sill = Math.round(Math.max(low + 0.3 * ef.m * cos, Math.min(1.0, high - 0.9)) * 100) / 100;
     const height = Math.round(Math.max(0.4, Math.min(1.4, (high - sill) / (ef.m * cos) - 0.3)) * 100) / 100;
     const pos = Math.min(Math.max(along, width / 2 + 0.3), Math.max(width / 2, length - width / 2 - 0.3));
-    return {roofId: roof.id, edge, along: Math.round(pos * 1e4) / 1e4, sill, width, height};
+    return {roofId: roof.id, edge, along: Math.round(pos * 1e4) / 1e4, sill, width, height, reveal: 'square'};
 }
 
 const crossCache = new WeakMap<Roof, Map<number, {edge: number; front: Pt[]; roof: Roof}[]>>();
@@ -722,7 +733,7 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
         const frame = body && !win.hidden ? roofWindowFrame(win, body.owner, body.level.elevation) : null;
         if (body && frame) windows.push({frame, body});
     }
-    const holes: Sheet<SurfaceFace> = {faces: [], cutters: windows.map(w => cutter(positive(w.frame.rect), HOLE))};
+    const holes = (of: 'rect' | 'inner'): Sheet<SurfaceFace> => ({faces: [], cutters: windows.map(w => cutter(positive([...w.frame[of]]), HOLE))});
     const hides: Cutter[][] = [];
     const tops: Sheet<SurfaceFace>[] = [], unders: Sheet<SurfaceFace>[] = [];
     for (const body of bodies) {
@@ -754,9 +765,9 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
             rim: rimOf(under),
         });
     }
-    const run = (sheets: Sheet<SurfaceFace>[]): SurfaceFace[] => upperEnvelope([...sheets, holes]).map(r => ({...r.tag, regions: r.regions}));
-    const both = (sheets: Sheet<SurfaceFace>[]): SurfaceFace[] => [false, true].flatMap(g => run(sheets.filter((_, i) => bodies[i]!.ground === g)));
-    const top = both(tops), under = both(unders);
+    const run = (sheets: Sheet<SurfaceFace>[], of: 'rect' | 'inner'): SurfaceFace[] => upperEnvelope([...sheets, holes(of)]).map(r => ({...r.tag, regions: r.regions}));
+    const both = (sheets: Sheet<SurfaceFace>[], of: 'rect' | 'inner'): SurfaceFace[] => [false, true].flatMap(g => run(sheets.filter((_, i) => bodies[i]!.ground === g), of));
+    const top = both(tops, 'rect'), under = both(unders, 'inner');
     // an overhang that cut another one also hides that one's boards and gutter below it
     tops.forEach((sheet, i) => hides[i]!.push(...(sheet.rim ?? []).filter(r => r.used)));
     return (d.surfaces = {bodies, top, under, hides, windows});
@@ -770,25 +781,42 @@ export function roofCover(doc: HomeDoc, levelId: Id): RoofCover {
     return cover;
 }
 
+/** What a wall under a dormer's front finds there: over the dormer's room not its roof, but `z`, where the wall has to end. */
+export interface UnderFront { dormerId: Id; z: number }
+/** The same for a wall that stands under the fronts of these dormers. */
+export function coverUnderFronts(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[]): RoofCover {
+    if (!fronts.length) return roofCover(doc, levelId);
+    const {covers} = derivedOf(doc), key = JSON.stringify([levelId, ...fronts.map(f => [f.dormerId, f.z])]);
+    let cover = covers.get(key);
+    if (!cover) covers.set(key, (cover = makeCover(doc, levelId, fronts)));
+    return cover;
+}
+
 type CellTag = Pick<CoverCell, 'roofId' | 'edge' | 'part' | 'dormerId'>;
 
-function makeCover(doc: HomeDoc, levelId: Id): RoofCover {
+/** Behind a dormer's front wall and between its cheeks; null when it is too narrow to have a room. */
+function dormerRoom(fr: DormerFrame, w: number): Pt[] | null {
+    if (w <= 2 * DORMER_WALL + 0.1) return null;
+    const at = (u: number, x: number): Pt => ({x: fr.f0.x + fr.d.x * u + fr.n.x * x, y: fr.f0.y + fr.d.y * u + fr.n.y * x}), v = w - DORMER_WALL;
+    return positive([at(DORMER_WALL, DORMER_WALL), at(DORMER_WALL, fr.depth), at(v, fr.depth), at(v, DORMER_WALL)]);
+}
+
+function makeCover(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[] = []): RoofCover {
     const level = doc.levels.find(l => l.id === levelId);
     const sheets: Sheet<CellTag>[] = [];
     if (level) {
-        for (const body of roofBodies(doc)) {
+        const bodies = roofBodies(doc);
+        // there is no roof over the opening of such a dormer, also where the wall ends lower than the roof would be
+        const openings = bodies.map(b => (b.frame && fronts.some(f => f.dormerId === b.dormer!.id) ? dormerRoom(b.frame, b.dormer!.width) : null)).filter(r => r !== null);
+        for (const body of bodies) {
             if (body.ground || body.level.elevation > level.elevation + 1e-6) continue;
             // the room under a dormer begins behind its front wall and between its cheeks: an outer wall that stands
             // under the front must not rise behind the window
-            const fr = body.frame, w = body.dormer?.width ?? 0;
-            const room = fr && w > 2 * DORMER_WALL + 0.1 ? positive([DORMER_WALL, w - DORMER_WALL].flatMap((u, k) => {
-                const at = (x: number): Pt => ({x: fr.f0.x + fr.d.x * u + fr.n.x * x, y: fr.f0.y + fr.d.y * u + fr.n.y * x});
-                return k ? [at(fr.depth), at(DORMER_WALL)] : [at(DORMER_WALL), at(fr.depth)];
-            })) : null;
-            const faces = solveRoof(body.roof, body.level.elevation).faces.map(f => ({
-                plane: f.plane, pieces: room ? f.pieces.flatMap(q => { const x = intersectConvex(q, room); return x ? [x] : []; }) : f.pieces,
-                tag: {roofId: body.owner.id, edge: body.dormer ? body.dormer.edge : body.cross ? body.cross.edge : f.edge, part: f.part, ...(body.dormer ? {dormerId: body.dormer.id} : {})},
-            }));
+            const room = body.frame ? dormerRoom(body.frame, body.dormer!.width) : null, low = fronts.find(f => f.dormerId === body.dormer?.id);
+            const tag = (f: SolvedFace): CellTag => ({roofId: body.owner.id, edge: body.dormer ? body.dormer.edge : body.cross ? body.cross.edge : f.edge, part: f.part, ...(body.dormer ? {dormerId: body.dormer.id} : {})});
+            const solved = solveRoof(body.roof, body.level.elevation).faces;
+            const faces = low ? (room ? [{plane: {a: 0, b: 0, c: low.z}, pieces: [room], tag: tag(solved[0]!)}] : [])
+                : solved.map(f => ({plane: f.plane, pieces: room ? f.pieces.flatMap(q => { const x = intersectConvex(q, room); return x ? [x] : []; }) : openings.reduce((q, o) => q.flatMap(x => cutConvex(x, o).outside), f.pieces), tag: tag(f)}));
             sheets.push({faces, cutters: faces.flatMap(f => f.pieces.map(p => cutter(p, f.plane)))});
         }
     }

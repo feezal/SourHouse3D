@@ -420,3 +420,56 @@ test('an answer is stopped by holding, not by touching', async ({page}) => {
     await expect(panel.locator('#send')).toBeVisible();
     expect(errors).toEqual([]);
 });
+
+test('a page that was thrown away goes on by itself, and says so afterwards', async ({page}) => {
+    test.setTimeout(120_000);
+    const script: Parameters<typeof model>[1] = [[ROOM], 'wait'];
+    await model(page, script);
+    // a phone does not say goodbye to a page it needs the memory of
+    await page.addInitScript(() => {
+        for (const type of ['pagehide', 'visibilitychange']) addEventListener(type, e => { if (sessionStorage.getItem('gone')) e.stopImmediatePropagation(); }, true);
+    });
+    const errors = await open(page), panel = page.locator('sh-assistant-panel');
+    const breaks = () => page.evaluate(() => JSON.stringify((document.querySelector('sh-app')!.renderRoot.querySelector('sh-assistant-panel') as unknown as {chat: {entries: {breaks?: unknown}[]}}).chat.entries.at(-1)!.breaks));
+    await panel.locator('textarea').fill('Bau das');
+    await panel.locator('#send').tap();
+    await expect(panel.locator('.step.done')).toHaveCount(1, {timeout: 40_000});
+    await page.waitForTimeout(1500);
+    // it had been there for a while: soon after its start the next page would begin with less
+    const gone = (minutes: number) => page.evaluate(m => {
+        sessionStorage.setItem('gone', '1');
+        sessionStorage.setItem('sh.start', String(Date.now() - m * 60_000));
+    }, minutes);
+    await gone(5);
+    script.push([{text: 'Fertig.'}]);
+    await page.reload();
+    await expect(panel.locator('.it .text')).toHaveText('Fertig.', {timeout: 40_000});
+    await expect(panel.locator('.anew')).toHaveText('Zwischendurch wurde die Seite von selbst neu geladen.');
+    expect(JSON.parse(await breaks())).toEqual([{at: expect.any(Number), why: 'anew', front: true, load: {things: expect.any(Number), photos: 0, pictures: 0, said: 0, view: expect.any(Number)}}]);
+    await shot(page, 'anew');
+    // the person has reloaded it: it waits, and says nothing else than before
+    await page.evaluate(() => sessionStorage.removeItem('gone'));
+    script.push('wait');
+    await panel.locator('textarea').fill('Und weiter');
+    await panel.locator('#send').tap();
+    await page.waitForTimeout(1500);
+    await page.reload();
+    await expect(panel.locator('.end')).toHaveText('Hier wurde die Seite unterbrochen. Was schon gebaut ist, steht.');
+    expect(JSON.parse(await breaks())).toMatchObject([{why: 'left'}]);
+    // it dies of its start: the next one shows the conversation, goes on with nothing, and builds the house when it is wanted
+    await expect(page.locator('sh-view3d')).toHaveCount(1);
+    script.push('wait');
+    await panel.locator('.go.primary').tap();
+    await page.waitForTimeout(500);
+    await gone(0);
+    await page.reload();
+    await expect(panel.locator('.light')).toContainText('erst einmal nur das Gespräch');
+    await expect(panel.locator('.end')).toContainText('von selbst neu geladen');
+    await themes(page, 'light-start');
+    await expect(page.locator('sh-view3d')).toHaveCount(0);
+    await page.locator('[data-tab="3d"]').tap();
+    await expect(page.locator('sh-view3d')).toBeVisible();
+    await page.locator('[data-tab="chat"]').tap();
+    await expect(panel.locator('.light')).toHaveCount(0);
+    expect(errors).toEqual([]);
+});

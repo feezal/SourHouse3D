@@ -224,9 +224,11 @@ function motionOf(part: Part): object {
     const flip = part.node?.mirrored ? -1 : 1;
     if (m.type === 'hinge') return {type: 'hinge', axis: [0, 1, 0], turn: mm(m.turn)};
     if (m.type === 'slide') return {type: 'slide', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
-    if (m.type === 'tilt') return {type: 'tilt', axis: dir([flip, 0, 0]), turn: mm(m.turn)};
+    if (m.type === 'tilt') return {type: 'tilt', axis: dir(m.axis ? [m.axis[0] * flip, m.axis[1], m.axis[2]] : [flip, 0, 0]), turn: mm(m.turn)};
     if (m.type === 'roll') return {type: 'roll', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
-    return {type: 'gather', axis: dir([1, 0, 0]), to: mm(m.to)};
+    if (m.type === 'gather') return {type: 'gather', axis: dir([1, 0, 0]), to: mm(m.to)};
+    // an attic stair goes there as it is, folded out or up: its parts are no piece of their own
+    throw new Error('a folding ladder has no single motion');
 }
 /** The ways of a working part in world directions. */
 function workOf(part: Part): object {

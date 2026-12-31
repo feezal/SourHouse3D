@@ -252,10 +252,10 @@ describe('packing', () => {
         expect(readUuids(b)).not.toEqual(readUuids(c));
         expect(b.subarray(0, 40)).toEqual(c.subarray(0, 40));
     });
-    it('names its files as the README tells people', () => {
-        const names = Object.values(desktopFiles('<version>')).flat(), readme = read('README.md');
+    it.each(['README.md', 'README.de.md'])('names its files as %s tells people', file => {
+        const names = Object.values(desktopFiles('<version>')).flat(), readme = read(file);
         for (const n of names) expect(readme, n).toContain(`\`${n}\``);
-        for (const m of readme.matchAll(/`(\S+\.(?:exe|dmg|zip|deb|AppImage))`/g)) expect(names).toContain(m[1]!.replace(/^.*\//, ''));
+        for (const m of readme.matchAll(/`(\S+\.(?:exe|dmg|zip|deb|AppImage|mcpb))`/g)) expect(names).toContain(m[1]!.replace(/^.*\//, ''));
     });
     it('is not in the npm package and not in the image, and nothing is published from here', () => {
         const pkg = JSON.parse(read('package.json')) as {files: string[]; dependencies?: object; devDependencies: object};

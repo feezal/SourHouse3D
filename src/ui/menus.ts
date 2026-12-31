@@ -50,7 +50,7 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     // it has no name, and is locked with its dormer
     dormerWindow: [lines('edit.duplicate', 'edit.copy'), LOOK, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
-    stair: [lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    stair: [lines('stair.foldOut', 'stair.foldUp', 'stair.hang'), lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     zone: [lines('ramp.turn'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
     barrier: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     dimension: [LOOK, DELETE],

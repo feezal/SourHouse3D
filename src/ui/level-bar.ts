@@ -6,7 +6,7 @@ import {fmtArea, language, t} from '../i18n/index.ts';
 import {goToStorey} from '../model/actions.ts';
 import {setLevelHeight} from '../model/commands/index.ts';
 import type {Id, Level} from '../model/types.ts';
-import {addLevelHere, removeLevelHere, sees3d, seesWhole} from './actions.ts';
+import {addLevelHere, nextRoof, removeLevelHere, sees3d, seesWhole} from './actions.ts';
 import {PHONE, ShElement, controls, dismissable, getPrefs, setPrefs, shortcutLabel} from './base.ts';
 import {carry} from './carry.ts';
 import {rowMenu} from './context-menu.ts';
@@ -50,7 +50,7 @@ export class LevelBar extends ShElement {
             border-radius: var(--sh-radius-lg); box-shadow: var(--sh-shadow-1); }
         :host([folded]) { flex-direction: row; align-items: center; width: auto; max-width: 200px; }
         :host([carried]) { box-shadow: var(--sh-shadow-3); z-index: 6; }
-        .mover, .roof, .add, .whole, .fan, .lock, .fold { flex: none; }
+        .mover, .roof, .add, .walls, .furnished, .whole, .fan, .lock, .fold { flex: none; }
         .mover { position: relative; height: 12px; display: flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--sh-radius-sm); cursor: grab; touch-action: none; }
         .mover::after { content: ''; position: absolute; inset: -5px -5px 0; }
         .mover i { width: 4px; height: 4px; border-radius: 50%; background: var(--sh-text-muted); opacity: 0.55; }
@@ -67,10 +67,14 @@ export class LevelBar extends ShElement {
         .now:hover { background: var(--sh-hover); }
         .now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .now sh-icon { flex: none; color: var(--sh-text-muted); }
-        :host([folded]) .lock { width: 28px; margin: 0; }
+        :host([folded]) .lock, :host([folded]) .furnished { flex: none; width: 28px; margin: 0; }
+        :host([folded]) .furnished + .lock { margin-left: var(--sh-space-1); }
         .roof { height: 26px; display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text); --sh-icon-accent: var(--sh-primary); }
         .roof:hover { background: var(--sh-hover); }
         .roof[aria-pressed='false'] { color: var(--sh-text-muted); opacity: 0.5; --sh-icon-accent: currentColor; }
+        .roof[aria-pressed='mixed'] svg { stroke-dasharray: 2.5 3; }
+        .roof[aria-pressed='mixed'] svg .fill { fill: var(--sh-icon-accent); opacity: 0.16; stroke: none; }
+        .roof svg .fill { fill: none; stroke: none; }
         .roof svg { width: 36px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
         .roof svg .a { stroke: var(--sh-icon-accent); }
         .level { position: relative; height: 34px; border-radius: var(--sh-radius-sm); font: 600 var(--sh-font-sm) / 1 var(--sh-font); letter-spacing: 0.02em;
@@ -82,9 +86,11 @@ export class LevelBar extends ShElement {
         .whole { margin-top: var(--sh-space-1); }
         .whole:hover, .fan:hover { background: var(--sh-hover); color: var(--sh-text); }
         .whole[aria-pressed='true'], .fan[aria-pressed='true'] { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
-        .lock { height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
-        .lock:hover { background: var(--sh-hover); color: var(--sh-text); }
-        .lock[aria-pressed='true'] { background: var(--sh-primary-fill); color: var(--sh-on-primary); }
+        .walls, .furnished, .lock { height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
+        .walls { color: var(--sh-text); --sh-icon-accent: var(--sh-primary); }
+        .walls:hover, .furnished:hover, .lock:hover { background: var(--sh-hover); color: var(--sh-text); }
+        /* what is easily forgotten and then puzzles: empty rooms, a house that cannot be changed */
+        .furnished[aria-pressed='true'], .lock[aria-pressed='true'] { background: var(--sh-primary-fill); color: var(--sh-on-primary); }
         /* a click went through the locked building: here is why nothing came of it */
         .lock.nudge { animation: nudge 420ms var(--sh-ease); }
         @keyframes nudge { 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
@@ -96,15 +102,25 @@ export class LevelBar extends ShElement {
         :host(:hover) .add, .add:focus-visible, :host([open]) .add { opacity: 1; }
         .add:hover { background: var(--sh-hover); color: var(--sh-primary-text); }
         @media (max-width: 720px) and (pointer: coarse) {
-            .roof, .level, .whole, .fan, .lock, .add, .fold { height: var(--sh-control-lg); }
+            .roof, .level, .walls, .furnished, .whole, .fan, .lock, .add, .fold { height: var(--sh-control-lg); }
             /* as large as a thumb without making the bar longer: it reaches beyond its edge */
             .mover { height: var(--sh-control-lg); margin: -12px 0 -8px; }
             .mover::after { content: none; }
             :host([folded]) .mover { width: var(--sh-control-lg); height: var(--sh-control-lg); margin: 0 -4px 0 -8px; }
-            :host([folded]) .lock { width: var(--sh-control-lg); }
+            :host([folded]) .lock, :host([folded]) .furnished { width: var(--sh-control-lg); }
+            :host([folded]) { max-width: 240px; }
             .now { height: var(--sh-control-lg); }
+            /* where it gets too tall everything gives a little, and the storeys scroll; no button is pushed out of the bar */
+            .levels { min-height: 44px; }
+            .roof, .add, .walls, .furnished, .whole, .fan, .lock, .fold { flex: 0 1 auto; min-height: 24px; }
             /* nothing hovers here */
             .add { opacity: 1; }
+        }
+        /* a phone lying on its side: a new storey also comes from the storey's own card and from the menus, the switches do not */
+        @media (max-height: 480px) and (pointer: coarse) {
+            .add { display: none; }
+            .walls, .furnished, .whole, .lock, .fold { margin-top: 0; }
+            .roof, .walls, .furnished, .whole, .fan, .lock, .fold { min-height: 22px; }
         }
         /* there is something to slide out here */
         .level[aria-haspopup] .hint { position: absolute; left: 0; top: 50%; margin-top: -6px; opacity: 0.7; }
@@ -439,12 +455,19 @@ export class LevelBar extends ShElement {
             @dblclick=${() => setPrefs({levelBar: null})}><i></i><i></i><i></i></button>`;
         const lock = html`<button class="lock" aria-pressed=${settings.locked} aria-label=${t('lock.on')} data-tip="${t(settings.locked ? 'lock.off' : 'lock.on')}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side=${side}
                 @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${settings.locked ? 'lock' : 'unlock'} size="18"></sh-icon></button>`;
+        const away = !settings.showFurniture;
+        const furnished = html`<button class="furnished" aria-pressed=${away} aria-label=${t('ui.level.furniture.off')} data-tip=${t('ui.level.furniture.off')} data-tip-side=${side}
+                @click=${(e: MouseEvent) => {
+                    // on a walk the next space bar is not for the button
+                    if (e.detail) (e.currentTarget as HTMLElement).blur();
+                    this.editor.set({showFurniture: away});
+                }}><sh-icon name="item" size="18"></sh-icon></button>`;
         if (folded) return html`${grip}<button class="now" aria-expanded="false" aria-label=${t('ui.level.bar.current', {name: current?.name ?? ''})} data-tip=${t('ui.level.bar.unfold')} data-tip-side=${side}
-            @click=${(e: MouseEvent) => this.#fold(false, e)}><span>${current?.name}</span><sh-icon name="chevron-down" size="14"></sh-icon></button>${settings.locked ? lock : nothing}`;
+            @click=${(e: MouseEvent) => this.#fold(false, e)}><span>${current?.name}</span><sh-icon name="chevron-down" size="14"></sh-icon></button>${away ? furnished : nothing}${settings.locked ? lock : nothing}`;
         return html`${grip}
-            <button class="roof" aria-pressed=${settings.showRoof} data-tip=${t(settings.showRoof ? 'ui.level.roof.off' : 'ui.level.roof')} data-tip-side=${side} aria-label=${t('ui.level.roof')}
-                @click=${() => this.editor.set({showRoof: !settings.showRoof})}>
-                <svg viewBox="0 0 36 16"><path class="a" d="M1.5 13.500h4.500L18 3l12 10.500h4.500"/></svg></button>
+            <button class="roof" aria-pressed=${settings.showRoof === 'sheer' ? 'mixed' : settings.showRoof} data-tip="${t(`ui.level.roof.now.${settings.showRoof}`)}  ${shortcutLabel('Shift+D', lang)}" data-tip-side=${side} aria-label=${t('ui.level.roof')}
+                @click=${() => this.editor.set({showRoof: nextRoof(settings.showRoof)})}>
+                <svg viewBox="0 0 36 16"><path class="fill" d="M6 13.500L18 3l12 10.500z"/><path class="a" d="M1.5 13.500h4.500L18 3l12 10.500h4.500"/></svg></button>
             <button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side=${side} aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
                 <sh-icon name="plus" size="16"></sh-icon></button>
             <div class="levels" role="radiogroup" aria-label=${t('ui.view.levels')}>
@@ -456,6 +479,12 @@ export class LevelBar extends ShElement {
             </div>
             <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side=${side} aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
                 <sh-icon name="plus" size="16"></sh-icon></button>
+            ${built ? html`<button class="walls" data-walls=${settings.wallView} aria-label="${t('ui.view.walls')}: ${t(`ui.view.walls.${settings.wallView}`)}" data-tip="${t(`ui.level.walls.now.${settings.wallView}`)}  ${shortcutLabel('Shift+W', lang)}" data-tip-side=${side}
+                @click=${(e: MouseEvent) => {
+                    if (e.detail) (e.currentTarget as HTMLElement).blur();
+                    this.editor.run('view.walls');
+                }}><sh-icon name="walls-${settings.wallView}" size="20"></sh-icon></button>` : nothing}
+            ${built || away ? furnished : nothing}
             ${built ? html`<button class="whole" aria-pressed=${whole} aria-label=${t('ui.view.whole')} data-tip="${t('ui.view.whole')}  ${shortcutLabel('Shift+Home', lang)}" data-tip-side=${side}
                 @click=${() => { this.#close(); this.editor.run('view.whole'); }}><sh-icon name="whole" size="20"></sh-icon></button>` : nothing}
             ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side=${side}

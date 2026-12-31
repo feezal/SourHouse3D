@@ -15,7 +15,7 @@ const rect = (w: number, h: number): Pt[] => [{x: 0, y: 0}, {x: w, y: 0}, {x: w,
 /** walls around an outline; `giving`: they make way for a look from outside */
 const walls = (o: readonly Pt[], top = 2.5, giving = true): Fence[] => o.map((a, i) => {
     const b = o[(i + 1) % o.length]!;
-    return {a, b, thickness: 0.2, z0: 0, top, stands: top, beside: giving ? roomsBeside({a, b, thickness: 0.2}, [o]) : null};
+    return {a, b, thickness: 0.2, z0: 0, top, stands: top, low: 0.2, beside: giving ? roomsBeside({a, b, thickness: 0.2}, [o]) : null};
 });
 const room = (o: readonly Pt[], more: Partial<Sight> = {}): Sight => ({outline: o, floor: 0, above: 3, height: 2.5, walls: walls(o), blocks: [], pieces: [], ...more});
 const block = (x: number, y: number, w: number, d: number, h: number, z0 = 0): Block => ({x, y, hw: w / 2, hd: d / 2, rotation: 0, z0, z1: z0 + h});

@@ -36,6 +36,10 @@ export class OwnPictures {
         return [...this.#sheets.values()].some(s => s.state === 'loading');
     }
 
+    get pixels(): number {
+        return [...this.#sheets.values()].reduce((n, s) => n + (s.texture ? s.side * s.side * 0.75 : 0), 0);
+    }
+
     wear(m: MeshStandardMaterial, p: OwnPicture): void {
         const key = ownKey(p);
         let s = this.#sheets.get(key);

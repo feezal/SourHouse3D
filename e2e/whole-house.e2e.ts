@@ -49,7 +49,7 @@ test('lifted apart, roof off, zoomed in: one click shows the whole house, a stor
     await start(page, '3d');
     const fan = page.locator('sh-level-bar .fan'), level = page.locator('sh-level-bar .level'), current = page.locator('sh-level-bar .level[aria-checked=true]');
     await expect(button(page)).toHaveAttribute('aria-pressed', 'false');
-    await page.locator('sh-level-bar .roof').click();
+    await page.locator('sh-level-bar .roof').click({clickCount: 2});
     await fan.click();
     await page.locator('sh-view3d').hover();
     await page.mouse.wheel(0, -900);
@@ -115,4 +115,38 @@ test('a phone shows it in place of the plan', async ({page}) => {
     await expect(button(page)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('sh-app nav [data-tab="3d"]')).toHaveAttribute('aria-selected', 'true');
     inPicture(await framed(page));
+});
+
+test('the page and another house open whole, whatever was looked at before', async ({page}) => {
+    const demo = async () => {
+        await page.locator('sh-welcome #demo').click();
+        await expect.poll(() => page.evaluate(() => Object.keys(window.sourhouse.editor.store.doc.walls).length)).toBeGreaterThan(3);
+    };
+    const look = () => page.evaluate(() => {
+        const {editor} = window.sourhouse;
+        editor.store.setLevel(editor.store.doc.levels.at(-1)!.id);
+        editor.set({levels: 'current', showRoof: false, showFurniture: false, layout: '3d'});
+    });
+    const whole = async () => {
+        await expect.poll(() => shown(page)).toEqual({levels: 'all', showRoof: true, camera: 'orbit', layout: '3d'});
+        await expect(button(page)).toHaveAttribute('aria-pressed', 'true');
+        inPicture(await framed(page));
+        expect(await page.evaluate(() => window.sourhouse.editor.settings.showFurniture)).toBe(false);
+    };
+    await page.goto('/');
+    await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+    await demo();
+    // an untouched demo is not kept
+    await page.evaluate(() => window.sourhouse.editor.store.update('t', d => void (d.name = 'Testhaus')));
+    await look();
+    await page.waitForTimeout(1200);
+    await page.reload();
+    await page.waitForFunction(() => window.sourhouse && document.querySelector('sh-app'));
+    await expect.poll(() => page.evaluate(() => window.sourhouse.editor.store.doc.name)).toBe('Testhaus');
+    await whole();
+    await look();
+    await page.evaluate(() => window.sourhouse.editor.set({showRoof: 'sheer'}));
+    await page.evaluate(() => window.sourhouse.editor.run('file.new'));
+    await demo();
+    await whole();
 });

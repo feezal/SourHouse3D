@@ -30,7 +30,8 @@ export function openingCoats(o: Pick<Opening, 'type' | 'frameColor' | 'leafColor
     return {frame: read(o.frameColor, set, spec.frameColor), leaf: read(o.leafColor ?? o.frameColor, set, spec.leafColor), handle: read(o.handleColor, 'handle', '#b9bcbf')};
 }
 export const dormerFrameCoat = (win: {frameColor?: Coat}): Finish => openingCoats({type: 'window', ...(win.frameColor ? {frameColor: win.frameColor} : {})}).frame;
-export const roofWindowCoat = (w: {frameColor?: Coat}): Finish => read(w.frameColor, 'roof-window', '#4b4f53');
+/** that of a hatch is bare galvanized sheet */
+export const roofWindowCoat = (w: {frameColor?: Coat; type?: 'hatch'}): Finish => read(w.frameColor, 'roof-window', w.type === 'hatch' ? '#9da2a5' : '#4b4f53');
 export const fasciaCoat = (r: {fasciaColor?: Coat}): Finish => read(r.fasciaColor, 'fascia', '#f1efe9');
 /** Without a wish the bars are steel, and the handrail is of the wood of the treads (build/stairs.ts). */
 export const railingCoat = (s: {railingColor?: Coat}): Finish => (s.railingColor ? read(s.railingColor, 'railing', '') : {material: 'metal', color: '#b9bcbf'});

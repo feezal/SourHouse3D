@@ -64,9 +64,12 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
         // partitions are thin: a door is taken a little beside them too
         if (w && !x.hidden) test({kind: 'opening', id: x.id}, openingRect(w.wall, x), 0.01);
     }
+    if (o.roof) for (const x of Object.values(doc.roofWindows)) {
+        const rect = roofWindowRect(doc, x, levelId);
+        if (rect && !doc.roofs[x.roofId]!.hidden) test({kind: 'roofWindow', id: x.id}, rect, 0.02);
+    }
     if (o.roof) for (const r of onLevel(doc.roofs, levelId)) {
         if (r.hidden) continue;
-        for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id && !x.hidden) test({kind: 'roofWindow', id: x.id}, roofWindowRect(doc, x) ?? [], 0.02);
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id && !x.hidden) {
             const rect = dormerRect(doc, x) ?? [], ref: EntityRef = {kind: 'dormer', id: x.id};
             // its windows are drawn, and taken, while it is in hand (tools/select.ts)

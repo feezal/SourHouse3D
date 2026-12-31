@@ -46,7 +46,7 @@ export function anthropic(settings: () => AssistantSettings): Provider {
             let head: Head = (dump?.head as Head | undefined) ?? {...o, model: now.model, effort: now.effort};
             const {system, tools} = head;
             const body = ({model, effort}: Head, small = model.includes('haiku')): Stream => ({
-                model, max_tokens: ROOM, messages: history,
+                model, max_tokens: ROOM, messages: [SAID as unknown as Beta],
                 // marked by itself: the next conversation, or this one begun anew, finds the instructions still there
                 system: [{type: 'text', text: system, cache_control: CACHE}],
                 tools: tools.map(({name, description, input}: ToolSpec) => ({name, description, input_schema: input as unknown as Anthropic.Beta.Messages.BetaTool.InputSchema, eager_input_streaming: true})),
@@ -81,7 +81,7 @@ export function anthropic(settings: () => AssistantSettings): Provider {
                 },
                 async turn(hear, signal): Promise<Turn> {
                     const {default: Claude} = await import('@anthropic-ai/sdk');
-                    const line = new Line(), server = await findServer(), {model} = head;
+                    const line = new Line(history), server = await findServer(), {model} = head;
                     // with the key on the server the server counts, for everybody who uses it; an older one and the desktop application do not
                     const own = !server?.key || !server.spent;
                     if (own && reachedHere()) throw new ProviderError('limit', '');
@@ -106,14 +106,37 @@ export function anthropic(settings: () => AssistantSettings): Provider {
     };
 }
 
+/** stands in what the SDK writes for all that was said */
+const SAID = 'sourhouse:said';
+/**
+ * The conversation as one body. With photos it is tens of megabytes, and it goes out with every step: written as one text each time it would need three times
+ * that for a moment, more than a phone has left. So every message is turned into bytes once, which the browser keeps outside the page's memory, and a
+ * request is put together from them. Messages never change once they are said.
+ */
+const bytes = new WeakMap<object, Blob>();
+export function bodyOf(text: string, said: readonly object[]): Blob {
+    const mark = JSON.stringify([SAID]), at = text.indexOf(mark), parts: (string | Blob)[] = [text.slice(0, at), '['];
+    said.forEach((m, i) => {
+        let b = bytes.get(m);
+        if (!b) bytes.set(m, b = new Blob([JSON.stringify(m)]));
+        if (i) parts.push(',');
+        parts.push(b);
+    });
+    return new Blob([...parts, ']', text.slice(at + mark.length)], {type: 'application/json'});
+}
+
 /**
  * A locked phone, or another app in front, freezes the page: the connection dies, and not every browser says so. The bytes tell,
  * also those the SDK keeps to itself (the server's signs of life while the model thinks).
  */
 class Line {
     #heard = 0;
+    readonly #said: readonly object[];
+    constructor(said: readonly object[]) {
+        this.#said = said;
+    }
     fetch: typeof fetch = async (input, init) => {
-        const r = await fetch(input, init);
+        const r = await fetch(input, typeof init?.body === 'string' && init.body.includes(SAID) ? {...init, body: bodyOf(init.body, this.#said)} : init);
         this.#heard = Date.now();
         if (!r.body) return r;
         const body = r.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({

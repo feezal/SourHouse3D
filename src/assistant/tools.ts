@@ -13,13 +13,16 @@ import {describe, facts, outline, overview, said as quoted} from './describe.ts'
 import {detailsText, foundText} from './knowledge.ts';
 import {Bench, carryOut, OPERATIONS, type Source} from './operations.ts';
 import {listHouses, openOther, OtherProblem, preface, title, type About, type Library} from './others.ts';
-import {base64, cropPhoto, pictureOfSvg, type Photo} from './photos.ts';
+import {base64, cropPhoto, type Photo} from './photos.ts';
 import type {Content, ToolSpec} from './provider.ts';
 import {Problem, type Refs} from './refs.ts';
 import {bool, fault, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
 /** What the 3D view does for the assistant (view3d/house-view.ts has it); null while it cannot. */
 export type Photograph = (shot: {eye: [number, number, number]; yaw: number; pitch: number; fov: number} | {yaw: number; pitch: number}, w: number, h: number) => Promise<Blob | null>;
+
+/** An SVG as a picture, so many pixels long: base64 of a JPEG. It comes from outside too, because drawing needs a browser and nothing else here does. */
+export type Draw = (svg: string, longest: number) => Promise<string>;
 
 export interface Workplace {
     editor: Editor;
@@ -28,6 +31,9 @@ export interface Workplace {
     levelId: Id;
     photos: ReadonlyMap<string, Photo>;
     photograph: Photograph;
+    draw: Draw;
+    /** who does it, when it is not the assistant: stands before what the step is called */
+    by?: string;
     /** false: another house has been opened meanwhile */
     still: () => boolean;
     /** the person's other houses, only to read; null where there are none to be had */
@@ -48,6 +54,8 @@ export interface Done {
     partly?: boolean;
     /** the document this made, if it made one */
     made?: HomeDoc;
+    /** and the one it was made from */
+    from?: HomeDoc;
 }
 
 /**
@@ -238,19 +246,19 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed + r.cut > 0, ...(from ? {} : about)};
     // the house tool of an empty lawn has nothing to wait for any more
     if (empty && editor.tool?.id === 'house') editor.setTool('select');
-    store.adopt(summary.trim().slice(0, 80) || 'Assistant', bench.doc);
+    store.adopt([at.by, summary.trim()].filter(Boolean).join(': ').slice(0, 80) || 'Assistant', bench.doc);
     const [only] = bench.touched;
     if (bench.touched.size === 1 && only !== store.levelId && levelOf(store.doc, only!)) store.setLevel(only!);
     if (empty) editor.lookAt({to: 'fit'});
-    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, names: touched(before, store.doc, at.refs), ...about};
+    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, from: before, names: touched(before, store.doc, at.refs), ...about};
 }
 
 const inWall = (doc: HomeDoc, levelId: Id, p: Pt): boolean => plainWalls(doc, levelId).some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.05);
 
 /** the sheet is drawn at 1:100, so its millimetres are tenths of a metre */
-function planOf(doc: HomeDoc, levelId: Id, high: boolean): Promise<string> {
+function planOf(draw: Draw, doc: HomeDoc, levelId: Id, high: boolean): Promise<string> {
     const svg = planSvg(doc, levelId, {dimensions: false, margin: 4, garden: false, roof: false}), [w, h] = ['width', 'height'].map(k => Number(new RegExp(`${k}="([\\d.]+)mm"`).exec(svg)![1]) / 10) as [number, number];
-    return pictureOfSvg(svg, Math.max(...planSize(w, h, high)));
+    return draw(svg, Math.max(...planSize(w, h, high)));
 }
 
 async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
@@ -258,7 +266,7 @@ async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
     if (got && 'doc' in got) {
         // in 3D there is one house at a time: a second scene beside it is more than a phone has room for
         if (a['view'] !== 'plan') throw new Problem('of another house there is only view "plan"; its form is in read_house: storeys, roof, pitch');
-        const {doc, other, card} = got, id = a['level'] === undefined ? mainLevel(doc) : other.refs.level(doc, a['level'] as string), data = await planOf(doc, id, high);
+        const {doc, other, card} = got, id = a['level'] === undefined ? mainLevel(doc) : other.refs.level(doc, a['level'] as string), data = await planOf(at.draw, doc, id, high);
         return {
             content: [{kind: 'picture', data}, ...said(`${preface(got)}\nPlan of ${other.refs.name('level', id)}.`)], failed: false, picture: `data:image/jpeg;base64,${data}`,
             about: {what: 'plan', name: title(card), storey: levelOf(doc, id)!.name},
@@ -267,7 +275,7 @@ async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
     const {store} = at.editor, {doc} = store, fallback = levelOf(doc, at.levelId) ? at.levelId : store.levelId;
     const levelId = a['level'] === undefined ? fallback : at.refs.level(doc, a['level'] as string), level = levelOf(doc, levelId)!;
     const show = (data: string, text?: string): Done => ({content: [{kind: 'picture', data}, ...(text ? said(text) : [])], failed: false, picture: `data:image/jpeg;base64,${data}`});
-    if (a['view'] === 'plan') return show(await planOf(doc, levelId, high), `Plan of ${at.refs.name('level', levelId)}.`);
+    if (a['view'] === 'plan') return show(await planOf(at.draw, doc, levelId, high), `Plan of ${at.refs.name('level', levelId)}.`);
     let blob: Blob | null, note = '';
     if (a['view'] === 'house') {
         // from the bottom one looks up the plan; the angle grows clockwise

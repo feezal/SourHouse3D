@@ -60,9 +60,10 @@ export class Packer {
                 if (rest.length % 4 || !BASE64.test(rest)) return v;
                 let id = this.#names.get(v);
                 if (!id) {
+                    // another way to write the same bytes would come back differently; only the end can be written in several ways
+                    const end = rest.slice(-4);
+                    if (btoa(atob(end)) !== end) return v;
                     const b = bytesOf(rest);
-                    // another way to write the same bytes would come back differently
-                    if (await base64(new Blob([b])) !== rest) return v;
                     this.#names.set(v, id = contentId(b));
                 }
                 this.#known.set(as + id, v);

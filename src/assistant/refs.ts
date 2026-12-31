@@ -10,7 +10,7 @@ export class Problem extends Error {}
 const PREFIX: Record<EntityKind, string> = {
     wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', dimension: 'dim', underlay: 'pic',
 };
-type Kind = EntityKind | 'level';
+export type Kind = EntityKind | 'level';
 type Known = EntityRef & {kind: EntityKind};
 /** a name that says which other house it belongs to */
 const FOREIGN = /^(H\d+)(?::|$)/i;
@@ -29,6 +29,8 @@ export interface Other {
 
 export class Refs {
     readonly prefix: string;
+    /** the short name of the open house itself, where it has one (mcp/names.ts); '' = it needs none */
+    readonly self: string = '';
     #others = new Map<string, Other>();
     #names = new Map<Id, string>();
     #things = new Map<string, {kind: Kind; id: Id}>();
@@ -68,13 +70,13 @@ export class Refs {
     /** Is this said of another house? Then it must not be looked for here. */
     #foreign(said: string): void {
         const house = FOREIGN.exec(said)?.[1]?.toUpperCase();
-        if (!house || `${house}:` === this.prefix) return;
-        const name = this.#others.get(house)?.name;
+        if (!house || `${house}:` === this.prefix || house === this.self) return;
+        const name = this.known(house)?.name;
         throw new Problem(this.prefix ? `"${said}" does not belong to ${this.prefix.slice(0, -1)}; its short names begin with ${this.prefix}`
             : `"${said}" belongs to another house${name ? `, ${quoted(name)}` : ''}, which is only read and never changed. Use the short names of the open house here (w3, not ${house}:w3); to take something over from there use copy_from`);
     }
-    /** in another house the name in front may be left out */
-    #known(said: string): {kind: Kind; id: Id} | undefined {
+    /** What a name stands for. In another house the name in front may be left out. */
+    thing(said: string): {kind: Kind; id: Id} | undefined {
         return this.#things.get(said) ?? (this.prefix ? this.#things.get(this.prefix + said) : undefined);
     }
 
@@ -94,14 +96,14 @@ export class Refs {
     }
 
     level(doc: HomeDoc, said: string): Id {
-        const known = this.#known(said), id = known?.kind === 'level' ? known.id : undefined;
+        const known = this.thing(said), id = known?.kind === 'level' ? known.id : undefined;
         const level = doc.levels.find(l => l.id === id) ?? doc.levels.find(l => l.name.toLowerCase() === said.toLowerCase());
         if (!level) this.#foreign(said);
         if (!level) throw new Problem(`there is no storey "${said}"; there are ${doc.levels.map(l => `${this.name('level', l.id)} ${quoted(l.name)}`).join(', ')}`);
         return level.id;
     }
     find(doc: HomeDoc, said: string): Known | {kind: 'level'; id: Id} {
-        const known = this.#known(said);
+        const known = this.thing(said);
         if (!known) this.#foreign(said);
         if (known && (known.kind === 'level' ? doc.levels.some(l => l.id === known.id) : Object.hasOwn(doc[COLLECTION[known.kind]], known.id))) return known as Known;
         if (known) throw new Problem(`"${said}" does not exist any more; read the house again`);

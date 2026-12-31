@@ -1,6 +1,6 @@
 {
   "name": "sourhouse3d",
-  "version": "1.0.0-dev.1",
+  "version": "1.0.0-beta.0",
   "description": "Model your own house in 3D: the page and the server for your home network, for the browser on every device (there is a desktop application too)",
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -60,6 +60,8 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@playwright/test": "^1.66.1",
     "@types/earcut": "^3.0.0",
     "@types/node": "^26.6.12",

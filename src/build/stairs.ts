@@ -12,13 +12,17 @@ import type {StairLayout} from '../geom/stairs.ts';
 import {cylinder, extrude, roundedBox, sweep} from '../catalog/kit/index.ts';
 import type {P2} from '../catalog/kit/index.ts';
 import {railingCoat} from '../model/coats.ts';
-import {floorToFloor, levelOf} from '../model/doc.ts';
+import {floorToFloor, levelAbove, levelOf} from '../model/doc.ts';
+import {clearOf, isFolding} from '../geom/folding-stair.ts';
+import {foldingParts, ladderSides} from './folding-stair.ts';
 
 export function buildStairs({doc, cache, parts}: BuildContext): void {
     for (const s of Object.values(doc.stairs)) {
         const level = levelOf(doc, s.levelId);
         if (!level || s.hidden) continue;
-        parts.push(...cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id)], () => partsOf(s, stairLayoutOf(doc, s), level)));
+        const above = levelAbove(doc, level.id)?.id;
+        parts.push(...isFolding(s) ? cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id), above], () => foldingParts(s, floorToFloor(doc, level.id), clearOf(doc, level.id), level, above))
+            : cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id)], () => partsOf(s, stairLayoutOf(doc, s), level)));
     }
 }
 /** level id → holes in ITS floor slab (cut by the stairs that arrive there) */
@@ -45,7 +49,7 @@ export function stairHoles(doc: HomeDoc): Record<Id, Pt[][]> {
     }
     return out;
 }
-export const stairParts = (stair: Stair, rise: number, level: Pick<Level, 'id' | 'elevation'>): Part[] => partsOf(stair, layoutStair(stair, rise), level);
+export const stairParts = (stair: Stair, rise: number, level: Pick<Level, 'id' | 'elevation'>): Part[] => isFolding(stair) ? foldingParts(stair, rise, rise - 0.25, level) : partsOf(stair, layoutStair(stair, rise), level);
 
 const WHITE: Finish = {material: 'lacquer', color: '#f1efea'}, STEEL: Finish = {material: 'metal-painted', color: '#3b3e41'};
 const CONCRETE: Finish = {material: 'plaster', color: '#e9e6df'};
@@ -54,7 +58,7 @@ const RAIL = 0.9, NOSE = 0.03;
 const BAR = 0.012, POST = 0.04;
 
 /** What the stair's structure and risers look like when nothing is chosen. */
-export const stairStructure = (s: Stair): Finish => s.structure ?? (s.style === 'solid' ? CONCRETE : s.style === 'open' ? STEEL : WHITE);
+export const stairStructure = (s: Stair): Finish => s.preset === 'folding' ? ladderSides(s) : s.structure ?? (s.style === 'solid' ? CONCRETE : s.style === 'open' ? STEEL : WHITE);
 export const stairRisers = (s: Stair): Finish => s.risers ?? (s.style === 'solid' ? stairStructure(s) : WHITE);
 
 /** One edge of the stair: its line, the way into the stair, and the slope that goes through the front edges of the steps. */

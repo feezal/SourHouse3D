@@ -2,13 +2,15 @@
 // parts together; each part is a file beside this one that can be tested without it.
 //  - the page is served under an address of its own (pages.mjs) and gets nothing from anywhere else;
 //  - it has no Node and no Electron, only the few functions of preload.cjs, and each of them is checked here;
-//  - files are numbers for it (files.mjs), the assistant's key it never sees (keys.mjs), a server of one's own is reached for it (api.mjs).
+//  - files are numbers for it (files.mjs), the assistant's key it never sees (keys.mjs), a server of one's own is reached for it (api.mjs);
+//  - a person's own AI program is let in here, if they want that, and answered by the page (mcp.mjs).
 import {join} from 'node:path';
-import {readFileSync} from 'node:fs';
+import {copyFileSync, readFileSync} from 'node:fs';
 import {app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, safeStorage, screen, session, shell} from 'electron';
 import {makeApi, serverAddress} from './api.mjs';
 import {Files, filesOf, HOUSE, withEnding} from './files.mjs';
 import {makeKeys} from './keys.mjs';
+import {makeMcp} from './mcp.mjs';
 import {checkedMenus, entries, shape, template} from './menu.mjs';
 import {makePages, ORIGIN, SCHEME} from './pages.mjs';
 import {readJson, writeJson} from './store.mjs';
@@ -49,7 +51,7 @@ if (software) for (const [k, v] of [['use-angle', 'swiftshader'], ['enable-unsaf
 let t = say(settings.lang ?? 'en');
 /** @type {BrowserWindow | null} */
 let window = null;
-let files, keys;
+let files, keys, mcp;
 /** files that were handed over before the page could take them; null: it can */
 let waiting = [];
 /** what the page says about itself: its menus, the name of the house, its file, whether that is behind */
@@ -243,6 +245,42 @@ function signIn() {
     });
 }
 
+// ---- a person's own AI program
+
+let calm;
+/**
+ * A window that is minimised or covered is slowed down by Chromium: timers once a second, after some minutes once a minute, and nothing is painted. That is
+ * right as long as nobody asks, and is lifted only while somebody does, and a moment longer, as programs ask several times in a row.
+ */
+function awake(yes) {
+    clearTimeout(calm);
+    const set = slow => { if (window && !window.isDestroyed()) window.webContents.setBackgroundThrottling(slow); };
+    if (yes) set(false);
+    else calm = setTimeout(() => set(true), 3000);
+}
+/** Programs that can only start a command start this one. It has to stay in one place: an AppImage and the portable program lie somewhere else at every start. */
+const BETWEEN = 'sourhouse3d-mcp.mjs', between = join(folder, BETWEEN);
+function startMcp() {
+    mcp = makeMcp({
+        folder, between, opened: () => {
+            try {
+                copyFileSync(app.isPackaged ? join(process.resourcesPath, BETWEEN) : join(root, 'mcp', BETWEEN), between);
+            } catch (e) {
+                console.error('the go-between could not be laid down:', e.code ?? e.name);
+            }
+        }, busy: awake, toPage: x => window?.webContents.send('mcp', x), gone: id => { if (window && !window.isDestroyed()) window.webContents.send('mcpGone', id); },
+        closed: () => (closing === 'open' ? '' : 'SourHouse3D is about to be closed, or waits for the person to answer whether the house shall be saved.'),
+    });
+    void mcp.start();
+}
+/** The package for Claude Desktop, of this very version, to where people look for what they double-click. */
+function layPackage() {
+    const name = `SourHouse3D-${VERSION}.mcpb`, to = join(app.getPath('downloads'), name);
+    copyFileSync(app.isPackaged ? join(process.resourcesPath, 'SourHouse3D.mcpb') : join(root, 'made/SourHouse3D.mcpb'), to);
+    shell.showItemInFolder(to);
+    return {name};
+}
+
 // ---- closing: nothing gets lost, and a file that is behind is asked about
 
 /** 'open' → 'asking' (the page is saving) → 'may' */
@@ -315,6 +353,7 @@ function createWindow() {
     });
     w.on('closed', () => {
         window = null;
+        mcp.stop();
         // the licences may still be open, and would keep a program running that nobody sees
         app.quit();
     });
@@ -325,11 +364,13 @@ function createWindow() {
         if (!d.isMainFrame || d.isSameDocument) return;
         waiting ??= [];
         up = false;
+        mcp.pageIsGone();
     });
     c.on('render-process-gone', async (_, {reason}) => {
         if (closing === 'may' || reason === 'clean-exit') return;
         clearTimeout(patience);
         console.error('the page is gone:', reason);
+        mcp.pageIsGone();
         closing = 'open';
         if (await ask({type: 'error', message: t('gone'), detail: t('gone.more'), buttons: [t('gone.again'), t('quit')], cancelId: 0}) === 0) c.reload();
         else leave();
@@ -394,6 +435,7 @@ const COMMANDS = {
         return files.grant(path);
     },
     edit: what => { if (['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'delete'].includes(what)) window.webContents[what](); },
+    mcpReady: () => mcp.pageIsUp(), mcpAnswer: it => mcp.answer(it), mcp: (what, x) => (what === 'package' ? layPackage() : mcp.ask(what, x)),
     connect, disconnect, about: () => void showAbout(),
     bye: o => bye({saved: o?.saved === true, behind: o?.behind === true, asked: o?.asked === true}),
     noGraphics: async () => {
@@ -444,6 +486,7 @@ async function start() {
     ours.on('will-download', (_, item) => item.setSaveDialogOptions({defaultPath: join(place(), item.getFilename())}));
     drawMenu(true);
     hand(handed);
+    startMcp();
     createWindow();
 }
 

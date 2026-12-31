@@ -5,7 +5,7 @@ import {DEFAULTS, newId} from '../doc.ts';
 import type {HomeDoc, Id, Pt, Wall} from '../types.ts';
 import {axisSegments, dirOf, enclosed, extentOf, inBody, isStraight, LINE_TOL, openingsOf, parallel, plainWall, plainWalls} from './lines.ts';
 
-export type WallProps = Partial<Pick<Wall, 'thickness' | 'height' | 'heightB' | 'base' | 'baseB' | 'toRoof' | 'finishLeft' | 'finishRight' | 'finishTop' | 'name'>>;
+export type WallProps = Partial<Pick<Wall, 'thickness' | 'height' | 'heightB' | 'base' | 'baseB' | 'toRoof' | 'ownHeight' | 'finishLeft' | 'finishRight' | 'finishTop' | 'name'>>;
 
 export interface AddedWalls {
     /** the new ones */
@@ -189,7 +189,7 @@ export function splitWall(draft: HomeDoc, wallId: Id, at: number): [Id, Id] | nu
 
 /** Joins walls that go on in one line and look the same into one. Returns how many disappeared. */
 export function mergeCollinear(draft: HomeDoc, wallIds: readonly Id[]): number {
-    const look = (w: Wall) => JSON.stringify([w.thickness, w.height, w.heightB, w.base ?? 0, w.baseB, w.toRoof, w.finishTop, w.locked, w.hidden]);
+    const look = (w: Wall) => JSON.stringify([w.thickness, w.height, w.heightB, w.base ?? 0, w.baseB, w.toRoof, w.ownHeight, w.finishTop, w.locked, w.hidden]);
     let gone = 0;
     const list = [...wallIds];
     for (let again = true; again;) {

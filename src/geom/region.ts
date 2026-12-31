@@ -3,7 +3,7 @@
 // and crossing, and in a strip every edge is a straight line from one side to the other, so "inside what?" is a matter
 // of counting. That stays right when edges lie on each other (a door standing on the floor line, a hole along a wall).
 import type {Pt} from '../model/types.ts';
-import type {Plane, RoofCover} from './roof.ts';
+import {planeAt, type Plane, type RoofCover} from './roof.ts';
 
 export interface Triangles {
     points: Pt[];
@@ -137,11 +137,15 @@ function below(d: Plane, box: Box): Pt[] | 'all' | 'none' {
     ];
 }
 
+/** An opening in a roof plane, on the plan. */
+export interface Light { ring: Pt[]; plane: Plane }
+
 /**
  * An area on the plan cut by what is above it. With `raise` each part under a roof plane has that plane and the rest has
  * `base`; without, the roof only counts where it is lower than `base`. `only`: just what lies in one of these outlines.
+ * `lights`: openings in a roof plane, which leave a hole there and nothing else in it.
  */
-export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base: Plane, raise: boolean, minus: Rings = [], only: Rings = []): Piece[] {
+export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base: Plane, raise: boolean, minus: Rings = [], only: Rings = [], lights: readonly Light[] = []): Piece[] {
     const not = [...minus, ...only].map(m => [m]);
     const n = not.length, holes = minus.length;
     const box: Box = {minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity};
@@ -169,17 +173,19 @@ export function under(rings: Rings, cover: Pick<RoofCover, 'cells'> | null, base
         if (x1 < box.minX || x0 > box.maxX || y1 < box.minY || y0 > box.maxY) continue;
         const cell: Rings = [c.polygon, ...c.holes];
         let t: Triangles;
+        const cut = lights.filter(l => l.ring.every(p => Math.abs(planeAt(c.plane, p) - planeAt(l.plane, p)) < 1e-3)).map(l => [l.ring]);
+        const dark = (i: boolean[], from: number): boolean => { for (let k = 0; k < cut.length; k++) if (i[from + k]) return false; return true; };
         if (raise) {
-            t = region([rings, ...not, cell], i => clear(i) && i[n + 1]!);
+            t = region([rings, ...not, cell, ...cut], i => clear(i) && i[n + 1]! && dark(i, n + 2));
             taken.push(groups.push(cell) - 1, -1);
         } else {
             const low = below({a: c.plane.a - base.a, b: c.plane.b - base.b, c: c.plane.c - base.c}, box);
             if (low === 'none') continue;
             if (low === 'all') {
-                t = region([rings, ...not, cell], i => clear(i) && i[n + 1]!);
+                t = region([rings, ...not, cell, ...cut], i => clear(i) && i[n + 1]! && dark(i, n + 2));
                 taken.push(groups.push(cell) - 1, -1);
             } else {
-                t = region([rings, ...not, cell, [low]], i => clear(i) && i[n + 1]! && i[n + 2]!);
+                t = region([rings, ...not, cell, [low], ...cut], i => clear(i) && i[n + 1]! && i[n + 2]! && dark(i, n + 3));
                 taken.push(groups.push(cell) - 1, groups.push([low]) - 1);
             }
         }

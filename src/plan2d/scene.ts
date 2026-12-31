@@ -6,12 +6,12 @@ import {lightShafts} from '../geom/shafts.ts';
 import {isSloped} from '../geom/slope.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {countsAsLiving, roomFacts} from '../geom/rooms.ts';
-import {add, area as polyArea, dist, lerp, nearestOnSegment, pointInPolygon, rotate} from '../geom/vec.ts';
+import {add, area as polyArea, cross, dist, lerp, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import {fmtArea, language, t} from '../i18n/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
-import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room} from '../model/types.ts';
+import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room, RoofWindow} from '../model/types.ts';
 import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {plugsOf} from '../catalog/charging.ts';
 import {isShown} from '../catalog/fixed.ts';
@@ -149,7 +149,7 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
             for (const [i, l] of lines.entries()) {
                 const a = l[0]!, b = l.at(-1)!;
                 // not under the cross of a roof window
-                const taken = Object.values(doc.roofWindows).map(x => (o.roof && !x.hidden && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null)).filter(q => q !== null);
+                const taken = Object.values(doc.roofWindows).map(x => (o.roof ? roofWindowRect(doc, x, levelId) : null)).filter(q => q !== null);
                 const k = [0.08, 0.92, 0.2, 0.8, 0.35, 0.65].find(at => !taken.some(q => pointInPolygon(lerp(a, b, at), q))) ?? 0.08;
                 if (l.length > 1 && dist(a, b) > 1) texts.push({key: `height:${r.id}:${name}:${i}`, p: lerp(a, b, k), space: 1, lines: [{cls: 'note', text: name}]});
             }
@@ -234,13 +234,22 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
             for (const x of r.pitches) texts.push({key: x.key, p: x.p, space: 1.4, lines: [{cls: 'slope', text: x.text}]});
         }
         for (const x of Object.values(doc.roofWindows)) {
-            const q = !x.hidden && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null;
-            if (q) put('roof', `roofWindow:${x.id}`, p('roof-line', path(q) + seg(q[0]!, q[2]!) + seg(q[1]!, q[3]!)));
+            const q = roofWindowRect(doc, x, levelId);
+            if (q) put('roof', `roofWindow:${x.id}`, p('roof-line', path(q) + (x.type === 'hatch' ? hingeMark(q, x.hinge) : seg(q[0]!, q[2]!) + seg(q[1]!, q[3]!))));
         }
     }
 
     placeLabels(texts, doc, levelId, there, o.off ?? false, r?.lines ?? [], o.keep);
     return {nodes, texts, dimensions, layings: [...layings.values()]};
+}
+
+/** A hatch in the roof: two lines from the ends of its hinge to the middle of the side that opens. */
+function hingeMark([a, b, c, d]: readonly Pt[], hinge: RoofWindow['hinge']): string {
+    if (!a || !b || !c || !d) return '';
+    // the corners go round from the lower left as seen from outside, or the other way with the outline; the hinge is told from inside
+    const flip = cross(sub(b, a), sub(d, a)) > 0, left = flip ? [a, d, b, c] as const : [b, c, a, d] as const;
+    const [p, q, r, s] = hinge === 'left' ? left : hinge === 'right' ? [left[2], left[3], left[0], left[1]] as const : [d, c, a, b] as const, m = lerp(r, s, 0.5);
+    return seg(p, m) + seg(q, m);
 }
 
 /** The outline of a thing, for its hover and selection look. */
@@ -263,7 +272,7 @@ export function shapeOf(doc: HomeDoc, levelId: Id, ref: EntityRef): {d: string; 
         case 'roof': { const r = get(doc.roofs); return r ? {d: path(r.footprint)} : null; }
         case 'dormer': { const x = doc.dormers[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? dormerRect(doc, x) : null; return q ? {d: path(q)} : null; }
         case 'dormerWindow': { const q = windowRect(doc, ref.id, levelId); return q ? {d: path(q)} : null; }
-        case 'roofWindow': { const x = doc.roofWindows[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? roofWindowRect(doc, x) : null; return q ? {d: path(q)} : null; }
+        case 'roofWindow': { const x = doc.roofWindows[ref.id], q = x && roofWindowRect(doc, {...x, hidden: false}, levelId); return q ? {d: path(q)} : null; }
         case 'underlay': { const u = get(doc.underlays); return u && !u.hidden ? {d: path(pictureCorners(u)), open: true} : null; }
         case 'dimension': { const x = get(doc.dimensions); return x ? {d: (l => seg(l.a, l.b))(dimensionLine(x)), open: true} : null; }
     }

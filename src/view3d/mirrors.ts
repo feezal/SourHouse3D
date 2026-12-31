@@ -1,8 +1,23 @@
 // Mirrors that show the room: the nearest ones get a real reflection, all others go on shining like metal.
 import {BufferAttribute, BufferGeometry, Group, Matrix4, Vector3, type Mesh} from 'three';
 import {Reflector} from 'three/examples/jsm/objects/Reflector.js';
+import {WEAK} from './weak.ts';
 
 const COUNT = {low: 0, medium: 1, high: 2}, REACH = 9;
+/** A phone's reflection has the shape of its picture and no more pixels than this: a square of 2048 is 200 MB with its samples, more than the whole house. */
+const ROOM = 600_000;
+/** What a mirror has to be sharp enough for. `kept`: a picture somebody looks at closely, and not the screen. */
+export interface Sight { width: number; height: number; kept: boolean }
+
+function sizeFor({width, height, kept}: Sight): [number, number] {
+    if (!WEAK) {
+        const size = Math.min(2048, Math.max(512, height));
+        return [size, size];
+    }
+    // a little finer than the picture, or what stands in the mirror is softer than what stands beside it
+    const k = kept ? 1.25 : Math.min(1, Math.sqrt(ROOM / Math.max(1, width * height)));
+    return [Math.max(256, Math.round(width * k)), Math.max(256, Math.round(height * k))];
+}
 
 interface Face { mesh: Mesh; key: string; centre: Vector3; normal: Vector3; geometry: () => BufferGeometry; matrix: Matrix4 }
 
@@ -16,24 +31,23 @@ export class Mirrors {
         this.#faces = meshes.flatMap(m => faceOf(m) ?? []);
     }
     /** True when other mirrors are near than before. */
-    place(eye: Vector3, quality: keyof typeof COUNT, pixels: number): boolean {
+    place(eye: Vector3, quality: keyof typeof COUNT, sight: Sight): boolean {
         const near = this.#faces.filter(f => f.centre.distanceTo(eye) < REACH && f.normal.dot(eye.clone().sub(f.centre)) > 0)
             .toSorted((a, b) => a.centre.distanceToSquared(eye) - b.centre.distanceToSquared(eye)).slice(0, COUNT[quality]);
-        const keys = new Set(near.map(f => f.key));
+        const [w, h] = sizeFor(sight), keyOf = (f: Face): string => (WEAK ? `${f.key}|${w}|${h}` : f.key), keys = new Set(near.map(keyOf));
         let changed = false;
         for (const [k, r] of this.#shown) if (!keys.has(k)) {
             this.#drop(k, r);
             changed = true;
         }
         for (const f of near) {
-            if (this.#shown.has(f.key)) continue;
-            const size = Math.min(2048, Math.max(512, pixels));
-            const r = new Reflector(f.geometry(), {textureWidth: size, textureHeight: size, clipBias: 0.001, multisample: 4, color: 0xb9bbbb});
+            if (this.#shown.has(keyOf(f))) continue;
+            const r = new Reflector(f.geometry(), {textureWidth: w, textureHeight: h, clipBias: 0.001, multisample: 4, color: 0xb9bbbb});
             r.matrixAutoUpdate = false;
             r.matrix.copy(f.matrix);
             r.raycast = () => {};
             this.group.add(r);
-            this.#shown.set(f.key, r);
+            this.#shown.set(keyOf(f), r);
             changed = true;
         }
         return changed;
@@ -46,6 +60,10 @@ export class Mirrors {
     }
     #clear(): void {
         for (const [k, r] of this.#shown) this.#drop(k, r);
+    }
+    /** Nobody looks: `place` makes them again. */
+    rest(): void {
+        this.#clear();
     }
     dispose(): void {
         this.#clear();

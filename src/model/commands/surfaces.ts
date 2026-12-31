@@ -2,6 +2,7 @@
 import {RAMP_SIDES} from '../../geom/outside.ts';
 import {itemType, slotsOf} from '../../catalog/index.ts';
 import {builtAs, windowPart} from '../../geom/dormer-windows.ts';
+import {HATCH_WHITE, hatchOf, isFolding} from '../../geom/folding-stair.ts';
 import {levelRooms, roomsOfGraph} from '../../geom/rooms.ts';
 import type {LevelRooms} from '../../geom/rooms.ts';
 import {add, leftOf, mul, pointInPolygon} from '../../geom/vec.ts';
@@ -64,6 +65,11 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
         case 'stair': {
             const s = doc.stairs[r.id];
             if (s && part === 'railing') return railingCoat(s);
+            if (s && isFolding(s)) {
+                if (part === 'lid' || part === 'frame') return s.hatch?.[part] ?? {...HATCH_WHITE};
+                if (part === 'fittings') return null;
+                if (part === 'guard' || part === 'handrail') return s.railingColor ? railingCoat(s) : null;
+            }
             return (part === 'risers' ? s?.risers : part === 'structure' ? s?.structure : undefined) ?? s?.treads ?? null;
         }
         case 'dormer': {
@@ -123,7 +129,14 @@ export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
         case 'stair': {
             const s = d.stairs[r.id];
             if (!s) return false;
-            if (part === 'railing') s.railingColor = coatOf(f, 'railing');
+            if (isFolding(s)) {
+                if (part === 'fittings') return false;
+                if (part === 'lid' || part === 'frame') {
+                    s.hatch = {...hatchOf(s), [part]: own()};
+                    return true;
+                }
+            }
+            if (part === 'railing' || (isFolding(s) && (part === 'guard' || part === 'handrail'))) s.railingColor = coatOf(f, 'railing');
             else s[part === 'risers' ? 'risers' : part === 'structure' ? 'structure' : 'treads'] = own();
             return true;
         }

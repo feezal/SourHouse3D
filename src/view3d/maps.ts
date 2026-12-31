@@ -11,8 +11,21 @@ export interface Maps {
     color: Uint8Array;
     /** tangent space; +y towards the picture's top */
     normal?: Uint8Array;
-    /** in the green channel, as three.js wants it */
+    /** two channels; it is in the green one, where three.js looks for it */
     roughness?: Uint8Array;
+    /** Names of the two by their content: a wood in five colours has five pictures, but one relief. */
+    same?: {normal?: string; roughness?: string};
+}
+
+/** Two 32-bit hashes over the pixels. */
+function nameOf(d: Uint8Array): string {
+    let a = 0x9e3779b9, b = 0x41c6ce57;
+    for (let i = 0; i + 1 < d.length; i += 2) {
+        const x = d[i]! | (d[i + 1]! << 8);
+        a = Math.imul(a ^ x, 2654435761);
+        b = Math.imul(b ^ x, 1597334677) ^ (a >>> 15);
+    }
+    return `${d.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
 export function finishMaps(def: MaterialDef, finish: Finish, pxPerMetre: number): Maps | null {
@@ -40,14 +53,14 @@ export function finishMaps(def: MaterialDef, finish: Finish, pxPerMetre: number)
         out.normal = n;
     }
     if (r.roughness8) {
-        const q = new Uint8Array(w * h * 4);
+        const q = new Uint8Array(w * h * 2);
         for (let i = 0; i < w * h; i++) {
-            q[i * 4] = 255;
-            q[i * 4 + 1] = r.roughness8[i]!;
-            q[i * 4 + 2] = 255;
-            q[i * 4 + 3] = 255;
+            q[i * 2] = 255;
+            q[i * 2 + 1] = r.roughness8[i]!;
         }
         out.roughness = q;
     }
+    // width and height belong to it: 4 × 9 is not 6 × 6
+    out.same = {...(out.normal ? {normal: `${w}.${nameOf(out.normal)}`} : {}), ...(out.roughness ? {roughness: `${w}.${nameOf(out.roughness)}`} : {})};
     return out;
 }

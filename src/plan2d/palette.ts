@@ -94,6 +94,8 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .stair .above{stroke:${c.faint};${dash(4, 3)}}
 .p .stair .walk,.p .stair .arrow{stroke:${c.ink};${w(0.9)}}
 .p .stair .cut{stroke:${c.ink};${w(1.3)}}
+.p .stair .hatch{fill:none;stroke:${c.ink};${w(1.1)};${dash(7, 4)}}
+.p .stair .reach{fill:none;stroke:${c.soft};${w(0.9)};${dash(3, 3)}}
 .p .stair .start{fill:${c.paper};stroke:${c.ink};${w(0.9)}}
 .p .zone{stroke:${c.soft};${w(0.8)}}
 .p .zone-border{stroke:${c.soft};stroke-opacity:.35;vector-effect:none;stroke-linejoin:miter}

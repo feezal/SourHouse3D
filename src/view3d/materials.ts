@@ -2,7 +2,7 @@
 // gets its maps when the worker has painted them.
 import {
     Color, DataTexture, DoubleSide, EquirectangularReflectionMapping, FrontSide, LinearFilter, LinearMipmapLinearFilter, MeshPhysicalMaterial, MeshStandardMaterial, NoColorSpace, RGBAFormat,
-    RepeatWrapping, SRGBColorSpace, UnsignedByteType, type Texture,
+    RGFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, type Material, type Texture,
 } from 'three';
 import {rad} from '../geom/vec.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
@@ -30,7 +30,11 @@ export interface Look {
     tone?: number;
 }
 
-interface Painted { color: DataTexture; normal?: DataTexture; roughness?: DataTexture; metres: [number, number] }
+interface Painted { color: DataTexture; normal?: DataTexture; roughness?: DataTexture; metres: [number, number]; /** names of what it shares with other colours */ shares: string[] }
+/** so many finishes nobody wears any more a small machine keeps, in case they come back */
+const SPARE = 6;
+/** For a machine with little memory. `upload`: hands a texture to the graphics card at once; `worn`: all materials that are in the scene. */
+export interface Sparing { upload(t: Texture): void; worn(): Iterable<Material> }
 interface Entry { material: MeshStandardMaterial; used: number; copies: Texture[]; own?: true }
 
 const sorted = (o: Record<string, unknown> | undefined): string => (o ? JSON.stringify(Object.entries(o).toSorted(([a], [b]) => (a < b ? -1 : 1))) : '');
@@ -67,8 +71,12 @@ export class MaterialLibrary {
     #worker: Worker | null = null;
     #onChange: () => void;
     readonly pxPerMetre: number;
+    #sparing: Sparing | null;
+    /** reliefs that several colours have in common */
+    #shared = new Map<string, {texture: DataTexture; users: number}>();
 
-    constructor(onChange: () => void, pxPerMetre = 256) {
+    constructor(onChange: () => void, pxPerMetre = 256, sparing: Sparing | null = null) {
+        this.#sparing = sparing;
         this.#onChange = onChange;
         this.own = new OwnPictures(onChange);
         this.pxPerMetre = pxPerMetre;
@@ -160,7 +168,7 @@ export class MaterialLibrary {
         }
         const list = this.#waiting.get(key);
         if (list) {
-            list.push(entry.material);
+            if (!list.includes(entry.material)) list.push(entry.material);
             return;
         }
         this.#waiting.set(key, [entry.material]);
@@ -196,8 +204,15 @@ export class MaterialLibrary {
         this.#onChange();
     }
     #upload(m: Maps): Painted {
-        const tex = (data: Uint8Array, srgb: boolean): DataTexture => {
-            const t = new DataTexture(data as Uint8Array<ArrayBuffer>, m.width, m.height, RGBAFormat, UnsignedByteType);
+        const shares: string[] = [];
+        const tex = (data: Uint8Array, srgb: boolean, name?: string): DataTexture => {
+            const there = name === undefined ? undefined : this.#shared.get(name);
+            if (name !== undefined) shares.push(name);
+            if (there) {
+                there.users++;
+                return there.texture;
+            }
+            const t = new DataTexture(data as Uint8Array<ArrayBuffer>, m.width, m.height, data.length === m.width * m.height * 2 ? RGFormat : RGBAFormat, UnsignedByteType);
             t.wrapS = t.wrapT = RepeatWrapping;
             t.magFilter = LinearFilter;
             t.minFilter = LinearMipmapLinearFilter;
@@ -207,19 +222,79 @@ export class MaterialLibrary {
             // the picture's top row is the top of the wall
             t.flipY = true;
             t.needsUpdate = true;
+            if (this.#sparing) {
+                this.#sparing.upload(t);
+                // The graphics card has it now, and here it is as large once more. When the card forgets it, it is painted again (`reload`).
+                t.source.data = {data: null, width: m.width, height: m.height};
+                t.source.dataReady = false;
+            }
+            if (name !== undefined) this.#shared.set(name, {texture: t, users: 1});
             return t;
         };
         return {
-            color: tex(m.color, true), metres: m.metres,
-            ...(m.normal ? {normal: tex(m.normal, false)} : {}), ...(m.roughness ? {roughness: tex(m.roughness, false)} : {}),
+            color: tex(m.color, true), metres: m.metres, shares,
+            ...(m.normal ? {normal: tex(m.normal, false, m.same?.normal && `n${m.same.normal}`)} : {}), ...(m.roughness ? {roughness: tex(m.roughness, false, m.same?.roughness && `r${m.same.roughness}`)} : {}),
         };
+    }
+    /** Nobody wears this finish any more. */
+    #letGo(p: Painted): void {
+        const kept = new Set<Texture>();
+        for (const name of p.shares) {
+            const s = this.#shared.get(name);
+            if (!s) continue;
+            if (--s.users > 0) kept.add(s.texture);
+            else this.#shared.delete(name);
+        }
+        for (const t of [p.color, p.normal, p.roughness]) if (t && !kept.has(t)) t.dispose();
+    }
+    /** What was tried and is not in the house any more: on a small machine it goes soon, with its pictures, and is painted again if it comes back. */
+    #thin(sparing: Sparing): void {
+        const old = [...this.#entries].filter(([, e]) => e.used < this.#run);
+        if (old.length <= SPARE) return;
+        // a material may be worn without being asked for in every round, and a copy of it (the lawn, a wall one looks through) has its pictures
+        const worn = new Set<unknown>();
+        for (const m of sparing.worn()) {
+            worn.add(m);
+            for (const k of ['map', 'normalMap', 'roughnessMap'] as const) worn.add((m as MeshStandardMaterial)[k]);
+        }
+        const idle = old.filter(([, e]) => !worn.has(e.material) && !e.copies.some(t => worn.has(t))).toSorted((a, b) => b[1].used - a[1].used);
+        for (const [key, e] of idle.slice(SPARE)) this.#drop(key, e);
+        const used = new Set([...this.#entries.values()].flatMap(e => (e.material.userData.finish ? [paintKey(e.material.userData.finish as Finish)] : [])));
+        for (const [key, p] of this.#painted) {
+            if (used.has(key)) continue;
+            if (p) this.#letGo(p);
+            this.#painted.delete(key);
+        }
+    }
+    #drop(key: string, e: Entry): void {
+        for (const t of e.copies) t.dispose();
+        e.material.dispose();
+        this.#entries.delete(key);
+    }
+    /** The graphics card has forgotten everything (a phone does that to a page in the background). What is not here any more is painted again. */
+    reload(): void {
+        this.own.reload();
+        if (!this.#sparing) return;
+        this.#painted.clear();
+        this.#shared.clear();
+        for (const e of this.#entries.values()) {
+            const finish = e.material.userData.finish as Finish | undefined;
+            if (!finish) continue;
+            for (const t of e.copies.splice(0)) t.dispose();
+            const m = e.material;
+            m.map = m.normalMap = m.roughnessMap = null;
+            m.color.set(finishLook(finish).color);
+            m.needsUpdate = true;
+            this.#paint(finish, e);
+        }
     }
     #dress(entry: Entry, finish: Finish, p: Painted): void {
         const lay = (t: DataTexture | undefined): DataTexture | null => {
             if (!t) return null;
             // a copy shares the pixels on the GPU and has its own laying direction
             const c = t.clone();
-            c.needsUpdate = true;
+            // not `needsUpdate`: that would hand over the pixels themselves once more
+            (c as {version: number}).version = 1;
             c.repeat.set(1 / p.metres[0], 1 / p.metres[1]);
             c.rotation = rad(finish.rotation ?? 0);
             entry.copies.push(c);
@@ -234,6 +309,17 @@ export class MaterialLibrary {
         m.needsUpdate = true;
     }
 
+    /** Bytes of all pictures on the graphics card, with their smaller copies. */
+    get bytes(): number {
+        const all = new Set<Texture>([...this.#painted.values()].flatMap(p => [p?.color, p?.normal, p?.roughness].filter(t => t !== undefined)));
+        for (const t of this.#pictures.values()) all.add(t);
+        let n = this.own.pixels * 4;
+        for (const t of all) {
+            const {width, height} = t.image as {width: number; height: number};
+            n += width * height * (t.format === RGFormat ? 2 : 4);
+        }
+        return n * 4 / 3;
+    }
     /** Between two scene updates: what was not asked for since then may go when it becomes too much. */
     begin(): void {
         this.#run++;
@@ -247,12 +333,11 @@ export class MaterialLibrary {
             this.#entries.delete(key);
         }
         this.own.settle();
+        if (this.#sparing) return this.#thin(this.#sparing);
         const old = [...this.#entries].filter(([, e]) => e.used < this.#run);
         if (old.length < 60) return;
         for (const [key, e] of old.toSorted((a, b) => a[1].used - b[1].used).slice(0, old.length - 30)) {
-            for (const t of e.copies) t.dispose();
-            e.material.dispose();
-            this.#entries.delete(key);
+            this.#drop(key, e);
         }
     }
     dispose(): void {

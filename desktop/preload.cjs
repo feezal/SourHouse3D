@@ -21,6 +21,13 @@ contextBridge.exposeInMainWorld('sourhouseDesktop', {
     about: () => ask('about'),
     noGraphics: () => ask('noGraphics'),
     bye: o => ask('bye', o),
+    onMcp: fn => {
+        hear('mcp')(fn);
+        void ask('mcpReady');
+    },
+    onMcpGone: hear('mcpGone'),
+    mcpAnswer: answer => ask('mcpAnswer', answer),
+    mcp: (what, x) => ask('mcp', what, x),
     onOpen: hear('open'),
     onRun: hear('run'),
     onClosing: hear('closing'),

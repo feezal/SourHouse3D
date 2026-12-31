@@ -3,7 +3,9 @@ import {hangs} from '../geom/hanging.ts';
 import {wallArc} from '../geom/openings.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {planeAt, type RoofCover} from '../geom/roof.ts';
-import {dist, dot, leftOf, lerp, norm, pointInPolygon, sub} from '../geom/vec.ts';
+import {wallCover, wallsToRoof} from '../geom/wall-tops.ts';
+import {roomsFound} from '../build/walls.ts';
+import {dist, dot, leftOf, lerp, norm, sub} from '../geom/vec.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
 import type {Finish, HomeDoc, Id, Level, Pt, Wall} from '../model/types.ts';
 
@@ -39,18 +41,15 @@ export interface WallPiece {
     start?: Id;
     end?: Id;
 }
-export function wallPieces(doc: HomeDoc, level: Level, cover: RoofCover): WallPiece[] {
-    const {sides, outer} = levelRooms(doc, level.id), out: WallPiece[] = [];
-    const openRooms = onLevel(doc.rooms, level.id).filter(r => r.auto && r.openCeiling);
+export function wallPieces(doc: HomeDoc, level: Level): WallPiece[] {
+    const {outer} = levelRooms(doc, level.id), out: WallPiece[] = [], rooms = roomsFound({doc}, level.id);
+    const toRoof = wallsToRoof(doc, level, i => rooms[i]?.openCeiling === true);
     for (const wall of onLevel(doc.walls, level.id)) {
         const length = dist(wall.a, wall.b);
         // there a wall always stands on the floor: one that hangs goes as a piece with its mesh (sh3d-export.ts)
         if (wall.hidden || length < 1e-3 || hangs(wall)) continue;
-        const o = outer.get(wall.id), s = sides.get(wall.id), n = leftOf(norm(sub(wall.b, wall.a))), mid = lerp(wall.a, wall.b, 0.5);
-        const beside = (sign: number): Pt => ({x: mid.x + n.x * sign * (wall.thickness / 2 + 0.05), y: mid.y + n.y * sign * (wall.thickness / 2 + 0.05)});
-        // like in build/walls.ts: a wall between two rooms with a ceiling stops at that ceiling, all others go up to the roof
-        const raise = !s || s.left < 0 || s.right < 0 || openRooms.some(r => pointInPolygon(beside(1), r.polygon) || pointInPolygon(beside(-1), r.polygon));
-        const line = topOf(wall, level, wall.toRoof === false || wallArc(wall) ? null : cover, raise);
+        const o = outer.get(wall.id);
+        const line = topOf(wall, level, wall.toRoof === false || wallArc(wall) ? null : wallCover(doc, wall).cover, toRoof.has(wall.id));
         const finish = {
             left: wall.finishLeft ?? (o?.left ? DEFAULTS.wallOutside : DEFAULTS.wallInside), right: wall.finishRight ?? (o?.right ? DEFAULTS.wallOutside : DEFAULTS.wallInside),
         };

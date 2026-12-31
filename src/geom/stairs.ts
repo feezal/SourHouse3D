@@ -6,6 +6,7 @@
 import type {HomeDoc, Pt, Stair, StairPreset, StairSegment} from '../model/types.ts';
 import type {Text} from '../catalog/types.ts';
 import {floorToFloor, levelAbove, levelOf} from '../model/doc.ts';
+import {clearOf, foldingFacts, foldingSymbol, isFolding, layoutFolding, reachFor, FOLDING, atHatch, hatchPlace, turnHatch} from './folding-stair.ts';
 import {roofCover} from './roof.ts';
 import {EPS, add, area, centroid, cross, dist, dot, lerp, mul, norm, pointInPolygon, pt, r4, rad, rotate, sub} from './vec.ts';
 
@@ -28,7 +29,9 @@ export interface StairStep {
     /** where the front edge meets the stair's left and right edge: lengths along StairLayout.left / right */
     at: [number, number];
 }
-export type StairHint = 'rise' | 'rule' | 'going' | 'width' | 'winder' | 'uneven' | 'long' | 'headroom';
+export type StairHint = 'rise' | 'rule' | 'going' | 'width' | 'winder' | 'uneven' | 'long' | 'headroom'
+    /** of a folding attic stair */
+    | 'ladder-wall' | 'ladder-door' | 'ladder-head' | 'ladder-angle' | 'no-attic';
 export interface StairFacts {
     /** number of rises; the last one arrives on the upper floor, so there is one tread less */
     steps: number;
@@ -54,6 +57,8 @@ export interface StairLayout {
     left: Pt[];
     right: Pt[];
     outline: Pt[];
+    /** the opening in the ceiling, of a folding attic stair; its `steps` are empty as long as it is folded up */
+    hatch?: Pt[];
     facts: StairFacts;
     /** where one stands after the last rise, and the direction there (like Stair.rotation) */
     end: {x: number; y: number; rotation: number};
@@ -70,6 +75,11 @@ export const stairHintText: Record<StairHint, Text> = {
     uneven: {de: 'Auftritte in den Läufen verschieden', en: 'Goings differ between the flights'},
     long: {de: 'Mehr als 18 Stufen ohne Podest', en: 'More than 18 steps without a landing'},
     headroom: {de: 'Kopfhöhe unter 2,00 m', en: 'Headroom below 2.00 m'},
+    'ladder-wall': {de: 'Luke oder Leiter trifft auf eine Wand', en: 'The hatch or the ladder runs into a wall'},
+    'ladder-door': {de: 'Die Leiter steht vor einer Tür', en: 'The ladder stands before a door'},
+    'ladder-head': {de: 'Über dem Ausstieg weniger als 1,80 m Höhe', en: 'Less than 1.80 m above where one gets off'},
+    'ladder-angle': {de: 'Leiter steiler als 75° oder flacher als 56°', en: 'Ladder steeper than 75° or flatter than 56°'},
+    'no-attic': {de: 'Darüber gibt es kein Geschoss', en: 'There is no storey above'},
 };
 
 export const stairRises = (rise: number, steps?: number): number =>
@@ -211,8 +221,9 @@ function innerAt(z: Zone, s: number): number {
 
 interface Edge { s: number; left: number; right: number }
 
-/** Lay a stair out that climbs `rise` metres. */
-export function layoutStair(stair: Stair, rise: number): StairLayout {
+/** Lay a stair out that climbs `rise` metres. `clear`: the height under the ceiling, where a folding stair hangs. */
+export function layoutStair(stair: Stair, rise: number, clear?: number): StairLayout {
+    if (isFolding(stair)) return layoutFolding(stair, rise, clear);
     const total = Math.max(0.1, stair.rise ?? rise), w = Math.max(0.2, stair.width);
     const {list, end} = pieces(stair);
     if (!list.length) list.push({seg: {type: 'flight', length: 0}, s0: 0, s1: 0, centre: [pt(0, 0)], left: [pt(-w / 2, 0)], right: [pt(w / 2, 0)]});
@@ -357,13 +368,13 @@ export function layoutStair(stair: Stair, rise: number): StairLayout {
         end: {x: e.x, y: e.y, rotation: (((stair.rotation + end.angle) % 360) + 360) % 360}, rise: total,
     };
 }
-const layouts = new WeakMap<Stair, {rise: number; layout: StairLayout}>();
+const layouts = new WeakMap<Stair, {rise: number; clear: number; layout: StairLayout}>();
 /** The layout of a stair of the document, kept as long as nothing about it changes (documents are immutable). */
 export function stairLayoutOf(doc: HomeDoc, stair: Stair): StairLayout {
-    const rise = floorToFloor(doc, stair.levelId), known = layouts.get(stair);
-    if (known?.rise === rise) return known.layout;
-    const layout = layoutStair(stair, rise);
-    if (Object.isFrozen(stair)) layouts.set(stair, {rise, layout});
+    const rise = floorToFloor(doc, stair.levelId), clear = isFolding(stair) ? clearOf(doc, stair.levelId) : 0, known = layouts.get(stair);
+    if (known?.rise === rise && known.clear === clear) return known.layout;
+    const layout = layoutStair(stair, rise, clear);
+    if (Object.isFrozen(stair)) layouts.set(stair, {rise, clear, layout});
     return layout;
 }
 /** The direction an arc given as a polyline starts in: its first chord turned back by half a step. */
@@ -418,15 +429,16 @@ function tail(path: Pt[], from: Pt): Pt[] {
 export interface StairLine {
     /**
      * outline: closed. step: a front edge. walk: the walking line, `arrow` at its end, starts at the first step.
-     * cut: the break line where the plan cuts the stair. Lines with `above` lie over the cut: draw them dashed or faint.
+     * cut: the break line where the plan cuts the stair. hatch: the opening in the ceiling overhead; reach: where its ladder will stand. Lines with `above` lie over the cut: draw them dashed or faint.
      */
-    style: 'outline' | 'step' | 'walk' | 'cut' | 'arrow';
+    style: 'outline' | 'step' | 'walk' | 'cut' | 'arrow' | 'hatch' | 'reach';
     points: Pt[];
     closed?: boolean;
     above?: boolean;
 }
 /** The symbol in the plan. `cut`: the height at which the plan cuts the stair; null shows all of it (seen from above). */
 export function stairSymbol(layout: StairLayout, cut: number | null = 1.1): StairLine[] {
+    if (layout.hatch) return foldingSymbol(layout, cut === null);
     const out: StairLine[] = [{style: 'outline', points: layout.outline, closed: true}];
     const at = cut === null ? layout.steps.length : layout.steps.findIndex(s => s.z > cut);
     const k = at < 0 ? layout.steps.length : at;
@@ -454,6 +466,8 @@ export function stairSymbol(layout: StairLayout, cut: number | null = 1.1): Stai
 export function stairHoleOf(doc: HomeDoc, stair: Stair): Pt[] | null {
     const from = levelOf(doc, stair.levelId), to = levelAbove(doc, stair.levelId);
     if (!from || !to || stair.cutsFloor === false) return null;
+    // the lid lies in it when it is folded up
+    if (isFolding(stair)) return stairLayoutOf(doc, stair).hatch!;
     const rise = to.elevation - from.elevation;
     // the ceiling hangs at the level's clear height; what is between it and the floor above is the slab
     return stairHole(stairLayoutOf(doc, stair), rise, Math.max(0, rise - from.height));
@@ -463,6 +477,8 @@ export function stairHoleOf(doc: HomeDoc, stair: Stair): Pt[] | null {
  * null: nothing above it.
  */
 export function stairHeadroom(doc: HomeDoc, stair: Stair): {height: number; at: Pt} | null {
+    // one stands on the ladder with the head in the hatch: what counts is over its end (stairFactsOf)
+    if (isFolding(stair)) return null;
     const from = levelOf(doc, stair.levelId), to = levelAbove(doc, stair.levelId);
     if (!from) return null;
     const layout = stairLayoutOf(doc, stair), hole = stairHoleOf(doc, stair);
@@ -485,13 +501,17 @@ export function stairHeadroom(doc: HomeDoc, stair: Stair): {height: number; at: 
 }
 /** The facts of a stair where it stands: with the headroom among the hints. */
 export function stairFactsOf(doc: HomeDoc, stair: Stair): StairFacts & {headroom: number | null} {
+    if (isFolding(stair)) {
+        const layout = stairLayoutOf(doc, stair), {hints, headroom} = foldingFacts(doc, stair, layout);
+        return {...layout.facts, hints, headroom};
+    }
     const f = stairLayoutOf(doc, stair).facts, headroom = stairHeadroom(doc, stair)?.height ?? null;
     if (headroom === null || headroom >= STAIR.headroom - 5e-3) return {...f, headroom};
     return {...f, headroom, hints: [...f.hints, 'headroom'], rating: f.rating === 'good' ? 'fair' : f.rating};
 }
 /** Another number of steps that would be comfortable in the same length, for a one-click offer; null when there is none. */
 export function betterSteps(doc: HomeDoc, stair: Stair): number | null {
-    return betterStepsFor(stair, floorToFloor(doc, stair.levelId));
+    return isFolding(stair) ? null : betterStepsFor(stair, floorToFloor(doc, stair.levelId));
 }
 /** The same for a stair that does not stand yet: a new one starts with the number it would recommend. */
 export function betterStepsFor(stair: Stair, rise: number): number | null {
@@ -583,7 +603,8 @@ export const stripLeast = (s: Pick<StairStrip, 'bottom' | 'top' | 'width'>): num
 const onAxis = (s: StairStrip): {d: Pt; r: Pt} => ({d: rotate(pt(0, -1), s.rotation), r: rotate(pt(1, 0), s.rotation)});
 
 /** null: this stair is no single rectangle. */
-export function stairStrip(stair: Pick<Stair, 'x' | 'y' | 'rotation' | 'width' | 'segments'>): StairStrip | null {
+export function stairStrip(stair: Pick<Stair, 'x' | 'y' | 'rotation' | 'width' | 'segments'> & {preset?: StairPreset}): StairStrip | null {
+    if (stair.preset === 'folding') return null;
     const list = [...stair.segments], w = stair.width;
     const end = (s: StairSegment | undefined): StairEnd | null =>
         s?.type === 'turn' && s.steps === 'winder' && s.radius < 1e-6 && Math.abs(Math.abs(s.angle) - 90) < 1e-6 ? (s.angle < 0 ? 'left' : 'right') : null;
@@ -624,8 +645,9 @@ export function resizeStrip(s: StairStrip, axis: 'length' | 'width', value: numb
     const by = axis === 'length' ? mul(d, ((s.length - v) * (hold + 1)) / 2) : mul(r, ((s.width - v) * hold) / 2);
     return {...s, [axis]: v, start: add(s.start, by)};
 }
-/** The mirror image: a rectangle stays where it is and is climbed from its other side, any other stair turns the other way. */
+/** The mirror image: a rectangle stays where it is and is climbed from its other side, any other stair turns the other way. A folding one hangs from its other end. */
 export function flipStair(stair: Stair): Partial<Stair> {
+    if (isFolding(stair)) return atHatch(turnHatch(hatchPlace(stair)), stair.hatch);
     const s = stairStrip(stair), other: Record<StairEnd, StairEnd> = {left: 'right', straight: 'straight', right: 'left'};
     return s && cornersOf(s) ? stripStair({...s, bottom: other[s.bottom], top: other[s.top]}) : {segments: mirrorSegments(stair.segments)};
 }
@@ -686,7 +708,11 @@ export const stairPresets: StairPresetSpec[] = [
         return [turn(Math.min(330, (t * STAIR.goingMin * 180) / Math.PI / (radius + 0.62 * width)), radius, 'winder')];
     }},
 ];
-export const stairPreset = (id: StairPreset): StairPresetSpec | undefined => stairPresets.find(p => p.id === id);
+/** Not one of the forms a stair can be changed into: it hangs in the ceiling and is no way to live with. */
+export const foldingPreset: StairPresetSpec = {
+    id: 'folding', name: {de: 'Bodentreppe', en: 'Folding attic stair'}, width: FOLDING.width, mirrors: false, segments: rise => [flight(reachFor(FOLDING.angle, rise - 0.25))],
+};
+export const stairPreset = (id: StairPreset): StairPresetSpec | undefined => (id === 'folding' ? foldingPreset : stairPresets.find(p => p.id === id));
 export const mirrorSegments = (segments: readonly StairSegment[]): StairSegment[] =>
     segments.map(s => (s.type === 'turn' ? {...s, angle: -s.angle} : {...s}));
 /** The outline's area, e.g. for lists. */

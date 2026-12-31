@@ -30,6 +30,10 @@ houses, conversations, installed models and the assistant's key are those of the
 - An address without HTTPS is taken only in your own network. macOS asks once whether SourHouse3D may reach devices there; without that the server is "not reachable" (*System Settings → Privacy & Security → Local Network*).
 - A provider that only knows passkeys may not work in this window: passkeys belong to browsers.
 
+## Your own AI program
+
+*File → Your own AI program …* lets Claude, ChatGPT, LM Studio and others work on the open house, without an API key: [mcp.md](mcp.md).
+
 ## 3D without a graphics card
 
 If there is no usable graphics card, the application says so and offers to compute the picture itself, which is slow. *Help → Compute 3D without the graphics card* turns that on and off again. Otherwise it shows the plan only.
@@ -82,6 +86,22 @@ How it holds together:
 - **Files are numbers for the page.** Only what somebody has chosen, dropped or opened with the program gets one.
 - **The menus are the actions of the page** (`src/desktop/menu.ts` only sorts them). A new action appears by itself.
 - What Electron can do and this program does not need is turned off in the binary (`electronFuses`). So the packed application cannot be driven by Playwright's Electron support; `desktop/test/packed.e2e.ts` uses Chromium's own door.
+
+### A program of the person's own (MCP)
+
+`desktop/main/mcp.mjs` is the door, the MCP server behind it runs in the page (`src/mcp/`), and `src/mcp/contract.ts` says what goes to and fro.
+
+- **The door** listens on 127.0.0.1 only, and only when it is switched on. In this order it looks at `Host` (a name bent to this computer), `Origin` (a web page), the path, the key, the method, the size, and how many ask at the same
+  time. A key is 32 random bytes; `mcp.json` in the application's folder has its SHA-256. The page never sees it, and nothing writes it to a log.
+- **The port** is the first free one from 28350 on, and stays from then on, because it stands in the settings of other programs. If somebody else has it, the application waits for it, and moves only when the person says so.
+- **What cannot be answered** (the page is loading, the application is closing, 55 seconds are over) is said in words the model can read.
+- **A window nobody sees.** Chromium slows it down: timers once a second or less, no frames. The 3D picture comes all the same, because it is drawn when it is asked for and not with the frames. While a request runs, and three seconds
+  longer, the slowing down is lifted (`awake` in `index.mjs`); not all the time: a minimised window with the house in 3D would go on drawing as if it were seen.
+- **The go-between** `desktop/mcp/sourhouse3d-mcp.mjs`, one file without packages, passes on for programs that can only start a command. It finds the port in `mcp.json`, and remembers the list of tools, so that a program that was started
+  before SourHouse3D has them all the same. The application lays it into its folder whenever the door opens.
+- **`SourHouse3D-<version>.mcpb`** (`desktop/scripts/mcpb.mjs`) is a zip of the go-between and a manifest, in an [open format](https://github.com/modelcontextprotocol/mcpb). It is packed into the application, and laid beside the files for
+  Linux for the release.
+- **The forms for the settings of other programs** are in `src/desktop/mcp-setups.ts`, each with where it is documented. They change; look there first when one no longer works.
 
 **Icon.** All icons are made from one file, `desktop/build/icon.png` (1024 × 1024, transparent, the motif on its tile without room around it). Replace it and run `node desktop/scripts/icons.mjs`; packing does that by itself.
 It writes the sizes and formats of all three systems to `desktop/made/`, and the icons of the files: a sheet of paper with the motif on it for `.sourhouse`, one with a chair for `.sourmodel`.

@@ -8,7 +8,7 @@ import {boxAround, hull, isSmall, meansMiddle, placeChips, standHandles, type Ch
 import type {OverlayShape} from '../tools/types.ts';
 
 interface S { x: number; y: number }
-export interface Target { id: string; x: number; y: number; /** half size to hit */ rx: number; ry: number; button: boolean; /** the middle of the narrow thing it stands beside */ middle?: S }
+export interface Target { id: string; x: number; y: number; /** half size to hit */ rx: number; ry: number; button: boolean; /** the middle of the narrow thing it stands beside */ middle?: S; /** how much higher than it is it is drawn */ lift?: number }
 
 export class Projector {
     readonly camera: PerspectiveCamera;
@@ -16,16 +16,19 @@ export class Projector {
     readonly height: number;
     /** absolute elevation of the current level's floor as shown */
     readonly base: number;
+    /** for a thing that is cut while the storeys are lifted apart: how much higher than `base` says what is drawn at an elevation */
+    readonly raise: ((elevation: number) => number) | null;
     #near: number;
-    constructor(camera: PerspectiveCamera, width: number, height: number, base: number) {
+    constructor(camera: PerspectiveCamera, width: number, height: number, base: number, raise: ((elevation: number) => number) | null = null) {
         this.camera = camera;
         this.width = width;
         this.height = height;
         this.base = base;
+        this.raise = raise;
         this.#near = Math.max(0.05, camera.near);
     }
     view(p: Pt, elevation: number): Vector3 {
-        return new Vector3(p.x, this.base + elevation, p.y).applyMatrix4(this.camera.matrixWorldInverse);
+        return new Vector3(p.x, this.base + elevation + (this.raise?.(elevation) ?? 0), p.y).applyMatrix4(this.camera.matrixWorldInverse);
     }
     screen(v: Vector3): S {
         const q = v.clone().applyMatrix4(this.camera.projectionMatrix);
@@ -177,7 +180,7 @@ export function drawOverlay(shapes: readonly OverlayShape[], pr: Projector, hot:
                 const at = stood.get(s.id);
                 if (!at) break;
                 const {p} = at;
-                targets.push({id: s.id, x: p.x, y: p.y, rx: small ? 10 : reach, ry: small ? 10 : reach, button: false, ...(at.middle ? {middle: at.middle} : {})});
+                targets.push({id: s.id, x: p.x, y: p.y, rx: small ? 10 : reach, ry: small ? 10 : reach, button: false, ...(pr.raise ? {lift: pr.raise(e)} : {}), ...(at.middle ? {middle: at.middle} : {})});
                 late.push(handle(s, p, pr, e, s.id === hot, small ? 0.72 : 1));
                 break;
             }

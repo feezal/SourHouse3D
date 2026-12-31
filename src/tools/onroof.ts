@@ -1,9 +1,10 @@
 // Dormers and roof windows: they ride on the slope under the pointer as doors do on walls.
-import {dormerLimit, dormerPitch, roofFaces} from '../geom/roof.ts';
+import {roofCuts, storeyAt, windowStorey} from '../geom/roof-storeys.ts';
+import {dormerLimit, dormerPitch, planeAt, roofFaces, squareShift} from '../geom/roof.ts';
 import {add, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
-import {newId} from '../model/doc.ts';
-import type {Dormer, DormerKind, HomeDoc, Id, Pt, Roof} from '../model/types.ts';
+import {levelOf, newId} from '../model/doc.ts';
+import type {Dormer, DormerKind, HomeDoc, Id, Pt, Roof, RoofWindow} from '../model/types.ts';
 import {BaseTool, atHeight, say} from './base.ts';
 import {otherStoreysOpenings} from './opening.ts';
 import {snapValue, type Mark, type Word} from './snap.ts';
@@ -28,17 +29,21 @@ function overEaves(doc: HomeDoc, p: Pt): Pt {
     return best;
 }
 
-/** The slope under a plan point: which edge it rises from, how far along that edge and how far in from it. */
+/** The slope under a plan point, of roofs that run into each other the one that is seen there: which edge it rises from, how far along that edge and how far in from it. */
 export function slopeAt(doc: HomeDoc, p: Pt): Slope | null {
+    let best: Slope | null = null, high = -Infinity;
     for (const roof of Object.values(doc.roofs)) {
         if (roof.hidden) continue;
-        const face = roofFaces(roof, 0).find(f => f.edge >= 0 && pointInPolygon(p, f.polygon));
-        const a = face && roof.footprint[face.edge], b = face && roof.footprint[(face.edge + 1) % roof.footprint.length];
-        if (!face || !a || !b) continue;
+        const face = roofFaces(roof, levelOf(doc, roof.levelId)?.elevation ?? 0).find(f => pointInPolygon(p, f.polygon)), z = face ? planeAt(face.plane, p) : -Infinity;
+        if (!face || z <= high) continue;
+        [best, high] = [null, z];
+        // a flat top is none
+        const a = roof.footprint[face.edge], b = face.edge >= 0 && roof.footprint[(face.edge + 1) % roof.footprint.length];
+        if (!a || !b) continue;
         const d = norm(sub(b, a)), v = sub(p, a), n = leftOf(d), inward = dot(v, n) >= 0 ? n : mul(n, -1);
-        return {roof, edge: face.edge, a, d, inward, length: dist(a, b), pitch: roof.edges[face.edge]?.pitch ?? 38, along: dot(v, d), up: dot(v, inward)};
+        best = {roof, edge: face.edge, a, d, inward, length: dist(a, b), pitch: roof.edges[face.edge]?.pitch ?? 38, along: dot(v, d), up: dot(v, inward)};
     }
-    return null;
+    return best;
 }
 
 /** The middle of the slope, in line with others on it, the same way from the other end, over windows below. */
@@ -67,10 +72,14 @@ abstract class OnRoofTool extends BaseTool {
     /** a slope, but too short for it */
     #narrow = false;
 
+    readonly onRoofs = true;
     protected abstract readonly standard: number;
     protected abstract put(d: HomeDoc, s: Slope & {width: number}): void;
     /** how far it reaches up the slope, on the plan */
     protected abstract depth(s: Slope): number;
+    /** more to type than its place along the eaves and its width; true: it was that */
+    protected fields(): HudField[] { return []; }
+    protected type(_id: string, _v: number): boolean { return false; }
     protected abstract ref(id: Id): {kind: 'dormer' | 'roofWindow'; id: Id};
 
     protected override start(): void {
@@ -137,12 +146,13 @@ abstract class OnRoofTool extends BaseTool {
         const fields: HudField[] = [
             {id: 'along', label: t('hud.along'), value: s.along - s.width / 2, unit: 'm', fixed: this.#typed !== undefined},
             {id: 'width', label: t('hud.width'), value: s.width, unit: 'm', fixed: this.#width !== undefined},
+            ...this.fields(),
         ];
         return {
             fields, note: say(this.#word),
             set: (id, v) => {
                 if (id === 'width') this.#width = Math.max(0.3, v);
-                else this.#typed = v;
+                else if (!this.type(id, v)) this.#typed = v;
                 this.#update();
             },
             done: () => this.#place(false),
@@ -151,12 +161,13 @@ abstract class OnRoofTool extends BaseTool {
     override overlay(): OverlayShape[] {
         const s = this.at;
         if (!s) return [];
-        const on = (x: number) => add(s.a, mul(s.d, x)), h = s.width / 2;
+        const on = (x: number) => add(s.a, mul(s.d, x)), h = s.width / 2, {doc} = this.editor.store;
+        const eave = s.roof.eave + (levelOf(doc, s.roof.levelId)?.elevation ?? 0) - (levelOf(doc, this.levelId)?.elevation ?? 0);
         // the thing itself lies above the storey that is drawn: its place on the plan
         const c = [s.along - h, s.along + h].map(on), into = (p: Pt) => add(p, mul(s.inward, s.up + this.depth(s)));
         const box: OverlayShape = {type: 'line', points: [add(c[0]!, mul(s.inward, s.up)), add(c[1]!, mul(s.inward, s.up)), into(c[1]!), into(c[0]!)], closed: true, style: 'accent', width: 1.5, view: '2d'};
         return [box, ...([[0, s.along - h], [s.along + h, s.length]] as const).flatMap(([a, b]) => b - a > 0.02
-            ? [{type: 'dimension' as const, a: on(a), b: on(b), offset: 0.3, style: 'measure' as const, elevation: s.roof.eave}] : [])];
+            ? [{type: 'dimension' as const, a: on(a), b: on(b), offset: 0.3, style: 'measure' as const, elevation: eave}] : [])];
     }
 }
 
@@ -187,15 +198,48 @@ export class DormerTool extends OnRoofTool {
     }
 }
 
+/** What is sold: width by height along the slope. */
+export const WINDOW_SIZES = [[0.55, 0.78], [0.78, 0.98], [0.78, 1.18], [0.78, 1.4], [0.94, 1.18], [1.14, 1.18]] as const;
+export const ROOF_HATCH_SIZES = [[0.45, 0.55], [0.45, 0.73], [0.5, 0.75], [0.6, 0.6], [0.6, 0.9]] as const;
+
 export class RoofWindowTool extends OnRoofTool {
     readonly id = 'roofwindow';
     readonly builds = true;
     readonly shows = 'house';
-    protected readonly standard = 0.78;
+    /** typed, above the floor its roof belongs to, as it is stored */
+    #sill: number | undefined;
+    get #hatch(): boolean { return (this.options as {type?: string} | undefined)?.type === 'hatch'; }
+    get #height(): number { return this.#hatch ? 0.73 : 1.4; }
+    protected get standard(): number { return this.#hatch ? 0.45 : 0.78; }
     protected ref(id: Id) { return {kind: 'roofWindow' as const, id}; }
-    protected depth(s: Slope): number { return 1.4 * Math.cos(s.pitch * Math.PI / 180); }
+    protected depth(s: Slope): number { return this.#height * Math.cos(s.pitch * Math.PI / 180); }
+    protected override reset(): void {
+        super.reset();
+        this.#sill = undefined;
+    }
+    #now(): RoofWindow | undefined { return this.live.on ? this.editor.store.doc.roofWindows[this.newId] : undefined; }
+    /** How much higher than the roof's own floor the one is that the sill is told above. */
+    #floor(): number {
+        const x = this.#now();
+        return (x && windowStorey(this.editor.store.doc, x)?.up) ?? 0;
+    }
+    protected override fields(): HudField[] {
+        const x = this.#now();
+        return x ? [{id: 'sill', label: t('measure.sill'), value: x.sill - this.#floor(), unit: 'm', fixed: this.#sill !== undefined}] : [];
+    }
+    protected override type(id: string, v: number): boolean {
+        if (id === 'sill') this.#sill = round(Math.max(0, v) + this.#floor());
+        return id === 'sill';
+    }
     protected put(d: HomeDoc, s: Slope & {width: number}): void {
-        const sill = round(s.roof.eave + s.up * Math.tan(s.pitch * Math.PI / 180), 0.05);
-        d.roofWindows[this.newId] = {id: this.newId, roofId: s.roof.id, edge: s.edge, along: round(s.along), sill, width: s.width, height: 1.4};
+        const m = Math.tan(s.pitch * Math.PI / 180), {roof} = s, {doc} = this.editor.store, own = levelOf(doc, roof.levelId)?.elevation ?? 0;
+        const wish = roof.eave + (s.up + squareShift(roof.thickness, m)) * m, cuts = roofCuts(doc).get(roof.id) ?? [];
+        // whoever works on the plan of the attic means a window of the attic, also where the slope is lower
+        const plan = this.last?.view !== '3d' && cuts.some(c => c.levelId === this.levelId) ? this.levelId : null;
+        const floor = (levelOf(doc, plan ?? storeyAt(roof.levelId, cuts, own + wish + this.#height * Math.sin(s.pitch * Math.PI / 180) / 2))?.elevation ?? own) - own;
+        const sill = this.#sill ?? round(floor + round(plan ? Math.max(0, wish - floor) : wish - floor, 0.05));
+        d.roofWindows[this.newId] = {
+            id: this.newId, roofId: roof.id, edge: s.edge, along: round(s.along), sill: Math.max(0, sill), width: s.width, height: this.#height, reveal: 'square', ...(this.#hatch ? {type: 'hatch' as const} : {}),
+        };
     }
 }

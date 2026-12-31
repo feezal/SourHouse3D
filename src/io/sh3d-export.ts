@@ -13,7 +13,6 @@ import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
-import {roofCover} from '../geom/roof.ts';
 import {stairHoleOf} from '../geom/stairs.ts';
 import {dist, rad} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
@@ -182,7 +181,7 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
     const drives = groundRoofs(doc), furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
 
     for (const [index, level] of doc.levels.entries()) {
-        for (const w of wallPieces(doc, level, roofCover(doc, level.id))) {
+        for (const w of wallPieces(doc, level)) {
             walls.push(el('wall', {
                 id: w.id, level: level.id, wallAtStart: w.start, wallAtEnd: w.end, xStart: cm(w.a.x), yStart: cm(w.a.y), xEnd: cm(w.b.x), yEnd: cm(w.b.y),
                 height: cm(w.ha), heightAtEnd: Math.abs(w.ha - w.hb) > 5e-5 ? cm(w.hb) : undefined, thickness: cm(w.wall.thickness),

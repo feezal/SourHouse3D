@@ -2,6 +2,56 @@
 
 What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
 
+## 1.0.0-beta.0 (2026-12-31)
+
+The first beta: walls, storeys, real roofs with sloped ceilings, stairs, furniture and the garden, exact enough for a plan to scale and quick enough to have a house standing in a minute.
+It is believed to be ready for everybody, and wants to be tried. The file format may still change: keep an exported copy of what you care about.
+[Install it](README.md#install-it) · [Auf Deutsch](README.de.md)
+
+New since the last development version:
+
+- **Your own AI program works on the open house (desktop application):** Claude, ChatGPT, LM Studio with a local model and others can read, build and look, without an API key. Under *File → Your own AI program …* you switch it on, add a
+  program and copy its finished set-up; for Claude Desktop there is a package to double-click. It is off until then, answers only on your computer and only with a key, and for each program you say whether it may change the house. Every
+  change is one step that *Undo* takes back. [How it works](docs/mcp.md)
+- **3D mouse:** a controller with a cap that is pushed, lifted, tilted and twisted moves the house in 3D with one hand while the other one draws, pulls or selects. The harder the push, the faster it goes, and slower the nearer one is. On foot it
+  walks, sidesteps, turns and looks up and down; in the plan alone it moves and zooms the drawing. Its two buttons show the house, and begin and end the walk. Speed, each direction and the buttons can be changed: menu "⋮" at the top right → *3D mouse*,
+  which is there once the browser has seen one (move the cap or press a button once). It needs a browser that shows it as a gamepad with six axes, and usually the driver of its maker.
+- **Walls in the way sink in steps:** a new button in the storey bar, beside the one for the furniture, shows the walls at full height, lowers those between you and the rooms by half (to 1.20 m), or down to the floor as before; Shift+W does the
+  same. *Ansicht → Wände* has the same steps, *Volle Höhe*, *Halb abgesenkt* and *Ganz abgesenkt* (this was *Automatisch*), and still *Alle geschnitten*. With the whole house closed the button opens the storey as well. What hangs on a wall
+  goes with it as soon as most of it would hang in the air.
+- **Walls before rooms drawn by hand** give way like all others. Before, they stayed up while their neighbours sank, for example in an imported house.
+- **Folding attic stair:** *Treppe → Bodentreppe* hangs a hatch into the ceiling, in the middle of a hallway by itself, and the opening above comes with it. A button folds the ladder out onto the floor or up into the ceiling, and one sees it move.
+  The size of the hatch, the angle of the ladder and the distances are typed as everywhere; a handrail, a guard rail round the hatch, and the materials of ladder, lid and frame can be chosen. On foot one climbs it when it is out and walks under it
+  when it is up. The panel says when the ladder meets a wall, stands before a door, or ends where there is too little headroom.
+- **Roof windows in the attic:** a window in a roof that belongs to the storey below is now drawn, taken and measured on the plan of the attic too, and its sill counts from the floor there. Where roofs run into each other it goes into the one that is on top.
+  The panel has its usual sizes, how far it is open, and how the opening goes through the roof; new ones go square through the slope, those of older houses stay as they were.
+- **Roof windows from inside:** the sloped ceiling of a room was closed where a roof window is. Now one sees out, and the light comes in.
+- **Dachluke:** a small hatch of sheet metal with one pane for a cold attic, hinged at the top, on the left or on the right.
+- **Assistant, attics:** it can hang, change, open and close attic stairs, and change roof windows that are there.
+- **Walls under a roof:** inner walls no longer run up through the storey above when a room beside them is not closed or a thin facing stands before them.
+- **Dormers close to the facade:** the outer wall ends below the windows as a parapet instead of standing behind the panes.
+- **Assistant:** a wall it gives a height is cut by the roof and does not stick out of the tiles; one that is meant to (a fire wall) still can, and it is told where and by how much. It can paint the part of a long wall
+  that belongs to one room, says when a room is lost because a wall was taken away or moved, and can name the walls it draws.
+- **Storeys lifted apart:** a roof that lies over several storeys is cut level at the floor of each of them, like a model in layers. The eaves with gutters, dormer fronts and windows stay with the storey they belong to, the top goes
+  up with the attic, and high gable walls are cut in the same way. Chimney, aerial, solar panels and roof windows stay whole and go with the piece they are on. So one looks into every storey. A low roof beside the house stays
+  as it is. Handles, measures and the pointer fit each piece.
+- **The assistant on a phone, once more:** a long conversation about a large house needs much less memory. The patterns of the finishes are kept once instead of twice and share their relief, reflections are no finer
+  than the screen can show, what is said goes out in pieces instead of as one long text, and while the chat is in front the 3D view gives back what only its next picture needs. Should the page be loaded anew all
+  the same in the middle of an answer, the answer goes on as before, and now it says so. The time shown under an answer counts all its stretches, without the pauses.
+- **A long conversation opens lighter:** of the assistant's pictures only those on the screen and near it are read, as small ones; a tap shows one in full as before. When a phone has loaded the page anew by itself soon after
+  its start, it begins with the conversation alone and says so: nothing goes on by itself, and 3D is built when it is tapped. An answer that was cut off that way goes on by itself once, not three times.
+- **3D after a pause:** when the graphics card had forgotten the pictures of a page in the background, the house came back too dark, without the light from all around. Now it comes back as it was.
+- **Roof switched off:** only the slopes go, with what lies on them. The fronts, cheeks and windows of the dormers stay with their storey, and give way or are cut together with the outer wall under them. With a storey chosen that has another one
+  above it, they end level at the floor of that, and so do high gable walls and inner walls; the gable over it belongs to the storey above.
+- **Roof shown, one storey chosen:** a storey that has another one above it under the same roof now shows its own piece of that roof: the lower slopes with eaves, gutters and dormer fronts, cut level at the next floor, so one looks into the rooms from
+  above. Before, only the roofs of the dormers stood there. With the attic chosen the whole roof is there, and gives way as soon as one works in the attic.
+- **Roof see-through:** between shown and hidden there is a third state. The slopes are a light tint and their edges fine lines, so one sees how the roof lies over the rooms and still looks into them; the fronts and windows of dormers stay
+  solid, gutters and what stands on the roof are out of the way. A click goes through to the room. The roof's button in the storey bar and Shift+D go from shown to see-through to hidden, and "Ansicht" offers all three.
+- **Hiding the furniture:** the button is now in the storey bar, where the roof is switched too, instead of in the corner of the 3D view; so it is also there when only the plan is shown. The folded bar shows it while the
+  furniture is hidden.
+- **A house opens whole:** after loading the page and after opening another house one sees it from outside with its roof, all of it. Before, the storey and the switched off roof of the last time came back. What is changed on
+  another device or by the assistant leaves the view as it is.
+
 ## 1.0.0-dev.1 (2026-12-31)
 
 The first version for everybody, as an application, on npm and as a container image. A development version: the file format may still change, so keep an exported copy of what you care about.

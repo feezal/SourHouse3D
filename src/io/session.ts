@@ -399,6 +399,7 @@ export class Session {
         const {id, base} = left.at(-1)!.r, {doc} = readHome(left.at(-1)!.r.doc);
         await loadAssets(Object.keys(doc.assets));
         this.#adopt(id, base, doc);
+        this.editor.arrive();
         // not equal to anything stored
         this.#clean = {...doc};
         this.#held = left.filter(x => x.r.id === id).map(x => x.key);
@@ -545,6 +546,7 @@ export class Session {
             this.#adopt(newId('project'), null, doc);
             this.editor.notify(t('io.restored.version', {time: new Date(from).toLocaleString()}), 'error');
         }
+        this.editor.arrive();
         return true;
     }
 
@@ -571,6 +573,7 @@ export class Session {
     async openNew(doc: HomeDoc, untouched = false): Promise<boolean> {
         if (!(await this.#settle())) return false;
         this.#adopt(newId('project'), null, doc);
+        this.editor.arrive();
         if (!untouched) {
             // not equal to anything stored
             this.#clean = {...doc};
@@ -642,6 +645,7 @@ export class Session {
         if (id === this.#id) {
             this.#adopt(newId('project'), null, emptyFresh());
             this.#fresh = emptyFresh;
+            this.editor.arrive();
             this.#shown();
         }
         this.#emit();

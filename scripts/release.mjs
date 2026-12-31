@@ -13,16 +13,19 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-(dev|beta|rc)\.(\d+))?$/;
 export function plan(version) {
     const m = VERSION.exec(version);
     if (!m) throw new Error(`${version} is no version of ours: 1.2.3, 1.2.3-dev.0, 1.2.3-beta.0 or 1.2.3-rc.0`);
-    const [, major, minor, , kind] = m;
+    const [, major, minor, patch, kind] = m;
     if (Number(minor) > 24) throw new Error(`after ${major}.24 comes ${Number(major) + 1}.0`);
-    const npm = !kind ? 'latest' : kind === 'dev' ? 'dev' : 'next';
-    return {npm, prerelease: Boolean(kind), image: [version, ...(kind ? [npm] : [`${major}.${minor}`, major, 'latest'])]};
+    // the betas of the very first version are what everybody gets: there is no final one yet that they could push aside
+    const first = kind === 'beta' && `${major}.${minor}.${patch}` === '1.0.0';
+    const npm = !kind || first ? 'latest' : kind === 'dev' ? 'dev' : 'next';
+    return {npm, prerelease: npm !== 'latest', image: [version, ...(kind ? [npm] : [`${major}.${minor}`, major, 'latest'])]};
 }
 /** The files of the desktop application, as desktop/electron-builder.yml names them. README.md tells people which one is theirs. */
 export const desktopFiles = v => ({
     win: [`SourHouse3D-Setup-${v}.exe`, `SourHouse3D-${v}-portable-x64.exe`, `SourHouse3D-${v}-portable-arm64.exe`],
     mac: [`SourHouse3D-${v}-universal.dmg`, `SourHouse3D-${v}-universal-mac.zip`],
-    linux: [`SourHouse3D-${v}-x86_64.AppImage`, `SourHouse3D-${v}-arm64.AppImage`, `sourhouse3d_${v}_amd64.deb`, `sourhouse3d_${v}_arm64.deb`],
+    // the last one is for every system: what connects Claude Desktop (docs/mcp.md)
+    linux: [`SourHouse3D-${v}-x86_64.AppImage`, `SourHouse3D-${v}-arm64.AppImage`, `sourhouse3d_${v}_amd64.deb`, `sourhouse3d_${v}_arm64.deb`, `SourHouse3D-${v}.mcpb`],
 });
 /** the section of one version, without its heading */
 export function notes(changelog, version) {
@@ -65,7 +68,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
     else if (what === 'files' && tag) {
         const all = desktopFiles(pkg.version), wanted = process.argv[4] ? all[process.argv[4]] ?? [] : Object.values(all).flat();
-        const there = existsSync(tag) ? readdirSync(tag).filter(f => /\.(exe|dmg|zip|AppImage|deb)$/.test(f)) : [];
+        const there = existsSync(tag) ? readdirSync(tag).filter(f => /\.(exe|dmg|zip|AppImage|deb|mcpb)$/.test(f)) : [];
         if (!wanted.length) list.push('there is linux, mac and win');
         for (const f of wanted) if (!there.includes(f)) list.push(`missing: ${join(tag, f)}`);
         for (const f of there) if (!Object.values(all).flat().includes(f)) list.push(`nobody knows this one: ${join(tag, f)}`);

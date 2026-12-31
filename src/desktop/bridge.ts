@@ -1,4 +1,6 @@
 // What the desktop application offers its page (desktop/preload.cjs). Files are numbers here: the page never sees a path.
+import type {McpBridge} from '../mcp/contract.ts';
+
 export interface DeskFile { id: string; name: string }
 export interface MenuItem { id: string; label: string; keys?: string; enabled: boolean; checked?: boolean }
 /** null: a line between two groups */
@@ -14,7 +16,7 @@ export interface PageState {
     behind: boolean;
     menus: Record<MenuId, MenuLine[]>;
 }
-export interface Desktop {
+export interface Desktop extends McpBridge {
     /** The page is there; gives the files the program was started with. */
     begin(): Promise<{files: DeskFile[]; server: string; software: boolean; platform: string}>;
     state(s: PageState): Promise<void>;

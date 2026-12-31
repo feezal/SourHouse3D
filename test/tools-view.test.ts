@@ -1,8 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {Editor} from '../src/app/editor.ts';
+import {Editor, type KeptSettings} from '../src/app/editor.ts';
 import {addHouseBlock} from '../src/model/commands/index.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {registerTools} from '../src/tools/index.ts';
+import {nextRoof} from '../src/ui/actions.ts';
 
 function start(): Editor {
     const editor = new Editor();
@@ -46,6 +47,19 @@ describe('the 3D view follows the work', () => {
         e.store.setLevel(e.store.doc.levels[0]!.id);
         expect(e.settings.levels).toBe('exploded');
     });
+    it('the roof is shown, see-through or hidden in turn; the whole house has it whole', () => {
+        const e = start();
+        expect([true, 'sheer', false].map(x => nextRoof(x as boolean | 'sheer'))).toEqual(['sheer', false, true]);
+        for (const showRoof of [true, false, 'sheer'] as const) {
+            e.set({showRoof});
+            expect(e.settings.showRoof).toBe(showRoof);
+            e.arrive();
+            expect(e.settings.showRoof).toBe(true);
+        }
+        e.set({showRoof: 'sheer'});
+        e.showWhole();
+        expect(e.settings.showRoof).toBe(true);
+    });
     it('shows the whole house whatever was chosen before, and goes on following', () => {
         const e = start(), [low, high] = e.store.doc.levels;
         e.set({levels: 'exploded', showRoof: false, camera: 'walk'});
@@ -62,6 +76,35 @@ describe('the 3D view follows the work', () => {
         e.setTool('wall');
         expect(e.settings.levels).toBe('current');
         e.store.setLevel(low!.id);
+    });
+    it('a house that is opened is seen whole, whatever was chosen; other settings are kept', () => {
+        const e = start();
+        e.set({levels: 'exploded', showRoof: false, showFurniture: false, camera: 'walk'});
+        expect(e.keep).toMatchObject({showFurniture: false});
+        for (const k of ['levels', 'showRoof', 'camera', 'chosen']) expect(e.keep).not.toHaveProperty(k);
+        e.arrive();
+        expect(e.settings).toMatchObject({levels: 'all', showRoof: true, showFurniture: false, camera: 'orbit'});
+        // what an earlier version has kept does not come back
+        e.restore({levels: 'current', showRoof: false, time: 20, chosen: ['levels', 'showRoof']} as KeptSettings);
+        expect(e.settings).toMatchObject({levels: 'all', showRoof: true, time: 20});
+        // and nothing is chosen any more: it follows the work
+        e.setTool('wall');
+        expect(e.settings.levels).toBe('current');
+        // on an empty lawn there is only the storey one will draw on
+        const lawn = new Editor();
+        lawn.set({levels: 'exploded', showRoof: false});
+        lawn.arrive();
+        expect(lawn.settings).toMatchObject({levels: 'current', showRoof: true});
+    });
+    it('a change from another device leaves the view alone', () => {
+        const e = start();
+        e.set({levels: 'exploded', showRoof: false});
+        e.store.follow({...e.store.doc, name: 'x'});
+        expect(e.settings).toMatchObject({levels: 'exploded', showRoof: false});
+        e.arrive();
+        e.store.setLevel(e.store.doc.levels[1]!.id);
+        e.store.follow({...e.store.doc, name: 'y'});
+        expect(e.settings).toMatchObject({levels: 'current', showRoof: true});
     });
     it('puts storeys lifted apart together again as they were', () => {
         const e = start();

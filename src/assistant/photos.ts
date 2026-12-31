@@ -77,7 +77,9 @@ export async function cropPhoto(photo: Photo, x: number, y: number, w: number, h
         // a small piece is made bigger, or it is looked at as small as it is
         const k = Math.min(1400 / Math.max(sw, sh), 4), [c, g] = canvasOf(sw * k, sh * k);
         g.drawImage(bmp, sx, sy, sw, sh, 0, 0, c.width, c.height);
-        return jpeg(c);
+        const data = jpeg(c);
+        freed(c);
+        return data;
     } finally {
         bmp.close();
     }
@@ -90,5 +92,7 @@ export async function pictureOfSvg(svg: string, longest: number): Promise<string
     await img.decode();
     const k = longest / Math.max(img.naturalWidth, img.naturalHeight, 1), [c, g] = canvasOf(img.naturalWidth * k, img.naturalHeight * k);
     g.drawImage(img, 0, 0, c.width, c.height);
-    return jpeg(c);
+    const data = jpeg(c);
+    freed(c);
+    return data;
 }

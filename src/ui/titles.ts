@@ -1,5 +1,6 @@
 // What a thing is called, wherever it is named: at the head of the inspector and of its menu.
 import {groupOf} from '../catalog/groups.ts';
+import {isFolding} from '../geom/folding-stair.ts';
 import {isSloped} from '../geom/slope.ts';
 import {itemType} from '../catalog/index.ts';
 import {language, t, tx} from '../i18n/index.ts';
@@ -28,12 +29,20 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
             const cm = (w.thickness * 100).toLocaleString(language(), {maximumFractionDigits: 1});
             return {icon: 'wall', kind: t('ui.insp.kind.wall'), name: e.name ?? `${t(`ui.kind.${sort}`)} ${cm}`};
         }
+        case 'stair': {
+            const folding = isFolding(doc.stairs[ref.id]!), kind = t(folding ? 'ui.kind.stair-folding' : 'ui.insp.kind.stair');
+            return {icon: folding ? 'stair-folding' : 'stair', kind, name: e.name ?? kind};
+        }
+        case 'roofWindow': {
+            const hatch = doc.roofWindows[ref.id]!.type === 'hatch', kind = t(hatch ? 'ui.kind.roofhatch' : 'ui.insp.kind.roofWindow');
+            return {icon: hatch ? 'roofhatch' : 'roofwindow', kind, name: e.name ?? kind};
+        }
         case 'dormerWindow': {
             const x = windowInDormer(doc, ref.id);
             return {icon: 'window', kind: t('ui.insp.kind.dormerWindow'), name: x && dormerWindows(x.dormer).length > 1 ? t('ui.insp.dormer.window', {n: x.index + 1}) : t('ui.insp.kind.window')};
         }
         default: {
-            const icon = {wall: 'wall', room: 'room', roof: 'roof', dormer: 'dormer', roofWindow: 'roofwindow', stair: 'stair', dimension: 'measure', underlay: 'plan'}[ref.kind];
+            const icon = {wall: 'wall', room: 'room', roof: 'roof', dormer: 'dormer', dimension: 'measure', underlay: 'plan'}[ref.kind];
             return {icon, kind: t(`ui.insp.kind.${ref.kind}`), name: e.name ?? t(`ui.insp.kind.${ref.kind}`)};
         }
     }

@@ -73,7 +73,7 @@ function things(doc: HomeDoc, levelId: Id): Thing[] {
         const n = mul(leftOf(r.u), b.kind === 'hedge' ? 0.25 : 0.04);
         out.push({ring: [add(r.a, n), add(r.b, n), sub(r.b, n), sub(r.a, n)]});
     }
-    for (const s of Object.values(doc.stairs)) if (s.levelId === levelId && !s.hidden) out.push({ring: stairLayoutOf(doc, s).outline});
+    for (const s of Object.values(doc.stairs)) if (s.levelId === levelId && !s.hidden && stairLayoutOf(doc, s).steps.length) out.push({ring: stairLayoutOf(doc, s).outline});
     for (const i of Object.values(doc.items)) {
         const type = itemType(i.type);
         if (i.levelId !== levelId || i.hidden || !type || i.h < 0.05 || type.mount === 'ceiling' || type.charger) continue;

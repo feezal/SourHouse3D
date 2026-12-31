@@ -9,12 +9,14 @@ The first release is `1.0.0-dev.1` (`-dev.0` came no further than npm). Until th
 | Version | For | npm dist-tag | Image tags | GitHub |
 | --- | --- | --- | --- | --- |
 | `1.0.0-dev.0`, `-dev.1` … | a state to try, any time | `dev` | the version, `dev` | pre-release |
-| `1.0.0-beta.0`, `-rc.0` … | believed to be ready, wants testing | `next` | the version, `next` | pre-release |
+| `1.1.0-beta.0`, `-rc.0` … | believed to be ready, wants testing | `next` | the version, `next` | pre-release |
+| `1.0.0-beta.0` … | everybody: there is no final version yet | `latest` | the version, `latest` | latest release |
 | `1.0.0` | everybody | `latest` | the version, `1.0`, `1`, `latest` | latest release |
 
 - Semantic versioning, about what others rely on: the project file, the command and its options, the server's settings and data folder, the export for feezal.
 - The number behind `-dev.` goes up with each release of that kind and starts at 0 again for the next version. After a final `1.0.0` comes `1.1.0-dev.0`.
 - After `x.24` comes `(x+1).0`, not `x.25`.
+- Only the betas of 1.0.0 are ordinary releases. Those of every later version are pre-releases again; `plan()` sees to it.
 - A version is never used twice, not even one that failed half way.
 
 `scripts/release.mjs` knows this table; the workflow and npm ask it. A version of another form, a missing section in the changelog, a tag that does not fit
@@ -33,7 +35,7 @@ The tag starts `.github/workflows/release.yml`:
 
 1. It checks the tag, runs the tests, and builds and starts the [desktop application](desktop.md) on Windows, macOS and Linux. **If one of them fails, nothing is published at all.**
 2. The npm package (with provenance) and the image for amd64 and arm64 go out.
-3. The GitHub release is made as a draft, gets the nine files of the desktop application and the page as an archive of plain files, and becomes visible only when all of them have arrived.
+3. The GitHub release is made as a draft, gets the ten files of the desktop application and the page as an archive of plain files, and becomes visible only when all of them have arrived.
 
 A run that fails is red and GitHub writes to whoever pushed the tag. If the reason lies outside, run the failed jobs again: what is on npm already is left out, and a draft is gone on with.
 The files' names stand in `scripts/release.mjs` (`desktopFiles`), and a test compares them with the README.

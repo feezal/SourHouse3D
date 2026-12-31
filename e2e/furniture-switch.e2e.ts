@@ -1,4 +1,4 @@
-// Empty rooms with one press: the button in the 3D view, on foot too, and what one takes in hand is never invisible.
+// Empty rooms with one press: the button in the storey bar, on foot too, and what one takes in hand is never invisible.
 import {expect, test, type Page} from '@playwright/test';
 
 type View = HTMLElementTagNameMap['sh-view3d'];
@@ -40,17 +40,20 @@ const drawn = (page: Page) => page.locator('sh-plan').evaluate(async v => {
     for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
     return v.shadowRoot!.querySelectorAll('.l-item > g, .l-overhead > g').length;
 });
-const button = (page: Page) => page.locator('sh-view3d .bare');
+const button = (page: Page) => page.locator('sh-level-bar .furnished');
 
 test('the button hides the furniture and leaves the building, on the plan too', async ({page}) => {
     const errors = await start(page, 'split'), b = button(page), select = (ids: string[]) => page.evaluate(ids => window.sourhouse.editor.store.select(ids.map(id => ({kind: 'item' as const, id}))), ids);
     await expect(b).toHaveAttribute('aria-pressed', 'false');
-    await expect(b).toHaveAttribute('aria-label', 'Möbel ausblenden');
+    await expect(b).toHaveAccessibleName('Möbel verstecken');
+    await expect(b).toHaveAttribute('data-tip', 'Möbel verstecken');
+    // one switch on the screen, not two
+    await expect(page.locator('sh-app').getByRole('button', {name: /^Möbel (ausblenden|einblenden|zeigen|verstecken)$/})).toHaveCount(1);
     expect([await met(page, 'sofa'), await met(page, 'block')]).toEqual(['sofa', 'block']);
     expect(await drawn(page)).toBe(2);
     await b.click();
     await expect(b).toHaveAttribute('aria-pressed', 'true');
-    await expect(b).toHaveAttribute('aria-label', 'Möbel einblenden');
+    await expect(b).toHaveAttribute('data-tip', 'Möbel verstecken');
     expect(await met(page, 'sofa')).not.toBe('sofa');
     expect(await met(page, 'block')).toBe('block');
     expect(await drawn(page)).toBe(1);
@@ -72,13 +75,32 @@ test('the button hides the furniture and leaves the building, on the plan too', 
     expect(errors).toEqual([]);
 });
 
+test('the folded bar says that the furniture is away, and brings it back', async ({page}) => {
+    await start(page);
+    const fold = page.locator('sh-level-bar .fold');
+    await button(page).click();
+    await fold.click();
+    await expect(button(page)).toHaveAttribute('aria-pressed', 'true');
+    await button(page).click();
+    await expect(button(page)).toHaveCount(0);
+    expect(await page.evaluate(() => window.sourhouse.editor.settings.showFurniture)).toBe(true);
+    await page.locator('sh-level-bar .now').click();
+    await expect(button(page)).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('on foot one walks where the sofa was', async ({page}) => {
     const errors = await start(page), feet = () => page.evaluate(() => window.sourhouse.editor.eye!.p);
     const across = async () => {
         await page.evaluate(() => window.sourhouse.editor.eye!.steer({p: {x: 4, y: 4.8}, yaw: 0}));
         await page.waitForTimeout(200);
         await page.keyboard.down('w');
-        await page.waitForTimeout(2500);
+        // as far as it goes; a machine without a graphics card walks slowly, and before the first step nothing moves
+        let was = {x: 0, y: 0};
+        await expect.poll(async () => {
+            const now = await feet(), stands = now.y < 4.7 && Math.hypot(now.x - was.x, now.y - was.y) < 0.002;
+            was = now;
+            return stands || now.y < 2.2;
+        }, {intervals: [500], timeout: 40_000}).toBe(true);
         await page.keyboard.up('w');
         return feet();
     };
@@ -125,7 +147,7 @@ test('who takes a piece from the catalogue sees it, and the furniture again', as
 
 test.describe('on a phone', () => {
     test.use({viewport: {width: 360, height: 740}, hasTouch: true, isMobile: true});
-    test('the button lies free of all others, also on foot', async ({page}) => {
+    test('the button is in reach, also on foot, and the bar gives way where it is low', async ({page}) => {
         await start(page);
         await page.locator('[data-tab="3d"]').tap();
         await button(page).tap();
@@ -133,12 +155,21 @@ test.describe('on a phone', () => {
         for (const walk of [false, true]) {
             if (walk) await page.locator('sh-view3d .walk').tap();
             await page.waitForTimeout(800);
-            const own = (await button(page).boundingBox())!;
-            for (const other of ['sh-view3d .compass', 'sh-view3d sh-sun', 'sh-view3d .walk', 'sh-level-bar', ...(walk ? ['sh-view3d .home'] : [])]) {
+            const own = (await page.locator('sh-level-bar').boundingBox())!;
+            expect((await button(page).boundingBox())!.height).toBeGreaterThanOrEqual(40);
+            for (const other of ['sh-view3d .compass', 'sh-view3d sh-sun', 'sh-view3d .walk', ...(walk ? ['sh-view3d .home'] : [])]) {
                 const b = (await page.locator(other).first().boundingBox())!;
                 expect(b.x + b.width, other).toBeLessThanOrEqual(360);
                 expect(own.x + own.width <= b.x || b.x + b.width <= own.x || own.y + own.height <= b.y || b.y + b.height <= own.y, other).toBe(true);
             }
         }
+        // turned, everything in the bar is still inside it, and it inside the drawing
+        await page.setViewportSize({width: 700, height: 390});
+        await expect.poll(() => page.locator('sh-level-bar').evaluate((e: HTMLElement) => {
+            const r = e.getBoundingClientRect(), s = e.offsetParent!.getBoundingClientRect(), last = e.shadowRoot!.querySelector('.fold')!.getBoundingClientRect();
+            return r.top >= s.top && r.bottom <= s.bottom && last.bottom <= r.bottom;
+        })).toBe(true);
+        await button(page).tap();
+        await expect(button(page)).toHaveAttribute('aria-pressed', 'false');
     });
 });

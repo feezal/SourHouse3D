@@ -12,12 +12,17 @@ export type Motion =
     | {type: 'hinge'; turn: number}
     /** along the node's local axes */
     | {type: 'slide'; by: V3}
-    /** about the node's local x axis (a garage door about its top, a tilted window about its bottom) */
-    | {type: 'tilt'; turn: number}
+    /** about the node's local x axis (a garage door about its top, a tilted window about its bottom), or another line through it (length 1) */
+    | {type: 'tilt'; turn: number; axis?: V3}
     /** a curtain that is wound up at the node: moves by `by`, and what comes past the node stays there, flat */
     | {type: 'roll'; by: V3}
     /** a curtain that is pushed together towards the node: along the local x axis its width shrinks to the share `to` */
-    | {type: 'gather'; to: number};
+    | {type: 'gather'; to: number}
+    /**
+     * several turns, one within the other, all about lines along the local x axis: a ladder that is unfolded. The innermost comes first;
+     * each about its place [y, z] as modelled, while the state goes from `from` to `to`
+     */
+    | {type: 'fold'; joints: readonly {at: readonly [number, number]; turn: number; from: number; to: number}[]};
 
 export interface Part {
     /** unique in the house and stable over rebuilds: `${kind}:${id}:${part}` */

@@ -159,7 +159,7 @@ A conversation ends some day, the notes stay with the house, and the person read
 
 # The plan
 - Metres. x grows to the right, y grows DOWN the plan. "top" is the upper edge of the plan. A new house starts near (0,0). Heights are above the floor of the storey.
-- Rooms arise by themselves between closed walls. Give partitions as axis lines from wall to wall; the \`room\` operation takes the clear inside instead. The clear inside of a house whose outside is 0,0–10,8 with walls 0.365 is 0.365,0.365–9.635,7.635.
+- Rooms arise by themselves between closed walls. Give partitions as axis lines from wall to wall; the \`room\` operation takes the clear inside instead. Never put a thin wall before another one for a colour or tiles: only_this_room paints one room's part of a wall. The outer wall makes room for the windows of a dormer over it by itself. The clear inside of a house whose outside is 0,0–10,8 with walls 0.365 is 0.365,0.365–9.635,7.635.
 - Things on a storey: position is the middle of the thing on the plan. The front looks to the bottom at facing "bottom". \`back_to\` "left" puts its back against the left wall, so it looks to the right. w is along its front, d from back to front.
 - Usual in German houses, when nothing else is known: outer walls 0.365, bearing inner walls 0.24 or 0.175, partitions 0.115, clear height 2.5, roof pitch 38, window 1.2 high with its sill at 0.9.
 - Leave 0.6 to walk, 0.9 in front of doors, 0.7 around a table.

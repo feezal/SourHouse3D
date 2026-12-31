@@ -1,3 +1,5 @@
+<p align="right"><a href="README.de.md"><img alt="" src="docs/images/flag-de.svg" width="20" height="12"> Deutsch</a></p>
+
 # SourHouse3D
 
 <picture>
@@ -11,14 +13,11 @@ plan to scale, quick enough to have a house standing in a minute.
 ![The example house: the ground floor as a plan with its measures, and beside it in 3D](docs/images/example-plan-and-3d.jpg)
 
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of your own, and it is off
-until you enter one. And if your home is a smart one, the finished house can go to [feezal](https://github.com/feezal/feezal), where its lamps, blinds and doors come to life.
+until you enter one. Or let [an AI program you already have](docs/mcp.md) work on the open house: Claude, ChatGPT, or a model on your own machine. And if your home is a smart one, the finished house can go to [feezal](https://github.com/feezal/feezal), where its lamps, blinds and doors come to life.
 
-No account, no cloud: without the assistant nothing leaves your computer. [What the assistant sends](#privacy)
+No account, no cloud: without an AI nothing leaves your computer. [What the assistant sends](#privacy)
 
-**This is a development version.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)
-
-**Tried so far: Linux only.** The files for macOS and Windows are built from the same program, but nobody has started them on a real Mac or Windows computer yet. If you do, please
-[say how it went](https://github.com/feezal/SourHouse3D/issues).
+**This is a beta.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)
 
 ## Install it
 
@@ -31,6 +30,8 @@ Download the file for your computer from the [releases page](https://github.com/
 | **macOS** 13 or later, any Mac | `SourHouse3D-<version>-universal.dmg` (or `SourHouse3D-<version>-universal-mac.zip`) |
 | **Linux:** Debian, Ubuntu, Mint | `sourhouse3d_<version>_amd64.deb`, on ARM `sourhouse3d_<version>_arm64.deb` |
 | **Linux:** any other | `SourHouse3D-<version>-x86_64.AppImage`, on ARM `SourHouse3D-<version>-arm64.AppImage` |
+
+`SourHouse3D-<version>.mcpb` is no program of its own: it connects Claude Desktop, and the application has it with it ([your own AI program](docs/mcp.md)).
 
 On npm, or looking for Docker? That is [the server for your home network](#on-a-server-of-your-own), and not needed for drawing a house.
 
@@ -78,6 +79,7 @@ What may surprise you:
 - **Roofs run into each other**, over L, T and U shapes, with dormers; walls and ceilings below follow the slope, and the living area is counted by the German rules.
 - **Put a picture or a PDF of your plan under the drawing**, give it its scale with two clicks, and trace it.
 - **Walk through it** at eye level, up the stairs and out into the garden, at any hour of the day.
+- **A 3D mouse works too**, in the browser and in the desktop application: move its cap once, then find its settings in the menu `⋮`.
 
 `Ctrl+K` finds any command, `?` shows all keys: `H` house · `W` wall · `D` door or window · `T` stair · `O` roof · `I` catalogue · `P` paint · `M` measure · `Tab` plan/3D · `Home` show everything.
 
@@ -102,11 +104,12 @@ What you have made you can pass on the same way. [How it works](docs/models/READ
 
 ## Privacy
 
-- Without the assistant nothing leaves your computer: nothing is loaded from other servers, there are no statistics and no telemetry. The desktop application looks for a newer version only when you choose that in the menu.
+- Without an AI nothing leaves your computer: nothing is loaded from other servers, there are no statistics and no telemetry. The desktop application looks for a newer version only when you choose that in the menu.
 - **With the assistant** each message goes to Anthropic (`api.anthropic.com`), under your key and [their terms](https://www.anthropic.com/legal): your words, the
   photos and plans you attach (made smaller, without their metadata), a description of the house, pictures of it, and the conversation so far.
 - When you mention another of your houses ("the attic as in that house"), the assistant may look it up: the names of your houses and who changed them when, a description of that house and
   a picture of its plan then go to Anthropic too. Of houses that do not come up nothing but the name is sent. The other house is only read, never changed.
+- **With an AI program of your own** ([how](docs/mcp.md), desktop application only, off until you switch it on), what it reads of your houses goes to that program and to the provider of its model.
 - In the desktop application the key is kept by the keyring of your system; if there is none, you are asked. In a browser it lies in that browser. On your own server it is never given
   out again, and requests are passed on to Anthropic only.
 - Every house has its own conversation. It and its photos are kept in the application or your browser until you start a new one, and, if your server keeps the houses, there too.
@@ -118,8 +121,8 @@ Details, the settings and the login: [docs/self-hosting.md](docs/self-hosting.md
 
 | | |
 | --- | --- |
-| **npm** (Node.js 20.19, 22.12, 24 or later) | `npm install -g sourhouse3d@dev`, then `sourhouse3d`. It answers at <http://localhost:5274>; `sourhouse3d --help` says what else it can do. |
-| **Docker** | `ghcr.io/feezal/sourhouse3d:dev`, with [this compose file](docs/examples/compose.yaml). |
+| **npm** (Node.js 20.19, 22.12, 24 or later) | `npm install -g sourhouse3d`, then `sourhouse3d`. It answers at <http://localhost:5274>; `sourhouse3d --help` says what else it can do. |
+| **Docker** | `ghcr.io/feezal/sourhouse3d:latest`, with [this compose file](docs/examples/compose.yaml). |
 | **systemd** | Install it with npm as root, then `sudo sourhouse3d --install`. |
 
 Out of the box it listens on this machine only, and keeps no houses. For the phone, either set up the login, or, in a network you trust, say that everybody in it may use it, your

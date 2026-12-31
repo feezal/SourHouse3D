@@ -10,6 +10,7 @@ import type {LengthUnit} from './parse.ts';
 import type {Spot} from './spot.ts';
 import type {Layout, Sizes} from './dock.ts';
 import type {Side} from './widths.ts';
+import {MOUSE3D, type Mouse3dSettings} from '../app/mouse3d.ts';
 
 /** The grammar: clickable things tint, selected things are blue, one primary button; focus is always visible. */
 export const controls = css`
@@ -178,9 +179,11 @@ export interface Prefs {
     recentFinishes: Finish[];
     recentItems: string[];
     welcomed: boolean;
+    /** read it with `mouse3d()` (ui/mouse3d.ts) */
+    mouse3d: Mouse3dSettings;
 }
 const PREFS_KEY = 'sh.ui';
-const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, widths: {}, dock: null, dockSizes: {}, levelBar: null, levelBarFolded: false, recentFinishes: [], recentItems: [], welcomed: false};
+const DEFAULT_PREFS: Prefs = {unit: 'm', inspector: true, split: 0.5, widths: {}, dock: null, dockSizes: {}, levelBar: null, levelBarFolded: false, recentFinishes: [], recentItems: [], welcomed: false, mouse3d: MOUSE3D};
 let prefs: Prefs = {...DEFAULT_PREFS};
 try {
     prefs = {...DEFAULT_PREFS, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>)};

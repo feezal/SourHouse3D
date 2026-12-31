@@ -17,6 +17,11 @@ extraResources:
     to: icon.png
   - from: ../LICENSE
     to: LICENSE.txt
+  # for a person's own AI program (docs/mcp.md)
+  - from: made/SourHouse3D.mcpb
+    to: SourHouse3D.mcpb
+  - from: mcp/sourhouse3d-mcp.mjs
+    to: sourhouse3d-mcp.mjs
 asar: true
 npmRebuild: false
 afterPack: scripts/mac-identity.mjs

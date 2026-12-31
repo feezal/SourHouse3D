@@ -1,7 +1,8 @@
 // Where a room's name stands: in the middle, or beside the furniture when that leaves a better place.
 import {boundsOf, dist, lerp, nearestOnSegment, pointInPolygon, type Bounds} from '../geom/vec.ts';
+import {hatchCorners, hatchPlace, isFolding} from '../geom/folding-stair.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
-import {onLevel} from '../model/doc.ts';
+import {levelBelow, onLevel} from '../model/doc.ts';
 import type {HomeDoc, Id, Item, Pt, Room} from '../model/types.ts';
 import {itemRect} from './geometry.ts';
 import type {PlanText} from './scene.ts';
@@ -36,6 +37,9 @@ export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, there:
     // rugs and the like are written on; what hangs is drawn dashed and is in the way all the same
     for (const i of onLevel(doc.items, levelId)) if (there(i) && (off || !i.hidden) && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
     for (const s of onLevel(doc.stairs, levelId)) { const b = !s.hidden && boundsOf(stairLayoutOf(doc, s).outline); if (b) things.push(b); }
+    // the opening of an attic stair is small enough to vanish under a name
+    const down = levelBelow(doc, levelId);
+    if (down) for (const s of onLevel(doc.stairs, down.id)) if (isFolding(s) && !s.hidden && s.cutsFloor !== false) things.push(boundsOf(hatchCorners(hatchPlace(s)))!);
     // a ridge must not strike a name out
     for (const [a, b] of lines) {
         const k = Math.min(400, Math.max(1, Math.ceil(dist(a, b) / 0.25)));

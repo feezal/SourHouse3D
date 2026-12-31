@@ -4,6 +4,7 @@ import {baseOnRoof} from '../../geom/roofline.ts';
 import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
 import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
 import {footPlanes, planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
+import {angleOfReach, atHatch, clearOf, fitReach, hatchPlace, isFolding, reachFor, resizeHatch, type HatchPlace} from '../../geom/folding-stair.ts';
 import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/stairs.ts';
 import {itemType} from '../../catalog/index.ts';
 import type {Axis} from '../../catalog/grid.ts';
@@ -12,6 +13,7 @@ import {isSloped, putHeights, riseOf, slopeEnds, slopeFrame} from '../../geom/sl
 import {setSlopeLength, setSlopeRise, zoneBase} from './slopes.ts';
 import {DEFAULTS, floorToFloor, levelOf, windowInDormer} from '../doc.ts';
 import {dormerFace} from '../../geom/dormer-windows.ts';
+import {windowStorey} from '../../geom/roof-storeys.ts';
 import {changeWindow, placeWindow} from './dormers.ts';
 import type {DormerWindow, EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
 import {
@@ -229,8 +231,12 @@ const SIDE_DIR: Record<ItemSide, Pt> = {left: {x: -1, y: 0}, right: {x: 1, y: 0}
 const REACH = 20;
 
 type Block = Pick<Item, 'id' | 'levelId' | 'x' | 'y' | 'rotation' | 'w' | 'd' | 'elevation' | 'h'>;
-/** The box around a stair, turned with it; one that fills a rectangle lies along it, however one gets on. */
+/** The box around a stair, turned with it; one that fills a rectangle lies along it, however one gets on. Of a folding one it is the hatch. */
 function stairBlock(doc: HomeDoc, s: Stair): Block {
+    if (isFolding(s)) {
+        const {c, rotation, length, width} = hatchPlace(s);
+        return {id: s.id, levelId: s.levelId, ...c, rotation, w: width, d: length, elevation: 0, h: floorToFloor(doc, s.levelId)};
+    }
     const rotation = stairStrip(s)?.rotation ?? s.rotation;
     const foot = {x: s.x, y: s.y}, {outline, rise} = stairLayoutOf(doc, s), across = rotate({x: 1, y: 0}, rotation), down = rotate({x: 0, y: 1}, rotation);
     const [x0, x1] = extentOf(outline, foot, across), [y0, y1] = extentOf(outline, foot, down);
@@ -509,7 +515,7 @@ function wallMeasures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
         const x = d.walls[id]!;
         x.height = size(v, 0.05);
         // under a roof the wall would go on up to it, whatever was typed
-        if (cover !== null) x.toRoof = false;
+        if (cover !== null && !x.ownHeight) x.toRoof = false;
     }));
     if (w.heightB !== undefined) out.push(upright('height-b', 'measure.height.b', w.b, 0, w.heightB, (d, v) => void (d.walls[id]!.heightB = size(v, 0.05))));
     // the lower edge; its other end is a number of its own as soon as the wall hangs. They stand beside the height, which begins at the floor too
@@ -784,23 +790,60 @@ function dormerWindowMeasures(doc: HomeDoc, id: Id): Measure[] {
 function roofWindowMeasures(doc: HomeDoc, id: Id): Measure[] {
     const e = doc.roofWindows[id], r = e && alongRoof(doc, e.roofId, e.edge);
     if (!e || !r) return [];
-    const pitch = r.roof.edges[e.edge]?.pitch ?? 0, rect = roofWindowFrame(e, r.roof, 0)?.rect;
+    const pitch = r.roof.edges[e.edge]?.pitch ?? 0, rect = roofWindowFrame(e, r.roof, 0)?.inner;
+    // told above the floor of the storey it lights
+    const floor = windowStorey(doc, e)?.up ?? 0, sill = e.sill - floor;
     const into = rect ? dot(sub(rect[0]!, r.a), r.n) : 0, up = into + e.height * Math.cos(rad(pitch));
     const at = (v: number) => add(add(r.a, mul(r.d, e.along)), mul(r.n, v));
-    const out = onSlope(e, r, into, e.sill, d => d.roofWindows[id]!);
+    const out = onSlope(e, r, into, sill, d => d.roofWindows[id]!);
     out.push(
-        upright('sill', 'measure.sill', at(into), 0, e.sill, (d, v) => void (d.roofWindows[id]!.sill = r4(Math.max(0, v)))),
+        upright('sill', 'measure.sill', at(into), 0, sill, (d, v) => void (d.roofWindows[id]!.sill = r4(Math.max(0, v) + floor))),
         {
-            id: 'height', label: 'measure.height', a: at(into), b: at(up), offset: 0.2, elevation: e.sill, elevationB: e.sill + e.height * Math.sin(rad(pitch)),
+            id: 'height', label: 'measure.height', a: at(into), b: at(up), offset: 0.2, elevation: sill, elevationB: sill + e.height * Math.sin(rad(pitch)),
             value: e.height, unit: 'm', kind: 'level', set: (d, v) => void (d.roofWindows[id]!.height = size(v, 0.1)),
         },
     );
     return out;
 }
 
+function stairDistances(doc: HomeDoc, s: Stair): Measure[] {
+    const block = stairBlock(doc, s);
+    return (['left', 'right', 'back', 'front'] as const).flatMap(side => {
+        const c = itemClearance(doc, block, side, false);
+        return c ? [level(`dist-${side}`, 'measure.distance', c.a, c.b, 0, (d, v) => {
+            const x = d.stairs[s.id]!, now = itemClearance(d, stairBlock(d, x), side, false);
+            if (now) Object.assign(x, roundPt(add({x: x.x, y: x.y}, mul(rotate(SIDE_DIR[side], block.rotation), now.value - Math.max(0, v)))));
+        }, {value: c.value, distance: true, away: rotate(SIDE_DIR[side], block.rotation)})] : [];
+    });
+}
+/** The hatch is what one measures; the ladder's foot follows from it, and its angle from how far that stands out. */
+function foldingMeasures(doc: HomeDoc, s: Stair): Measure[] {
+    const p = hatchPlace(s), at = (x: number, y: number): Pt => add(p.c, rotate({x: x * p.width / 2, y: y * p.length / 2}, p.rotation)), clear = clearOf(doc, s.levelId);
+    const set = (change: (now: HatchPlace, d: HomeDoc) => HatchPlace) => (d: HomeDoc): void => {
+        const x = d.stairs[s.id]!;
+        Object.assign(x, atHatch(change(hatchPlace(x), d), x.hatch));
+    };
+    // the side that stands against a wall stays there
+    const hold = (d: HomeDoc, low: ItemSide, high: ItemSide): -1 | 0 | 1 => {
+        const [a, b] = [low, high].map(q => (itemClearance(d, stairBlock(d, d.stairs[s.id]!), q, false)?.value ?? 1) < 1e-3);
+        return a === b ? 0 : a ? -1 : 1;
+    };
+    const foot = {x: s.x, y: s.y}, hinge = at(0, -1), aside = p.width / 2 + 0.2;
+    return [
+        level('length', 'measure.hatch.length', at(0, 1), hinge, aside, (d, v) => set(q => resizeHatch(q, 'length', v, hold(d, 'front', 'back')))(d), {value: p.length, elevation: clear}),
+        level('width', 'measure.hatch.width', at(-1, 1), at(1, 1), -0.2, (d, v) => set(q => resizeHatch(q, 'width', v, hold(d, 'left', 'right')))(d), {value: p.width, elevation: clear}),
+        level('reach', 'measure.reach', foot, hinge, -aside, (d, v) => set(q => ({...q, reach: fitReach(v, clear)}))(d), {value: p.reach}),
+        ...stairDistances(doc, s),
+        {
+            id: 'angle', label: 'measure.ladder', a: foot, b: foot, offset: 0, value: Math.round(angleOfReach(p.reach, clear) * 10) / 10, unit: '°', kind: 'angle',
+            set: (d, v) => set(q => ({...q, reach: reachFor(v, clear)}))(d),
+        },
+    ];
+}
 function stairMeasures(doc: HomeDoc, id: Id): Measure[] {
     const s = doc.stairs[id];
     if (!s) return [];
+    if (isFolding(s)) return foldingMeasures(doc, s);
     const p = {x: s.x, y: s.y}, u = rotate({x: s.width / 2, y: 0}, s.rotation), up = rotate({x: 0, y: -1}, s.rotation), out: Measure[] = [];
     const strip = stairStrip(s), whole = strip && (strip.bottom !== 'straight' || strip.top !== 'straight') ? strip : null;
     if (whole) {
@@ -834,14 +877,7 @@ function stairMeasures(doc: HomeDoc, id: Id): Measure[] {
         }, {value: g.length}));
         at = to;
     });
-    const block = stairBlock(doc, s);
-    for (const side of ['left', 'right', 'back', 'front'] as const) {
-        const c = itemClearance(doc, block, side, false);
-        if (c) out.push(level(`dist-${side}`, 'measure.distance', c.a, c.b, 0, (d, v) => {
-            const x = d.stairs[id]!, now = itemClearance(d, stairBlock(d, x), side, false);
-            if (now) Object.assign(x, roundPt(add({x: x.x, y: x.y}, mul(rotate(SIDE_DIR[side], block.rotation), now.value - Math.max(0, v)))));
-        }, {value: c.value, distance: true, away: rotate(SIDE_DIR[side], block.rotation)}));
-    }
+    out.push(...stairDistances(doc, s));
     const rise = s.rise ?? floorToFloor(doc, s.levelId);
     out.push(upright('rise', 'measure.rise', p, 0, rise, (d, v) => void (d.stairs[id]!.rise = size(v, 0.1))));
     out.push({

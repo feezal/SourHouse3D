@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
-import {anthropic, kept} from '../src/assistant/anthropic.ts';
+import {anthropic, bodyOf, kept} from '../src/assistant/anthropic.ts';
 import {Chat, type Answer, type Entry, type Going} from '../src/assistant/chat.ts';
 import type {Draft, Kept, Keeper} from '../src/assistant/keep.ts';
 import {operationText, systemText} from '../src/assistant/knowledge.ts';
@@ -213,19 +213,64 @@ describe('the conversation', () => {
         const third = page();
         await third.wake();
         expect(third.entries).toHaveLength(2);
-        expect(third.entries.at(-1)).toMatchObject({end: 'done', pieces: [{summary: 'Haus', state: 'done'}, {text: 'Fertig.'}]});
+        // going on may be what it dies of: once more only when somebody says so
+        expect([third.busy, (third.entries.at(-1) as Answer).end]).toEqual([false, 'lost']);
+        await third.resume(third.entries.at(-1) as Answer);
+        // twice thrown away, and with each it stands what the page held, in numbers only
+        const load = {things: 0, photos: 0, pictures: 0, said: 0};
+        expect(third.entries.at(-1)).toMatchObject({end: 'done', pieces: [{summary: 'Haus', state: 'done'}, {text: 'Fertig.'}], breaks: [{why: 'anew', front: true, load}, {why: 'anew', front: true, load}]});
         expect(broken).toBeNull();
         // again and again, long ago, or left by the person: then it waits for a tap
         const again = setup(dead), other = shelf(), make = () => new Chat(again.editor, again.provider, async () => null, other.keeper, null, null, null, () => 0, going);
         void make().send('Bau');
         await vi.waitFor(() => expect(other.all.size).toBe(1));
         const was = broken!;
-        for (const b of [{...was, times: 3}, {...was, at: Date.now() - 3_600_000}, null]) {
+        broken = was;
+        const quiet = make();
+        quiet.quiet = true;
+        await quiet.wake();
+        expect([quiet.busy, (quiet.entries.at(-1) as Answer).end]).toEqual([false, 'lost']);
+        for (const [b, why] of [[{...was, times: 1}, 'anew'], [{...was, at: Date.now() - 3_600_000}, 'anew'], [{...was, left: true as const}, 'left'], [null, undefined]] as const) {
             broken = b;
             const c = make();
             await c.wake();
             expect(c.busy).toBe(false);
-            expect(c.entries.at(-1)).toMatchObject({end: 'lost'});
+            const last = c.entries.at(-1) as Answer;
+            expect(last.end).toBe('lost');
+            // where nothing is known nothing is said
+            if (why) expect(last.breaks?.at(-1)).toMatchObject({why});
+            else expect(broken).toBeNull();
+        }
+    });
+    it('keeps with an answer which line broke, and counts its time without the pauses', async () => {
+        vi.useFakeTimers({now: 1_800_000_000_000, toFake: ['Date', 'setInterval', 'clearInterval']});
+        try {
+            // waiting in the test moves the clock a little too
+            const secs = (x: Answer): number => Math.round(x.ms! / 1000);
+            const {keeper, all} = shelf();
+            let broken: ReturnType<Going['read']> = null;
+            const going: Going = {read: () => broken, write: b => void (broken = b)}, wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
+            const s = setup(() => { wait(40_000); throw new ProviderError('offline', ''); }, () => { wait(30_000); return turn('tools', build('a', 'Haus', HOUSE)); }, () => new Promise<Turn>(() => undefined), () => { wait(5000); return turn('done'); });
+            const page = () => new Chat(s.editor, s.provider, async () => null, keeper, null, null, null, () => 0, going), first = page(), house = s.store.doc.id;
+            await first.send('Bau');
+            const a = first.entries.at(-1) as Answer;
+            expect([a.end, secs(a), a.breaks]).toEqual(['offline', 40, undefined]);
+            // a pause of two minutes
+            wait(120_000);
+            void first.resume(a);
+            await vi.waitFor(() => expect(all.get(house)?.said).toHaveLength(2));
+            // it is kept with every step, so it is there on another device as well
+            expect(secs((all.get(house)!.head as {entries: Entry[]}).entries.at(-1) as Answer)).toBe(70);
+            expect(broken).toMatchObject({ms: expect.any(Number)});
+            // the page had given its last sign after that
+            broken = {...broken!, ms: 82_000};
+            wait(60_000);
+            const second = page();
+            await second.wake();
+            const b = second.entries.at(-1) as Answer;
+            expect([b.end, secs(b), b.breaks?.map(x => x.why)]).toEqual(['done', 87, ['offline', 'anew']]);
+        } finally {
+            vi.useRealTimers();
         }
     });
     it('does not go on with a conversation about another house', async () => {
@@ -518,7 +563,7 @@ describe('the way to Claude', () => {
             ['content_block_start', {index: 0, content_block: {type: 'text', text: ''}}], ['content_block_delta', {index: 0, delta: {type: 'text_delta', text: 'Da.'}}], ['content_block_stop', {index: 0}],
             ['message_delta', {delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 100}}], ['message_stop', {}]].map(([type, e]) => `event: ${type as string}\ndata: ${JSON.stringify({type, ...(e as object)})}\n\n`).join('');
         vi.stubGlobal('localStorage', {getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v)});
-        vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => (bodies.push(JSON.parse(init.body as string) as never), new Response(sse, {headers: {'content-type': 'text/event-stream'}})));
+        vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => (bodies.push(await new Response(init.body).json() as never), new Response(sse, {headers: {'content-type': 'text/event-stream'}})));
         try {
             await findServer(true);
             const session = anthropic(readSettings).open({system: 's', tools: []}), hear = {text: () => undefined, note: () => undefined, call: () => undefined, again: () => undefined};
@@ -539,6 +584,9 @@ describe('the way to Claude', () => {
             // what was said before goes along word for word
             expect(bodies.map(b => b.model)).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6']);
             expect(bodies[2]!.system).toEqual(bodies[0]!.system);
+            // put together from pieces, and letter for letter what it would be in one
+            const said = [{role: 'user', content: 'Küche, „links“ → 3 m'}, {role: 'assistant', content: [{type: 'text', text: '["sourhouse:said"]'}]}], whole = {model: 'm', messages: said, system: 'ä'};
+            expect(await bodyOf(JSON.stringify({...whole, messages: ['sourhouse:said']}), said).text()).toBe(JSON.stringify(whole));
             // 1.5 cents, with a limit of one
             expect(await ask()).toBe('limit');
             expect(bodies).toHaveLength(3);
