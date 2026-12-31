@@ -400,7 +400,7 @@ export class HouseView extends LitElement {
             // the first one lets walls, roof and light arrive, the second one sees them there
             this.#draw(performance.now());
             this.#draw(performance.now());
-            return this.#capture(w, h, WEAK ? 8 : 16, 'image/jpeg');
+            return this.#capture(w, h, WEAK ? 8 : 16, 'image/jpeg', 4000);
         } finally {
             this.#shot = house.whole = false;
             this.#lightStale = true;
@@ -412,7 +412,8 @@ export class HouseView extends LitElement {
         }
     }
 
-    #capture(w: number, h: number, samples: number, type: string): Promise<Blob | null> {
+    /** `most`: milliseconds after which it is fine enough. Null when the card gave up meanwhile. */
+    #capture(w: number, h: number, samples: number, type: string, most = Infinity): Promise<Blob | null> {
         const stage = this.#stage!, picture = this.#picture!, cam = this.rig.camera, r = stage.renderer;
         const aspect = cam.aspect, light = stage.daylight;
         r.setPixelRatio(1);
@@ -420,16 +421,20 @@ export class HouseView extends LitElement {
         picture.resize(w, h);
         this.rig.resize(w / h);
         const o = {corners: 'deep' as const, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark};
-        for (let i = 0; i < samples; i++) {
+        const gl = r.getContext(), pixel = new Uint8Array(4), from = performance.now();
+        for (let i = 0; i < samples && (i === 0 || performance.now() - from < most); i++) {
             stage.refine(i, SKY_SHARE);
             this.#windows!.refine(i);
             cam.setViewOffset(w, h, halton(i, 2) - 0.5, halton(i, 3) - 0.5, w, h);
             picture.add(stage.scene, cam, {...o, weight: 1 / (i + 1), turn: (i * 0.618034) % 1});
+            // Waits until it is painted. Without a graphics card one takes a second, and Chromium ends the process that paints when too much of it is waiting: the picture would be empty
+            r.setRenderTarget(null);
+            gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
         }
         cam.clearViewOffset();
         picture.show(this.#colors.selected, this.#colors.hovered, null, false);
         // in the same task, before the browser clears the canvas
-        const blob = new Promise<Blob | null>(go => r.domElement.toBlob(go, type, 0.85));
+        const blob = gl.isContextLost() ? Promise.resolve(null) : new Promise<Blob | null>(go => r.domElement.toBlob(go, type, 0.85));
         stage.live();
         this.#windows!.live();
         this.rig.resize(aspect);

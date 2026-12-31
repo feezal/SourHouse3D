@@ -290,6 +290,6 @@ async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
         if (inWall(doc, levelId, p)) note = 'You stand in a wall there; choose another point.';
         blob = await at.photograph({eye: [p.x, y, p.y], yaw: Math.atan2(q.x - p.x, p.y - q.y), pitch: rad((a['tilt'] as number | undefined) ?? -6), fov: 2 * Math.atan(Math.tan(open / 2) / 1.5) * 180 / Math.PI}, wide, tall);
     }
-    if (!blob) throw new Problem('the 3D view is in use by the person just now; look at the plan instead');
+    if (!blob) throw new Problem('the 3D view is in use by the person just now, or could not be painted; look at the plan instead');
     return show(await base64(blob), note);
 }

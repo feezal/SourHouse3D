@@ -50,7 +50,8 @@ test('the key moves from this browser to the server with one click, and the phon
     await expect(panel.locator('#store-key')).toBeVisible();
     await shot(page, 'none');
     await p.reload();
-    await expect(chat.locator('#store-key')).toBeVisible();
+    // two pages paint their house at once here: without a graphics card that takes its time
+    await expect(chat.locator('#store-key')).toBeVisible({timeout: 60_000});
     await expect(chat.locator('#start')).toBeDisabled();
 });
 test('a new key goes to the server and never into the browser; what is no key is refused', async ({browser}) => {
