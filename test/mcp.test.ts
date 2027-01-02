@@ -333,7 +333,7 @@ describe('the words', () => {
     it('hand out the long instructions by topic, without what only the assistant has', () => {
         const all = TOPIC_NAMES.map(t => guide(t)).join('\n');
         for (const x of ['zoom_photo', 'You are the assistant', 'costs the person money', 'is reported to you']) expect(all).not.toContain(x);
-        for (const op of Object.keys(OPERATIONS)) expect(guide('operations')).toContain(`### ${op}\n`);
+        for (const op of Object.keys(OPERATIONS)) expect(guide('operations'), op).toContain(OPERATIONS[op]!.rare ? `\n- ${op}: ` : `### ${op}\n`);
         expect(guide('operations')).toContain('by default the storey you read last');
         const some = guide('operations', ['set_item', 'remove']);
         expect(some.match(/^### \w+/gm)).toEqual(['### set_item', '### remove']);

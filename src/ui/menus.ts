@@ -52,9 +52,11 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
     dormerWindow: [lines('dormer.raise'), lines('edit.duplicate', 'edit.copy'), LOOK, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     stair: [lines('stair.foldOut', 'stair.foldUp', 'stair.hang'), lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
-    zone: [lines('ramp.turn'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
+    zone: [lines('ramp.turn', 'planting.resolve'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
     barrier: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     line: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    spot: [lines('edit.rename'), LOOK, KEEP, DELETE],
+    landline: [lines('edit.rename'), LOOK, KEEP, DELETE],
     dimension: [LOOK, DELETE],
     underlay: [lines('underlay.scale', 'underlay.straighten', 'underlay.place'), lines('edit.rename', 'edit.lock', 'view.selection'), lines('underlay.delete')],
     many: [

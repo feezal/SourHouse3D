@@ -3,6 +3,7 @@ import type {Finish, HungPicture, LineMedium, Pt} from '../model/types.ts';
 import type {Motion} from '../build/types.ts';
 import type {GridKind} from './grid.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
+import type {FormChoice, PlantSlot} from './plants/form.ts';
 
 export interface Text { de: string; en: string }
 
@@ -80,8 +81,12 @@ export interface Gleam { at: V3[]; reach: number }
  */
 export interface Working { a?: V3; b?: V3; progress?: V3 }
 
+/** What a part is of a plant that grows from its species: its mesh is the plain one for files and for the pointer, the picture is made of finer and coarser ones (plants/form.ts). */
+export interface PlantPart { choice: FormChoice; slot: PlantSlot; size: ItemSize }
+
 export interface ItemPart {
     slot: string;
+    plant?: PlantPart;
     /** local: X = width (−w/2…w/2), Y = up from the item's bottom, Z = depth (−d/2 back … +d/2 FRONT) */
     mesh: MeshData;
     /** what is no choice of the user's and in no slot, e.g. the dark in a joint */
@@ -183,9 +188,21 @@ export interface ItemType {
     modern?: boolean;
     size: ItemSize;
     /** only these sizes make sense (standard modules); the inspector offers them as presets */
-    sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>}[];
+    sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>; /** for the search, lower case */ words?: string}[];
     /** the presets are different things rather than one thing in several sizes; the catalogue calls them so */
     kinds?: true;
+    /** each kind stands in the catalogue and in a search by itself, under its own name: nobody looks for "tree" who wants a birch */
+    spread?: true;
+    /** in the lists of the catalogue only: it stands for this kind of its type (spread.ts) */
+    kind?: string;
+    /** what it is called with these parameters, when that is more than its type says */
+    called?(params: Params): Text;
+    /** the sizes of a piece that is there, when its `sizes` are kinds: small when it is planted, and grown */
+    stages?(params: Params): {label: Text; size: ItemSize}[];
+    /** no two are the same: what this one's own way is, by its id, and how far it is turned (degrees) without anybody having turned it */
+    own?(size: ItemSize, params: Params, id: string): {params: Params; turn: number};
+    /** a better one is in the catalogue: houses that have it keep it, nobody is offered it any more */
+    retired?: true;
     min?: Partial<ItemSize>;
     max?: Partial<ItemSize>;
     /** what a new one starts with, when that is not `size` and the usual parameters */

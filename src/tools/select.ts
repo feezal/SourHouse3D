@@ -1,23 +1,26 @@
 // Select, and pull at the thing itself. Everything selected shows its measures; a click on one and a number changes it.
+import {wallThickness} from '../geom/garden-walls.ts';
 import {footAt, hangs} from '../geom/hanging.ts';
 import {itemType} from '../catalog/index.ts';
 import {openingPlace} from '../geom/openings.ts';
+import {groundHeight} from '../geom/terrain.ts';
 import {gripPlane} from '../geom/on-roof.ts';
 import {planeAt} from '../geom/roof.ts';
 import {heightOn, isSloped, slopeEnds, slopeFrame, slopePlane} from '../geom/slope.ts';
-import {add, boundsOf, dist, dot, lerp, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
+import {add, boundsOf, dist, dot, lerp, leftOf, mul, nearestOnSegment, norm, pointInPolygon, rotate, roundPt, sub} from '../geom/vec.ts';
 import {fmtLength, language, t} from '../i18n/index.ts';
 import {idFor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {EntityKind, EntityRef, HomeDoc, Id, Line, Pt, RefKind, Roof} from '../model/types.ts';
-import {isOff} from '../model/commands/index.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Line, Pt, RefKind, Roof, ShapeNode} from '../model/types.ts';
+import {isContour, isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
 import {dragSpray, gateHandles, sprayHandles, sprayShapes, switchAt, switchGate} from './tech.ts';
 import {cableShapes, isPlugged, plug, plugHandles} from './charge.ts';
+import {middleOf, nodesOf, putNodes} from '../geom/shape.ts';
 import {BaseTool, atHeight, movedPx} from './base.ts';
 import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, zoneBase, type Measure} from './commands.ts';
 import {
-    carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragVertex, dragWall, floorSeen, outlineOf, pointsOf,
+    carry, Context, dragCorner, dragEdge, dragOnRoof, dragOpening, dragRotate, dragThings, dragSideBend, dragVertex, dragWall, floorSeen, isRing, outlineOf, pointsOf,
     sizeItem, sizeOpening, type Drag,
 } from './drags.ts';
 import {bendPoint, dragBase, dragBend, dragEaves, dragFoot, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
@@ -33,6 +36,8 @@ import {flipStair, stairStrip} from '../geom/stairs.ts';
 import {crowded, dist3, isUpright, uprights, nearestInSpace, nearestOnPlan} from '../geom/lines.ts';
 import {atThing, insertPoint, stackOf} from '../model/commands/index.ts';
 import {faceOf} from '../geom/line-faces.ts';
+import {dragBank, dragPad, padHandles, type PadRef} from './pad-drags.ts';
+import {dragGround} from './terrain.ts';
 import {dragLinePiece, dragLinePoint, dragLineRiser} from './line-drags.ts';
 import {onGround} from './line-snap.ts';
 import {TUNE} from './tuning.ts';
@@ -48,9 +53,9 @@ interface Press {
     /** a marquee instead */
     marquee: boolean;
 }
-type OutlinedRef = {kind: 'zone' | 'room' | 'roof' | 'barrier'; id: Id};
-const MOVABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line', 'dimension', 'underlay', 'roof', 'wall', 'room']);
-const COPYABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line']);
+type OutlinedRef = {kind: 'zone' | 'room' | 'roof' | 'barrier' | 'landline'; id: Id};
+const MOVABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line', 'dimension', 'underlay', 'roof', 'wall', 'room', 'spot', 'landline']);
+const COPYABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line', 'spot', 'landline']);
 /** arrow presses closer together than this are one undo step (ms) */
 const NUDGE_REST = 600;
 /** so soon after a line was taken another click on it is the same one (ms) */
@@ -305,9 +310,12 @@ export class SelectTool extends BaseTool {
             case 'edge': if (one.kind === 'line') return this.#pieceDrag(ctx, e, one.id, Number(arg));
                 return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
             case 'spray': return dragSpray(ctx, e, one.id, Number(arg));
+            case 'ground': return dragGround(ctx, e, one as {kind: 'spot' | 'landline'; id: Id}, arg ? Number(arg) : undefined);
+            case 'pad': return dragPad(ctx, e, one.id);
+            case 'bank': return dragBank(ctx, one as PadRef);
             case 'slope': return dragSlopeEnd(ctx, e, one.id, arg as 'low' | 'high');
             case 'base': return dragBase(ctx, e, one.id, arg as 'a' | 'b' | 'both');
-            case 'bend': return dragBend(ctx, e, one.id);
+            case 'bend': return one.kind === 'wall' ? dragBend(ctx, e, one.id) : dragSideBend(ctx, e, outlined, Number(arg));
             case 'top': return dragStairEnd(ctx, e, one.id);
             case 'ridge': return dragRidge(ctx, e, one.id);
             case 'eave': {
@@ -340,12 +348,13 @@ export class SelectTool extends BaseTool {
         const doc = this.editor.store.doc, level = this.levelId, refs: EntityRef[] = [];
         const consider = (kind: EntityKind, id: Id) => {
             const pts = outlineOf(doc, {kind, id});
-            if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier' && kind !== 'line', box, inside) : pts.every(inside))) refs.push({kind, id});
+            if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier' && kind !== 'line' && kind !== 'landline', box, inside) : pts.every(inside))) refs.push({kind, id});
         };
         for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['line', doc.lines], ['dimension', doc.dimensions]] as const) {
             for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (kind !== 'item' || this.editor.shows(doc.items[x.id]!)) && (kind !== 'line' || this.editor.showsLine(doc.lines[x.id]!)) && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
         }
         for (const o of Object.values(doc.openings)) if (doc.walls[o.wallId]?.levelId === level) consider('opening', o.id);
+        if (this.editor.terrainShown) for (const [kind, rec] of [['spot', doc.spots], ['landline', doc.landlines]] as const) for (const x of Object.values(rec)) if (!x.locked) consider(kind, x.id);
         // the area under everything is not what somebody meant who caught other things too
         const things = refs.filter(r => r.kind !== 'zone');
         const got = things.length ? things : refs;
@@ -591,14 +600,15 @@ export class SelectTool extends BaseTool {
             ({height} = o);
         } else if (one.kind === 'barrier') {
             // a straight one is a mere line
-            if (outline.length === 2) thick(0.1);
-            ({elevation, height} = doc.barriers[one.id]!);
+            const b = doc.barriers[one.id]!;
+            if (outline.length === 2) thick(b.kind === 'wall' ? wallThickness(b) : 0.1);
+            ({elevation, height} = b);
         } else if (one.kind === 'roof') elevation = doc.roofs[one.id]!.eave;
         return outline.length > 2 ? {outline, elevation: elevation + lift, height} : null;
     }
 
     #handles(r: EntityRef): OverlayShape[] {
-        const doc = this.editor.store.doc, out: OverlayShape[] = [];
+        const doc = this.editor.store.doc, out: OverlayShape[] = [], below = levelOf(doc, this.levelId)?.elevation ?? 0;
         const handle = (id: string, p: Pt, shape: 'corner' | 'edge' | 'rotate' | 'move', angle?: number, title?: string) =>
             void out.push({type: 'handle', id, p, shape, style: 'accent', ...(angle !== undefined ? {angle} : {}), ...(title ? {title: t(title)} : {})});
         switch (r.kind) {
@@ -695,7 +705,8 @@ export class SelectTool extends BaseTool {
             case 'zone': {
                 const z = doc.zones[r.id]!;
                 this.#outline(r as OutlinedRef, handle);
-                if (!isSloped(z)) break;
+                out.push(...padHandles(doc, {kind: 'zone', id: r.id}, below));
+                if (!isSloped(z) || z.lie === 'level') break;
                 // they lie on the slope, and its two ends can be lifted
                 const plane = slopePlane(z, zoneBase(doc, z) - (levelOf(doc, z.levelId)?.elevation ?? 0)), ends = slopeEnds(z);
                 for (const s of out) if (s.type === 'handle') s.elevation = heightOn(plane, s.p);
@@ -707,6 +718,22 @@ export class SelectTool extends BaseTool {
                 break;
             }
             case 'barrier': this.#outline(r as OutlinedRef, handle); break;
+            case 'spot': {
+                const s = doc.spots[r.id]!;
+                out.push({type: 'point', p: s.at, mark: 'ring', style: 'accent', elevation: s.z - below});
+                out.push({type: 'handle', id: 'ground', p: s.at, shape: 'height', style: 'accent', view: '3d', elevation: s.z - below, title: t('drag.ground')});
+                break;
+            }
+            case 'landline': {
+                const {points} = doc.landlines[r.id]!;
+                this.#outline(r as OutlinedRef, handle);
+                out.push(...padHandles(doc, {kind: 'landline', id: r.id}, below));
+                for (const s of out) if (s.type === 'handle') s.elevation = groundHeight(doc, s.p) - below;
+                // one height for all of it is pulled at one place, an edge at each corner
+                if (isContour(doc.landlines[r.id]!)) { const p = lerp(points[0]!, points[1]!, 0.3); out.push({type: 'handle', id: 'ground', p, shape: 'height', style: 'accent', view: '3d', elevation: points[0]!.z - below, title: t('drag.ground')}); }
+                else points.forEach((p, i) => out.push({type: 'handle', id: `ground:${i}`, p, shape: 'height', style: 'accent', view: '3d', elevation: p.z - below, title: t('drag.ground')}));
+                break;
+            }
             case 'line': {
                 const l = doc.lines[r.id]!, {points} = l, end = points.length - 1;
                 points.forEach((p, i) => {
@@ -733,14 +760,31 @@ export class SelectTool extends BaseTool {
     #px(n: number): number {
         return n / (this.last?.pxPerM ?? 60);
     }
-    #outline(r: OutlinedRef, handle: (id: string, p: Pt, shape: 'corner' | 'edge', angle?: number, title?: string) => void): void {
+    #outline(r: OutlinedRef, handle: (id: string, p: Pt, shape: 'corner' | 'edge' | 'move', angle?: number, title?: string) => void): void {
         const pts = pointsOf(this.editor.store.doc, r);
-        const closed = r.kind !== 'barrier' || (this.editor.store.doc.barriers[r.id]?.closed ?? false);
+        const closed = isRing(this.editor.store.doc, r);
         pts.forEach((p, i) => {
-            const q = pts[i + 1] ?? (closed ? pts[0] : undefined);
+            const q = pts[i + 1] ?? (closed ? pts[0] : undefined), bends = r.kind === 'zone' || r.kind === 'barrier';
             handle(`vertex:${i}`, p, 'corner', undefined, 'drag.corner');
+            if (q && p.bulge) return handle(`bend:${i}`, middleOf(pts, i), 'move', angleOf(sub(q, p)), 'drag.side.bend');
+            // beside the middle, so that both can be had
+            if (q && bends && dist(p, q) > this.#px(110)) handle(`bend:${i}`, lerp(p, q, 0.72), 'move', angleOf(sub(q, p)), 'drag.side.bend');
             if (q && dist(p, q) > this.#px(50)) handle(`edge:${i}`, lerp(p, q, 0.5), 'edge', angleOf(sub(q, p)), 'drag.edge');
         });
+    }
+
+    /** On a corner of an area or a fence: it is rounded, or sharp again. On one of its sides: a corner more. */
+    doubleClick(e: PlanPointer): void {
+        const one = this.#one, doc = this.editor.store.doc;
+        if (!one || (one.kind !== 'zone' && one.kind !== 'barrier') || this.#locked(one)) return;
+        const thing = one.kind === 'zone' ? doc.zones[one.id]! : doc.barriers[one.id]!, nodes = nodesOf(thing), closed = isRing(doc, one as OutlinedRef), near = 12 / e.pxPerM, N = nodes.length;
+        const put = (key: string, next: ShapeNode[]): void => this.editor.store.update(t(key), d => putNodes(one.kind === 'zone' ? d.zones[one.id]! : d.barriers[one.id]!, next));
+        const k = nodes.findIndex(n => dist(n, e.p) < near), p = nodes[k - 1] ?? (closed ? nodes[N - 1] : undefined), n = nodes[k], q = nodes[k + 1] ?? (closed ? nodes[0] : undefined);
+        if (n && p && q) return n.radius ? put('drag.corner.sharp', nodes.map(({radius, ...m}, i) => (i === k ? m : {...m, ...(radius ? {radius} : {})})))
+            : put('drag.corner.round', nodes.map((m, i) => (i === k ? {...m, radius: Math.max(0.1, Math.min(1, Math.round(Math.min(dist(p, n), dist(n, q)) * 4) / 10))} : m)));
+        if (n) return;
+        const i = nodes.findIndex((a, j) => { const b = nodes[j + 1] ?? (closed ? nodes[0] : undefined); return b && !a.bulge && nearestOnSegment(e.p, a, b).d < near; });
+        if (i >= 0) put('drag.corner.more', nodes.toSpliced(i + 1, 0, roundPt(nearestOnSegment(e.p, nodes[i]!, nodes[(i + 1) % N]!).p)));
     }
 
     override hint(): string {

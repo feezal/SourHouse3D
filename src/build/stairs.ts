@@ -14,16 +14,29 @@ import type {P2} from '../catalog/kit/index.ts';
 import {railingCoat} from '../model/coats.ts';
 import {floorToFloor, levelAbove, levelOf} from '../model/doc.ts';
 import {clearOf, isFolding} from '../geom/folding-stair.ts';
+import {groundAt} from '../geom/terrain.ts';
+import {gardenStepParts} from './garden-steps.ts';
 import {foldingParts, ladderSides} from './folding-stair.ts';
 
 export function buildStairs({doc, cache, parts}: BuildContext): void {
     for (const s of Object.values(doc.stairs)) {
         const level = levelOf(doc, s.levelId);
         if (!level || s.hidden) continue;
+        if (s.garden) {
+            const l = stairLayoutOf(doc, s), ground = groundAt(doc), flat = Math.min(doc.site.groundElevation, level.elevation + (l.base ?? 0)), low = (p: Pt): number => (ground ? ground.height(p) : flat);
+            parts.push(...cache.get(`stair:${s.id}`, [s, level, l, ground], () => [...gardenStepParts(s, l, level.elevation, low), ...gardenRailing(s, l, level)]));
+            continue;
+        }
         const above = levelAbove(doc, level.id)?.id;
         parts.push(...isFolding(s) ? cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id), above], () => foldingParts(s, floorToFloor(doc, level.id), clearOf(doc, level.id), level, above))
             : cache.get(`stair:${s.id}`, [s, level, floorToFloor(doc, level.id)], () => partsOf(s, stairLayoutOf(doc, s), level)));
     }
+}
+/** The railing of garden steps is that of any stair, standing where they begin. */
+function gardenRailing(s: Stair, l: StairLayout, level: Pick<Level, 'id' | 'elevation'>): Part[] {
+    if (s.railing === 'none') return [];
+    const plain: Stair = {...s, style: 'solid', rise: Math.max(0.1, l.rise), steps: l.facts.steps};
+    return partsOf(plain, layoutStair(plain, l.rise), {id: level.id, elevation: level.elevation + (l.base ?? 0)}).filter(p => p.ref.part === 'railing');
 }
 /** level id → holes in ITS floor slab (cut by the stairs that arrive there) */
 export function stairHoles(doc: HomeDoc): Record<Id, Pt[][]> {

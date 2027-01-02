@@ -30,9 +30,10 @@ const plain = <T extends object>(x: T): T => (isDraft(x) ? (current(x as never) 
  * One that nobody showed before the change stays: whoever put it there knows why.
  */
 export function dropUnseenPictures(draft: HomeDoc, before: HomeDoc): void {
+    // a picture that only hangs in the other state of the garden is still needed
     const items = plain(draft.items), underlays = plain(draft.underlays);
     if (items === before.items && underlays === before.underlays) return;
     if (!Object.values(before.assets).some(a => a.kind === 'image')) return;
-    const now = shownPictures({items, underlays});
+    const now = shownPictures({items: {...draft.asIs?.items, ...items}, underlays});
     for (const id of shownPictures(before)) if (!now.has(id) && draft.assets[id]?.kind === 'image') delete draft.assets[id];
 }

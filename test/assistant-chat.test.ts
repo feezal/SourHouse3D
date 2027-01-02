@@ -515,7 +515,7 @@ describe('what goes to the model', () => {
     });
     it('knows every type of the catalogue and says the same every time', () => {
         const text = systemText();
-        for (const t of allItemTypes()) if (!t.id.startsWith('asset:')) expect(text, t.id).toMatch(new RegExp(`[:;] ${t.id}[\\^*]? `));
+        for (const t of allItemTypes()) if (!t.id.startsWith('asset:') && !t.retired) expect(text, t.id).toMatch(new RegExp(`[:;] ${t.id}[\\^*]? `));
         expect(systemText()).toBe(text);
         expect(operationText()).toContain('at: Point');
         expect(text).not.toContain('undefined');

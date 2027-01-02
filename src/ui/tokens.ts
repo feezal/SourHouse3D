@@ -17,7 +17,7 @@ export const tokens = css`
     --sh-primary: #0284c7; --sh-primary-fill: #0369a1; --sh-primary-fill-hover: #075985; --sh-on-primary: #ffffff;
     /* the accent as text: the accent itself is too light for small type on white (4.1 : 1), this one reads (5.9 : 1) */
     --sh-primary-text: #0369a1; --sh-tip: #27272a; --sh-on-tip: #ffffff; --sh-primary-soft: rgba(2, 132, 199, 0.12);
-    --sh-guide: #db2777; --sh-danger: #c62828; --sh-success: #15803d;
+    --sh-guide: #db2777; --sh-danger: #c62828; --sh-cut: #c05a12; --sh-fill: #2c70bf; --sh-success: #15803d;
     --sh-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.16); --sh-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.14); --sh-shadow-3: 0 16px 40px rgba(0, 0, 0, 0.24);
     --sh-duration: 140ms; --sh-ease: cubic-bezier(0.2, 0, 0, 1);
     /* measures: the same face as the rest (a second family looked foreign), set tabular where it is used */
@@ -40,7 +40,7 @@ export const tokens = css`
     --sh-text: rgba(255, 255, 255, 0.88); --sh-text-muted: rgba(255, 255, 255, 0.55);
     --sh-hover: rgba(255, 255, 255, 0.08); --sh-active: rgba(255, 255, 255, 0.16);
     --sh-primary: #38bdf8; --sh-primary-fill: #0369a1; --sh-primary-fill-hover: #0284c7; --sh-primary-text: #38bdf8; --sh-tip: #f4f4f5; --sh-on-tip: #18181b; --sh-primary-soft: rgba(56, 189, 248, 0.18);
-    --sh-guide: #f472b6; --sh-danger: #ef5350; --sh-success: #4ade80;
+    --sh-guide: #f472b6; --sh-danger: #ef5350; --sh-cut: #f0924a; --sh-fill: #6ba9ec; --sh-success: #4ade80;
     --sh-off: #a78bfa;
     --sh-medium-power: #fb923c; --sh-medium-water: #60a5fa; --sh-medium-garden: #5fc46a; --sh-medium-gas: #eac12c; --sh-medium-heat: #f87171; --sh-medium-data: #c084fc; --sh-medium-air: #9db4c8;
     --sh-warn: #fbbf24; --sh-glass: rgba(42, 42, 44, 0.86); --sh-scrim: rgba(0, 0, 0, 0.5);

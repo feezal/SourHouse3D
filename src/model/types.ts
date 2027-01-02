@@ -401,6 +401,10 @@ export interface Stair extends EntityBase, OnLevel {
     handrail?: boolean;
     /** the widest clear gap between two bars of the railing; undefined = 12 cm from middle to middle (build/stairs.ts) */
     barGap?: number;
+    /** steps in the garden, and what they are laid of: they climb from the ground at their foot to the ground or the terrace at their head (geom/garden-steps.ts); `rise` is not asked */
+    garden?: 'block' | 'slab' | 'riser' | 'sleeper';
+    /** of garden steps: a low wall on either side holds the earth */
+    cheeks?: true;
     /** cut the floor above; undefined = true */
     cutsFloor?: boolean;
     /** of a folding attic stair */
@@ -461,15 +465,69 @@ export interface HungPicture {
 export type ZoneKind = 'lawn' | 'meadow' | 'soil' | 'flowerbed' | 'paving' | 'gravel' | 'deck' | 'water' | 'pool';
 
 /** An area outside: lawn, paving, a flower bed… Later in the document = on top. */
+/** A corner as it was drawn. */
+export interface ShapeNode extends Pt {
+    /** the side from here to the next corner is an arc: how far its middle is from the middle of the chord, to the left positive, as `Wall.sagitta` */
+    bulge?: number;
+    /** the corner is rounded; as large as typed, also where the sides are too short for it and less is built */
+    radius?: number;
+}
+/** What a curved outline was drawn as; the points everything else reads are made from it (geom/shape.ts). An older version reads only the points. */
+export type Shape = {kind: 'outline'; nodes: ShapeNode[]}
+    | {/** a line in the middle with a width */ kind: 'path'; nodes: ShapeNode[]; width: number; ends?: 'round'; /** how wide it is at its two ends, where it opens towards a door */ start?: number; end?: number};
+export type EdgingStyle = 'kerb' | 'steel' | 'setts' | 'clinker' | 'sleepers' | 'boards' | 'stones' | 'gabion';
+
+/** One layer under an area outside, as thick as it is when it has been compacted. */
+export interface Layer { what: 'slab' | 'grit' | 'gravel' | 'ballast' | 'topsoil'; thickness: number }
+
 export interface Zone extends EntityBase, OnLevel {
     kind: ZoneKind;
+    /** made from `shape` if there is one */
     polygon: Pt[];
+    shape?: Shape;
+    /** how its border is made, piece by piece; undefined = one smooth strip */
+    edging?: EdgingStyle;
+    /** of a path: single slabs in what is there, `step` metres from middle to middle, and nothing between them */
+    stepping?: {size: number; step: number; round?: true};
+    /** a raised bed: its border is a wall round it, which stands on the ground as it is */
+    raised?: true;
     finish: Finish;
     /** of its surface above the level's floor or the ground; of a sloped one at its lower end */
     height: number;
     border?: {width: number; height: number; finish: Finish};
     /** a drive, a ramp: the surface is an even plane that rises from `height` (geom/slope.ts). Water lies level all the same. */
     slope?: ZoneSlope;
+    /** on a slope: level, with banks around it, or as the ground goes; undefined = by its kind (geom/zone-rings.ts) */
+    lie?: 'level' | 'follow';
+    /** of a level one: its banks fall 1 : bank; undefined = 2 */
+    bank?: number;
+    /** what it is planted with, by share of its area; where the plants stand is derived (geom/planting.ts). Undefined: a bed is flowers of no name */
+    planting?: {species: string; share: number; /** undefined: as the species needs it */ perM2?: number}[];
+    /** cars drive on it, so it is built thicker */
+    use?: 'drive';
+    /** what it is built of, from above; undefined = as usual for its kind and use (geom/layers.ts) */
+    layers?: Layer[];
+    /** of a pond or a pool: what it is like under the water (geom/basin.ts); undefined = a flat floor */
+    basin?: Basin;
+    /** of water: it runs down the ground as that goes, between stones */
+    stream?: true;
+    /** a deck or paving round a pool, which goes along with it: so wide at each of its sides, or everywhere as the first says */
+    around?: {pool: Id; widths: number[]};
+}
+export interface Basin {
+    /** pond: from the edge inwards, each with its width and its depth below the water; the last one goes to the middle */
+    shelves?: {width: number; depth: number}[];
+    /** pool: depth below the water, and at the far end from the way in */
+    depth?: number;
+    deep?: number;
+    entry?: 'corner' | 'full' | 'roman' | 'ladder';
+    /** the corner or the side of the outline it is at; undefined = where it fits best */
+    at?: number;
+    bench?: true;
+    /** floor and walls */
+    lining?: Finish;
+    /** a slatted cover on the water, closed by this share; undefined = there is none */
+    cover?: number;
 }
 export interface ZoneSlope {
     /** the way up, in degrees like a stair's: 0 = to the top of the plan, clockwise */
@@ -484,9 +542,12 @@ export interface ZoneSlope {
 
 /** Along a line: fence, hedge, railing, garden wall. */
 export interface Barrier extends EntityBase, OnLevel {
-    kind: 'fence' | 'hedge' | 'railing' | 'glass';
+    kind: 'fence' | 'hedge' | 'railing' | 'glass' | 'wall';
+    /** made from `shape` if there is one */
     points: Pt[];
+    shape?: Shape;
     closed?: boolean;
+    /** of a garden wall: over the higher one of the grounds at its two sides */
     height: number;
     elevation: number;
     finish?: Finish;
@@ -496,6 +557,21 @@ export interface Barrier extends EntityBase, OnLevel {
     barGap?: number;
     /** it rises with the ramp it runs along: its foot stays on the surface, its upright pieces stay upright */
     follows?: boolean;
+    /** of a hedge: what it is made of, a species or 'mixed' (geom/planting.ts); undefined = only green */
+    species?: string;
+    /** of a hedge with a species; undefined = 'box' */
+    cut?: 'box' | 'trapeze' | 'round' | 'waves' | 'loose';
+    /** of a hedge with a species, in metres; undefined = by its height. Of a garden wall at its foot; undefined = as its kind is built (geom/garden-walls.ts) */
+    thickness?: number;
+    /** of a garden wall: how far its visible face leans back for each metre it is high */
+    batter?: number;
+    /** of a garden wall: what lies on top; undefined = as its kind is built */
+    cap?: 'none' | 'rough' | 'stone' | 'brick' | 'wood';
+    capFinish?: Finish;
+    /** of a garden wall: its top goes along with the ground, lies level, or goes down in steps; undefined = 'follow' */
+    top?: 'follow' | 'level' | 'steps';
+    /** plants a metre; undefined = as the species needs it */
+    perMetre?: number;
 }
 
 /** What runs in a line. `garden`: water outside the drinking-water system: watering, pool, nutrient solution. */
@@ -580,6 +656,30 @@ export interface Site {
     ground: Finish;
     /** absolute elevation of the ground around the house */
     groundElevation: number;
+    /** what one digs in, for the volumes of earth; undefined = loam under 20 cm of topsoil */
+    soil?: {kind: 'sand' | 'loam' | 'rock'; topsoil: number};
+    /** what the list of quantities reckons with, where somebody typed something else than usual (geom/layers.ts ASSUME) */
+    assume?: Record<string, number>;
+}
+
+/** Where a height of the ground is from: a volume reckoned from guessed ones has to say so. */
+export type HeightFrom = 'measured' | 'estimated' | 'scan';
+/** A height of the ground at a place (geom/terrain.ts). It belongs to no storey: there is one ground. */
+export interface Spot extends EntityBase {
+    at: Pt;
+    /** absolute, like `Site.groundElevation` */
+    z: number;
+    from: HeightFrom;
+}
+/** A line on the ground with its heights: an edge, or a contour, where all are the same. */
+export interface Landline extends EntityBase {
+    points: {x: number; y: number; z: number}[];
+    closed?: boolean;
+    /** closed, all corners one height: what it encloses is level, a plateau or a hollow with banks around it */
+    level?: boolean;
+    /** of a level one: its banks fall 1 : bank; undefined = 2 */
+    bank?: number;
+    from: HeightFrom;
 }
 
 /** Something to be remembered about the house: a measure somebody gave, a decision, what a photo showed (notes.ts). */
@@ -605,9 +705,24 @@ export interface HomeDoc {
     zones: Record<Id, Zone>;
     barriers: Record<Id, Barrier>;
     lines: Record<Id, Line>;
+    /** heights of the ground; without any it is flat */
+    spots: Record<Id, Spot>;
+    landlines: Record<Id, Landline>;
     dimensions: Record<Id, Dimension>;
     underlays: Record<Id, Underlay>;
     assets: Record<Id, Asset>;
+    /** the garden as it is today, while another one is being planned; there is one, or none */
+    asIs?: AsIs;
+}
+/**
+ * What is outside at ground level in the other state of the garden. Usually the document holds the plan and this the state of today; while
+ * somebody looks at today's garden (`shows`) they have changed places, so that every view and every tool works on it as on any other.
+ */
+export interface AsIs extends Pick<HomeDoc, 'spots' | 'landlines' | 'zones' | 'barriers' | 'stairs' | 'items' | 'lines'> {
+    /** when it was recorded, ms */
+    taken: number;
+    shows?: true;
+    groundElevation: number;
 }
 
 /** The collections of the document and what a reference to one of their members is called. */
@@ -623,6 +738,8 @@ export interface EntityMap {
     zone: Zone;
     barrier: Barrier;
     line: Line;
+    spot: Spot;
+    landline: Landline;
     dimension: Dimension;
     underlay: Underlay;
 }

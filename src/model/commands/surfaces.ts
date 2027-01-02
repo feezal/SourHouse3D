@@ -1,4 +1,6 @@
 // The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
+import {CHEEK_FINISH, STEP_FINISH, WALL_FINISH, capFinishOf} from '../../geom/garden-looks.ts';
+import {wallCap, wallStyle} from '../../geom/garden-walls.ts';
 import {BARRIER_DEFAULTS, RAMP_SIDES} from '../../geom/outside.ts';
 import {itemType, slotsOf} from '../../catalog/index.ts';
 import {builtAs, windowPart} from '../../geom/dormer-windows.ts';
@@ -13,11 +15,14 @@ import {finishLook, finishParams, materialDef} from '../../materials/index.ts';
 import type {MaterialUse} from '../../materials/types.ts';
 import {blockCoats, coatOf, dormerFrameCoat, fasciaCoat, openingCoats, openingSet, paintShutter, railingCoat, roofWindowCoat, shutterCoat} from '../coats.ts';
 import {DEFAULTS, onLevel} from '../doc.ts';
-import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, Guard, HomeDoc, Id, Room, Wall} from '../types.ts';
+import type {Barrier, Dormer, DormerWindow, EntityKind, EntityRef, Finish, Guard, HomeDoc, Id, Room, Wall} from '../types.ts';
 import {axisAt, axisLength, axisSegments, outerSide, plainWalls} from './lines.ts';
 
 /** What a railing at a terrace wears. */
 export const guardFinish = (g: Guard | undefined): Finish => g?.finish ?? (g?.kind === 'parapet' ? DEFAULTS.wallOutside : BARRIER_DEFAULTS[g?.kind === 'glass' ? 'glass' : 'railing'].finish);
+
+/** The slabs or the wood on a garden wall are a surface of their own; its cap stones are of the wall's stone. */
+const onCap = (b: Barrier, part: string | undefined): boolean => b.kind === 'wall' && !!part?.startsWith('cap') && (wallCap(b) === 'stone' || wallCap(b) === 'wood');
 
 type Side = 'left' | 'right';
 const SIDES = ['left', 'right'] as const;
@@ -60,8 +65,8 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
             return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
         case 'roof': if (part === 'fascia' && doc.roofs[r.id]) return fasciaCoat(doc.roofs[r.id]!);
             return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
-        case 'zone': return (part === 'sides' && doc.zones[r.id]?.slope ? doc.zones[r.id]!.slope!.sides ?? RAMP_SIDES : doc.zones[r.id]?.finish) ?? null;
-        case 'barrier': return doc.barriers[r.id]?.finish ?? null;
+        case 'zone': return (part === 'border' && doc.zones[r.id]?.border ? doc.zones[r.id]!.border!.finish : part === 'basin' && doc.zones[r.id]?.basin ? doc.zones[r.id]!.basin!.lining ?? (doc.zones[r.id]!.kind === 'pool' ? {material: 'tiles-mosaic', color: '#5fa3b5'} : {material: 'soil', color: '#4a4437'}) : part === 'sides' && doc.zones[r.id]?.slope ? doc.zones[r.id]!.slope!.sides ?? RAMP_SIDES : doc.zones[r.id]?.finish) ?? null;
+        case 'barrier': { const b = doc.barriers[r.id]; return b?.kind === 'wall' ? (onCap(b, part) ? capFinishOf(b) : b.finish ?? WALL_FINISH[wallStyle(b)]) : b?.finish ?? null; }
         case 'item': {
             const i = doc.items[r.id], type = i && itemType(i.type), slots = type && slotsOf(type, i.params), slot = slots?.find(s => s.id === part) ?? slots?.[0];
             return (slot && i?.finishes?.[slot.id]) ?? slot?.finish ?? null;
@@ -74,6 +79,7 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
                 if (part === 'fittings') return null;
                 if (part === 'guard' || part === 'handrail') return s.railingColor ? railingCoat(s) : null;
             }
+            if (s?.garden) return part === 'risers' ? s.risers ?? STEP_FINISH[s.garden].risers : part === 'structure' ? s.structure ?? CHEEK_FINISH : s.treads;
             return (part === 'risers' ? s?.risers : part === 'structure' ? s?.structure : undefined) ?? s?.treads ?? null;
         }
         case 'dormer': {
@@ -126,7 +132,10 @@ export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
         }
         case 'zone': case 'barrier': {
             const x = r.kind === 'zone' ? d.zones[r.id] : d.barriers[r.id];
-            if (x && part === 'sides' && 'slope' in x && x.slope) x.slope.sides = own();
+            if (x && part === 'border' && 'border' in x && x.border) x.border.finish = own();
+            else if (x && part === 'basin' && 'basin' in x && x.basin) x.basin.lining = own();
+            else if (x && part === 'sides' && 'slope' in x && x.slope) x.slope.sides = own();
+            else if (x && 'points' in x && onCap(x, part)) x.capFinish = own();
             else if (x) x.finish = own();
             return x !== undefined;
         }

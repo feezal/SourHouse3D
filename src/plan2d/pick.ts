@@ -1,5 +1,6 @@
 // What is under the pointer. Small things win over large ones, a direct hit over a near one.
-import {area, cross, lerp, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
+import {wallThickness} from '../geom/garden-walls.ts';
+import {area, cross, dist, lerp, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {isLineShown, isShown} from '../catalog/fixed.ts';
 import type {TechCategory} from '../catalog/tech.ts';
@@ -10,6 +11,7 @@ import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import {dimensionLine} from './dimensions.ts';
 import {itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {nearestOnPlan} from '../geom/lines.ts';
+import {groundLevel} from '../geom/terrain.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {dormerRect, quietRoofs, roofWindowRect, windowRect} from './roofplan.ts';
@@ -23,6 +25,8 @@ export interface PickOptions {
     hiddenTech?: readonly TechCategory[];
     hiddenLines?: readonly TechCategory[];
     roof: boolean;
+    /** the heights of the ground are drawn */
+    terrain?: boolean;
     /** the roofs whose inner lines are drawn although they stand back otherwise */
     roofsInHand?: 'all' | ReadonlySet<Id>;
     /** kept when it lies under the pointer too, so that a drag takes what is selected */
@@ -115,7 +119,11 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     for (const s of onLevel(doc.stairs, levelId)) if (!s.hidden) test({kind: 'stair', id: s.id}, stairLayoutOf(doc, s).outline, 100, o.tolerance / 2);
     for (const b of onLevel(doc.barriers, levelId)) {
         const e = edgeDistance(p, b.points, b.closed ?? false);
-        if (e.d <= o.tolerance) direct.push({ref: {kind: 'barrier', id: b.id}, size: b.hidden ? 0.09 : 0.08});
+        if (e.d <= Math.max(o.tolerance, b.kind === 'wall' ? wallThickness(b) / 2 : 0)) direct.push({ref: {kind: 'barrier', id: b.id}, size: b.hidden ? 0.09 : 0.08});
+    }
+    if (o.terrain && groundLevel(doc)?.id === levelId) {
+        for (const s of Object.values(doc.spots)) { const d = dist(s.at, p); if (d <= o.tolerance * 1.5) direct.push({ref: {kind: 'spot', id: s.id}, size: 0.03}); }
+        for (const l of Object.values(doc.landlines)) if (edgeDistance(p, l.points, l.closed ?? false).d <= o.tolerance) direct.push({ref: {kind: 'landline', id: l.id}, size: 0.07});
     }
     for (const l of onLevel(doc.lines, levelId)) {
         if (!isLineShown(l, o.hiddenLines, held)) continue;

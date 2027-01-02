@@ -35,7 +35,7 @@ export function commands(editor: Editor): Command[] {
             enabled: () => true, run: () => editor.run(entry.action)});
         for (const kind of kinds) {
             // not a tool of its own but a shelf of the catalogue: only the rail can open that
-            if (kind.category) continue;
+            if (kind.category || kind.opens) continue;
             const label = t(kind.label);
             out.push({id: `kind.${kind.id}`, way: 'palette', group: 'ui.search.tools', label, hay: `${label} ${name} ${kind.id} ${kind.words ? t(kind.words) : ''}`, icon: kind.icon, of: name, changes: true,
                 enabled: () => true, run: () => editor.setTool(kind.tool, optionsOf(kind))});

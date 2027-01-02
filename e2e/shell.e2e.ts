@@ -401,7 +401,7 @@ test('the garden menu has the terrace and leads to the plants', async ({page}) =
     await expect(panel.locator('.crumb b')).toHaveText('Garten');
     await expect(panel.locator('[data-jump=trees]')).toHaveAttribute('aria-current', 'true');
     await expect.poll(() => panel.evaluate(p => { const b = p.shadowRoot!.querySelector('.body')!, s = p.shadowRoot!.querySelector<HTMLElement>('section[data-group=trees]')!; return Math.abs(s.offsetTop - b.scrollTop) < 2; })).toBe(true);
-    await expect(panel.locator('section[data-group=trees] [data-item=tree-birch]')).toBeVisible();
+    await expect(panel.locator('section[data-group=trees] [data-kind=birch]')).toBeVisible();
 });
 
 test('the kinds of the door tool are a strip of pictures, also when taken by key', async ({page}) => {

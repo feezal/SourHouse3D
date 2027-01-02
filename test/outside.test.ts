@@ -125,7 +125,8 @@ describe('barriers', () => {
         doc.barriers.b = {id: 'b', levelId: doc.levels[0]!.id, kind, style, points, height: 1.1, elevation: 0.2, ...more};
         return new HouseBuilder().build(doc).parts.filter(p => p.ref.id === 'b');
     };
-    const every = Object.entries(BARRIER_STYLES).flatMap(([kind, list]) => list.map(s => [kind as Barrier['kind'], s.id] as const));
+    // garden walls stand on what is beside them (test/garden-walls.test.ts)
+    const every = Object.entries(BARRIER_STYLES).filter(([kind]) => kind !== 'wall').flatMap(([kind, list]) => list.map(s => [kind as Barrier['kind'], s.id] as const));
     it.each(every)('%s %s: right height, on its line', (kind, style) => {
         const parts = barrier(kind, style, [{x: 1, y: 2}, {x: 6, y: 2}, {x: 6, y: 5}]);
         expect(parts.length).toBeGreaterThan(0);

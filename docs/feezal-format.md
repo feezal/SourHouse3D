@@ -38,7 +38,7 @@ are those of the house feezal built in code until 6.2.0 (MIT, by the same author
 
 | Where | Extra | Meaning |
 |---|---|---|
-| house | `ground: {elevation, color, kind}` | the ground outside: how high it lies (a cellar is below it) and its look |
+| house | `ground: {elevation, color, kind}` | the ground outside: how high it lies (a cellar is below it) and its look. **With slopes** it has `terrain: {node: 'ground', outline, low, high}` too: the sloping ground is a node `ground` of its own beside `outdoor` (one piece with the id `~ground`, without what is under the house, in ponds and in light shafts), `outline` is where it ends on the plan, `low` and `high` are its lowest and highest height. `elevation` is then 0.05 below `low`, so that a reader that knows nothing of it and paints one flat ground does not cover the slopes; one that knows it lets its flat ground begin at `outline`, at the height the edge of the node has |
 | walls, floors, slabs, ceilings | `COLOR_0` on the merged mesh | the colour of every wall side, façade, floor and ceiling |
 | room | `floor: {kind, color, angle, material, size?, pattern?}` | the floor as it is drawn, see below |
 | room | `holes: [[[x, z], …], …]` | rings cut out of `polygon`: an island of walls, a room around another |

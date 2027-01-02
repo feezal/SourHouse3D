@@ -1,6 +1,9 @@
 // Equal pieces are kept and drawn once: twelve chairs are one form in twelve places.
-import {BufferAttribute, BufferGeometry, Group, InstancedMesh, type Material, type Mesh} from 'three';
+import {BufferAttribute, BufferGeometry, Group, InstancedMesh, Matrix4, Quaternion, Vector3, type Material, type Mesh} from 'three';
+import type {PlantSlot} from '../catalog/plants/form.ts';
+import type {Part} from '../build/types.ts';
 import type {MeshData} from '../geom/mesh.ts';
+import {Planting, type Growing} from './plants.ts';
 
 export function geometryOf(m: MeshData): BufferGeometry {
     const g = new BufferGeometry();
@@ -55,7 +58,7 @@ export class Geometries {
 }
 
 /** A mesh that may be drawn together with its equals; `rev` counts up whenever it is placed anew. */
-export interface Member { mesh: Mesh; rev: number }
+export interface Member { mesh: Mesh; rev: number; part?: Part }
 interface Batch { drawn: InstancedMesh; members: Member[]; revs: number }
 
 /** Fewer than this are drawn one by one. */
@@ -66,12 +69,30 @@ const ALONE = 0, TOGETHER = 1;
 /** The batches of one storey. */
 export class Crowd {
     readonly group = new Group();
+    readonly plants = new Planting();
     #batches = new Map<string, Batch>();
+    /** each plant as it is drawn, by the mesh that stands for it */
+    #growing = new WeakMap<Member, {rev: number; all: Growing[]}>();
+
+    constructor() {
+        this.group.add(this.plants.group);
+    }
 
     /** Sorts the meshes into batches anew; what has not changed is not touched. */
-    arrange(all: Iterable<Member>): void {
-        const sets = new Map<string, Member[]>();
+    arrange(all: Iterable<Member>, leaves: () => Material): void {
+        const sets = new Map<string, Member[]>(), plants = new Map<Material, Growing[]>();
         for (const m of all) {
+            const slot = m.part && slotOf(m.part);
+            if (slot && !(m.mesh.material as Material).transparent) {
+                m.mesh.layers.set(TOGETHER);
+                if (!m.mesh.visible) continue;
+                const material = slot === 'trunk' ? (m.mesh.material as Material) : leaves(), list = plants.get(material);
+                let g = this.#growing.get(m);
+                if (g?.rev !== m.rev) this.#growing.set(m, g = {rev: m.rev, all: growingOf(m, g?.all ?? [])});
+                if (list) for (const x of g.all) list.push(x);
+                else plants.set(material, [...g.all]);
+                continue;
+            }
             const key = keyOf(m.mesh);
             if (!key) {
                 m.mesh.layers.set(ALONE);
@@ -88,6 +109,7 @@ export class Crowd {
             else this.#drop(key);
         }
         for (const key of [...this.#batches.keys()]) if (!sets.has(key)) this.#drop(key);
+        this.plants.arrange(plants);
     }
     #place(key: string, members: Member[]): void {
         const revs = members.reduce((n, m) => n + m.rev, 0), first = members[0]!.mesh;
@@ -119,8 +141,19 @@ export class Crowd {
         this.#batches.delete(key);
     }
     dispose(): void {
+        this.plants.dispose();
         for (const key of [...this.#batches.keys()]) this.#drop(key);
     }
+}
+
+/** What a part shows of a plant or of many. */
+export const slotOf = (p: Part): PlantSlot | undefined => p.plant?.slot ?? p.grove?.slot;
+const UP = new Vector3(0, 1, 0), ONE = new Vector3(1, 1, 1), turn = new Quaternion();
+/** The plants a mesh stands for: the one it is, or all of a hedge or a bed. What was drawn for it before is used again. */
+function growingOf(m: Member, was: readonly Growing[]): Growing[] {
+    const {plant, grove, finish} = m.part!;
+    if (!grove) return [Object.assign(was[0] ?? {}, {plant: plant!, finish, matrix: m.mesh.matrix, rev: m.rev})];
+    return grove.plants.map((p, i) => Object.assign(was[i] ?? {}, {plant: {choice: p.choice, slot: grove.slot, size: p.size}, finish, rev: m.rev, matrix: new Matrix4().compose(new Vector3(...p.at), turn.setFromAxisAngle(UP, p.turn), ONE).premultiply(m.mesh.matrix)}));
 }
 
 const twins = new WeakMap<Material, Material>();

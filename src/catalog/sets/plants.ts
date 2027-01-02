@@ -235,7 +235,7 @@ function potted(size: ItemSize, share_: number, potH: number, make: (at: (slot: 
 // ---- on the plan ----
 
 /** A crown from above: an outline of bows, and some branches. */
-function crownSymbol({w, d}: ItemSize, p: Params, o: {lobes?: number; branches?: number; spiky?: boolean} = {}): PlanPath[] {
+export function crownSymbol({w, d}: ItemSize, p: Params, o: {lobes?: number; branches?: number; spiky?: boolean} = {}): PlanPath[] {
     const r = seedOf(p), n = o.lobes ?? 13, pts = Array.from({length: n}, (_, i): P2 => {
         const a = (i / n) * 6.2832, k = 0.9 - 0.05 * r();
         return [Math.cos(a) * (w / 2) * k, Math.sin(a) * (d / 2) * k];
@@ -580,3 +580,7 @@ function boxOf(s: ItemSize, p: Params, ph: number, name: string): ItemPart[] {
         if (p.bloom !== false) balls.forEach(b => { for (let i = 0; i < 7; i++) { const d = direction(i, 7, 0.05, r() * 6); core(at('blossom'), r, [b.at[0] + d[0] * b.r[0], b.at[1] + d[1] * b.r[1] * 1.02, b.at[2] + d[2] * b.r[2]], [0.032, 0.024, 0.032], 6, 4); } });
     }, m);
 }
+
+/** Trees and shrubs by species (garden-plants.ts) took their place. */
+const RETIRED = new Set('tree-broadleaf tree-fruit tree-blossom tree-birch tree-ball tree-maple-red tree-spruce tree-column shrub shrub-ball shrub-hydrangea shrub-flowering lavender flowers tulips grass-ornamental fern bamboo reed water-lily'.split(' '));
+for (const p of plants) if (RETIRED.has(p.id)) p.retired = true;

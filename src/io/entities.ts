@@ -1,8 +1,9 @@
 // What the exports need to know about the things of the house besides their meshes: names, kinds, rooms.
-import {itemType, lightsOf, resolveParams} from '../catalog/index.ts';
+import {calledAs, itemType, lightsOf, resolveParams} from '../catalog/index.ts';
 import {lineKindName} from '../catalog/tech.ts';
 import {tx} from '../i18n/index.ts';
 import type {Text} from '../catalog/types.ts';
+import type {Part} from '../build/types.ts';
 import {finishLook, finishParams, materialDef} from '../materials/index.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {pointInPolygon} from '../geom/vec.ts';
@@ -11,7 +12,8 @@ import {t} from '../i18n/index.ts';
 import './strings.ts';
 
 export const openingName = (o: Opening): string => o.name || tx(openingSpecs[o.type].name);
-export const itemName = (i: Item): string => i.name || tx(itemType(i.type)?.name ?? {de: i.type, en: i.type});
+const typeText = (i: Item): Text | undefined => { const x = itemType(i.type); return x && calledAs(x, i.params); };
+export const itemName = (i: Item): string => i.name || tx(typeText(i) ?? {de: i.type, en: i.type});
 /** A hose is a hose, and not only "a line". */
 export const lineName = (l: Line): string => l.name || tx(lineKindName(l));
 export const nameOf = (kind: EntityKind, e: {name?: string}): string => e.name || t(`io.kind.${kind}`);
@@ -25,7 +27,7 @@ export function ownName(name: string | undefined, ...says: readonly (Text | stri
     const made = [...says, ...GIVEN].flatMap(x => (typeof x === 'string' ? [x] : [x.de, x.en]));
     return name && !made.includes(name) ? {named: true} : {};
 }
-export const itemNamed = (i: Item): {named?: true} => ownName(i.name, itemType(i.type)?.name ?? i.type);
+export const itemNamed = (i: Item): {named?: true} => ownName(i.name, typeText(i) ?? i.type);
 export const kindNamed = (kind: EntityKind, e: {name?: string}): {named?: true} => ownName(e.name, t(`io.kind.${kind}`));
 export const openingNamed = (o: Opening): {named?: true} => ownName(o.name, openingSpecs[o.type].name);
 
@@ -95,6 +97,17 @@ export const floorTexture: Record<FloorKind, string | undefined> = {
     wood: 'Parquet', planks: 'Parquet planks', tile: 'Tiles', stone: 'Stone tiles', concrete: 'Concrete', paving: 'Paving', gravel: 'Gravel', grass: 'Grass',
     soil: undefined, water: undefined, carpet: undefined, plain: undefined,
 };
+/** The colours of leaves at every corner: light and young outside, dark within. A file has no pictures to show that. */
+export function leafColors({finish, mesh, plant}: Pick<Part, 'finish' | 'mesh' | 'plant'>): number[] | null {
+    const {tint} = mesh;
+    if (!plant || !tint || tint.length * 3 !== mesh.positions.length * 2) return null;
+    const c = [1, 3, 5].map(i => Number.parseInt(colorOf(finish).slice(i, i + 2), 16)), out: number[] = [];
+    for (let i = 0; i < tint.length; i += 2) {
+        const hue = tint[i + 1]!, k = Math.sqrt(tint[i]!), by = hue > 0 ? [0.16, 0.08, -0.14] : [0.14, 0.07, -0.01];
+        c.forEach((v, j) => out.push(Math.max(0, Math.min(255, Math.round(v * k * (1 + by[j]! * hue))))));
+    }
+    return out;
+}
 export const colorOf = (f: Finish): string => finishLook(f).color;
 
 /** Where a lamp's light comes from inside the piece, for formats that want it relative. */

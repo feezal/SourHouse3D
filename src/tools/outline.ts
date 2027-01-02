@@ -1,7 +1,10 @@
 // Outlines: a rectangle when dragged, any shape when clicked corner by corner. Terraces, lawns, roofs — and open lines: fences, hedges.
+import {setBasin, takesShelves} from '../model/commands/water.ts';
 import {hasMaterial} from '../materials/index.ts';
 import {onRamp} from '../geom/foot-lines.ts';
 import {region} from '../geom/region.ts';
+import {MIXES} from '../catalog/plants/low.ts';
+import {NEW_HEDGE} from '../geom/planting.ts';
 import {BARRIER_DEFAULTS, groundLevel, outlineRings, runsOf, standingHeight, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {roofPreset, type RoofKind} from '../geom/roof.ts';
 import {levelRooms} from '../geom/rooms.ts';
@@ -9,9 +12,11 @@ import {area, centroid, dist, dot, leftOf, mul, add, norm, pointInPolygon, round
 import {t} from '../i18n/index.ts';
 import {DEFAULTS, levelBelow, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, EntityRef, Finish, HomeDoc, Id, Pt, ZoneKind} from '../model/types.ts';
+import type {Barrier, EntityRef, Finish, HomeDoc, Id, Pt, ZoneKind, Zone} from '../model/types.ts';
 import {BaseTool, lacking, movedPx, notes, say} from './base.ts';
-import {dockedEdge, dockedOptions, plainWalls, runInto, setRoofKind} from './commands.ts';
+import {wallThickness} from '../geom/garden-walls.ts';
+import {putNodes} from '../geom/shape.ts';
+import {formed, setRaised, beforeEdge, type WallLook, dockedEdge, dockedOptions, plainWalls, runInto, seatZone, setRoofKind} from './commands.ts';
 import {dockRect, gapField, gapLine, houseFaces, type Docked, type Face} from './dock.ts';
 import {RoomTool} from './room.ts';
 import {buildScene, dirOf, inGarden, snapPoint, type Snap, type SnapPoint, type SnapScene} from './snap.ts';
@@ -271,11 +276,17 @@ export class ZoneTool extends OutlineTool {
         return kind && kind in ZONE_DEFAULTS ? kind : 'lawn';
     }
     protected recipe(points: Pt[]): Recipe {
-        const id = this.newId, levelId = this.levelId, kind = this.#kind, z = structuredClone(ZONE_DEFAULTS[kind]);
+        const id = this.newId, levelId = this.levelId, kind = this.#kind, z: Omit<Zone, 'id' | 'levelId' | 'kind' | 'polygon'> = structuredClone(ZONE_DEFAULTS[kind]);
+        if (kind === 'flowerbed') z.planting = structuredClone([...MIXES[0]!.planting]);
+        const {raised, form} = (this.options ?? {}) as {raised?: boolean; form?: 'round' | 'angle'};
         // what it was chosen as ("Terrasse") stays its name: in the inspector, in the lists and in the export
         const name = (this.options as {name?: string} | undefined)?.name;
         return d => {
             d.zones[id] = {...structuredClone(z), id, levelId, kind, polygon: points.map(p => ({...p})), ...(name ? {name} : {})};
+            if (form && points.length === 4) putNodes(d.zones[id], formed(points, form));
+            if (raised) setRaised(d, id, true);
+            if (kind === 'water' && takesShelves(d.zones[id]!.polygon)) setBasin(d.zones[id]!, true);
+            seatZone(d, id);
         };
     }
 }
@@ -295,27 +306,40 @@ export class BarrierTool extends OutlineTool {
         const kind = (this.options as {kind?: Barrier['kind']} | undefined)?.kind;
         return kind && kind in BARRIER_DEFAULTS ? kind : 'fence';
     }
+    /** how a garden wall of this entry is built; its stone is the one usual for it as long as nobody chooses another */
+    get #look(): WallLook {
+        const o = this.options as {style?: string; cap?: Barrier['cap']; thickness?: number} | undefined;
+        return {style: o?.style ?? 'dry', ...(o?.cap ? {cap: o.cap} : {}), ...(o?.thickness ? {thickness: o.thickness} : {})};
+    }
+    get #usual(): number {
+        return (this.options as {height?: number} | undefined)?.height ?? BARRIER_DEFAULTS[this.#kind].height;
+    }
+    #without(id: Id): HomeDoc {
+        const {doc} = this.editor.store;
+        return doc.barriers[id] ? {...doc, barriers: Object.fromEntries(Object.entries(doc.barriers).filter(([k]) => k !== id))} : doc;
+    }
     protected override start(): void {
         this.#height = undefined;
     }
     protected recipe(points: Pt[], closed: boolean): Recipe {
-        const id = this.newId, levelId = this.levelId, kind = this.#kind, height = this.#height ?? BARRIER_DEFAULTS[kind].height;
+        const id = this.newId, levelId = this.levelId, kind = this.#kind, height = this.#height ?? this.#usual;
         const {doc} = this.editor.store;
         // looked at beside every stretch: what runs along the edge of a terrace has the ground on one side
         const under = runsOf({points, closed}).flatMap(r => [0.05, -0.05].map(k => standingHeight(doc, levelId, add(mul(add(r.a, r.b), 0.5), mul(leftOf(r.u), k)))));
         // beside a ramp or over it, it rises with it
         const rises = onRamp(doc, levelId, {points, closed});
         // fences and hedges stand on the ground, railings on the terrace
-        const low = kind === 'fence' || kind === 'hedge';
+        const low = kind === 'fence' || kind === 'hedge' || kind === 'wall';
         // a railing drawn on an upper storey is for a balcony, also when that is not there yet
         const elevation = !under.length || (!low && groundLevel(doc)?.id !== levelId) ? 0 : (low ? Math.min : Math.max)(...under);
+        const look = this.#look, at = kind === 'wall' ? beforeEdge(this.#without(id), levelId, points, closed, wallThickness(look) / 2) : points.map(p => ({...p}));
         return d => {
             const {finish, style} = structuredClone(BARRIER_DEFAULTS[kind]);
-            d.barriers[id] = {id, levelId, kind, finish, style, points: points.map(p => ({...p})), height, elevation: Math.round(elevation * 1e4) / 1e4, ...(closed ? {closed} : {}), ...(rises ? {follows: true} : {})};
+            d.barriers[id] = {id, levelId, kind, ...(kind === 'hedge' ? {species: NEW_HEDGE} : kind === 'wall' ? structuredClone(look) : {finish, style}), points: at, height, elevation: Math.round(elevation * 1e4) / 1e4, ...(closed ? {closed} : {}), ...(rises ? {follows: true} : {})};
         };
     }
     protected override fields(): HudField[] {
-        return this.points.length ? [{id: 'height', label: t('hud.height'), value: this.#height ?? BARRIER_DEFAULTS[this.#kind].height, unit: 'm', fixed: this.#height !== undefined}] : [];
+        return this.points.length ? [{id: 'height', label: t('hud.height'), value: this.#height ?? this.#usual, unit: 'm', fixed: this.#height !== undefined}] : [];
     }
     protected override setField(_id: string, v: number): void {
         this.#height = Math.max(0.1, v);

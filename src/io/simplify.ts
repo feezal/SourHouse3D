@@ -32,9 +32,9 @@ function compact(m: MeshData, indices: Uint32Array): MeshData {
 
 /**
  * Foliage: many small things that hang together with nothing. Merging vertices cannot thin those, so only a share of them stays,
- * each a little bigger, and the crown keeps its density. Null when the mesh is not of that kind.
+ * each a little bigger, and the crown keeps its density. Null when the mesh is not of that kind, or has fewer than `least` of them.
  */
-export function scatter(m: MeshData, share: number): MeshData | null {
+export function scatter(m: MeshData, share: number, least = 100): MeshData | null {
     const vertices = m.positions.length / 3, parent = new Uint32Array(vertices);
     const root = (i: number): number => {
         while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
@@ -63,7 +63,7 @@ export function scatter(m: MeshData, share: number): MeshData | null {
     const leaf = 4 * (Array.from(areas.values()).toSorted((a, b) => a - b)[areas.size >> 1] ?? 0);
     const isLeaf = (r: number, p: number[]): boolean => p.length <= 24 && areas.get(r)! <= leaf;
     const small = Array.from(pieces).filter(([r, p]) => isLeaf(r, p));
-    if (small.length < 100 || small.reduce((n, [, p]) => n + p.length, 0) < triangles / 2) return null;
+    if (small.length < least || small.reduce((n, [, p]) => n + p.length, 0) < triangles / 2) return null;
 
     const positions = m.positions.slice(), keep: number[] = [], grow = Math.min(1.8, share ** -0.5);
     let due = 0;

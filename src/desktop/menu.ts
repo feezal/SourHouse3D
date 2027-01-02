@@ -8,13 +8,13 @@ import type {MenuId, MenuItem, MenuLine} from './bridge.ts';
 type Entry = string | null | 'recent' | {label: string; of: string};
 export const ORDER: Record<MenuId, Entry[]> = {
     file: ['file.new', 'file.open', 'recent', 'file.projects', 'file.demo', null, 'file.save', 'file.saveAs', 'file.duplicate', null, 'file.import.sh3d', 'file.import.model', 'file.underlay', null,
-        {label: 'desktop.export', of: 'file.export.'}, null, 'file.server', 'file.programs'],
+        {label: 'desktop.export', of: 'file.export.'}, 'file.print.quantities', null, 'file.server', 'file.programs'],
     edit: ['edit.undo', 'edit.redo', null, 'edit.cut', 'edit.copy', 'edit.paste', 'edit.duplicate', 'edit.delete', null, 'edit.selectAll', 'edit.rename'],
     object: ['edit.rotate', 'edit.rotate.back', 'edit.mirror', 'edit.mirror.y', 'edit.replace', null, {label: 'desktop.align', of: 'edit.align.'}, {label: 'desktop.distribute', of: 'edit.distribute.'}, null, 'edit.lock', 'edit.hide', 'edit.showAll', null],
     view: ['view.layout.2d', 'view.layout.split', 'view.layout.3d', 'view.layout.toggle', null, 'view.fit', 'view.selection', 'view.whole', 'view.walk', null,
         {label: 'desktop.levels', of: 'view.levels.'}, {label: 'desktop.walls', of: 'view.walls.'}, 'view.roof', 'view.ceilings', 'view.furniture', 'view.floors', 'view.grid', 'view.dimensions', 'view.snap', null,
-        {label: 'ui.tech', of: 'view.tech'}, {label: 'ui.flow', of: 'view.flow.'}, null,
-        'view.catalog', 'view.materials', 'view.inspector', 'view.assistant', 'view.panels.reset', null, {label: 'ui.theme', of: 'view.theme.'}, {label: 'ui.language', of: 'view.language.'}],
+        {label: 'ui.tech', of: 'view.tech'}, {label: 'ui.flow', of: 'view.flow.'}, {label: 'asis.state', of: 'asis.'}, null,
+        'view.catalog', 'view.materials', 'view.quantities', 'view.inspector', 'view.assistant', 'view.panels.reset', null, {label: 'ui.theme', of: 'view.theme.'}, {label: 'ui.language', of: 'view.language.'}],
     level: ['level.up', 'level.down', null, 'level.add.above', 'level.add.below', null, 'level.rename', 'level.delete'],
     tool: [],
     help: ['view.palette', 'help.shortcuts'],

@@ -3,9 +3,9 @@ import {groupOf} from '../catalog/groups.ts';
 import {lineKindName} from '../catalog/tech.ts';
 import {isFolding} from '../geom/folding-stair.ts';
 import {isSloped} from '../geom/slope.ts';
-import {itemType} from '../catalog/index.ts';
+import {calledAs, itemType} from '../catalog/index.ts';
 import {language, t, tx} from '../i18n/index.ts';
-import {outerSide, plainWalls} from '../model/commands/index.ts';
+import {isContour, outerSide, plainWalls} from '../model/commands/index.ts';
 import {dormerWindows, windowInDormer} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
 import type {EntityRef, HomeDoc} from '../model/types.ts';
@@ -19,10 +19,13 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
         }
         case 'item': {
             const type = itemType(doc.items[ref.id]!.type);
-            return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? tx(groupOf(type).name) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(type.name) : t('ui.insp.kind.item'))};
+            return {icon: type?.category === 'plants' ? 'tree' : type?.category === 'lighting' ? 'sun' : 'item', kind: type ? tx(groupOf(type).name) : t('ui.insp.kind.item'), name: e.name ?? (type ? tx(calledAs(type, doc.items[ref.id]!.params)) : t('ui.insp.kind.item'))};
         }
-        case 'zone': { const ramp = isSloped(doc.zones[ref.id]!); return {icon: ramp ? 'ramp' : 'outside', kind: t(ramp ? 'ui.insp.kind.ramp' : 'ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)}; }
-        case 'barrier': return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
+        case 'zone': { const ramp = isSloped(doc.zones[ref.id]!) && doc.zones[ref.id]!.lie !== 'level'; return {icon: ramp ? 'ramp' : doc.zones[ref.id]!.raised ? 'raised-bed' : doc.zones[ref.id]!.stepping ? 'stepping-stones' : doc.zones[ref.id]!.shape?.kind === 'path' ? 'garden-path' : 'outside', kind: t(ramp ? 'ui.insp.kind.ramp' : 'ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)}; }
+        case 'barrier': if (doc.barriers[ref.id]!.kind === 'wall') return {icon: doc.barriers[ref.id]!.cap === 'wood' ? 'seat-wall' : 'garden-wall', kind: t('ui.kind.wall'), name: e.name ?? t(doc.barriers[ref.id]!.cap === 'wood' ? 'ui.kind.seat-wall' : 'ui.kind.wall')};
+            return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
+        case 'spot': return {icon: 'height-spot', kind: t('ui.insp.kind.spot'), name: e.name ?? t('ui.insp.kind.spot')};
+        case 'landline': { const l = doc.landlines[ref.id]!, kind = t(l.level && l.closed ? 'ui.insp.kind.pad' : isContour(l) ? 'ui.insp.kind.contour' : 'ui.insp.kind.landline'); return {icon: 'terrain', kind, name: e.name ?? kind}; }
         case 'line': { const l = doc.lines[ref.id]!; return {icon: 'pipes', kind: t('ui.insp.kind.line'), name: e.name ?? tx(lineKindName(l))}; }
         case 'wall': {
             const w = doc.walls[ref.id]!, walls = plainWalls(doc, w.levelId);
@@ -32,6 +35,7 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
             return {icon: 'wall', kind: t('ui.insp.kind.wall'), name: e.name ?? `${t(`ui.kind.${sort}`)} ${cm}`};
         }
         case 'stair': {
+            if (doc.stairs[ref.id]!.garden) return {icon: 'garden-steps', kind: t('ui.kind.garden-steps'), name: e.name ?? t('ui.kind.garden-steps')};
             const folding = isFolding(doc.stairs[ref.id]!), kind = t(folding ? 'ui.kind.stair-folding' : 'ui.insp.kind.stair');
             return {icon: folding ? 'stair-folding' : 'stair', kind, name: e.name ?? kind};
         }

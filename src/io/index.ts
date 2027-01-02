@@ -4,6 +4,7 @@ import {sweepAssets} from './db.ts';
 import {fileActions} from './actions.ts';
 import {Files} from './files.ts';
 import {registerPlanFiles} from './plan-files.ts';
+import {registerScanFiles} from './scan-files.ts';
 import {Session} from './session.ts';
 import {Sync} from './sync.ts';
 import './strings.ts';
@@ -26,6 +27,7 @@ export function registerFileActions(editor: Editor): void {
     files.listen();
     editor.registerAction(...fileActions(editor, current, files, syncing));
     registerPlanFiles(editor);
+    registerScanFiles(editor);
 }
 
 /** Open what was open last. On the first visit the empty house stays: the welcome offers the ways in. */

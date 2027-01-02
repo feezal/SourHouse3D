@@ -1,5 +1,6 @@
 // Documents from outside (files, the database, older versions) → a HomeDoc every other part of the program can rely on.
 // Broken parts are left out and counted, never the whole house. Fields we do not know are kept: a newer version may have written them.
+import {OUTSIDE_KINDS, planOf} from '../model/commands/as-is.ts';
 import {freeze} from 'immer';
 import {MOST_WINDOWS} from '../geom/dormer-windows.ts';
 import {openingSpecs} from '../geom/openings.ts';
@@ -43,6 +44,9 @@ const coat: Check = v => color(v) || finish(v);
 const shutter = shape({kind: one('roller', 'venetian', 'awning', 'hinged')}, {
     color: coat, closed: num, style: one('panel', 'louvre', 'boards', 'heart'), heart: pos, leaves: v => v === 1 || v === 2,
 });
+const nodes = list(shape({x: num, y: num}, {bulge: num, radius: nonNeg}), 2);
+/** of a kind this version does not know only the points are kept */
+const curved: Check = v => shape({kind: one('outline'), nodes})(v) || shape({kind: one('path'), nodes, width: pos}, {ends: one('round'), start: pos, end: pos})(v);
 /** in a roof nothing can lie open beside the window */
 const roofShutter: Check = v => shutter(v) && (v as Obj)['kind'] !== 'hinged';
 
@@ -95,7 +99,7 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
             segments: list(v => shape({type: one('flight'), length: nonNeg})(v)
                 || shape({type: one('turn'), angle: num, radius: nonNeg, steps: one('winder', 'landing')})(v), 1),
         },
-        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, handrail: bool, barGap: pos, cutsFloor: bool, hatch: shape({length: pos}, {open: num, lid: finish, frame: finish, guard: bool})},
+        may: {steps: pos, rise: pos, risers: finish, structure: finish, railingColor: coat, handrail: bool, barGap: pos, cutsFloor: bool, garden: one('block', 'slab', 'riser', 'sleeper'), cheeks: bool, hatch: shape({length: pos}, {open: num, lid: finish, frame: finish, guard: bool})},
     },
     items: {
         need: {levelId: str, type: str, x: num, y: num, elevation: num, rotation: num, w: pos, d: pos, h: pos},
@@ -103,17 +107,19 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     },
     zones: {
         need: {levelId: str, kind: str, polygon: list(point, 3), finish, height: num},
-        may: {border: shape({width: nonNeg, height: num, finish}), slope: shape({rotation: num, high: num}, {cross: num, sides: finish})},
+        may: {use: one('drive'), layers: list(shape({what: one('slab', 'grit', 'gravel', 'ballast', 'topsoil'), thickness: nonNeg})), shape: curved, edging: one('kerb', 'steel', 'setts', 'clinker', 'sleepers', 'boards', 'stones', 'gabion'), stepping: shape({size: pos, step: pos}, {round: bool}), raised: bool, stream: bool, around: shape({pool: str, widths: list(nonNeg)}), basin: shape({}, {shelves: list(shape({width: nonNeg, depth: pos})), depth: pos, deep: pos, entry: one('corner', 'full', 'roman', 'ladder'), at: nonNeg, bench: bool, lining: finish, cover: nonNeg}), border: shape({width: nonNeg, height: num, finish}), slope: shape({rotation: num, high: num}, {cross: num, sides: finish}), lie: one('level', 'follow'), bank: pos, planting: list(shape({species: str, share: nonNeg}, {perM2: pos}))},
     },
     barriers: {
-        need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass'), points: list(point, 2), height: pos, elevation: num},
-        may: {closed: bool, finish, style: str, barGap: pos, follows: bool},
+        need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass', 'wall'), points: list(point, 2), height: pos, elevation: num},
+        may: {shape: curved, closed: bool, finish, style: str, barGap: pos, follows: bool, species: str, cut: one('box', 'trapeze', 'round', 'waves', 'loose'), thickness: pos, perMetre: pos, batter: num, cap: one('none', 'rough', 'stone', 'brick', 'wood'), capFinish: finish, top: one('follow', 'level', 'steps')},
     },
     // a medium or a kind of a newer version is drawn as the plainest, and stays what it is
     lines: {
         need: {levelId: str, medium: str, kind: str, points: list(v => point(v) && num((v as Obj)['z']), 2), diameter: nonNeg},
         may: {from: lineEnd, to: lineEnd, color, spacing: pos, role: str},
     },
+    spots: {need: {at: point, z: num, from: one('measured', 'estimated', 'scan')}},
+    landlines: {need: {points: list(v => point(v) && num((v as Obj)['z']), 2), from: one('measured', 'estimated', 'scan')}, may: {closed: bool, level: bool, bank: pos}},
     dimensions: {need: {levelId: str, a: point, b: point, offset: num}},
     underlays: {
         need: {levelId: str, assetId: str, x: num, y: num, width: pos, height: pos, rotation: num, opacity: num},
@@ -192,6 +198,8 @@ export function readHome(input: unknown): ReadHome {
     for (const [k, ok] of Object.entries({north: num, latitude: num, longitude: num, ground: finish, groundElevation: num})) {
         if (!ok(site[k])) site[k] = (fresh.site as unknown as Obj)[k];
     }
+    if (site['soil'] !== undefined && !shape({kind: one('sand', 'loam', 'rock'), topsoil: nonNeg})(site['soil'])) delete site['soil'];
+    if (site['assume'] !== undefined && !record(nonNeg)(site['assume'])) delete site['assume'];
 
     const doc: Obj = {
         ...raw, format: `sourhouse/${VERSION}`, id: given('id', str) ?? fresh.id, name: given('name', str) ?? '', site, levels: unique,
@@ -200,29 +208,37 @@ export function readHome(input: unknown): ReadHome {
     if (notes.length) doc['notes'] = notes;
     else delete doc['notes'];
     if (Array.isArray(raw['notes']) && raw['notes'].length > notes.length) problems.push('notes');
-    for (const [key, {need, may}] of Object.entries(ENTITIES)) {
-        const out: Obj = {}, rec = isObj(raw[key]) ? raw[key] : {};
+    const read = (key: keyof typeof ENTITIES, from: unknown, path: string): Obj => {
+        const {need, may} = ENTITIES[key]!, out: Obj = {}, rec = isObj(from) ? from : {};
         for (const [id, e] of Object.entries(rec)) {
             if (odd(id) || !shape(need)(e)) {
-                problems.push(`${key}.${id}`);
+                problems.push(`${path}.${id}`);
                 continue;
             }
             const copy: Obj = {...(e as Obj), id}, is = PLAIN[key];
             if (is && !Object.hasOwn(is.known, copy[is.key] as string)) {
-                problems.push(`${key}.${id}.${is.key}`);
+                problems.push(`${path}.${id}.${is.key}`);
                 copy[is.key] = is.plain(copy);
             }
             for (const [k, ok] of Object.entries({...BASE, ...may})) {
                 if (copy[k] !== undefined && !ok(copy[k])) {
-                    problems.push(`${key}.${id}.${k}`);
+                    problems.push(`${path}.${id}.${k}`);
                     delete copy[k];
                 }
             }
-            if (key === 'dormers') windowsOf(copy, `${key}.${id}`, problems);
+            if (key === 'dormers') windowsOf(copy, `${path}.${id}`, problems);
             out[id] = copy;
         }
-        doc[key] = out;
-    }
+        return out;
+    };
+    for (const key of Object.keys(ENTITIES)) doc[key] = read(key, raw[key], key);
+    const today = raw['asIs'];
+    if (isObj(today) && num(today['taken']) && num(today['groundElevation'])) {
+        doc['asIs'] = {
+            taken: today['taken'], ...(today['shows'] === true ? {shows: true} : {}), groundElevation: today['groundElevation'],
+            ...Object.fromEntries(OUTSIDE_KINDS.map(([, k]) => [k, read(k, today[k], `asIs.${k}`)])),
+        };
+    } else if (today !== undefined) { delete doc['asIs']; problems.push('asIs'); }
 
     // references: what hangs on something that is not there cannot be shown or edited
     const d = doc as unknown as HomeDoc, storeys = new Set(unique.map(l => l.id));
@@ -255,7 +271,9 @@ export function readHome(input: unknown): ReadHome {
         problems.push(`lines.${id}.${end}`);
     }
     drop('underlays', d.underlays, u => Object.hasOwn(d.assets, u.assetId));
-    return {doc: d, problems};
+    if (d.asIs) for (const k of ['zones', 'barriers', 'stairs', 'items', 'lines'] as const) drop<{levelId: string}>(`asIs.${k}`, d.asIs[k], e => storeys.has(e.levelId));
+    // whoever opens a house wants to go on planning, also when it was kept while somebody looked at the garden of today
+    return {doc: planOf(d), problems};
 }
 
 /** The undo steps kept with a document, back to the first one that is not sound. They are a convenience: nothing is repaired here. */
@@ -269,9 +287,9 @@ export function readSteps(input: unknown, doc: HomeDoc): Step[] {
             break;
         }
         // as it is, not the checked copy: steps share what they have in common, and the views build only what differs.
-        // Only a collection that came later is put in
-        const {lines = {}} = s['doc'] as Partial<HomeDoc>;
-        steps.unshift({label: s['label'] as string, doc: freeze({...(s['doc'] as unknown as HomeDoc), lines}, true)});
+        // Only collections that came later are put in
+        const {lines = {}, spots = {}, landlines = {}} = s['doc'] as Partial<HomeDoc>;
+        steps.unshift({label: s['label'] as string, doc: freeze({...(s['doc'] as unknown as HomeDoc), lines, spots, landlines}, true)});
     }
     return steps;
 }

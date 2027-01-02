@@ -1,6 +1,7 @@
 // Starting the two tools that take their subject from a panel: a piece of furniture, a finish.
 import type {Editor} from '../app/editor.ts';
 import {freshOf, itemType} from '../catalog/index.ts';
+import {pieceKey} from '../catalog/spread.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import {tx, t} from '../i18n/index.ts';
 import type {Finish, HomeDoc, Item} from '../model/types.ts';
@@ -9,7 +10,7 @@ import {rememberFinish, rememberItem} from './base.ts';
 type Params = Record<string, number | string | boolean>;
 
 export function placeItem(editor: Editor, type: string, preset?: {size?: ItemSize; params?: Params}): void {
-    rememberItem(type);
+    rememberItem(pieceKey(type, preset?.params));
     const known = itemType(type);
     if (known?.fresh && !preset) preset = freshOf(known);
     if (!editor.tools.has('item')) return editor.notify(t('ui.tool.soon', {name: tx(itemType(type)?.name ?? {de: type, en: type})}));
@@ -18,7 +19,7 @@ export function placeItem(editor: Editor, type: string, preset?: {size?: ItemSiz
 
 /** One more of a piece that stands in the house: the same type in its size, with its settings, finishes and pictures. Its name and what is bound to it stay its own. */
 export function placeLike(editor: Editor, like: Item): void {
-    rememberItem(like.type);
+    rememberItem(itemType(like.type)?.spread ? pieceKey(like.type, like.params) : like.type);
     if (!editor.tools.has('item')) return;
     const {finishes, pictures, mirrored, light, lightName} = like;
     editor.setTool('item', {

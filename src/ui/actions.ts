@@ -1,4 +1,5 @@
 // The shell's own actions (view, layout, theme, language, storeys to walk through) and the settings that outlive a reload.
+import {AGES} from '../catalog/plants/ages.ts';
 import {mouse3dSettings} from '../app/mouse3d.ts';
 import type {Action, Editor, KeptSettings, Settings} from '../app/editor.ts';
 import {levelOf} from '../model/doc.ts';
@@ -34,15 +35,15 @@ export interface ShellHost {
     toggleAssistant(): void;
     readonly assistant: boolean;
     /** the panel that stands beside the tools */
-    panel(): 'catalog' | 'materials' | null;
+    panel(): 'catalog' | 'materials' | 'quantities' | null;
     /** opens it; the one that is there already is put away, or brought to the front if another tab lies over it */
-    setPanel(p: 'catalog' | 'materials'): void;
+    setPanel(p: 'catalog' | 'materials' | 'quantities'): void;
     /** true if it was behind another tab and is to be seen now */
     front(id: PanelId): boolean;
     resetPanels(): void;
     readonly arranged: boolean;
     /** open and in front, never put away */
-    openPanel(panel: 'catalog' | 'materials'): void;
+    openPanel(panel: 'catalog' | 'materials' | 'quantities'): void;
     /** the name of what is selected, or of the storey, ready to be typed over */
     rename(what: 'selection' | 'level'): void;
 }
@@ -109,7 +110,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         id: `view.${key === 'wallView' ? 'walls' : key}.${String(value)}`, label, group: 'view', ...(shortcut ? {shortcut} : {}),
         checked: () => s()[key] === value, run: () => editor.set({[key]: value} as Partial<Settings>),
     });
-    const toggle = (id: string, key: 'showCeilings' | 'showFurniture' | 'showGrid' | 'showFloors' | 'showDimensions' | 'snap', label: string, shortcut?: string): Action => ({
+    const toggle = (id: string, key: 'showCeilings' | 'showFurniture' | 'showGrid' | 'showFloors' | 'showDimensions' | 'showPlantNames' | 'showTerrain' | 'snap', label: string, shortcut?: string): Action => ({
         id, label, group: 'view', ...(shortcut ? {shortcut} : {}), checked: () => s()[key], run: () => editor.set({[key]: !s()[key]}),
     });
     const list: Action[] = [
@@ -126,7 +127,8 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'view.roof', label: 'ui.view.roof', icon: 'roof', group: 'view', shortcut: 'Shift+D', checked: () => s().showRoof !== false, run: () => editor.set({showRoof: nextRoof(s().showRoof)})},
         choice('showRoof', true, 'ui.level.roof'), choice('showRoof', 'sheer', 'ui.level.roof.sheer'), choice('showRoof', false, 'ui.level.roof.off'), toggle('view.ceilings', 'showCeilings', 'ui.view.ceilings'),
         toggle('view.furniture', 'showFurniture', 'ui.view.furniture'), toggle('view.floors', 'showFloors', 'ui.view.floors'), toggle('view.grid', 'showGrid', 'ui.view.grid', '#'),
-        toggle('view.dimensions', 'showDimensions', 'ui.view.dimensions', 'Shift+M'), toggle('view.snap', 'snap', 'ui.view.snap', 'Shift+S'),
+        toggle('view.dimensions', 'showDimensions', 'ui.view.dimensions', 'Shift+M'), toggle('view.plantNames', 'showPlantNames', 'ui.view.plantNames'), {...toggle('view.terrain', 'showTerrain', 'ui.view.terrain'), words: 'ui.view.terrain.words'},
+        ...AGES.map(v => ({...choice('plantAge', v, `ui.status.plants.${v}`), words: 'ui.view.plants.words'})), toggle('view.snap', 'snap', 'ui.view.snap', 'Shift+S'),
         {id: 'view.walk', label: 'ui.view.walk', words: 'ui.view.walk.words', icon: 'walk', group: 'view', shortcut: 'N', checked: () => s().camera === 'walk', run: at => editor.walk(at && {p: at.p})},
         {id: 'view.fit', label: 'ui.view.fit', icon: 'fit', group: 'view', shortcut: 'Home', run: () => editor.lookAt({to: 'fit', press: true})},
         {id: 'view.whole', label: 'ui.view.whole', words: 'ui.view.whole.words', icon: 'whole', group: 'view', shortcut: 'Shift+Home', checked: () => seesWhole(editor), run: () => showWholeHouse(editor)},
@@ -137,6 +139,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         }},
         {id: 'view.catalog', label: 'ui.catalog', words: 'ui.catalog.words', icon: 'item', group: 'view', checked: () => host.panel() === 'catalog', run: () => host.setPanel('catalog'), show: () => host.openPanel('catalog')},
         {id: 'view.materials', label: 'ui.materials', icon: 'paint', group: 'view', checked: () => host.panel() === 'materials', run: () => host.setPanel('materials'), show: () => host.openPanel('materials')},
+        {id: 'view.quantities', label: 'quantities.title', words: 'quantities.words', icon: 'list', group: 'view', checked: () => host.panel() === 'quantities', run: () => host.setPanel('quantities'), show: () => host.openPanel('quantities')},
         {id: 'view.panels.reset', label: 'dock.reset', words: 'dock.reset.words', icon: 'panel', group: 'view', enabled: () => host.arranged, run: () => host.resetPanels()},
         {id: 'view.levels.fold', label: 'ui.level.bar.fold', words: 'ui.level.bar.words', icon: 'layers', group: 'view', checked: () => getPrefs().levelBarFolded, run: () => setPrefs({levelBarFolded: !getPrefs().levelBarFolded})},
         {id: 'view.levels.home', label: 'ui.level.bar.home', words: 'ui.level.bar.words', icon: 'layers', group: 'view', enabled: () => !!getPrefs().levelBar, run: () => setPrefs({levelBar: null})},
@@ -175,7 +178,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     };
     const svg = (): string => planSvg(editor.store.doc, editor.store.levelId, {
-        furniture: s().showFurniture, hiddenTech: s().hiddenTech, hiddenLines: hiddenLines(s()), roof: s().showRoof !== false, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden,
+        furniture: s().showFurniture, hiddenTech: s().hiddenTech, hiddenLines: hiddenLines(s()), roof: s().showRoof !== false, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden, terrain: editor.terrainShown,
     });
     list.push(
         {id: 'file.export.svg', label: 'ui.file.export.svg', group: 'file', run: () => download(new Blob([svg()], {type: 'image/svg+xml'}), 'svg')},

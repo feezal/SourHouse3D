@@ -5,31 +5,21 @@ import type {V3} from '../geom/mesh.ts';
 import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {FootPiece} from '../geom/foot-lines.ts';
 import {gapRange, spreadBars, type GapRange} from '../geom/bars.ts';
+import {asBuilt} from '../geom/shape.ts';
 import {offsetRing, runsOf, type Run} from '../geom/outside.ts';
 import {deg, leftOf, mul, add, sub, norm, dot, dist, nearestOnSegment} from '../geom/vec.ts';
 import {Model} from '../catalog/kit/index.ts';
 import {random, spray, spread} from '../catalog/kit/plants.ts';
 import type {Pt} from '../model/types.ts';
+import {hedgeSpecies} from '../geom/planting.ts';
+import {hedgeOf} from './plants.ts';
+import {BARRIER_STYLES, WALL_FINISH} from '../geom/garden-looks.ts';
 import type {Part} from './types.ts';
 
-/** The looks of each kind; the first one is the default. */
-export const BARRIER_STYLES: Record<Barrier['kind'], {id: string; name: {de: string; en: string}}[]> = {
-    fence: [
-        {id: 'pickets', name: {de: 'Lattenzaun', en: 'Picket fence'}}, {id: 'slats', name: {de: 'Querlatten', en: 'Horizontal slats'}},
-        {id: 'privacy', name: {de: 'Sichtschutz', en: 'Privacy fence'}}, {id: 'mesh', name: {de: 'Stabmatten', en: 'Welded mesh'}},
-        {id: 'ranch', name: {de: 'Koppelzaun', en: 'Paddock fence'}}, {id: 'gabion', name: {de: 'Gabionen', en: 'Gabions'}},
-    ],
-    hedge: [{id: 'cut', name: {de: 'Geschnitten', en: 'Trimmed'}}, {id: 'loose', name: {de: 'Freiwachsend', en: 'Natural'}}],
-    railing: [
-        {id: 'bars', name: {de: 'Stäbe', en: 'Upright bars'}}, {id: 'rails', name: {de: 'Querstäbe', en: 'Horizontal rails'}},
-        {id: 'glazed', name: {de: 'Glasfelder', en: 'Glass panels'}}, {id: 'boards', name: {de: 'Holzbretter', en: 'Wooden boards'}},
-        {id: 'panel', name: {de: 'Geschlossene Platten', en: 'Solid panels'}},
-    ],
-    glass: [{id: 'clamps', name: {de: 'Glasklemmen', en: 'Glass clamps'}}, {id: 'handrail', name: {de: 'Mit Handlauf', en: 'With handrail'}}],
-};
+export {BARRIER_STYLES};
 const FALLBACK: Record<Barrier['kind'], Finish> = {
     fence: {material: 'wood', params: {species: 'larch'}}, hedge: {material: 'foliage'},
-    railing: {material: 'metal-painted', color: '#3a3c3e'}, glass: {material: 'metal', params: {kind: 'steel'}},
+    railing: {material: 'metal-painted', color: '#3a3c3e'}, glass: {material: 'metal', params: {kind: 'steel'}}, wall: WALL_FINISH.dry,
 };
 const STEEL: Finish = {material: 'metal-painted', color: '#4b4f50'};
 const GLASS: Finish = {material: 'glass'};
@@ -78,7 +68,7 @@ export function barrierGaps(b: Barrier): GapRange | null {
     };
     if (!kind) return null;
     if (kind === 'rails') between(0, Math.max(0.05, b.height) - HAND, railsIn(Math.max(0.05, b.height), b.barGap), RAIL);
-    else for (const {length} of runsOf(b)) {
+    else for (const {length} of runsOf(asBuilt(b))) {
         if (kind === 'pickets') between(0, length, picketsIn(length, b.barGap), PICKET);
         else {
             const each = length / (posts(length, FIELD).length - 1), to = each - POST / 2;
@@ -91,6 +81,7 @@ export function barrierGaps(b: Barrier): GapRange | null {
 export function barrierParts(b: Barrier, floor: number): Part[] {
     const y = floor + b.elevation, h = Math.max(0.05, b.height), style = styleOf(b), runs = runsOf(b);
     if (!runs.length) return [];
+    if (hedgeSpecies(b).length) return hedgeOf(b, y);
     if (b.kind === 'hedge') return hedge(b, y, h, style === 'loose');
     const m = new Model(), sharp = {r: 0};
     const box = (slot: string, x: [number, number], v: [number, number], z: [number, number], flags = {}): void => {
@@ -250,7 +241,7 @@ function hedge(b: Barrier, y: number, h: number, loose: boolean): Part[] {
 
 /** The same along a foot line that rises and falls: built level, then every point is lifted by as much as the foot below it. */
 export function followingParts(b: Barrier, chains: readonly (readonly FootPiece[])[]): Part[] {
-    const all = new Map<string, {part: Part; mesh: MeshBuilder}>();
+    const all = new Map<string, {part: Part; mesh: MeshBuilder}>(), upright: Part[] = [];
     for (const chain of chains) {
         if (!chain.length) continue;
         const first = chain[0]!, round = chains.length === 1 && b.closed === true && dist(first.a, chain.at(-1)!.b) < 1e-6;
@@ -262,7 +253,10 @@ export function followingParts(b: Barrier, chains: readonly (readonly FootPiece[
             }
             return best;
         };
-        for (const part of barrierParts({...b, points: round ? chain.map(p => p.a) : [first.a, ...chain.map(p => p.b)], closed: round, elevation: 0}, 0)) {
+        const level = {...b, points: round ? chain.map(p => p.a) : [first.a, ...chain.map(p => p.b)], closed: round, elevation: 0};
+        // plants stand upright, each at the height of its foot
+        if (hedgeSpecies(b).length) { upright.push(...hedgeOf(level, 0, (x, z) => near(x, z).lift)); continue; }
+        for (const part of barrierParts(level, 0)) {
             let o = all.get(part.key);
             if (!o) all.set(part.key, o = {part, mesh: new MeshBuilder()});
             const {positions: p, normals: n, uvs, indices} = part.mesh, base = o.mesh.vertexCount;
@@ -273,5 +267,6 @@ export function followingParts(b: Barrier, chains: readonly (readonly FootPiece[
             for (let i = 0; i < indices.length; i += 3) o.mesh.triangle(base + indices[i]!, base + indices[i + 1]!, base + indices[i + 2]!);
         }
     }
+    if (upright.length) return upright.map((p, i) => ({...p, key: `${p.key}:${i}`}));
     return [...all.values()].map(({part, mesh}) => ({...part, mesh: mesh.build()}));
 }

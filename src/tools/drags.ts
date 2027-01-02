@@ -6,6 +6,7 @@ import {itemType, resolveParams} from '../catalog/index.ts';
 import {gridOf, gridSteps, type Shaped} from '../catalog/grid.ts';
 import {sunkBy} from '../catalog/tech.ts';
 import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
+import {groundHeight} from '../geom/terrain.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {evenWidths} from '../geom/glass-blocks.ts';
 import {openingSpecs} from '../geom/openings.ts';
@@ -14,8 +15,9 @@ import {t} from '../i18n/index.ts';
 import {COLLECTION, levelOf, onLevel, wallsOf} from '../model/doc.ts';
 import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
-import type {EntityKind, EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Item, Pt, ShapeNode, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
+import {middleOf, nodesOf, outlineOf as bentOutline, putNodes} from '../geom/shape.ts';
 import {itemCorners, leanOn, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
 import {liftWindows} from '../model/commands/dormers.ts';
 import {rehang} from '../model/commands/edit.ts';
@@ -369,6 +371,8 @@ export function outlineOf(doc: HomeDoc, r: EntityRef): Pt[] {
         case 'zone': return doc.zones[r.id]?.polygon ?? [];
         case 'roof': return doc.roofs[r.id]?.footprint ?? [];
         case 'barrier': return doc.barriers[r.id]?.points ?? [];
+        case 'spot': return doc.spots[r.id] ? [doc.spots[r.id]!.at] : [];
+        case 'landline': return doc.landlines[r.id]?.points ?? [];
         case 'line': return doc.lines[r.id]?.points ?? [];
         case 'dimension': {
             const x = doc.dimensions[r.id];
@@ -624,27 +628,40 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
     };
 }
 
-type Outlined = 'zone' | 'room' | 'roof' | 'barrier';
+type Outlined = 'zone' | 'room' | 'roof' | 'barrier' | 'landline';
 const onARoof = (doc: HomeDoc, r: {kind: Outlined; id: Id}): boolean => r.kind === 'room' && doc.rooms[r.id]?.terrace !== undefined;
 /** how high above everything's zero an outline is grabbed: a roof at its eaves, all else on the floor */
 const heightOf = (ctx: Context, r: {kind: Outlined; id: Id}, p?: Pt): number => {
     const zone = r.kind === 'zone' ? ctx.doc.zones[r.id] : undefined;
     if (zone && p && isSloped(zone)) return zoneBase(ctx.doc, zone) + heightOn(slopePlane(zone), p);
+    if (r.kind === 'landline') return p ? groundHeight(ctx.doc, p) : ctx.doc.landlines[r.id]!.points[0]!.z;
     const roof = r.kind === 'roof' ? ctx.doc.roofs[r.id] : undefined;
     return roof ? (levelOf(ctx.doc, roof.levelId)?.elevation ?? 0) + roof.eave : ctx.floor;
 };
-const pointsKey = {zone: 'polygon', room: 'polygon', roof: 'footprint', barrier: 'points'} as const;
-export const pointsOf = (doc: HomeDoc, r: {kind: Outlined; id: Id}): Pt[] => (entityOf(doc, r) as unknown as Record<string, Pt[]>)[pointsKey[r.kind]] ?? [];
+const pointsKey = {zone: 'polygon', room: 'polygon', roof: 'footprint', barrier: 'points', landline: 'points'} as const;
+/** The areas and lines outside that can have bends. */
+const shapedIn = (doc: HomeDoc, r: {kind: string; id: Id}) => (r.kind === 'zone' ? doc.zones[r.id] : r.kind === 'barrier' ? doc.barriers[r.id] : undefined);
+/** the corners one can take hold of; of a path those of its middle */
+export const pointsOf = (doc: HomeDoc, r: {kind: Outlined; id: Id}): ShapeNode[] => shapedIn(doc, r)?.shape ? nodesOf(shapedIn(doc, r)!) : (entityOf(doc, r) as unknown as Record<string, Pt[]>)[pointsKey[r.kind]] ?? [];
 const write = (d: HomeDoc, r: {kind: Outlined; id: Id}, points: Pt[]): void => {
     const e = entityOf(d, r) as unknown as Record<string, Pt[]> | undefined, roof = r.kind === 'roof' ? d.roofs[r.id] : undefined, low = roof ? lowEdges(roof) : [], before = roof ? roof.footprint.map(p => ({x: p.x, y: p.y})) : [];
-    if (e) e[pointsKey[r.kind]] = points;
+    const bent = shapedIn(d, r);
+    // a corner put onto the next one is one corner
+    if (bent) return putNodes(bent, points.length > (isRing(d, r) ? 3 : 2) ? points.filter((p, i) => !i || !same(p, points[i - 1]!)) : points);
+    const line = r.kind === 'landline' ? d.landlines[r.id] : undefined;
+    // pulled aside, every corner keeps its height
+    if (line) line.points = points.map((p, i) => ({x: p.x, y: p.y, z: line.points[i]!.z}));
+    else if (e) e[pointsKey[r.kind]] = points;
     if (roof) leanOn(d, roof, low, before);
 };
+
+/** its last corner is joined to its first one */
+export const isRing = (doc: HomeDoc, r: {kind: Outlined; id: Id}): boolean => (r.kind === 'barrier' ? doc.barriers[r.id]?.closed : r.kind === 'landline' ? doc.landlines[r.id]?.closed : r.kind === 'zone' ? doc.zones[r.id]?.shape?.kind !== 'path' : true) ?? false;
 
 /** A corner of an outline. */
 export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: number): Drag {
     const pts = pointsOf(ctx.doc, ref), scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {}), ...(onARoof(ctx.doc, ref) ? {fronts: true} : {})}), height = heightOf(ctx, ref, pts[index]);
-    const n = pts.length, closed = ref.kind !== 'barrier' || (ctx.doc.barriers[ref.id]?.closed ?? false);
+    const n = pts.length, closed = isRing(ctx.doc, ref);
     const before = pts[index - 1] ?? (closed ? pts[n - 1] : undefined), after = pts[index + 1] ?? (closed ? pts[0] : undefined);
     const extra = pts.flatMap((p, i) => i === index ? [] : [{p, word: 'point' as const, key: `v${i}`}]);
     let to = pts[index]!, held: Held | undefined, word: Word | null = null, guides: OverlayShape[] = [];
@@ -655,7 +672,7 @@ export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: n
             ({p: to, word, guides} = s);
             held = s.held;
         },
-        recipe: d => write(d, ref, pts.map((p, i) => i === index ? {...to} : p)),
+        recipe: d => write(d, ref, pts.map((p, i) => i === index ? {...p, ...to} : p)),
         fields: () => (before ?? after) ? [{id: 'length', label: t('hud.length'), value: dist(to, (before ?? after)!), unit: 'm'}] : [],
         set(_id, v) {
             const o = before ?? after;
@@ -668,6 +685,31 @@ export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: n
         note: () => say(word),
     };
 }
+
+/** The middle of a side is pulled out: the side becomes an arc. */
+export function dragSideBend(ctx: Context, start: PlanPointer, ref: {kind: Outlined; id: Id}, index: number): Drag {
+    const pts = pointsOf(ctx.doc, ref), a = pts[index]!, b = pts[(index + 1) % pts.length]!, n = leftOf(norm(sub(b, a))), half = dist(a, b) / 2, way = travel(start, heightOf(ctx, ref, middleOf(pts, index))), was = a.bulge ?? 0;
+    let bow = was, held: string | null = null, word: Word | null = null, typed = false, sign = Math.sign(was) || 1;
+    return {
+        label: t('drag.side.bend'),
+        move(e) {
+            if (typed) return;
+            const s = snapValue(was + dot(way(e), n), [{at: 0, word: 'straight', rank: 0}, {at: half, word: 'middle', rank: 1}, {at: -half, word: 'middle', rank: 1}], {...ctx.options(e), held});
+            bow = Math.min(half, Math.max(-half, s.v));
+            ({key: held, word} = s);
+            if (bow) sign = Math.sign(bow);
+        },
+        recipe: d => write(d, ref, pts.map((p, i) => (i === index ? {...p, bulge: bow} : p))),
+        fields: () => [{id: 'sagitta', label: t('hud.bow'), value: Math.abs(bow), unit: 'm', fixed: typed}],
+        set(_id, v) {
+            typed = true;
+            word = null;
+            bow = Math.min(half, Math.abs(v)) * sign;
+        },
+        note: () => (shapedIn(ctx.doc, ref) && eased(pts.map((p, i) => (i === index ? {...p, bulge: bow} : p)), shapedIn(ctx.doc, ref)!) ? t('drag.side.bend.most') : say(word)),
+    };
+}
+const eased = (nodes: ShapeNode[], e: NonNullable<ReturnType<typeof shapedIn>>): boolean => bentOutline({...(e.shape ?? {kind: 'outline'}), nodes}, 'polygon' in e || e.closed === true).eased;
 
 /** A side of an outline moves square to itself, the neighbours stretch. */
 export function dragEdge(ctx: Context, start: PlanPointer, ref: {kind: Outlined; id: Id}, index: number): Drag {
@@ -693,7 +735,7 @@ export function dragEdge(ctx: Context, start: PlanPointer, ref: {kind: Outlined;
             word = s.word;
             from = s.mark?.from ?? null;
         },
-        recipe: d => write(d, ref, pts.map((p, i) => i === index || i === (index + 1) % pts.length ? roundPt(add(p, mul(n, delta))) : p)),
+        recipe: d => write(d, ref, pts.map((p, i) => i === index || i === (index + 1) % pts.length ? {...p, ...roundPt(add(p, mul(n, delta)))} : p)),
         fields: () => [{id: 'size', label: t(along === null ? 'hud.move' : 'hud.length'), value: along === null ? delta : along + delta * grows, unit: 'm', fixed: typed}],
         set(_id, v) {
             typed = true;

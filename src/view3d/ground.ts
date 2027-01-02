@@ -6,6 +6,7 @@ import {dormerDoors} from '../geom/dormer-doors.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {groundHoles, inHouse} from '../geom/outside.ts';
 import {isFoldedOut, isFolding} from '../geom/folding-stair.ts';
+import {groundHeight} from '../geom/terrain.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {add, dot, mul, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
@@ -145,7 +146,7 @@ export class Ground {
         }
     }
     #terrain(p: Pt): number | null {
-        return this.#holes.some(h => pointInPolygon(p, h)) ? null : this.#doc.site.groundElevation;
+        return this.#holes.some(h => pointInPolygon(p, h)) ? null : groundHeight(this.#doc, p);
     }
     /** the highest thing under a place that is not higher than `top` */
     #highest(p: Pt, top: number, only?: (f: Face['f']) => boolean): Footing | null {

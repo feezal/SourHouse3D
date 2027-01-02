@@ -2,7 +2,7 @@
 // own radius, then the usual directions and lengths. Heights here are above the floor of the storey the line belongs to.
 import {lineSpec, portsOf, type PortPlace} from '../catalog/tech.ts';
 import {hears, takes} from '../catalog/line-takers.ts';
-import {itemType} from '../catalog/index.ts';
+import {calledAs, itemType} from '../catalog/index.ts';
 import {ceilingAt} from '../geom/on-roof.ts';
 import {groundAt, lies} from '../geom/line-way.ts';
 import {faceRings, offRing, overheadAt, ringAt, type OnRing} from '../geom/line-faces.ts';
@@ -154,7 +154,7 @@ export interface CatchOptions {
     whole?: boolean;
 }
 
-export const nameOf = (i: Item): string => i.name ?? (itemType(i.type) ? tx(itemType(i.type)!.name) : t('ui.insp.kind.item'));
+export const nameOf = (i: Item): string => i.name ?? (itemType(i.type) ? tx(calledAs(itemType(i.type)!, i.params)) : t('ui.insp.kind.item'));
 export function endName(doc: HomeDoc, end: LineEnd): string {
     const i = doc.items[end.item], port = i && end.port !== undefined ? portsOf(i).find(p => p.id === end.port) : undefined;
     return !i ? '' : port ? `${nameOf(i)}: ${tx(port.label)}` : nameOf(i);

@@ -18,6 +18,8 @@ Und wenn du ein Smart Home hast, kann das fertige Haus zu [feezal](https://githu
 
 Auch was in den Wänden steckt, hat seinen Platz: [Rohre, Kabel und die Bewässerung im Garten](docs/installations.md) (englisch), unsichtbar, bis du sie sehen willst.
 
+Und der Garten lässt sich richtig planen: Hänge, Gartenmauern und Treppen, Beete und Bäume, wie sie in zehn Jahren aussehen, Teiche und Pools, mit einer Liste, was zu bestellen und wie viel Erde zu bewegen ist.
+
 Kein Konto, keine Cloud: Ohne KI verlässt nichts deinen Computer. [Was der Assistent verschickt](#datenschutz)
 
 **Das ist eine Beta.** Das Dateiformat kann sich noch ändern. Heb dir von allem, was dir wichtig ist, eine exportierte Kopie auf. [Was ist neu?](CHANGELOG.md) (englisch)

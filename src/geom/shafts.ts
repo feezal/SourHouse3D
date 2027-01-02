@@ -4,6 +4,7 @@ import type {HomeDoc, Id, Level, Opening, Pt, Wall} from '../model/types.ts';
 import {openingPlace, openingSpecs} from './openings.ts';
 import {region, type Triangles} from './region.ts';
 import {levelRooms} from './rooms.ts';
+import {groundAt} from './terrain.ts';
 import {add, dist, lerp, mul, pointInPolygon} from './vec.ts';
 
 export const SHAFT = {
@@ -52,11 +53,14 @@ export function needsShaft(doc: HomeDoc, o: Opening): boolean {
 function sideOf(doc: HomeDoc, o: Opening): {wall: Wall; level: Level; side: 1 | -1} | null {
     const wall = doc.walls[o.wallId], level = wall && doc.levels.find(l => l.id === wall.levelId);
     if (!wall || !level || wall.hidden || o.hidden || level.hidden || openingSpecs[o.type].kind !== 'window' || o.type.startsWith('terrace')) return null;
-    if (level.elevation + o.sill > doc.site.groundElevation - 0.01) return null;
+    const low = level.elevation + o.sill, terrain = groundAt(doc);
+    if (low > (terrain?.high ?? doc.site.groundElevation) - 0.01) return null;
     const side = outsideAt(doc, wall, o.pos);
     if (!side) return null;
     // under another part of the house there is no ground to dig in
     const pl = openingPlace(o, wall), p = pl.at(0, side * (wall.thickness / 2 + SHAFT.depth / 2));
+    // on a slope the same cellar has windows in the ground and others in the open
+    if (terrain && low > terrain.height(p) - 0.01) return null;
     const roofed = doc.levels.some(l => l !== level && !l.hidden && l.elevation > level.elevation && l.elevation < doc.site.groundElevation + 1.5 && levelRooms(doc, l.id).exteriors.some(r => pointInPolygon(p, r)));
     return roofed ? null : {wall, level, side};
 }
@@ -76,7 +80,7 @@ function find(doc: HomeDoc): Shaft[] {
         if (f) f.list.push(o);
         else faces.set(key, {...at, list: [o]});
     }
-    const shafts: Shaft[] = [], ground = doc.site.groundElevation;
+    const shafts: Shaft[] = [], flat = doc.site.groundElevation, terrain = groundAt(doc);
     for (const {wall, level, side, list} of faces.values()) {
         const groups: Opening[][] = [];
         let end = -Infinity;
@@ -95,7 +99,8 @@ function find(doc: HomeDoc): Shaft[] {
                 const near = side * (half - 0.02 - back), far = side * (half + back + SHAFT.depth + more);
                 return [pl.at(-w - more, near), pl.at(w + more, near), pl.at(w + more, far), pl.at(-w - more, far)];
             };
-            const clear = box(0), outer = box(SHAFT.wall), house = exteriors.map(r => [r]);
+            // its rim lies level, over the highest ground beside it
+            const clear = box(0), outer = box(SHAFT.wall), ground = terrain ? Math.max(...outer.slice(2).map(p => terrain.height(p))) : flat, house = exteriors.map(r => [r]);
             shafts.push({
                 levelId: level.id, openings: g.map(o => o.id), ground, dir: pl.dir, out, clear, outer,
                 bottom: level.elevation + Math.min(...g.map(o => o.sill)) - SHAFT.below, top: ground + SHAFT.rim,

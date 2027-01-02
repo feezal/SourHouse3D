@@ -2,15 +2,26 @@
 // both. With several things a row stands for all that have it: it shows a value only when they agree, and what is chosen goes to each of them.
 // Sizes and options are asked for kind by kind, because the height of a wall and that of a cupboard are not one decision; what means the same
 // everywhere (`anywhere`) is one row for all of them.
+import {entryAt, entryPlaces, POOL_DEPTH} from '../geom/basin.ts';
+import {isWater} from '../geom/zone-rings.ts';
+import {add, centroid, mul} from '../geom/vec.ts';
+import {deckOfPool, setBasin, setBasinPart, setDeckWidth, surroundPool} from '../model/commands/water.ts';
+import type {Basin} from '../model/types.ts';
 import {itemType, lacksLook, lightsOf, reshaped, resolveParams} from '../catalog/index.ts';
 import {CANDLE_LIGHT, LOOK} from '../catalog/types.ts';
 import type {ParamSpec, Text} from '../catalog/types.ts';
+import {MIXES} from '../catalog/plants/low.ts';
+import {SPECIES} from '../catalog/plants/species.ts';
+import {HEDGE_SPECIES, MIXED_HEDGE, NEW_HEDGE, bedPlantsOf, hedgeCut, hedgeLength, hedgePerMetre, hedgePlants, hedgeSpecies, hedgeThickness, mixOfPlanting, sharesOf} from '../geom/planting.ts';
+import {addToBed, isPlantable, setHedgeSpecies, setMix, setShare} from '../model/commands/planting.ts';
 import {BARRIER_STYLES, barrierGaps, barsOf} from '../build/barriers.ts';
 import {hatchFrame, hatchLid, ladderSides} from '../build/folding-stair.ts';
 import {stairGaps} from '../build/stairs.ts';
 import {foldStair, hatchOf, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {laidOf, type Laid} from '../geom/line-faces.ts';
 import {DRIP_SPACING, LINE_SPECS, lineSpec} from '../catalog/tech.ts';
+import {CHEEK_FINISH, STEP_FINISH, WALL_FINISH, capFinishOf} from '../geom/garden-looks.ts';
+import {wallBatter, wallCap, wallStyle, wallThickness} from '../geom/garden-walls.ts';
 import {r4} from '../geom/vec.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {BLOCK_SIZES, blockSizeOf} from '../geom/glass-blocks.ts';
@@ -30,11 +41,15 @@ import {language, t, tx} from '../i18n/index.ts';
 import {shutterColors} from '../materials/offers.ts';
 import type {OfferSet} from '../materials/offers.ts';
 import type {MaterialUse} from '../materials/types.ts';
-import {finishAt, ownMeasuresOf, resizeItem, setLaid, setOpeningType, setSlide, setSloped, setWindowCount, guardFinish, setDormerDoor, setDormerKind, setGuard, sharedFinish, sideParam, usualFoot} from '../model/commands/index.ts';
+import {groundLevel, hasTerrain} from '../geom/terrain.ts';
+import {putShape} from '../geom/shape.ts';
+import {BANK, liesLevel} from '../geom/zone-rings.ts';
+import {slopeFrame} from '../geom/slope.ts';
+import {edgingOf, PATH, setEdging, setRaised, type Edging, finishAt, isContour, setFall, setLie, ownMeasuresOf, resizeItem, setLaid, setOpeningType, setSlide, setSloped, setWindowCount, guardFinish, setDormerDoor, setDormerKind, setGuard, sharedFinish, sideParam, usualFoot} from '../model/commands/index.ts';
 import type {SharedFinish} from '../model/commands/index.ts';
 import {GLASS_BLOCK, asShutter, blockCoats, openingSet, shutterColor} from '../model/coats.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
-import type {BlockSize, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, OpeningType, RoofFoot, Shutter, ShutterStyle} from '../model/types.ts';
+import type {BlockSize, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, OpeningType, RoofFoot, Shutter, ShutterStyle, Stair} from '../model/types.ts';
 
 interface Common {
     /** the same property has the same id wherever it occurs; also the `data-field` of its row */
@@ -218,6 +233,17 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
                 if (s.railing !== 'none' || s.hatch?.guard) coat('railing', 'ui.insp.folding.rail', 'railing', {id: 'railing-finish'});
                 break;
             }
+            if (s.garden) {
+                const at = (d: HomeDoc) => d.stairs[id]!;
+                out.push({...field('garden', 'ui.insp.garden.build'), type: 'choice', value: s.garden, options: names('ui.insp.garden', ['block', 'slab', 'riser', 'sleeper']), set: (d, v) => { const g = v as NonNullable<Stair['garden']>; at(d).garden = g; at(d).treads = structuredClone(STEP_FINISH[g].treads); delete at(d).risers; }},
+                    {...field('cheeks', 'ui.insp.garden.cheeks'), type: 'toggle', value: s.cheeks === true, set: (d, on) => { if (on) at(d).cheeks = true; else delete at(d).cheeks; }},
+                    {...field('railing', 'ui.insp.railing'), type: 'choice', value: s.railing, options: names('ui.insp.railing', ['none', 'left', 'right', 'both']), set: (d, v) => void (at(d).railing = v as Stair['railing'])});
+                if (s.railing !== 'none') out.push({...field('railing-kind', 'ui.insp.railingKind'), type: 'choice', value: s.handrail ? 'handrail' : 'bars', options: names('ui.insp.railingKind', ['bars', 'handrail']), set: (d, v) => { if (v === 'handrail') at(d).handrail = true; else delete at(d).handrail; }});
+                out.push({...field('treads', 'ui.insp.treads', 'finishes'), type: 'finish', value: s.treads, use: 'outdoor', surface: {kind: 'stair', id, part: 'treads'}});
+                if (s.garden !== 'block') out.push({...field('risers', 'ui.insp.garden.fill', 'finishes'), type: 'finish', value: s.risers ?? STEP_FINISH[s.garden].risers, use: 'outdoor', surface: {kind: 'stair', id, part: 'risers'}});
+                if (s.cheeks) out.push({...field('structure', 'ui.insp.garden.cheeks', 'finishes'), type: 'finish', value: s.structure ?? CHEEK_FINISH, use: 'outdoor', surface: {kind: 'stair', id, part: 'structure'}});
+                break;
+            }
             out.push({...field('style', 'ui.insp.stairStyle'), type: 'choice', row: true, value: s.style, options: names('ui.insp.stair', ['closed', 'open', 'solid']), set: (d, v) => void (d.stairs[id]!.style = v as 'closed')},
                 {...field('railing', 'ui.insp.railing'), type: 'choice', value: s.railing, options: names('ui.insp.railing', ['none', 'left', 'right', 'both']), set: (d, v) => void (d.stairs[id]!.railing = v as 'none')});
             // a single one has buttons for them beside its form
@@ -268,9 +294,61 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
         }
         case 'zone': {
             const z = doc.zones[id];
-            if (z && z.kind !== 'water' && z.kind !== 'pool') out.push({...field('slope', 'ui.insp.slope'), type: 'toggle', value: z.slope !== undefined, set: (d, on) => setSloped(d, id, on)});
+            if (z && z.kind !== 'water' && z.kind !== 'pool') out.push({...field('slope', 'ui.insp.slope'), type: 'toggle', value: z.slope !== undefined && z.lie !== 'level', set: (d, on) => { if (d.zones[id]!.lie === 'level') { setFall(d, id, 0); delete d.zones[id]!.lie; } setSloped(d, id, on); }});
+            const hilly = z && hasTerrain(doc) && groundLevel(doc)?.id === z.levelId, ramp = z?.slope && z.lie !== 'level';
+            if (z && hilly && !ramp) out.push({...field('lie', 'ui.insp.lie'), type: 'choice', value: liesLevel(z) ? 'level' : 'follow', options: names('ui.insp.lie', ['level', 'follow']), set: (d, v) => setLie(d, id, v as 'level')});
+            if (z && hilly && !ramp && liesLevel(z)) out.push(bankRow(field('bank', 'ui.insp.bank'), z.bank, (d, v) => void (d.zones[id]!.bank = v)));
+            if (z?.kind === 'paving' && !ramp && (!hilly || liesLevel(z))) out.push({...field('fall', 'ui.insp.fall'), type: 'number', value: z.slope ? Math.round(((z.slope.high - z.height) / slopeFrame(z as typeof z & {slope: NonNullable<typeof z.slope>}).length) * 1000) / 10 : 0, unit: '%', min: 0, max: 10, step: 0.5, set: (d, v) => setFall(d, id, v / 100)});
             finish('', 'ui.insp.surface', 'outdoor');
+            if (z && isWater(z)) {
+                const b = z.basin, at = (d: HomeDoc) => d.zones[id]!, num = (key: keyof Basin, label: string, value: number, more: {min: number; max: number; step?: number}, set: (d: HomeDoc, v: number) => void): void => void out.push({...field(`basin-${String(key)}`, label), type: 'number', value, unit: 'm', ...more, set});
+                if (z.kind === 'pool') {
+                    num('depth', 'ui.insp.basin.depth', b?.depth ?? POOL_DEPTH, {min: 0.2, max: 5, step: 0.05}, (d, v) => setBasinPart(at(d), 'depth', v));
+                    num('deep', 'ui.insp.basin.deep', b?.deep ?? b?.depth ?? POOL_DEPTH, {min: 0.2, max: 5, step: 0.05}, (d, v) => setBasinPart(at(d), 'deep', v));
+                    out.push({...field('basin-entry', 'ui.insp.basin.entry'), type: 'choice', value: b?.entry ?? 'none', options: names('ui.insp.basin.entry', ['none', 'corner', 'full', 'roman', 'ladder']), set: (d, v) => setBasinPart(at(d), 'entry', v === 'none' ? undefined : v as NonNullable<Basin['entry']>)});
+                    const places = b?.entry ? entryPlaces(z, b.entry).slice(0, 12) : [], mid = centroid(z.polygon);
+                    if (places.length > 1) out.push({...field('basin-at', 'ui.insp.basin.at'), type: 'choice', value: String(entryAt(z)?.index ?? ''), options: places.map((p): Choice => [String(p.index), t(`ui.insp.basin.at.${(Math.round(Math.atan2(p.at.y - mid.y, p.at.x - mid.x) / (Math.PI / 4)) + 8) % 8}`)]), set: (d, v) => setBasinPart(at(d), 'at', Number(v))});
+                    out.push({...field('basin-bench', 'ui.insp.basin.bench'), type: 'toggle', value: b?.bench === true, set: (d, on) => setBasinPart(at(d), 'bench', on ? true : undefined)},
+                        {...field('basin-cover', 'ui.insp.basin.cover'), type: 'number', value: Math.round((b?.cover ?? 0) * 100), unit: '%', min: 0, max: 100, step: 10, set: (d, v) => setBasinPart(at(d), 'cover', v > 0 ? v / 100 : undefined)});
+                    const deck = deckOfPool(doc, id);
+                    out.push({...field('surround', 'ui.insp.surround'), type: 'choice', value: deck ? deck.kind === 'deck' ? 'deck' : 'paving' : 'none', options: names('ui.insp.surround', ['none', 'deck', 'paving']), set: (d, v) => void surroundPool(d, id, v === 'none' ? null : v as 'deck')});
+                } else {
+                    out.push({...field('basin-on', 'ui.insp.basin.shelves'), type: 'toggle', value: b !== undefined, set: (d, on) => setBasin(at(d), on)});
+                    (b?.shelves ?? []).forEach((s, i, all) => {
+                        const names = ['marsh', 'shallow', 'middle'], name = t(`ui.insp.basin.${all.length === 3 ? names[i] : 'shelf'}`, {n: i + 1});
+                        out.push({...field(`shelf-${i}-depth`, 'ui.insp.basin.shelf.depth'), label: t('ui.insp.basin.shelf.depth', {name}), type: 'number', value: s.depth, unit: 'm', min: 0.02, max: 5, step: 0.05, set: (d, v) => void (at(d).basin!.shelves![i]!.depth = v)});
+                        if (i < all.length - 1) out.push({...field(`shelf-${i}-width`, 'ui.insp.basin.shelf.width'), label: t('ui.insp.basin.shelf.width', {name}), type: 'number', value: s.width, unit: 'm', min: 0, max: 10, step: 0.05, set: (d, v) => void (at(d).basin!.shelves![i]!.width = v)});
+                    });
+                }
+                if (b) finish('basin', 'ui.insp.basin.lining', 'outdoor');
+            }
+            if (z?.around) {
+                const w = z.around.widths, mid = centroid(z.polygon), n = z.polygon.length;
+                out.push({...field('deck-width', 'ui.insp.surround.width'), type: 'number', value: w[0] ?? 0, unit: 'm', min: 0, max: 20, step: 0.1, set: (d, v) => setDeckWidth(d, id, null, v)});
+                if (w.length === n && n <= 8) w.forEach((x, i) => { const m = mul(add(z.polygon[i]!, z.polygon[(i + 1) % n]!), 0.5); out.push({...field(`deck-width-${i}`, 'ui.insp.surround.side'), label: t('ui.insp.surround.side', {side: t(`ui.insp.basin.at.${(Math.round(Math.atan2(m.y - mid.y, m.x - mid.x) / (Math.PI / 4)) + 8) % 8}`)}), type: 'number', value: x, unit: 'm', min: 0, max: 20, step: 0.1, set: (d, v) => setDeckWidth(d, id, i, v)}); });
+            }
             if (z?.slope) finish('sides', 'ui.insp.sides', 'outdoor');
+            if (z && (z.kind === 'flowerbed' || z.kind === 'soil')) out.push({...field('raised', 'ui.insp.raised'), type: 'toggle', value: z.raised === true, set: (d, on) => setRaised(d, id, on)});
+            if (z && !z.stepping) {
+                out.push({...field('edging', z.raised ? 'ui.insp.edging.raised' : z.kind === 'pool' ? 'ui.insp.edging.pool' : 'ui.insp.edging'), type: 'choice', value: edgingOf(z), options: names('ui.insp.edging', [...(z.raised ? [] : ['none']), 'plain', ...EDGING_STYLES]), set: (d, v) => setEdging(d.zones[id]!, v as Edging)});
+                if (z.border) {
+                    const rim = (d: HomeDoc) => d.zones[id]!.border!;
+                    out.push({...field('edge-width', 'ui.insp.edging.width'), type: 'number', value: z.border.width, unit: 'm', min: 0.01, max: 1, set: (d, v) => void (rim(d).width = v)},
+                        {...field('edge-height', 'ui.insp.edging.height'), type: 'number', value: z.border.height, unit: 'm', min: 0, max: 1, set: (d, v) => void (rim(d).height = v)});
+                    finish('border', 'ui.insp.edging', 'outdoor');
+                }
+            }
+            if (z?.shape?.kind === 'path') out.push({...field('path-ends', 'ui.insp.path.round'), type: 'toggle', value: z.shape.ends === 'round', set: (d, on) => { const x = d.zones[id]!; if (x.shape?.kind !== 'path') return; const {ends: _, ...shape} = x.shape; putShape(x, {...shape, ...(on ? {ends: 'round'} : {})}); }},
+                {...field('stepping', 'ui.insp.stepping'), type: 'toggle', value: z.stepping !== undefined, set: (d, on) => { const x = d.zones[id]!; if (on) { x.stepping = {size: PATH.slab, step: PATH.step}; delete x.border; delete x.edging; } else delete x.stepping; }});
+            if (z?.stepping) out.push({...field('step-size', 'ui.insp.stepping.size'), type: 'number', value: z.stepping.size, unit: 'm', min: 0.15, max: 1.5, set: (d, v) => void (d.zones[id]!.stepping!.size = v)},
+                {...field('step-every', 'ui.insp.stepping.step'), type: 'number', value: z.stepping.step, unit: 'm', min: 0.2, max: 2, set: (d, v) => void (d.zones[id]!.stepping!.step = v)},
+                {...field('step-round', 'ui.insp.stepping.round'), type: 'toggle', value: z.stepping.round === true, set: (d, on) => { const x = d.zones[id]!.stepping!; if (on) x.round = true; else delete x.round; }});
+            if (z && isPlantable(z)) {
+                const shares = sharesOf(z.planting), groups = bedPlantsOf(doc, id), at = (d: HomeDoc) => d.zones[id]!, mix = shares.length ? mixOfPlanting(z.planting) ?? 'own' : 'none';
+                out.push({...field('planting', 'ui.insp.planting'), type: 'choice', value: mix, options: [['none', t('ui.insp.planting.none')], ...MIXES.map((m): Choice => [m.id, tx(m.name)]), ...(mix === 'own' ? [['own', t('ui.insp.planting.own')] as const] : [])], set: (d, v) => setMix(at(d), v)});
+                shares.forEach((p, i) => out.push({...field(`plant-${p.species}`, 'ui.insp.planting'), label: `${tx(p.kind.name)}, ${groups[i]?.count ?? 0}`, type: 'number', value: Math.round(p.share * 100), unit: '%', min: 0, max: 100, step: 5, set: (d, v) => setShare(at(d), p.species, v / 100)}));
+                out.push({...field('plant-add', 'ui.insp.planting.add'), type: 'choice', value: '', options: [['', '…'], ...SPECIES.filter(s => s.perM2 && !shares.some(p => p.species === s.id)).map((s): Choice => [s.id, tx(s.name)]).toSorted((p, q) => p[1].localeCompare(q[1]))], set: (d, v) => addToBed(at(d), v)});
+            }
             break;
         }
         case 'dormer': {
@@ -346,18 +424,57 @@ export function propertiesOf(doc: HomeDoc, ref: EntityRef): Property[] {
             const b = doc.barriers[id];
             if (!b) break;
             const styles = BARRIER_STYLES[b.kind], bars = barsOf(b);
-            out.push({...field('kind', 'ui.insp.type'), type: 'choice', value: b.kind, options: names('ui.kind', ['fence', 'hedge', 'railing', 'glass']), set: (d, v) => {
+            out.push({...field('kind', 'ui.insp.type'), type: 'choice', value: b.kind, options: names('ui.kind', ['fence', 'hedge', 'railing', 'glass', 'wall']), set: (d, v) => {
                 // another kind starts as a new one of that kind would: its look and its material do not carry over
                 const x = d.barriers[id]!, to = BARRIER_DEFAULTS[v as typeof b.kind];
                 x.kind = v as typeof b.kind;
+                setHedgeSpecies(x, '');
                 x.style = to.style;
                 x.finish = {...to.finish};
-                delete x.barGap;
+                delete x.barGap; delete x.cap; delete x.capFinish; delete x.batter; delete x.top; delete x.thickness;
+                if (v === 'wall') { delete x.finish; x.height = to.height; }
+                if (v === 'hedge') setHedgeSpecies(x, NEW_HEDGE);
             }});
-            if (styles.length > 1) out.push({...field('style', 'ui.insp.style'), type: 'choice', value: b.style ?? styles[0]!.id, options: styles.map(s => [s.id, tx(s.name)]), set: (d, v) => void (d.barriers[id]!.style = v)});
+            const grown = hedgeSpecies(b), at = (d: HomeDoc) => d.barriers[id]!;
+            if (b.kind === 'hedge') {
+                out.push({...field('species', 'ui.insp.hedge.species'), type: 'choice', value: grown.length ? b.species! : '', options: [['', t('ui.insp.hedge.none')], ...HEDGE_SPECIES.map((s): Choice => [s.id, tx(s.name)]).toSorted((p, q) => p[1].localeCompare(q[1])), [MIXED_HEDGE, t('ui.insp.hedge.mixed')]], set: (d, v) => {
+                    setHedgeSpecies(at(d), v);
+                    if (!v) Object.assign(at(d), structuredClone({style: BARRIER_DEFAULTS.hedge.style, finish: BARRIER_DEFAULTS.hedge.finish}));
+                }});
+                if (grown.length) {
+                    const length = hedgeLength(b);
+                    if (b.species !== MIXED_HEDGE) out.push({...field('cut', 'ui.insp.hedge.cut'), type: 'choice', value: hedgeCut(b), options: names('ui.insp.hedge.cut', ['box', 'trapeze', 'round', 'waves', 'loose']), set: (d, v) => { if (v === 'box') delete at(d).cut; else at(d).cut = v as 'round'; }});
+                    out.push({...field('thickness', 'ui.insp.hedge.thickness'), type: 'number', value: hedgeThickness(b), unit: 'm', min: 0.1, max: 5, step: 0.05, set: (d, v) => void (at(d).thickness = v)},
+                        {...field('plants', 'ui.insp.hedge.plants'), type: 'number', value: hedgePlants(b), unit: '', min: 1, max: 9999, step: 1, count: true, set: (d, v) => void (at(d).perMetre = Math.max(1, v) / Math.max(0.01, length))},
+                        {...field('per-metre', 'ui.insp.hedge.perMetre'), type: 'number', value: Math.round(hedgePerMetre(b) * 100) / 100, unit: '', min: 0.2, max: 20, step: 0.5, decimals: 2, set: (d, v) => void (at(d).perMetre = v)});
+                }
+            }
+            if (styles.length > 1 && !grown.length) out.push({...field('style', 'ui.insp.style'), type: 'choice', value: b.style ?? styles[0]!.id, options: styles.map(s => [s.id, tx(s.name)]), set: (d, v) => {
+                at(d).style = v;
+                // a dry wall is thicker than concrete blocks, and its stone is another: what nobody chose is the usual again
+                if (b.kind === 'wall') { delete at(d).finish; delete at(d).thickness; delete at(d).batter; if (at(d).cap !== 'wood') { delete at(d).cap; delete at(d).capFinish; } }
+            }});
+            if (b.kind === 'wall') {
+                out.push({...field('thickness', 'ui.insp.wall.thickness'), type: 'number', value: wallThickness(b), unit: 'm', min: 0.06, max: 2, step: 0.01, set: (d, v) => void (at(d).thickness = v)},
+                    {...field('batter', 'ui.insp.wall.batter'), type: 'number', value: Math.round(wallBatter(b) * 1000) / 10, unit: '%', min: 0, max: 30, step: 1, set: (d, v) => void (at(d).batter = v / 100)},
+                    {...field('top', 'ui.insp.wall.top'), type: 'choice', value: b.top ?? 'follow', options: names('ui.insp.wall.top', ['follow', 'level', 'steps']), set: (d, v) => { if (v === 'follow') delete at(d).top; else at(d).top = v as 'level'; }},
+                    {...field('cap', 'ui.insp.wall.cap'), type: 'choice', value: wallCap(b), options: names('ui.insp.wall.cap', ['none', 'rough', 'stone', 'brick', 'wood']), set: (d, v) => { at(d).cap = v as 'none'; delete at(d).capFinish; }});
+            }
             if (bars) out.push(barGap(bars === 'pickets' ? 'ui.insp.barGap.pickets' : 'ui.insp.barGap', b.barGap, barrierGaps(b), (d, v) => void (d.barriers[id]!.barGap = v)));
             if (b.follows || onLevel(doc.zones, b.levelId).some(z => z.slope)) out.push({...field('follows', 'ui.insp.follows'), type: 'toggle', value: b.follows === true, set: (d, on) => { if (on) d.barriers[id]!.follows = true; else delete d.barriers[id]!.follows; }});
-            out.push({...field('finish', 'ui.insp.material', 'finishes'), type: 'finish', value: b.finish ?? BARRIER_DEFAULTS[b.kind].finish, use: 'outdoor', surface: {kind: 'barrier', id}});
+            out.push({...field('finish', 'ui.insp.material', 'finishes'), type: 'finish', value: b.finish ?? (grown.length ? {material: 'foliage', color: grown[0]!.leaf} : b.kind === 'wall' ? WALL_FINISH[wallStyle(b)] : BARRIER_DEFAULTS[b.kind].finish), use: 'outdoor', surface: {kind: 'barrier', id}});
+            if (b.kind === 'wall' && (wallCap(b) === 'stone' || wallCap(b) === 'wood')) out.push({...field('cap-finish', 'ui.insp.wall.capFinish', 'finishes'), type: 'finish', value: b.capFinish ?? capFinishOf(b), use: 'outdoor', surface: {kind: 'barrier', id, part: 'cap'}});
+            break;
+        }
+        case 'spot': case 'landline': {
+            const x = ref.kind === 'spot' ? doc.spots[id] : doc.landlines[id];
+            if (!x) break;
+            const l = ref.kind === 'landline' ? doc.landlines[id] : undefined;
+            if (l?.closed && isContour(l)) {
+                out.push({...field('level', 'ui.insp.level'), type: 'toggle', value: l.level === true, set: (d, on) => { if (on) d.landlines[id]!.level = true; else delete d.landlines[id]!.level; }});
+                if (l.level) out.push(bankRow(field('bank', 'ui.insp.bank'), l.bank, (d, v) => void (d.landlines[id]!.bank = v)));
+            }
+            out.push({...field('from', 'ui.insp.height.from'), type: 'choice', row: true, value: x.from, options: names('ui.insp.height.from', x.from === 'scan' ? ['measured', 'scan', 'estimated'] : ['measured', 'estimated']), set: (d, v) => void ((ref.kind === 'spot' ? d.spots[id] : d.landlines[id])!.from = v as typeof x.from)});
             break;
         }
         case 'underlay': {
@@ -380,6 +497,9 @@ export function setStairEnd(d: HomeDoc, id: string, end: 'bottom' | 'top', to: S
 /** The clear gap between bars: as wide as it is as long as nobody has said how wide it may be, then that. */
 const barGap = (label: string, wanted: number | undefined, real: GapRange | null, set: NumberProperty['set']): NumberProperty =>
     ({...field('bar-gap', label), type: 'number', value: wanted ?? Math.round((real?.[1] ?? 0) * 1e3) / 1e3, unit: 'm', min: BAR_GAP.min, max: BAR_GAP.max, step: 0.01, decimals: 3, set});
+/** how far a bank goes out for each metre it falls */
+const EDGING_STYLES: readonly Edging[] = ['kerb', 'steel', 'setts', 'clinker', 'sleepers', 'boards', 'stones', 'gabion'];
+const bankRow = (at: ReturnType<typeof field>, bank: number | undefined, set: NumberProperty['set']): NumberProperty => ({...at, type: 'number', value: bank ?? BANK, unit: '', min: 0.2, max: 20, step: 0.5, decimals: 2, set});
 /** The flatter lower end of slopes: on or off, how wide, how steep. */
 function footRows(foot: RoofFoot | undefined, usual: () => RoofFoot, get: (d: HomeDoc) => {foot?: RoofFoot}, most: number): Property[] {
     const rows: Property[] = [{...field('foot', 'ui.insp.foot'), type: 'toggle', value: foot !== undefined, set: (d, on) => { if (on) get(d).foot = usual(); else delete get(d).foot; }}];

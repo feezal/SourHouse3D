@@ -3,17 +3,26 @@
 //
 // The model speaks in plan coordinates and in sides of the plan (top, right, bottom, left); left and right of a wall, edge numbers and
 // positions along an axis are worked out here, because that is where a model that cannot see goes wrong.
+import {basinOf} from '../geom/basin.ts';
+import {isWater} from '../geom/zone-rings.ts';
+import {zoneSettings, zoneShape} from '../geom/outside.ts';
+import {deckOfPool, setBasin, setBasinPart, setDeckWidth, surroundPool} from '../model/commands/water.ts';
+import {HEDGE_SPECIES, MIXED_HEDGE, NEW_HEDGE} from '../geom/planting.ts';
+import {MIXES} from '../catalog/plants/low.ts';
+import {isPlantable, resolvePlanting, setHedgeSpecies} from '../model/commands/planting.ts';
+import {hedgeKind, hedgeText, IN_BEDS, plantingOf, plantingText} from './planting.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
 import {overRoof} from '../geom/roofline.ts';
 import {BARRIER_STYLES, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {findItems} from '../catalog/search.ts';
+import {kindsOf} from '../catalog/spread.ts';
 import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
 import {plugsOf} from '../catalog/charging.ts';
 import {LINE_KINDS, MEDIA, sunkBy} from '../catalog/tech.ts';
 import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
 import type {GridKind} from '../catalog/grid.ts';
-import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
+import type {GridParam, ItemType, ParamSpec, Params} from '../catalog/types.ts';
 import {newFaults, type CoverFault} from '../geom/roof-rest.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
 import {ceilingAt, onRoof, standsInRoof} from '../geom/on-roof.ts';
@@ -43,15 +52,20 @@ import {pathPolygons} from '../io/sh3d-import/path.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {directionOf, likelySlope} from '../model/commands/slopes.ts';
 import {
-    addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, liftWindows, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, putDormerWindows, remove, removeLevel, resizeItem, ridersOf,
+    addHouseBlock, recordAsIs, addLandline, addSpot, seatZone, slopedPlot, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, liftWindows, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, putDormerWindows, remove, removeLevel, resizeItem, ridersOf,
     modelStair, roofToStorey, newCut, raiseForDoor, setDormerKind, terraceOfCut, withDoor, setEavesHeight, setLevelHeight, setOff, setOpeningType, setSlide, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setWindowCount, setBase, splitWall, stairBehind, usualFoot, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
-} from '../model/commands/index.ts';
+    PATH, setEdging, setRaised, type Edging} from '../model/commands/index.ts';
+import {putShape} from '../geom/shape.ts';
+import {EDGINGS} from '../geom/garden-looks.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
+import {beforeEdge, gardenSteps, holdEdges} from '../model/commands/garden.ts';
+import {STEP_FINISH} from '../geom/garden-looks.ts';
+import {wallThickness} from '../geom/garden-walls.ts';
 import {asShutter, coatOf, openingSet} from '../model/coats.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, BlockSize, Coat, Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, ShutterStyle, Slide, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
+import type {Barrier, BlockSize, Coat, Dormer, DormerWindow, EntityKind, EntityRef, Finish, HeightFrom, HomeDoc, Id, Item, Opening, OpeningType, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, ShutterStyle, Slide, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
 import {areaText, at, atticStairText, dormerWindowsText, facing, finishText, gatesText, modelNamed, n, plugsText, portsText, roofWindowText, said, slopeText, surfacesText, typeName} from './describe.ts';
 import {changeLine, layLine, leftLoose, linesAt, sortsText, type LineFields} from './lines.ts';
 import {layTerrace, oldRoof, takeAway, terraceText, type TerraceWish} from './terraces.ts';
@@ -74,6 +88,8 @@ export class Bench {
     notes: string[] = [];
     /** what of the operation could not be done, and why */
     left = '';
+    /** operations used seldom whose fields were given wrong: the answer then brings their description along */
+    readonly misread = new Set<string>();
     /** the storeys that were worked on, for the view to go there */
     readonly touched = new Set<Id>();
     /** the lines that were laid or changed: the person is to see them */
@@ -393,7 +409,7 @@ const ITEM: Record<string, Schema> = {
     elevation: num('height of its bottom above the floor, when it is not the usual one', -5, 20),
     above_roof: num('chimney, tv-aerial: its top ends so far above the roof at its place. It then begins inside the roof, or at `elevation` (0: it comes up through the storey), and its height follows', 0.05, 12),
     w: num('width, left to right', 0.005, 30), d: num('depth, back to front', 0.005, 30), h: num('height', 0.005, 20),
-    mirrored: bool(), params: PARAMS, light: bool('lamps, televisions and monitors: switched on'), light_name: str('trees with candles, cameras with a light: what that lamp of their own is called; default "Licht" and its name'), name: str(),
+    mirrored: bool(), species: str('garden-tree, -conifer, -shrub: from `find_items`'), params: PARAMS, light: bool('lamps, televisions and monitors: switched on'), light_name: str('trees with candles, cameras with a light: what that lamp of their own is called; default "Licht" and its name'), name: str(),
     finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece; without `material` a slot keeps its own and is only coloured', additionalProperties: SLOT_FINISH},
 };
 function finishesIn(type: ItemType, v: unknown): Record<string, Finish> {
@@ -432,8 +448,19 @@ function belongs(a: Item, b: Item): boolean {
     return curtain(a) || curtain(b) || (plant(a) && volume(b) < volume(a)) || (plant(b) && volume(a) < volume(b));
 }
 /** Measures, looks and place of a thing, new or changed. */
-function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
+/** The species as its type knows it, also when it was named as people name it. */
+function speciesIn(type: ItemType, v: string): Params {
+    const kinds = kindsOf(type), found = kinds.find(k => k.kind === v) ?? findItems([type], {text: v}, 'en').filter(h => h.score < 3)[0]?.type;
+    if (!type.spread) throw new Problem(`${typeName(type.id)} has no species`);
+    if (found?.kind === undefined) {
+        const near = findItems(allItemTypes().filter(t => t.spread), {text: v}, 'en').slice(0, 6).map(h => `${h.type.id} ${h.type.kind!}`);
+        throw new Problem(`${typeName(type.id)} has no species "${v}"; ${near.length ? `there is ${near.join(', ')}` : 'look with find_items'}`);
+    }
+    return found.fresh!.params;
+}
+function shapeItem(b: Bench, item: Item, given: Args, fresh: boolean): Item {
     const type = itemTypeIn(item.type), out: Item = {...item};
+    const a = has(given, 'species') ? {...given, params: {...speciesIn(type, given['species'] as string), ...(given['params'] as Args | undefined)}} : given;
     if (has(a, 'params')) {
         const was = resolveParams(type, item.params), next = {...was, ...paramsIn(type.params ?? [], a['params'] as Args, type.id, type.grid?.contents)}, now = reshaped(type, {w: out.w, d: out.d, h: out.h}, was, next);
         const strange = type.grid && strangeSizes(type, now.params);
@@ -839,7 +866,7 @@ const lineFields = (a: Args): LineFields => ({...a, ...(has(a, 'color') ? {color
 
 // ---- the operations -----------------------------------------------------------------------------------------------------
 
-interface Operation { about: string; fields: Record<string, Schema>; need: string[]; /** has the fields of that one too: they are told to the model only there */ like?: string; /** what came of it, for the model */ run(b: Bench, a: Args): string }
+interface Operation { about: string; fields: Record<string, Schema>; need: string[]; /** has the fields of that one too: they are told to the model only there */ like?: string; /** used seldom: what it is for, in a few words. The instructions have only that, the rest is had with `details` op:<name> */ rare?: string; /** what came of it, for the model */ run(b: Bench, a: Args): string }
 
 const called = (b: Bench, a: Args, kind: Parameters<Refs['name']>[0], id: Id): string => {
     if (has(a, 'as')) b.refs.alias(a['as'] as string, kind, id);
@@ -1050,6 +1077,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     roof_terrace: {
+        rare: 'a walkable terrace on a roof, pitched or flat, or changes one',
         about: 'A walkable terrace on a roof, or changes one (`terrace`). A pitched roof becomes flat under it, the rest keeps its slope; railing, upstand and threshold come by themselves: never piece it together from roofs, blocks and fences.',
         fields: {
             roof: str(), at: POINT, terrace: str(), points: list(POINT, 'for a part of the roof', 3, 40), short_of: oneOf(SIDES, 'or: it stops short of this side,'), beside: str('beside this dormer\'s door, opening or wall'), length: num('or so long', 0.5, 100),
@@ -1136,6 +1164,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     attic_stair: {
+        rare: 'a folding attic stair (Bodentreppe) with its hatch',
         about: 'A folding attic stair (Bodentreppe, Klapptreppe): a hatch in the ceiling of `level`, lid and ladder. It cuts the floor above by itself.',
         fields: {...ATTIC_STAIR, level: LEVEL, as: AS}, need: ['at', 'ladder_towards'],
         run(b, a) {
@@ -1145,6 +1174,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_attic_stair: {
+        rare: 'changes or folds up one that is there',
         about: 'Changes one that is there; open: false folds it up into the ceiling.',
         fields: {stair: str(), ...ATTIC_STAIR}, need: ['stair'], like: 'attic_stair',
         run(b, a) {
@@ -1224,6 +1254,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     line: {
+        rare: 'a pipe, hose or cable from thing to thing or along points, in the house and the garden',
         about: `A pipe, hose or cable. With \`from\` and \`to\` it finds its way by itself, along the walls or on the ground outside, and is connected; \`points\` lead it another way or end it at no thing. The sorts with diameter and height: ${sortsText()}.`,
         fields: {medium: oneOf(MEDIA), ...LINE, level: LEVEL, as: AS}, need: ['medium'],
         run(b, a) {
@@ -1233,17 +1264,33 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_line: {
+        rare: 'changes one',
         about: 'Changes a line. Another end lays it anew unless `points` are given; "none" takes it off its thing.', fields: {line: str(), ...LINE}, need: ['line'], like: 'line',
         run: (b, a) => changeLine(b, b.refs.get(b.doc, 'line', a['line'] as string), lineFields(a)),
     },
     ground: {
         about: 'An area outside: lawn, terrace, path, bed, water. Later ones lie on top.',
-        fields: {kind: oneOf(Object.keys(ZONE_DEFAULTS)), points: list(POINT, '', 3, 80), finish: FINISH, height: num('of its surface', -3, 5), high: num('ramp: height of its upper end, `height` is the lower', -3, 5), up: oneOf(SIDES), name: str(), as: AS}, need: ['kind', 'points'],
+        fields: {kind: oneOf(Object.keys(ZONE_DEFAULTS)), points: list(POINT, 'with `width` the middle of a path', 2, 80), width: num('of a path', 0.2, 20), radius: num('rounds the corners', 0, 50), edging: oneOf(Object.keys(EDGINGS)), raised: bool('raised bed'), stepping: bool('path of single slabs'), drive: bool('paving for cars'), finish: FINISH, height: num('of its surface', -3, 5), high: num('ramp: height of its upper end, `height` is the lower', -3, 5), up: oneOf(SIDES), name: str(), planting: str('bed: see plant'), lie: oneOf(['level', 'follow']), bank: num('1 : bank', 0.2, 20), as: AS}, need: ['kind', 'points'],
         run(b, a) {
-            const kind = a['kind'] as ZoneKind, id = newId('zone'), levelId = groundLevel(b.doc)?.id ?? b.levelId, f = finishOr(a, 'finish');
+            const kind = a['kind'] as ZoneKind, id = newId('zone'), levelId = groundLevel(b.doc)?.id ?? b.levelId, f = finishOr(a, 'finish'), planting = has(a, 'planting') ? plantingOf(a['planting'] as string) : undefined;
+            if (planting?.length && !isPlantable({kind})) throw new Problem(`nothing grows in ${kind}: take flowerbed, soil, gravel or water`);
+            if (!has(a, 'width') && (a['points'] as unknown[]).length < 3) throw new Problem('an area needs three corners; a path needs `width`');
             b.change(d => {
                 d.zones[id] = {id, levelId, kind, polygon: (a['points'] as unknown[]).map(p2), ...structuredClone(ZONE_DEFAULTS[kind]), ...(f ? {finish: f} : {}), ...(has(a, 'height') ? {height: a['height'] as number} : {}), ...(has(a, 'name') ? {name: a['name'] as string} : {})};
-                const z = d.zones[id]!;
+                const z = d.zones[id]!, radius = has(a, 'radius') ? a['radius'] as number : 0, nodes = z.polygon.map(p => ({...p, ...(radius ? {radius} : {})}));
+                if (has(a, 'width')) putShape(z, {kind: 'path', nodes, width: a['width'] as number});
+                else if (radius) putShape(z, {kind: 'outline', nodes});
+                if (a['stepping'] && has(a, 'width')) { z.stepping = {size: a['width'] as number, step: PATH.step}; delete z.border; }
+                if (has(a, 'width') && kind === 'water') { z.stream = true; z.height = 0.02; setEdging(z, 'stones'); }
+                if (a['raised'] && (kind === 'flowerbed' || kind === 'soil')) setRaised(d, id, true);
+                if (a['drive']) z.use = 'drive';
+                if (has(a, 'edging')) setEdging(z, a['edging'] as Edging);
+                if (has(a, 'height')) z.height = a['height'] as number;
+                if (planting?.length) z.planting = planting;
+                if (has(a, 'lie') && !has(a, 'high')) z.lie = a['lie'] as 'level' | 'follow';
+                if (has(a, 'bank')) z.bank = a['bank'] as number;
+                // a height that was given is one over the ground at the house
+                if (!has(a, 'height') && !has(a, 'high')) seatZone(d, id);
                 if (!has(a, 'high') || kind === 'water' || kind === 'pool') return;
                 z.slope = {rotation: has(a, 'up') ? upTo(z.polygon, DIR[a['up'] as Side]) : likelySlope(d, levelId, z.polygon), high: 0};
                 putHeights(z as typeof z & {slope: NonNullable<Zone['slope']>}, (a['height'] as number | undefined) ?? 0, a['high'] as number);
@@ -1252,22 +1299,85 @@ export const OPERATIONS: Record<string, Operation> = {
             return `${called(b, a, 'zone', id)} ${kind}${isSloped(z) ? slopeText(z) : ''}`;
         },
     },
+    water: {
+        rare: 'what a pond or pool is like under the water (zones, depths, steps, ladder, bench, cover), and a deck round it; a stream is ground water with width',
+        about: 'Of a pond or pool that ground has made. Pond: `shelves` from the edge inwards, the last goes to the middle; usual: marsh 0.4 wide 0.15 deep, shallow 0.6/0.4, deep 0.9. Pool: `depth`, `deep` at the far end from the way in. `deck` goes along with the water. quantities then knows volume and liner.',
+        fields: {target: str(), shelves: list(list(num(), '[width, depth]', 2, 2), '', 1, 8), flat: bool('a flat floor again'), depth: num('pool', 0.2, 5), deep: num('pool', 0.2, 5), entry: oneOf(['none', 'corner', 'full', 'roman', 'ladder']), bench: bool(), cover: num('pool: 0 to 1', 0, 1), lining: FINISH, deck: oneOf(['none', 'deck', 'paving']), deck_widths: list(num(), 'one for all sides, or one for each side of the outline', 1, 8)}, need: ['target'],
+        run(b, a) {
+            const id = b.refs.get(b.doc, 'zone', a['target'] as string), z = b.doc.zones[id]!, pool = z.kind === 'pool', f = finishOr(a, 'lining');
+            if (!isWater(z)) throw new Problem(`${String(a['target'])} is no pond or pool`);
+            if (has(a, 'shelves') && pool) throw new Problem('a pool has depth and deep, a pond has shelves');
+            if (!pool && ['depth', 'deep', 'entry', 'bench', 'cover'].some(k => has(a, k))) throw new Problem('a pond has shelves; depth, deep, entry, bench and cover are for a pool');
+            b.change(d => {
+                const x = d.zones[id]!;
+                if (a['flat']) setBasin(x, false);
+                if (has(a, 'shelves')) setBasinPart(x, 'shelves', (a['shelves'] as [number, number][]).map(([width, depth]) => ({width, depth: Math.max(0.02, depth)})));
+                for (const k of ['depth', 'deep'] as const) if (has(a, k)) setBasinPart(x, k, a[k] as number);
+                if (has(a, 'entry')) setBasinPart(x, 'entry', a['entry'] === 'none' ? undefined : a['entry'] as 'corner');
+                if (has(a, 'bench')) setBasinPart(x, 'bench', a['bench'] ? true : undefined);
+                if (has(a, 'cover')) setBasinPart(x, 'cover', (a['cover'] as number) || undefined);
+                if (f) setBasinPart(x, 'lining', f);
+                if (has(a, 'deck')) surroundPool(d, id, a['deck'] === 'none' ? null : a['deck'] as 'deck', (a['deck_widths'] as number[] | undefined) ?? undefined);
+                else if (has(a, 'deck_widths')) { const deck = deckOfPool(d, id); if (!deck) throw new Problem('there is no deck yet: say `deck` as well'); (a['deck_widths'] as number[]).forEach((w, i, all) => setDeckWidth(d, deck.id, all.length > 1 ? i : null, w)); }
+            });
+            const now = b.doc.zones[id]!, set = zoneSettings(b.doc, now.levelId).get(id), form = now.basin && set ? basinOf(now, zoneShape(now, set)) : null, deck = deckOfPool(b.doc, id);
+            return `${form ? `${Math.round(form.volume * 10) / 10} m³ of water, ${Math.round(form.deepest * 100) / 100} m at the deepest${form.left.length ? '; too narrow for all shelves: the deeper ones are left out' : ''}${now.basin!.entry && !form.ladder && !form.steps ? '; no place for that way in' : ''}` : 'flat floor'}${deck ? `; deck ${b.refs.name('zone', deck.id)}` : ''}`;
+        },
+    },
+    garden_steps: {
+        rare: 'steps in the garden, from below to above; their height follows from the ground',
+        about: 'Steps outside between two places. How high they climb and how many there are follows from the ground or terrace at both ends. They go through a garden wall by themselves.',
+        fields: {from: POINT, to: POINT, kind: oneOf(['block', 'slab', 'riser', 'sleeper'], 'stone blocks; slabs on a base; upright stones or timbers with gravel behind'), width: num('', 0.3, 10), steps: int('', 1, 200), cheeks: bool('a low wall on either side'), finish: FINISH, as: AS}, need: ['from', 'to'],
+        run(b, a) {
+            const levelId = groundLevel(b.doc)?.id ?? b.levelId, id = newId('stair'), garden = (a['kind'] ?? 'block') as NonNullable<Stair['garden']>, p = p2(a['from']), q = p2(a['to']);
+            if (dist(p, q) < 0.25) throw new Problem('the two ends are at the same place');
+            const s = gardenSteps(b.doc, levelId, id, p, q, {garden, width: (a['width'] as number | undefined) ?? 1.2, treads: finishOr(a, 'finish') ?? STEP_FINISH[garden].treads, ...(has(a, 'steps') ? {steps: a['steps'] as number} : {}), ...(a['cheeks'] ? {cheeks: true as const} : {})});
+            b.change(d => { d.stairs[id] = s; });
+            const {facts, rise} = stairLayoutOf(b.doc, b.doc.stairs[id]!);
+            for (const h of facts.hints) b.note(stairHintText[h].en);
+            return `${called(b, a, 'stair', id)} ${facts.steps} steps, ${n(rise)} m high, ${n(facts.rise)} by ${n(facts.going)}`;
+        },
+    },
+    hold_slope: {
+        rare: 'garden walls at all edges of a terrace or plateau where the ground is higher or lower',
+        about: 'Puts garden walls at the edges of a level area where there is a bank now. `style` as in fence.',
+        fields: {target: str('the area or plateau'), style: oneOf(BARRIER_STYLES.wall.map(s => s.id)), finish: FINISH}, need: ['target'],
+        run(b, a) {
+            const r = b.refs.find(b.doc, a['target'] as string), f = finishOr(a, 'finish');
+            let made: Id[] = [];
+            b.change(d => { made = holdEdges(d, r.id, {style: (a['style'] as string | undefined) ?? 'dry', ...(f ? {finish: f} : {})}); });
+            if (!made.length) throw new Problem('there is no bank at its edges');
+            return made.map(id => b.refs.name('barrier', id)).join(', ');
+        },
+    },
     fence: {
-        about: 'A fence, hedge, railing or glass balustrade along points.',
-        fields: {kind: oneOf(Object.keys(BARRIER_DEFAULTS)), points: list(POINT, '', 2, 80), closed: bool(), height: num('', 0.1, 6), style: str(`${Object.entries(BARRIER_STYLES).map(([k, v]) => `${k}: ${v.map(s => s.id).join(', ')}`).join('; ')}`), bar_gap: BARS, finish: FINISH, level: str('default: on the ground outside'), as: AS}, need: ['kind', 'points'],
+        about: 'A fence, hedge, railing, glass balustrade or garden wall along points. A wall holds the slope: no bank where it stands; its height counts over the ground behind it.',
+        fields: {kind: oneOf(Object.keys(BARRIER_DEFAULTS)), points: list(POINT, '', 2, 80), closed: bool(), height: num('', 0.1, 6), style: str(`${Object.entries(BARRIER_STYLES).map(([k, v]) => `${k}: ${v.map(s => s.id).join(', ')}`).join('; ')}`), bar_gap: BARS, finish: FINISH, level: str('default: on the ground outside'), species: str('hedge: see plant'), thickness: num('wall', 0.06, 2), cap: oneOf(['none', 'rough', 'stone', 'brick', 'wood'], 'wall'), as: AS}, need: ['kind', 'points'],
         run(b, a) {
             const kind = a['kind'] as Barrier['kind'], id = newId('barrier'), own = BARRIER_DEFAULTS[kind], f = finishOr(a, 'finish'), ground = !has(a, 'level');
             const style = (a['style'] as string | undefined) ?? own.style;
             if (!BARRIER_STYLES[kind].some(s => s.id === style)) throw new Problem(`a ${kind} has the styles ${BARRIER_STYLES[kind].map(s => s.id).join(', ')}`);
             if (has(a, 'bar_gap') && !barsOf({kind, style})) throw new Problem(`a ${kind} of the style ${style} has no bars`);
+            const species = kind === 'hedge' ? hedgeKind((a['species'] as string | undefined) ?? NEW_HEDGE) : '';
+            if (kind !== 'hedge' && has(a, 'species')) throw new Problem('only a hedge has a species');
             const levelId = ground ? groundLevel(b.doc)?.id ?? b.levelId : levelIn(b, a), floor = levelOf(b.doc, levelId)!.elevation;
             b.change(d => {
                 d.barriers[id] = {id, levelId, kind, points: (a['points'] as unknown[]).map(p2), ...(a['closed'] ? {closed: true} : {}), height: (a['height'] as number | undefined) ?? own.height, elevation: ground ? r4(d.site.groundElevation - floor) : 0, ...(onRamp(d, levelId, {points: (a['points'] as unknown[]).map(p2), closed: a['closed'] === true}) ? {follows: true} : {}), style, ...(has(a, 'bar_gap') ? {barGap: a['bar_gap'] as number} : {}), finish: f ?? {...own.finish}};
+                if (kind === 'wall') {
+                    const w = d.barriers[id]!;
+                    if (!f) delete w.finish;
+                    if (has(a, 'thickness')) w.thickness = a['thickness'] as number;
+                    if (has(a, 'cap')) w.cap = a['cap'] as NonNullable<Barrier['cap']>;
+                    w.points = beforeEdge(b.doc, levelId, w.points, w.closed === true, wallThickness(w) / 2);
+                }
+                // a colour that was asked for is the green of a hedge of no species
+                if (species && (!f || has(a, 'species'))) setHedgeSpecies(d.barriers[id]!, species);
             });
-            return `${called(b, a, 'barrier', id)} ${kind}`;
+            return `${called(b, a, 'barrier', id)} ${kind}${hedgeText(b.doc.barriers[id]!)}`;
         },
     },
     stair_from_model: {
+        rare: 'makes an imported stair a real one',
         about: 'Makes a real stair, whose steps, width, form and railing can be set, of an imported stair that is still furniture. It stays where it is. `like`: a stair whose look (build, finishes, railing) it takes; without it keeps that of its model.',
         fields: {targets: list(str('an imported stair'), '', 1, 20), like: str('a stair, or an imported one')}, need: ['targets'],
         run(b, a) {
@@ -1289,6 +1399,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     stair_look: {
+        rare: 'gives a stair the look of another',
         about: 'Gives a stair the look of another one: its build, finishes and railing. Form, size and place stay.', fields: {target: str('a stair'), like: str('another stair, or an imported one')}, need: ['target', 'like'],
         run(b, a) {
             const r = b.refs.find(b.doc, a['target'] as string) as EntityRef, like = b.refs.find(b.doc, a['like'] as string) as EntityRef;
@@ -1298,7 +1409,83 @@ export const OPERATIONS: Record<string, Operation> = {
             return `${a['target'] as string} looks like ${a['like'] as string}`;
         },
     },
+    plant: {
+        rare: 'plants a bed, or changes the species, cut and width of a hedge; also one that is there',
+        about: 'Plants a bed (ground: flowerbed, soil, gravel, water) or says what a hedge is made of. How many plants that makes stands in the answer. Single plants are things: `item`.',
+        fields: {
+            target: str('a hedge or a bed'),
+            planting: str(`bed: a mix (${MIXES.map(m => m.id).join(', ')}), or species with their share of the area: "lavender 40, catmint 60"; "none" takes them out. Species: ${IN_BEDS.map(s => s.id).join(', ')}; ground cover and low shrubs too`),
+            species: str(`hedge: ${HEDGE_SPECIES.map(s => s.id).join(', ')}, ${MIXED_HEDGE} (flowering shrubs, never cut)`),
+            cut: oneOf(['box', 'trapeze', 'round', 'waves', 'loose'], 'hedge; loose: grows freely'), thickness: num('of the hedge', 0.15, 4), per_metre: num('plants a metre of the hedge', 0.3, 12), height: num('of the hedge', 0.1, 6),
+            resolve: bool('bed: make each plant a thing of its own'),
+        }, need: ['target'],
+        run(b, a) {
+            const r = b.refs.find(b.doc, a['target'] as string), hedge = r.kind === 'barrier' && b.doc.barriers[r.id]?.kind === 'hedge', z = r.kind === 'zone' ? b.doc.zones[r.id] : undefined;
+            if (hedge) {
+                const species = has(a, 'species') ? hedgeKind(a['species'] as string) : '';
+                if (!species && !b.doc.barriers[r.id]!.species) throw new Problem('this hedge has no species yet: say one');
+                b.change(d => {
+                    const x = d.barriers[r.id]!;
+                    if (species) setHedgeSpecies(x, species);
+                    if (has(a, 'cut')) x.cut = a['cut'] as NonNullable<Barrier['cut']>;
+                    if (has(a, 'thickness')) x.thickness = a['thickness'] as number;
+                    if (has(a, 'per_metre')) x.perMetre = a['per_metre'] as number;
+                    if (has(a, 'height')) x.height = a['height'] as number;
+                });
+                return `${b.refs.name(r.kind, r.id)} hedge${hedgeText(b.doc.barriers[r.id]!)}`;
+            }
+            if (!z || !isPlantable(z)) throw new Problem(`${String(a['target'])} is neither a hedge nor a bed`);
+            if (has(a, 'planting')) {
+                const planting = plantingOf(a['planting'] as string);
+                b.change(d => { const x = d.zones[r.id]!; if (planting.length) x.planting = planting; else delete x.planting; });
+            }
+            const text = plantingText(b.doc, r.id);
+            if (a['resolve'] !== true) return `${b.refs.name(r.kind, r.id)}${text || ' has no plants'}`;
+            let made = 0;
+            b.change(d => { made = resolvePlanting(d, r.id).length; });
+            return `${made} single plants stand in ${b.refs.name(r.kind, r.id)}`;
+        },
+    },
+    terrain: {
+        rare: 'heights of the ground outside: a sloping plot, a height at a place, contour lines, edges',
+        about: 'Heights of the ground outside, absolute like the floors. Between them it slopes evenly; fences, areas and plants go along. "plateau" is a level area or hollow (one z) with banks 1 : `bank` round it; paving, decks, water and pools of `ground` lie level like that by themselves, the rest follows, unless `lie` says otherwise. "tilt" slopes the whole plot from the first point to the second by `fall`.',
+        fields: {kind: oneOf(['height', 'contour', 'edge', 'plateau', 'tilt']), points: list(list(num(), '[x, y, z]; the same z all along a contour; tilt: two points [x, y]', 2, 3), '', 1, 80), closed: bool(), bank: num('plateau', 0.2, 20), fall: num('tilt: how much lower the second point lies', -20, 20),
+            from: {...oneOf(['measured', 'estimated']), description: 'measured only when the person said so or a drawing has the number'}, target: str('a height or line that is there: its new points instead'), as: AS}, need: ['kind', 'points', 'from'],
+        run(b, a) {
+            const from = a['from'] as HeightFrom, kind = a['kind'] as string, all = (a['points'] as number[][]).map(p => ({...p2(p), z: p[2]}));
+            if (kind === 'tilt') {
+                const [p, q] = all;
+                if (!p || !q || dist(p, q) < 0.5 || !has(a, 'fall')) throw new Problem('tilt takes two points apart from each other, and fall');
+                const ids: Id[] = [];
+                b.change(d => { for (const x of slopedPlot(b.doc, p, q, a['fall'] as number)) ids.push(addSpot(d, x.at, x.z, from)); });
+                return `the plot slopes: ${ids.map(id => b.refs.name('spot', id)).join(', ')}`;
+            }
+            const points = all.map(p => { if (p.z === undefined) throw new Problem('each point needs its z'); return {x: p.x, y: p.y, z: p.z}; });
+            if ((kind === 'contour' || kind === 'plateau') && points.some(p => p.z !== points[0]!.z)) throw new Problem(`a ${kind} has one z; with different ones it is an edge`);
+            if (kind !== 'height' && points.length < 2) throw new Problem(`${kind} needs two points or more`);
+            const old = has(a, 'target') ? b.refs.find(b.doc, a['target'] as string) : null;
+            if (old && old.kind !== (kind === 'height' ? 'spot' : 'landline')) throw new Problem(`${String(a['target'])} is not a ${kind}`);
+            const ids: Id[] = [];
+            b.change(d => {
+                if (kind === 'height') for (const p of old ? points.slice(0, 1) : points) ids.push(addSpot(d, p, p.z, from, old?.id));
+                else if (old) { Object.assign(d.landlines[old.id]!, {points: points.map(p => ({...p, z: r4(p.z)})), from}); ids.push(old.id); }
+                else ids.push(addLandline(d, points, kind === 'plateau' || a['closed'] === true, from));
+                if (kind === 'plateau') Object.assign(d.landlines[ids[0]!]!, {level: true, ...(has(a, 'bank') ? {bank: a['bank'] as number} : {})});
+            });
+            return kind === 'height' ? ids.map(id => b.refs.name('spot', id)).join(', ') : called(b, a, 'landline', ids[0]!);
+        },
+    },
+    today: {
+        rare: 'record the garden as drawn now as today\'s, before a new one is planned; quantities then also has the earth to move and what goes',
+        about: 'Only when the person asks for it, and once the garden is drawn as it is today. From then on changes are the plan.', fields: {}, need: [],
+        run(b) {
+            if (b.doc.asIs) throw new Problem('today\'s garden is recorded already; to replace it is for the person: "Bestand neu festhalten"');
+            b.change(d => recordAsIs(d, b.doc));
+            return 'recorded; from now on the garden drawn is the plan';
+        },
+    },
     bar_gap: {
+        rare: 'the gap between the bars of a railing, picket fence or stair railing',
         about: 'Changes the gap between the bars of a railing, a picket fence or the railing of a stair.',
         fields: {target: str('a railing, fence or stair'), gap: BARS}, need: ['target', 'gap'],
         run(b, a) {
@@ -1309,6 +1496,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     copy_from: {
+        rare: 'copies a storey, parts of it or things from another house',
         about: 'Copies from another house of the person, exactly as it is there: a storey or parts of it (`from`), or single `things`. Walls bring their doors, windows, room names and floors, a roof its dormers and windows. '
             + 'Into the storey `to`, or a new one beside it (`new_storey`), which gets its name and heights from there.',
         fields: {
@@ -1340,6 +1528,7 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_active: {
+        rare: 'deactivates things, lines, ground areas and fences (they stay on the plan, and are built nowhere), or activates them again',
         about: 'Deactivates things, lines, ground areas and fences, or activates them again. Deactivated ones stay on the plan and keep all their values, but are not in 3D, not in pictures and in nobody\'s way. For trying the house without them; `remove` takes them away for good.',
         fields: {targets: list(str(), '', 1, 200), active: bool()}, need: ['targets', 'active'],
         run(b, a) {
@@ -1584,7 +1773,10 @@ function lacks(op: string, a: Args): string | null {
 }
 function runChecked(b: Bench, op: string, a: Args): string {
     const f = lacks(op, a) ?? fault(a, operationSchema(op));
-    if (f) throw new Problem(f);
+    if (f) {
+        if (OPERATIONS[op]!.rare) b.misread.add(op);
+        throw new Problem(f);
+    }
     return OPERATIONS[op]!.run(b, a);
 }
 /** One wrong field is no reason to lose the others: does what can be done and says what was left out. */

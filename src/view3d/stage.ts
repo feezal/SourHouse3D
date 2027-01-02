@@ -1,8 +1,10 @@
 // Everything around the house: renderer, sky, sun, ground.
 import {
-    Box3, CircleGeometry, Color, BufferAttribute, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping, OrthographicCamera, PCFShadowMap, PlaneGeometry, Scene,
+    Box3, CircleGeometry, Color, BufferAttribute, BufferGeometry, Path, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoToneMapping, OrthographicCamera, PCFShadowMap, PlaneGeometry, Scene,
     ShaderMaterial, Shape, ShapeGeometry, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, type Material, type Texture,
 } from 'three';
+import {groundMesh} from '../build/terrain.ts';
+import type {Ground} from '../geom/terrain.ts';
 import {DEFAULTS} from '../model/doc.ts';
 import type {Pt, Site} from '../model/types.ts';
 import type {Settings} from '../app/editor.ts';
@@ -13,6 +15,36 @@ import type {Outside} from './glass-blocks.ts';
 import {SkyLight, type Daylight} from './sky.ts';
 import {sunDirection, sunPosition} from './sun.ts';
 import {WEAK} from '../app/weak.ts';
+
+const HORIZON = 900;
+/** up to the horizon; the UVs are metres like everywhere */
+function plain(): BufferGeometry {
+    const g = new CircleGeometry(HORIZON, 96).rotateX(-Math.PI / 2), p = g.attributes.position!, uv = g.attributes.uv!;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
+    return g;
+}
+/** The same with slopes in its middle: one body, so that no seam shows in the grass. */
+function hilly(ground: Ground, flat: number): BufferGeometry {
+    const m = groundMesh(ground), ring = new Shape(Array.from({length: 96}, (_, i) => new Vector2(Math.cos((i * Math.PI) / 48) * HORIZON, Math.sin((i * Math.PI) / 48) * HORIZON)));
+    ring.holes.push(new Path(ground.outline.map(p => new Vector2(p.x, p.y))));
+    const rest = new ShapeGeometry(ring).rotateX(Math.PI / 2), own = m.positions.length / 3, more = rest.attributes.position!, n = own + more.count;
+    const positions = new Float32Array(n * 3), normals = new Float32Array(n * 3), uvs = new Float32Array(n * 2), indices: number[] = Array.from(m.indices);
+    positions.set(m.positions);
+    normals.set(m.normals);
+    for (let i = 0; i < own; i++) positions[i * 3 + 1]! -= flat;
+    for (let i = 0; i < more.count; i++) { positions.set([more.getX(i), 0, more.getZ(i)], (own + i) * 3); normals[(own + i) * 3 + 1] = 1; }
+    for (let i = 0; i < n; i++) uvs.set([positions[i * 3]!, positions[i * 3 + 2]!], i * 2);
+    const all = rest.index!;
+    // turned over with the plan: seen from above they have to run the other way round
+    for (let i = 0; i < all.count; i += 3) indices.push(own + all.getX(i), own + all.getX(i + 2), own + all.getX(i + 1));
+    rest.dispose();
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(positions, 3));
+    g.setAttribute('normal', new BufferAttribute(normals, 3));
+    g.setAttribute('uv', new BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    return g;
+}
 
 export class Stage {
     readonly renderer: WebGLRenderer;
@@ -61,6 +93,8 @@ export class Stage {
         r.outputColorSpace = SRGBColorSpace;
         // tone mapping is done in picture.ts
         r.toneMapping = NoToneMapping;
+        // asking after every program for its errors makes the page wait for the card
+        r.debug.checkShaderErrors = import.meta.env.DEV;
         r.shadowMap.enabled = true;
         r.shadowMap.type = PCFShadowMap;
         for (const l of [this.sun, this.#skylight]) {
@@ -75,10 +109,7 @@ export class Stage {
         this.#skylight.shadow.mapSize.set(1024, 1024);
         this.#skylight.intensity = 0;
         // up to the horizon; the UVs are metres like everywhere
-        const g = new CircleGeometry(900, 96).rotateX(-Math.PI / 2);
-        const p = g.attributes.position!, uv = g.attributes.uv!;
-        for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
-        this.ground = new Mesh(g, new MeshStandardMaterial());
+        this.ground = new Mesh(plain(), new MeshStandardMaterial());
         this.ground.receiveShadow = true;
         this.ground.name = 'ground';
         this.ground.renderOrder = -5;
@@ -184,13 +215,23 @@ export class Stage {
                 // into the haze: by the distance, and by how low one looks, or the lawn would end in a line at the height of the eye
                 float d = length(vViewPosition), low = max(cameraPosition.y - vWorld, 0.0) / d;
                 float haze = 0.4 * (1.0 - smoothstep(0.010, 0.05, low)) * smoothstep(30.0, 110.0, d);
-                diffuseColor.a = (1.0 - haze) * smoothstep(0.0, 0.012, low) * (1.0 - smoothstep(120.0, 760.0, d));`);
+                // a slope one looks up at is no horizon
+                diffuseColor.a = (1.0 - haze) * max(smoothstep(0.0, 0.012, low), 1.0 - smoothstep(25.0, 90.0, d)) * (1.0 - smoothstep(120.0, 760.0, d));`);
         };
         m.customProgramCacheKey = () => `ground${painted}${lawn}`;
         this.ground.material = m;
     }
     /** kept: a material made anew has its shader compiled anew, at every step of a drag */
     readonly #white = new MeshBasicMaterial({color: 0xffffff, side: DoubleSide, fog: false});
+    #shape: {ground: Ground | null; flat: number} = {ground: null, flat: 0};
+    /** The ground as it lies, with its slopes; null: flat. True when it is another one now. */
+    shape(ground: Ground | null, flat: number): boolean {
+        if (ground === this.#shape.ground && (!ground || flat === this.#shape.flat)) return false;
+        this.#shape = {ground, flat};
+        this.ground.geometry.dispose();
+        this.ground.geometry = ground ? hilly(ground, flat) : plain();
+        return true;
+    }
     /** Takes the ground away over cellars and in pools. */
     dig(meshes: readonly Mesh[], holes: readonly Pt[][] = []): void {
         const box = new Box3(), u = this.#digging;

@@ -17,6 +17,8 @@ until you enter one. Or let [an AI program you already have](docs/mcp.md) work o
 
 What runs in the walls has its place too: [pipes, cables and the watering of the garden](docs/installations.md), out of sight until you ask for them.
 
+And the garden can be planned, not only drawn: slopes, garden walls and steps, beds and trees as they will be in ten years, ponds and pools, with a list of what to order and how much earth has to be moved.
+
 No account, no cloud: without an AI nothing leaves your computer. [What the assistant sends](#privacy)
 
 **This is a beta.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)

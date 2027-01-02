@@ -1,6 +1,7 @@
 // The house as three.js objects. Kept in step with the model part by part: an unchanged part is not touched.
 import {
     Box3, DoubleSide, Euler, Group, Matrix4, Mesh, Raycaster, Ray, Vector3, type Material, type Object3D,
+    type PerspectiveCamera,
 } from 'three';
 import {hangs} from '../geom/hanging.ts';
 import type {Editor} from '../app/editor.ts';
@@ -35,7 +36,10 @@ import {cornersOf} from './camera.ts';
 import type {Standing} from './contact.ts';
 import {Ground} from './ground.ts';
 import {BODY, covers, footprint, type Print} from './nav.ts';
-import {Crowd, Geometries, geometryOf, refill} from './crowd.ts';
+import {Ages} from '../build/ages.ts';
+import type {PlantAge} from '../catalog/plants/ages.ts';
+import {hedgeThickness} from '../geom/planting.ts';
+import {slotOf, Crowd, Geometries, geometryOf, refill} from './crowd.ts';
 import type {Look, MaterialLibrary} from './materials.ts';
 import {hides, remains, roomsBeside, type Block, type Fence, type Sight} from './overview.ts';
 
@@ -67,6 +71,8 @@ interface Storey extends Seat { loft: Seat; lift: number; goal: number }
 interface WallState { wall: Wall; level: Level; top: number; now: number; goal: number; away: boolean; cap: Mesh | null; parts: Entry[]; /** what the cut was made of */ cut: string }
 
 export interface Hit { ref: EntityRef; point: Vector3; /** of the surface, in the world */ normal: Vector3; part: Part; /** how much higher than it is it is drawn */ lift: number }
+/** what is cut from the sheet of leaves is white here: every plant brings its own colour */
+const LEAVES = {material: 'foliage', color: '#ffffff'};
 /** seconds an attic stair takes from the ceiling to the floor */
 const FOLD_TIME = 2.2;
 /** How a part stands where it is, without its scale. */
@@ -123,7 +129,8 @@ export class HouseScene {
     /** the chosen storey is shown with its own piece of the roof (`#opens`) */
     #open = false;
     /** what is shown, before it is cut */
-    #given: {model: readonly Part[]; edges: readonly Part[] | null; all: readonly Part[]} = {model: [], edges: null, all: []};
+    #given: {model: readonly Part[]; age: PlantAge; edges: readonly Part[] | null; all: readonly Part[]} = {model: [], age: 'planted', edges: null, all: []};
+    readonly #ages = new Ages();
     #places: {doc: HomeDoc | null; all: Map<Id, DormerPlace | null>} = {doc: null, all: new Map()};
     #veils = new Map<Material, Material>();
     #editor: Editor;
@@ -212,8 +219,11 @@ export class HouseScene {
     }
     /** The house, and the edges of the roof while that is see-through. */
     #parts(): readonly Part[] {
-        const model = this.#model?.parts ?? [], edges = this.#sheer && this.#doc ? roofEdges(this.#doc) : null, old = this.#given;
-        if (old.model !== model || old.edges !== edges) this.#given = {model, edges, all: edges ? [...model, ...edges] : model};
+        const model = this.#model?.parts ?? [], edges = this.#sheer && this.#doc ? roofEdges(this.#doc) : null, age = this.#editor.settings.plantAge, old = this.#given;
+        if (old.model !== model || old.age !== age || old.edges !== edges) {
+            const shown = this.#ages.of(model, age);
+            this.#given = {model, age, edges, all: edges ? [...shown, ...edges] : shown};
+        }
         return this.#given.all;
     }
     /** The storeys over the chosen one, when that is looked at by itself: of a wall, a dormer and the roof over both it has only what lies under their floor. */
@@ -239,7 +249,7 @@ export class HouseScene {
     #look(part: Part): Look {
         const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') || part.gleam ? this.#lampsOn(part.ref, !!part.blocks) : null;
         const tone = TONE[part.role];
-        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.blocks ? {blocks: part.blocks} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow && part.gleam ? {gleam: {...part.gleam, ...glow}} : {}), ...(glow && (part.glow || part.role === 'glass') ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {}), ...(part.screen ? {screen: true} : {})};
+        return {...(slotOf(part) && slotOf(part) !== 'trunk' ? {plain: true} : {}), ...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.blocks ? {blocks: part.blocks} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow && part.gleam ? {gleam: {...part.gleam, ...glow}} : {}), ...(glow && (part.glow || part.role === 'glass') ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {}), ...(part.screen ? {screen: true} : {})};
     }
     #add(part: Part): void {
         const mesh = new Mesh(this.#geometries.take(part.mesh), this.#materials.get(part.finish, this.#look(part)));
@@ -579,7 +589,7 @@ export class HouseScene {
             if (b.levelId !== level.id || b.hidden || (b.kind !== 'hedge' && b.kind !== 'fence')) continue;
             b.points.forEach((p, i) => {
                 const q = b.points[i + 1] ?? (b.closed ? b.points[0] : undefined);
-                if (q) walls.push({a: p, b: q, thickness: b.kind === 'hedge' ? 0.5 : 0.1, z0: floor + b.elevation, top: floor + b.elevation + b.height, stands: floor + b.elevation + b.height, low: floor + b.elevation + b.height, beside: null});
+                if (q) walls.push({a: p, b: q, thickness: b.kind !== 'hedge' ? 0.1 : b.species ? hedgeThickness(b) : 0.5, z0: floor + b.elevation, top: floor + b.elevation + b.height, stands: floor + b.elevation + b.height, low: floor + b.elevation + b.height, beside: null});
             });
         }
         // the roof is only a hint there, the windows in it are not
@@ -869,7 +879,14 @@ export class HouseScene {
             if (list) list.push(e);
             else by.set(e.mesh.parent, [e]);
         }
-        for (const s of this.#seats()) s.crowd.arrange(by.get(s.group) ?? []);
+        for (const s of this.#seats()) s.crowd.arrange(by.get(s.group) ?? [], () => this.#materials.get(LEAVES, {sheet: true}));
+    }
+    /** Plants near by are drawn finer than those far away. To be called before a picture; true if some wait for the next one, because their forms take longer than `ms`. */
+    look(camera: PerspectiveCamera, ms: number): boolean {
+        const until = performance.now() + ms;
+        let more = false;
+        for (const s of this.#seats()) if (s.group.visible) more = s.crowd.plants.look(camera, until).more || more;
+        return more;
     }
 
     /** Everything on levels whose floor lies below an elevation: there the ground is dug away. */
@@ -879,7 +896,8 @@ export class HouseScene {
     }
     /** The furniture of a storey, and a key that is another one whenever something of it has moved. */
     standing(levelId: Id): Standing {
-        const list = [...this.#entries.values()].filter(e => e.part.levelId === levelId && e.part.ref.kind === 'item' && e.part.role !== 'glass' && e.mesh.visible && e.mesh.parent?.visible && e.home === levelId);
+        // not the plants of the garden: their plain forms are on the graphics card for nobody else, and a garden full of them takes two seconds to get there
+        const list = [...this.#entries.values()].filter(e => e.part.levelId === levelId && e.part.ref.kind === 'item' && e.part.role !== 'glass' && !slotOf(e.part) && e.mesh.visible && e.mesh.parent?.visible && e.home === levelId);
         const l = this.#levels.get(levelId), floor = (this.#editor.store.doc.levels.find(x => x.id === levelId)?.elevation ?? 0) + (l?.lift ?? 0);
         return {meshes: list.map(e => e.mesh), key: [levelId, floor.toFixed(3), list.length, ...list.map(e => `${e.mesh.id}.${e.rev}`)].join(), floor};
     }

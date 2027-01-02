@@ -9,6 +9,7 @@ import {stairLayoutOf, type StairLayout} from '../geom/stairs.ts';
 import {levelAbove} from '../model/doc.ts';
 import {add, area, centroid, dist, mul, pointInPolygon} from '../geom/vec.ts';
 import type {Id, Pt, Room, Zone} from '../model/types.ts';
+import {groundHeight} from '../geom/terrain.ts';
 import {isIndoors} from '../geom/rooms.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {t} from '../i18n/index.ts';
@@ -137,11 +138,11 @@ export class Walker {
     }
     /** Puts the feet on the floor of the storey at a place, or near it. Outside, where the storey has no floor, on what lies below. */
     #settle(p: Pt): Pt {
-        const g = this.#house.ground(), s = this.#editor.store, floor = this.#floor(), {groundElevation} = s.doc.site;
+        const g = this.#house.ground(), s = this.#editor.store, floor = this.#floor();
         this.#levelId = s.levelId;
         this.#on = null;
         this.#edge = {why: null, t: 0, said: null};
-        const low = g.at(p.x, p.y, floor) || g.indoors(p, s.levelId) ? null : g.below(p.x, p.y, floor) ?? g.below(p.x, p.y, groundElevation);
+        const low = g.at(p.x, p.y, floor) || g.indoors(p, s.levelId) ? null : g.below(p.x, p.y, floor) ?? g.below(p.x, p.y, groundHeight(s.doc, p));
         const y = low?.y ?? floor, to = this.#free(p, p, y) ?? p;
         this.#base = g.at(to.x, to.y, y)?.y ?? y;
         this.#feet.set(to.x, this.#base, to.y);

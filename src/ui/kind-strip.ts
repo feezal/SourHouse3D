@@ -68,7 +68,7 @@ export class KindStrip extends ShElement {
         this.toggleAttribute('laying', !!line?.drawing);
         return html`<div class="strip" role="radiogroup" aria-label=${t(entry.label)} @scroll=${() => this.#edges()}>
             ${line?.drawing ? nothing : entry.groups!.map((g, i) => html`${i ? html`<span class="sep"></span>` : nothing}
-                ${g.kinds.filter(k => !k.category).map(kind => html`<button role="radio" data-kind=${kind.id} aria-checked=${current?.id === kind.id}
+                ${g.kinds.filter(k => !k.category && !k.opens).map(kind => html`<button role="radio" data-kind=${kind.id} aria-checked=${current?.id === kind.id}
                     aria-label=${t(kind.label)} data-tip="${t(kind.label)}${kind.about ? `: ${t(kind.about)}` : ''}" @click=${(e: Event) => {
                         // the next key belongs to the drawing again
                         (e.currentTarget as HTMLElement).blur();

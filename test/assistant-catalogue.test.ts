@@ -45,7 +45,7 @@ const idsIn = (index: string): string[] => index.split('\n').filter(l => !l.star
 describe('what the assistant knows of the catalogue', () => {
     it('has every built-in type in its instructions, once, with its size, under its group', () => {
         const ids = idsIn(catalogueIndex());
-        expect(ids.toSorted()).toEqual(builtInTypes().map(t => t.id).toSorted());
+        expect(ids.toSorted()).toEqual(builtInTypes().filter(t => !t.retired).map(t => t.id).toSorted());
         const text = systemText();
         expect(text).toContain(catalogueIndex());
         expect(text).toContain('refuse: bin (Wheelie bin) 0.58×0.73×1.07 [litres,waste,open]');
@@ -75,8 +75,8 @@ describe('what the assistant knows of the catalogue', () => {
         const now = tokensOf(systemText().length + JSON.stringify(TOOLS).length);
         // with the catalogue and the materials in full it was 40,400 for 332 types; the operations grow with what can be built, the index with
         // each type (about 21 a line). 419 types stood at 33,800; saying once what was said every time (fields the operations share, params like
-        // the entry before, names the id says) brought them to 32,200
-        expect(now).toBeLessThan(34_000);
+        // the entry before, names the id says) brought them to 32,200, the installations to 33,870; since operations used seldom have only a line there: 32,200
+        expect(now).toBeLessThan(33_000);
         expect(tokensOf(catalogueIndex().length)).toBeLessThan(tokensOf(catalogueText().length) / 2);
         expect(tokensOf(materialIndex().length)).toBeLessThan(tokensOf(materialText().length) / 5);
     });
@@ -104,7 +104,7 @@ describe('what is said once instead of every time', () => {
                 told.set(e.split(' ')[0]!.replace(/[\^*]$/, ''), before = own === '=' ? before : own);
             }
         }
-        for (const t of builtInTypes()) {
+        for (const t of builtInTypes().filter(x => !x.retired)) {
             const ids = (t.params ?? []).filter(p => p.id !== 'seed' && !(p.type === 'select' && p.options.length < 2)).map(p => p.id);
             expect(told.get(t.id), t.id).toBe(runs(ids).replaceAll(', ', ','));
         }
@@ -138,7 +138,7 @@ describe('what is said once instead of every time', () => {
         }
         expect(short).toBeGreaterThan(30);
         for (const [name, kinds] of full) expect(kinds.size, name).toBe(1);
-        expect(systemText()).toContain(`${sharedText()}\n### house\n`);
+        expect(systemText()).toContain(`${sharedText(Object.keys(OPERATIONS).filter(op => !OPERATIONS[op]!.rare))}\n### house\n`);
         expect(shared.get('back_to?')).toContain('push its back against the wall on that side of the room');
     });
     it('brings along what a few operations need when a program asks for those only', () => {
@@ -147,6 +147,45 @@ describe('what is said once instead of every time', () => {
         expect(some).toContain('at?: Point; back_to?; facing?;');
         expect(some).not.toContain('foot_width');
         expect(guide('catalogue', ['cars'])).toContain('= the same as the one before');
+    });
+});
+
+describe('operations used seldom', () => {
+    const rare = Object.keys(OPERATIONS).filter(op => OPERATIONS[op]!.rare);
+    it('have a line in the instructions, and every operation is there in full or to be had', () => {
+        const text = systemText(), all = new Map(operationText().split(/^### /m).filter(Boolean).map(x => [x.slice(0, x.indexOf('\n')), x] as const));
+        expect(rare).toContain('line');
+        for (const op of Object.keys(OPERATIONS)) {
+            expect(text.includes(`### ${op}\n`), op).toBe(!rare.includes(op));
+            expect(text.includes(`\n- ${op}: `), op).toBe(rare.includes(op));
+            // the same words wherever it is read
+            expect(detailsText([`op:${op}`], allItemTypes()), op).toContain(all.get(op)!.trim());
+            expect(guide('operations', [op]), op).toContain(all.get(op)!.trim());
+        }
+        expect(detailsText(['op:set_line'], [])).toContain('### line\n');
+        expect(detailsText(['op:fly'], [])).toContain('op:fly: there is no such operation; there are house');
+    });
+    it('are looked up once and then done', async () => {
+        const s = setup(
+            () => turn('tools', {id: 'a', name: 'details', input: {ids: ['op:line', 'sprinkler-impact']}}),
+            () => turn('tools', {id: 'b', name: 'change_house', input: {summary: 'Leitung', operations: [{op: 'line', medium: 'water', points: [[0, 0], [4, 0]]}]}}),
+            () => turn('done'));
+        await s.chat.send('Eine Wasserleitung');
+        const [details, done] = s.answers();
+        expect(s.text(details!)).toContain('### line\nA pipe, hose or cable.');
+        expect(s.text(details!)).toContain('sprinkler-impact');
+        expect(s.text(done!)).not.toContain('NOT DONE');
+        expect(s.text(done!)).not.toContain('How these are written');
+        expect(Object.keys(s.editor.store.doc.lines)).toHaveLength(1);
+    });
+    it('bring their description along when a field is wrong, once, and need none when it is right', async () => {
+        const s = setup(
+            () => turn('tools', {id: 'a', name: 'change_house', input: {summary: 'Leitung', operations: [{op: 'line', kind: 'water'}, {op: 'line', medium: 'beer'}]}}),
+            () => turn('done'));
+        await s.chat.send('Eine Wasserleitung');
+        const text = s.text(s.answers()[0]!);
+        expect(text).toContain('NOT DONE');
+        expect(text.split('### line\n')).toHaveLength(2);
     });
 });
 
@@ -193,6 +232,70 @@ describe('the assistant at work with the catalogue', () => {
         } finally {
             unregisterItemType(own.id);
         }
+    });
+    it('counts what the garden takes, with what was only assumed next to it', async () => {
+        const s = setup(() => turn('tools', {id: 'a', name: 'quantities', input: {groups: ['paving', 'base']}}, {id: 'b', name: 'quantities', input: {only: ['z99']}}), () => turn('done'));
+        s.editor.store.update('x', d => { d.zones['t'] = {id: 't', levelId: s.editor.store.levelId, kind: 'paving', polygon: [{x: 30, y: 0}, {x: 34, y: 0}, {x: 34, y: 5}, {x: 30, y: 5}], height: 0.02, finish: {material: 'paving-slabs'}}; });
+        await s.chat.send('Wie viel Schotter brauche ich?');
+        const [rows, wrong] = s.answers();
+        expect(s.text(rows!)).toMatch(/Crushed stone \(Schotter\), 20 cm: 4 m³ = 8 t \[in place and compacted\]/);
+        expect(s.text(rows!)).toMatch(/assumed, not measured: .*Crushed stone, compacted 2 t\/m³/);
+        expect(s.text(wrong!)).toContain('z99');
+    });
+    it('records today\'s garden once, and then knows the earth there is to move and what goes', async () => {
+        const op = (o: object) => ({name: 'change_house', input: {summary: 'x', operations: [o]}});
+        const s = setup(() => turn('tools', {id: 'a', ...op({op: 'today'})}), () => turn('tools', {id: 'b', ...op({op: 'today'})}), () => {
+            s.editor.store.update('x', d => { delete d.zones['t']; d.spots['h'] = {id: 'h', at: {x: 32, y: 2}, z: 1, from: 'estimated'}; });
+            return turn('tools', {id: 'c', name: 'quantities', input: {}}, {id: 'd', name: 'read_house', input: {}});
+        }, () => turn('done'));
+        s.editor.store.update('x', d => { d.zones['t'] = {id: 't', levelId: s.editor.store.levelId, kind: 'paving', polygon: [{x: 30, y: 0}, {x: 34, y: 0}, {x: 34, y: 5}, {x: 30, y: 5}], height: 0.02, finish: {material: 'paving-slabs'}}; });
+        await s.chat.send('Halte fest, wie es heute ist, und plane neu');
+        const [once, twice, rows, read] = s.answers();
+        expect(s.text(once!)).toContain('recorded');
+        expect(s.text(twice!)).toContain('recorded already');
+        expect(s.text(rows!)).toMatch(/Fill up[^\n]*m³[^\n]*estimated/);
+        expect(s.text(rows!)).toContain('demolition:');
+        expect(s.text(rows!)).toContain('firm soil as it lies');
+        expect(s.text(read!)).toContain('what follows is the plan');
+    });
+    it('rebuilds a garden from photos as estimated, asks for a measure, takes it, and records the garden after a yes', async () => {
+        const op = (id: string, ...operations: object[]) => ({id, name: 'change_house', input: {summary: 'x', operations}}), rect = (x: number, y: number, w: number, h: number) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        const s = setup(
+            () => turn('tools', {id: 'a', name: 'details', input: {ids: ['op:garden', 'op:terrain', 'op:today']}}),
+            () => turn('tools', op('b', {op: 'ground', kind: 'lawn', points: rect(-2, 8, 14, 16)}, {op: 'ground', kind: 'paving', drive: true, points: rect(12, 0, 3, 8)},
+                {op: 'terrain', kind: 'height', from: 'estimated', points: [[-2, 8, 0], [12, 8, 0], [12, 24, -0.9], [-2, 24, -0.9]]})),
+            () => turn('done'),
+            () => turn('tools', op('c', {op: 'terrain', kind: 'height', from: 'measured', target: 'sp4', points: [[-2, 24, -1.1]]})),
+            () => turn('done'),
+            () => turn('tools', op('d', {op: 'today'})), () => turn('done'));
+        await s.chat.send('Bau meinen Garten nach den Fotos');
+        const [chapter, built] = s.answers();
+        expect(s.text(chapter!)).toContain('steps × 0.15 m');
+        expect(s.text(chapter!)).toContain('### terrain');
+        expect(s.text(chapter!)).not.toContain('no such operation');
+        expect(s.text(built!)).toContain('sp4');
+        expect(Object.values(s.editor.store.doc.zones).find(z => z.kind === 'paving')!.use).toBe('drive');
+        const from = () => Object.values(s.editor.store.doc.spots).map(x => x.from);
+        expect(from()).toEqual(['estimated', 'estimated', 'estimated', 'estimated']);
+        expect(s.editor.store.doc.asIs).toBeUndefined();
+        await s.chat.send('1,10 m');
+        expect(from().filter(f => f === 'measured')).toHaveLength(1);
+        expect(s.editor.store.doc.asIs).toBeUndefined();
+        await s.chat.send('Ja');
+        expect(Object.values(s.editor.store.doc.asIs!.spots).map(x => x.z).toSorted((a, b) => a - b)).toEqual([-1.1, -0.9, 0, 0]);
+    });
+    it('gives a pond shelves and a pool steps and a deck, and says what came of it', async () => {
+        const w = (id: string, o: object) => ({id, name: 'change_house', input: {summary: 'x', operations: [{op: 'water', ...o}]}});
+        const s = setup(() => turn('tools', {id: 'r', name: 'read_house', input: {}}), () => turn('tools', w('a', {target: 'z1', shelves: [[0.4, 0.2], [1, 0.8]]}), w('b', {target: 'z2', depth: 1.4, entry: 'corner', deck: 'deck', deck_widths: [2]}), w('c', {target: 'z1', entry: 'full'})), () => turn('tools', {id: 'e', name: 'read_house', input: {}}), () => turn('done'));
+        s.editor.store.update('x', d => { for (const [id, kind, y] of [['p', 'water', 0], ['q', 'pool', 10]] as const) d.zones[id] = {id, levelId: s.editor.store.levelId, kind, polygon: [{x: 30, y}, {x: 36, y}, {x: 36, y: y + 5}, {x: 30, y: y + 5}], height: -0.06, finish: {material: 'water'}}; });
+        await s.chat.send('Teich mit Zonen, Pool mit Treppe und Deck');
+        const [read, pond, pool, wrong, after] = s.answers();
+        expect(s.text(read!)).toMatch(/z1 water/);
+        expect(s.text(pond!)).toMatch(/m³ of water, 0.8 m at the deepest/);
+        expect(s.text(pool!)).toMatch(/1.4 m at the deepest; deck z3/);
+        expect(s.text(wrong!)).toContain('a pond has shelves');
+        expect(s.text(after!)).toContain('shelves [width, depth] [0.4, 0.2] [1, 0.8]');
+        expect(s.text(after!)).toContain('entry corner');
     });
     it('goes on with a conversation that was begun with other instructions: they are kept with it', () => {
         const old = {system: 'the catalogue in full, as it was', tools: TOOLS.filter(t => !['details', 'find_items'].includes(t.name)), model: 'claude-opus-5-6', effort: 'medium'};

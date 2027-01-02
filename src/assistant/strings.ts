@@ -100,6 +100,7 @@ register({
     'ai.step.look': {de: 'Schaut sich das Ergebnis an', en: 'Looks at the result'},
     'ai.step.zoom_photo': {de: 'Schaut sich das Foto genauer an', en: 'Takes a closer look at the photo'},
     'ai.step.details': {de: 'Schlägt im Katalog nach', en: 'Looks something up in the catalogue'},
+    'ai.step.quantities': {de: 'Zählt die Mengen', en: 'Counts the quantities'},
     'ai.step.find_items': {de: 'Sucht im Katalog', en: 'Searches the catalogue'},
     'ai.step.list_houses': {de: 'Sieht nach, welche Häuser es gibt', en: 'Looks up which houses there are'},
     'ai.other.going': {de: 'Sieht in einem anderen Haus nach', en: 'Looks something up in another house'},

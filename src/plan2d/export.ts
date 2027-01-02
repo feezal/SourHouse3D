@@ -8,6 +8,7 @@ import {PAPER, planCss, washPaper} from './palette.ts';
 import {contentBounds, contentSeen} from './plan-bounds.ts';
 import {outlinesOf} from './geometry.ts';
 import {layingDefs} from './patterns.ts';
+import type {CompareOptions} from './compare.ts';
 import {OVER, UNDER, planScene, type Layer} from './scene.ts';
 import './strings.ts';
 import {esc, n, n2} from './svg.ts';
@@ -18,6 +19,10 @@ export interface PlanSvgOptions {
     /** 100 = 1 : 100; without it the largest usual scale that fits on paper */
     scale?: number;
     furniture?: boolean;
+    plantNames?: boolean;
+    /** metres between contour lines; without it the plan says nothing of the ground */
+    terrain?: number | undefined;
+    compare?: CompareOptions | null;
     /** the categories of building services whose devices, and whose pipes and cables, are left out */
     hiddenTech?: readonly TechCategory[];
     hiddenLines?: readonly TechCategory[];
@@ -27,7 +32,7 @@ export interface PlanSvgOptions {
     floors?: boolean;
     /** a picture of the house alone, with this many millimetres around it, instead of a sheet */
     margin?: number;
-    /** the sheet takes the whole plot (default); false: it is cut to the house and what stands at it */
+    /** the sheet takes the whole plot (default); false: it is cut to the house and what stands at it. A picture with `margin` shows the plot only when this is true */
     garden?: boolean;
     /** what the title block says, today without it */
     date?: Date;
@@ -91,6 +96,15 @@ export function planSvg(doc: HomeDoc, levelId: Id, o: PlanSvgOptions = {}): stri
         x = ((b.minX + b.maxX) / 2 - w / 2) / scale;
         y = ((b.minY + b.maxY) / 2 - (h - (BLOCK.h + BLOCK.gap) * PX) / 2) / scale;
         title = titleBlock(doc, levelId, sheet, o.date ?? new Date());
+    } else if (o.garden) {
+        // the whole plot, in a scale in which its words can still be read once it is as wide as the page
+        const seen = [doc, ...(o.compare ? [o.compare.today] : [])].flatMap(q => contentSeen(q, levelId, dims, roof, furniture, false, o)?.plot ?? []), all = seen.length ? seen : [{p: {x: 0, y: 0}}, {p: {x: 1, y: 1}}];
+        scale = pxPerM(o.scale ?? [100, 200, 500].find(q => { const b = extent(all, pxPerM(q)); return Math.max(b.maxX - b.minX, (b.maxY - b.minY) * 1.5) / PX <= 320; }) ?? 1000);
+        const b = extent(all, scale), m = o.margin * PX;
+        x = (b.minX - m) / scale;
+        y = (b.minY - m) / scale;
+        w = b.maxX - b.minX + 2 * m;
+        h = b.maxY - b.minY + 2 * m;
     } else {
         scale = pxPerM(o.scale ?? 100);
         const b = contentBounds(doc, levelId) ?? none, m = (o.margin * PX) / scale;
@@ -100,7 +114,7 @@ export function planSvg(doc: HomeDoc, levelId: Id, o: PlanSvgOptions = {}): stri
         h = (b.maxY - b.minY + 2 * m) * scale;
     }
     const v = {x, y, scale};
-    const {nodes, texts, dimensions, layings} = planScene(doc, levelId, {furniture, ...(o.hiddenTech ? {hiddenTech: o.hiddenTech} : {}), ...(o.hiddenLines ? {hiddenLines: o.hiddenLines} : {}), roof, below: false, floors: o.floors ?? true, dimensions: dims, garden, wash: washPaper});
+    const {nodes, texts, dimensions, layings} = planScene(doc, levelId, {furniture, ...(o.plantNames ? {plantNames: true} : {}), ...(o.terrain ? {terrain: o.terrain} : {}), ...(o.compare ? {compare: o.compare} : {}), ...(o.hiddenTech ? {hiddenTech: o.hiddenTech} : {}), ...(o.hiddenLines ? {hiddenLines: o.hiddenLines} : {}), roof, below: false, floors: o.floors ?? true, dimensions: dims, garden, wash: washPaper});
     const layer = (l: Layer): string => {
         const s = nodes.filter(q => q.layer === l).map(q => q.svg).join('');
         return s && `<g id="${l}">${s}</g>`;

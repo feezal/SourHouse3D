@@ -5,13 +5,17 @@ import './strings.ts';
 import {HouseTool} from './house.ts';
 import {ItemTool} from './item.ts';
 import {LineTool} from './line.ts';
-import {MeasureTool, SplitTool} from './mark.ts';
+import {MeasureTool, SectionTool, SplitTool} from './mark.ts';
+import {ScanTool} from './scan.ts';
 import {DormerTool, RoofWindowTool} from './onroof.ts';
 import {OpeningTool} from './opening.ts';
 import {PasteTool} from './paste.ts';
 import {BarrierTool, RoofTool, RoomTools, ZoneTool} from './outline.ts';
 import {PaintTool} from './paint.ts';
 import {RampTool} from './ramp.ts';
+import {PathTool} from './path.ts';
+import {GardenStepsTool} from './steps.ts';
+import {TerrainTool} from './terrain.ts';
 import {SelectTool} from './select.ts';
 import {StairTool} from './stair.ts';
 import {TerraceTool} from './terrace.ts';
@@ -28,7 +32,7 @@ const SHORTCUTS: Record<string, string> = {
 export function registerTools(editor: Editor): void {
     for (const tool of [
         new SelectTool(), new HouseTool(), new WallTool(), new RoomTools(), new OpeningTool(), new ItemTool(), new StairTool(), new RoofTool(),
-        new DormerTool(), new RoofWindowTool(), new ZoneTool(), new RampTool(), new BarrierTool(), new PaintTool(), new MeasureTool(), new SplitTool(), new UnderlayTool(), new WalkInTool(),
+        new DormerTool(), new RoofWindowTool(), new ZoneTool(), new RampTool(), new TerrainTool(), new GardenStepsTool(), new PathTool(), new BarrierTool(), new PaintTool(), new MeasureTool(), new SectionTool(), new ScanTool(), new SplitTool(), new UnderlayTool(), new WalkInTool(),
         new PasteTool(), new LineTool(), new TerraceTool(),
     ]) editor.registerTool(tool);
     // the picture's tool has an action for each thing it does (io/plan-files.ts), the walk has its own (ui/actions.ts), pasting is one of the model's

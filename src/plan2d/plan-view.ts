@@ -19,6 +19,7 @@ import {layingDefs} from './patterns.ts';
 import {pick, pickAll} from './pick.ts';
 import {contentSeen} from './plan-bounds.ts';
 import {OVER, UNDER, planScene, shapeOf, type Layer, type PlanNode, type Scene} from './scene.ts';
+import {comparing} from '../app/comparing.ts';
 import {arrowsSvg, paceOf, PERIOD} from './runs.ts';
 import {n, n2} from './svg.ts';
 import {dimensionsSvg, textsSvg, type Ruler} from './text.ts';
@@ -197,6 +198,7 @@ export class PlanView extends LitElement {
                 if (e === 'overlay') this.#mark('overlay');
                 else if (e === 'tool') { this.#leaveHome(); this.#putDown = this.#gaveWay && (!ed.tool || ed.tool.id === 'select'); this.#mark('overlay'); this.#cursor(); this.#paints(); this.#roofsInHand(); }
                 else if (e === 'settings') this.#mark('scene', 'overlay', 'view');
+                else if (e === 'earth') { if (ed.settings.compare) this.#mark('scene'); this.#mark('overlay'); }
                 else if (e === 'camera') this.#camera();
                 else if (e === 'cap') this.#byCap();
             }),
@@ -285,7 +287,7 @@ export class PlanView extends LitElement {
         const s = this.editor.settings, {techAway: hiddenTech, linesAway: hiddenLines} = this.editor;
         const keep = this.editor.store.busy ? new Map(this.#scene.texts.map(x => [x.key, x.p])) : undefined;
         return {
-            selected: this.#senders, furniture: s.showFurniture, hiddenTech, hiddenLines, flow: s.flow === 'off' ? null : s.flow, asked: s.flow === 'off' ? null : this.#asked, roof: s.showRoof !== false, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
+            selected: this.#senders, furniture: s.showFurniture, plantNames: s.showPlantNames, ...(s.showTerrain ? {terrain: s.contourStep} : {}), compare: comparing(this.editor), hiddenTech, hiddenLines, flow: s.flow === 'off' ? null : s.flow, asked: s.flow === 'off' ? null : this.#asked, roof: s.showRoof !== false, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
             ...(keep ? {keep} : {}), ...(s.showFurniture && !hiddenTech.length && !hiddenLines.length ? {} : {held: this.editor.inHand}),
         };
     }
@@ -844,7 +846,7 @@ export class PlanView extends LitElement {
         if ((number?.id ?? null) !== this.#number) { this.#number = number?.id ?? null; this.#mark('overlay'); }
         this.#cursorOf(target ?? number);
         const o = {
-            tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture, hiddenTech: this.editor.techAway, hiddenLines: this.editor.linesAway,
+            tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture, hiddenTech: this.editor.techAway, hiddenLines: this.editor.linesAway, terrain: !!this.editor.terrainShown,
             roof: this.editor.settings.showRoof !== false, roofsInHand: this.#roofs, selection: store.selection,
         };
         const top = pick(store.doc, store.levelId, p, o);

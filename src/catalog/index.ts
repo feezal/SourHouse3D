@@ -1,5 +1,5 @@
 // The catalogue: the built-in sets and the models of the open project.
-import type {ItemLight, ItemSize, ItemType, Params, SlotSpec} from './types.ts';
+import type {ItemLight, ItemSize, ItemType, Params, SlotSpec, Text} from './types.ts';
 import {LOOK} from './types.ts';
 import {regrid, type Shaped} from './grid.ts';
 import type {Look} from './looks.ts';
@@ -25,6 +25,7 @@ import {kitchen} from './sets/kitchen.ts';
 import {bath} from './sets/bath.ts';
 import {lighting} from './sets/lighting.ts';
 import {plants} from './sets/plants.ts';
+import {gardenPlants} from './sets/garden-plants.ts';
 import {outdoor} from './sets/outdoor.ts';
 import {aerials, building} from './sets/building.ts';
 import {gates} from './sets/gate.ts';
@@ -42,7 +43,7 @@ import {techPool} from './sets/tech-pool.ts';
 import {techAir} from './sets/tech-air.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, gaming, games, hall, fitness, printers, lounge, tables, beds, storage, modular, flatpack, household, modern, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, party, bins, building, aerials, gates, decor, smarthome, twoWheelers, vehicles, techPower, techWater, techHeating, techNetwork, techIrrigation, techPool, techAir].flat()) {
+for (const x of [seating, gaming, games, hall, fitness, printers, lounge, tables, beds, storage, modular, flatpack, household, modern, metalTypes(), media, kitchen, bath, lighting, plants, gardenPlants, outdoor, party, bins, building, aerials, gates, decor, smarthome, twoWheelers, vehicles, techPower, techWater, techHeating, techNetwork, techIrrigation, techPool, techAir].flat()) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }
@@ -87,6 +88,8 @@ export async function loadShapes(ids: Iterable<string>): Promise<boolean> {
 }
 /** What a new piece of a type starts with. */
 export const freshOf = (x: ItemType): {size: ItemSize; params?: Params} => x.fresh ?? {size: x.size};
+/** What a piece is called: a tree by its species. */
+export const calledAs = (x: ItemType, params: Params = {}): Text => x.called?.(resolveParams(x, params)) ?? x.name;
 /** The ready-made sizes that go with the look of a piece; without one, those for a new piece. */
 export function sizesFor(x: ItemType, params: Params = x.fresh?.params ?? {}): NonNullable<ItemType['sizes']> {
     const of = (p?: Params) => p?.[LOOK] ?? '';

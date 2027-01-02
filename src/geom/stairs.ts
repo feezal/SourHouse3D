@@ -5,6 +5,7 @@
 // "Left" and "right" are those of somebody going up.
 import type {HomeDoc, Pt, Stair, StairPreset, StairSegment} from '../model/types.ts';
 import type {Text} from '../catalog/types.ts';
+import {gardenLayoutOf} from './garden-steps.ts';
 import {floorToFloor, levelAbove, levelOf} from '../model/doc.ts';
 import {clearOf, foldingFacts, foldingSymbol, isFolding, layoutFolding, reachFor, FOLDING, atHatch, hatchPlace, turnHatch} from './folding-stair.ts';
 import {roofCover} from './roof.ts';
@@ -29,7 +30,7 @@ export interface StairStep {
     /** where the front edge meets the stair's left and right edge: lengths along StairLayout.left / right */
     at: [number, number];
 }
-export type StairHint = 'rise' | 'rule' | 'going' | 'width' | 'winder' | 'uneven' | 'long' | 'headroom'
+export type StairHint = 'rise' | 'rule' | 'going' | 'width' | 'winder' | 'uneven' | 'long' | 'headroom' | 'outside' | 'outsideRise'
     /** of a folding attic stair */
     | 'ladder-wall' | 'ladder-door' | 'ladder-head' | 'ladder-angle' | 'no-attic';
 export interface StairFacts {
@@ -64,9 +65,13 @@ export interface StairLayout {
     end: {x: number; y: number; rotation: number};
     /** total rise */
     rise: number;
+    /** where the first step begins, over the floor; undefined = on it */
+    base?: number;
 }
 
 export const stairHintText: Record<StairHint, Text> = {
+    outside: {de: 'Draußen geht es sich am besten, wenn zweimal die Steigung und der Auftritt zusammen 59 bis 65 cm ergeben.', en: 'Outside one walks best when twice the rise and the going make 59 to 65 cm.'},
+    outsideRise: {de: 'Eine Stufe im Garten sollte höchstens 20 cm hoch sein. Mehr Stufen oder ein längerer Lauf helfen.', en: 'A step in the garden should be no higher than 20 cm. More steps or a longer run help.'},
     rise: {de: 'Stufen höher als 19 cm', en: 'Steps higher than 19 cm'},
     rule: {de: 'Schrittmaß außerhalb von 59–65 cm', en: '2 × rise + going outside 59–65 cm'},
     going: {de: 'Auftritt unter 23 cm', en: 'Going below 23 cm'},
@@ -371,6 +376,7 @@ export function layoutStair(stair: Stair, rise: number, clear?: number): StairLa
 const layouts = new WeakMap<Stair, {rise: number; clear: number; layout: StairLayout}>();
 /** The layout of a stair of the document, kept as long as nothing about it changes (documents are immutable). */
 export function stairLayoutOf(doc: HomeDoc, stair: Stair): StairLayout {
+    if (stair.garden) return gardenLayoutOf(doc, stair);
     const rise = floorToFloor(doc, stair.levelId), clear = isFolding(stair) ? clearOf(doc, stair.levelId) : 0, known = layouts.get(stair);
     if (known?.rise === rise && known.clear === clear) return known.layout;
     const layout = layoutStair(stair, rise, clear);
@@ -464,6 +470,7 @@ export function stairSymbol(layout: StairLayout, cut: number | null = 1.1): Stai
 
 /** The hole a stair of the document cuts into the floor above it, or null. */
 export function stairHoleOf(doc: HomeDoc, stair: Stair): Pt[] | null {
+    if (stair.garden) return null;
     const from = levelOf(doc, stair.levelId), to = levelAbove(doc, stair.levelId);
     if (!from || !to || stair.cutsFloor === false) return null;
     // the lid lies in it when it is folded up
@@ -511,6 +518,7 @@ export function stairFactsOf(doc: HomeDoc, stair: Stair): StairFacts & {headroom
 }
 /** Another number of steps that would be comfortable in the same length, for a one-click offer; null when there is none. */
 export function betterSteps(doc: HomeDoc, stair: Stair): number | null {
+    if (stair.garden) return null;
     return isFolding(stair) ? null : betterStepsFor(stair, floorToFloor(doc, stair.levelId));
 }
 /** The same for a stair that does not stand yet: a new one starts with the number it would recommend. */

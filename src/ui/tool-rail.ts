@@ -76,6 +76,11 @@ export class ToolRail extends ShElement {
         this.#off = dismissable(this, this.#close);
     }
     #pick(entry: RailTool, kind: Kind): void {
+        if (kind.opens) {
+            this.#close();
+            this.dispatchEvent(new CustomEvent('sh-panel', {detail: kind.opens, bubbles: true, composed: true}));
+            return;
+        }
         if (kind.category) {
             // not a tool of its own: the catalogue, opened where these things are
             this.#close();

@@ -6,12 +6,13 @@ import {hangs} from '../geom/hanging.ts';
 import {itemType} from '../catalog/index.ts';
 import {inRegion, segmentInRegion} from '../geom/clip.ts';
 import {awningSize, openingPlace} from '../geom/openings.ts';
-import {rimOf, zoneRings, zoneSettings} from '../geom/outside.ts';
+import {rimOf, surfaceOf, zoneHeight, zoneRings, zoneSettings} from '../geom/outside.ts';
 import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
 import {type RoofBody, planeAt, roofBodies, roofCover, solveRoof} from '../geom/roof.ts';
 import {drawnRooms, isIndoors, levelRooms} from '../geom/rooms.ts';
 import {lightShafts} from '../geom/shafts.ts';
 import {hingedShutters, shutterReach} from '../geom/shutters.ts';
+import {groundAt} from '../geom/terrain.ts';
 import {add, dot, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 
 /** radii of the gutter and the pipe */
@@ -48,7 +49,7 @@ interface Storey { level: Level; foot: number; faces: Face[]; rings: readonly Pt
 
 /** Looks up what stands in the way once; the answer is the way of a pipe from the gutter down, or null where none can be. */
 export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
-    const ground = doc.site.groundElevation;
+    const ground = doc.site.groundElevation, terrain = groundAt(doc);
     const storeys: Storey[] = doc.levels.map((level, index) => {
         const found = levelRooms(doc, level.id), above = level.elevation - ground;
         const drawn = Object.values(doc.rooms).filter(r => r.levelId === level.id && !r.auto && !r.hidden && r.polygon.length >= 3);
@@ -63,7 +64,7 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
             });
         });
         // the walls of the storey at the ground go down into it (build/walls.ts), those of the others over the edge of their slab
-        const foot = index === 0 || (above > -0.5 && above < 1.5) ? Math.min(ground, level.elevation - level.slab) : level.elevation - level.slab;
+        const foot = index === 0 || (above > -0.5 && above < 1.5) ? Math.min(ground, terrain?.low ?? ground, level.elevation - level.slab) : level.elevation - level.slab;
         return {level, foot, faces, rings: found.exteriors, rooms, decks: drawn.filter(r => !isIndoors(doc, r)).map(r => r.polygon)};
     });
     const inner = Object.values(doc.rooms).filter(r => !r.auto && !r.hidden && r.polygon.length >= 3 && isIndoors(doc, r));
@@ -80,7 +81,7 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
     const shafts = lightShafts(doc);
     const zones = doc.levels.flatMap(l => [...zoneSettings(doc, l.id)].map(([id, s]) => {
         const zone = doc.zones[id]!;
-        return {ring: zoneRings(zone).outer, at: isSloped(zone) ? (p: Pt) => heightOn(slopePlane(zone, s.ground ?? s.levelElevation), p) : null, onGround: s.ground !== null, sunk: zone.height < 0 || zone.kind === 'water' || zone.kind === 'pool', z: (s.ground ?? s.levelElevation) + Math.max(0, zone.height, rimOf(zone)?.height ?? 0)};
+        return {ring: zoneRings(zone).outer, at: isSloped(zone) ? (p: Pt) => heightOn(slopePlane(zone, s.ground ?? s.levelElevation), p) : (lie => (lie.lies ? (p: Pt) => surfaceOf(lie, p) : null))(zoneHeight(zone, s)), onGround: s.ground !== null, sunk: zone.height < 0 || zone.kind === 'water' || zone.kind === 'pool', z: (s.ground ?? s.levelElevation) + Math.max(0, zone.height, rimOf(zone)?.height ?? 0)};
     }));
     // furniture is pushed aside, but a pergola, a carport or a glass roof over the terrace stays; a tree grows past
     const roofed = Object.values(doc.items).flatMap(i => {
@@ -94,12 +95,13 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
 
         /** Where a pipe with its axis at p would end, and the storey whose roof it ends on; null when something is half in its way. */
         const endAt = (p: Pt): {z: number; on: Id | null} | null => {
-            let z = ground, on: Id | null = null;
+            const earth = terrain?.height(p) ?? ground;
+            let z = earth, on: Id | null = null;
             for (const zone of zones) {
                 if (!pointInPolygon(p, zone.ring)) continue;
                 const slope = zone.at?.(p);
                 if (slope !== undefined) {
-                    if (zone.onGround && slope < ground - 0.05) return null;
+                    if (zone.onGround && slope < earth - 0.05) return null;
                     if (zone.onGround) z = Math.max(z, slope);
                 } else if (zone.sunk) { if (zone.onGround) return null; } else if (zone.onGround) z = Math.max(z, zone.z);
             }

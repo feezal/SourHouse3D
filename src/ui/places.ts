@@ -2,12 +2,14 @@
 // The storey bar and the command palette take them from here.
 import type {Editor} from '../app/editor.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
-import {isIndoors, isPlainName, roomFacts} from '../geom/rooms.ts';
-import {area, pointInPolygon} from '../geom/vec.ts';
-import {language} from '../i18n/index.ts';
+import {isIndoors, isPlainName, levelRooms, roomFacts} from '../geom/rooms.ts';
+import {area, centroid, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {groundLevel} from '../geom/terrain.ts';
+import {language, t} from '../i18n/index.ts';
 import {goToStorey} from '../model/actions.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {sees3d} from './actions.ts';
+import {titleOf} from './titles.ts';
 
 export interface Place { id: Id; name: string; /** m² */ area: number; outside: boolean }
 
@@ -45,4 +47,18 @@ export function showPlace(editor: Editor, id: Id): void {
     if (open.length !== selection.length) store.select(open);
     editor.lookInto();
     editor.lookAt({to: 'room', id});
+}
+
+/** A place in the garden in words: in what it lies, and how far from the house on which side of the plan. */
+export function whereIs(doc: HomeDoc, p: Pt): string {
+    const level = groundLevel(doc), zone = Object.values(doc.zones).findLast(z => !z.hidden && pointInPolygon(p, z.polygon)), inside = zone ? titleOf(doc, {kind: 'zone', id: zone.id}).name : null;
+    let near: {d: number; q: Pt; c: Pt} | null = null;
+    for (const ring of level ? levelRooms(doc, level.id).exteriors : []) ring.forEach((a, i) => {
+        const n = nearestOnSegment(p, a, ring[(i + 1) % ring.length]!);
+        if (!near || n.d < near.d) near = {d: n.d, q: n.p, c: centroid(ring)};
+    });
+    const house = near as {d: number; q: Pt; c: Pt} | null;
+    if (!house) return inside ?? t('quantities.measure.ground');
+    const x = p.x - house.q.x, y = p.y - house.q.y, side = [Math.abs(y) > 0.4 * house.d && (y < 0 ? 'up' : 'down'), Math.abs(x) > 0.4 * house.d && (x < 0 ? 'left' : 'right')].filter(Boolean).join('');
+    return `${inside ?? t('quantities.measure.ground')}, ${t(house.d < 0.3 ? 'quantities.measure.atHouse' : `quantities.measure.${side || 'down'}`, {d: house.d.toLocaleString(language(), {maximumFractionDigits: 1})})}`;
 }

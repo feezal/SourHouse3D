@@ -3,7 +3,7 @@ import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, L
 
 export const COLLECTION = {
     wall: 'walls', opening: 'openings', room: 'rooms', roof: 'roofs', dormer: 'dormers', roofWindow: 'roofWindows',
-    stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', line: 'lines', dimension: 'dimensions', underlay: 'underlays',
+    stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', line: 'lines', spot: 'spots', landline: 'landlines', dimension: 'dimensions', underlay: 'underlays',
 } as const satisfies Record<EntityKind, keyof HomeDoc>;
 
 /** The windows in the front of a dormer. */
@@ -60,7 +60,7 @@ export function emptyHome(name = 'Mein Haus', levelName = 'Erdgeschoss'): HomeDo
         site: {north: 0, latitude: 48.78, longitude: 9.18, ground: {...DEFAULTS.ground}, groundElevation: -0.15},
         levels: [newLevel(levelName, 0)],
         walls: {}, openings: {}, rooms: {}, roofs: {}, dormers: {}, roofWindows: {}, stairs: {}, items: {},
-        zones: {}, barriers: {}, lines: {}, dimensions: {}, underlays: {}, assets: {},
+        zones: {}, barriers: {}, lines: {}, spots: {}, landlines: {}, dimensions: {}, underlays: {}, assets: {},
     };
 }
 

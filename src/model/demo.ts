@@ -532,25 +532,26 @@ function garden(g: Hand): void {
     g.barrier('fence', [[7.1, -6.4], [9.9, -6.4]], 0.95, slats);
     g.barrier('fence', [[13.4, -6.4], [16.2, -6.4], [16.2, 0.6]], 0.95, slats);
 
+    const grown = (kind: 'tree' | 'conifer' | 'shrub', species: string, x: number, y: number, w: number, h: number): void => plant(`garden-${kind}`, x, y, {w, d: w, h, params: {species}});
     // street side
-    plant('tree-ball', -1.6, -4.2);
-    plant('tree-column', 0.75, -0.6);
-    plant('shrub-ball', 1.9, -0.55);
-    plant('shrub-hydrangea', 3.2, -0.6);
-    plant('shrub-ball', 4.25, -0.55, {w: 0.55, d: 0.55, h: 0.5});
-    plant('shrub-hydrangea', 8.8, -0.55, {w: 1, d: 1, h: 0.9});
+    grown('tree', 'maple-globe', -1.6, -4.2, 2.6, 3.9);
+    grown('conifer', 'yew-column', 0.75, -0.6, 0.6, 2.2);
+    grown('shrub', 'box', 1.9, -0.55, 0.8, 0.75);
+    grown('shrub', 'hydrangea', 3.2, -0.6, 1.1, 1);
+    grown('shrub', 'box', 4.25, -0.55, 0.55, 0.5);
+    grown('shrub', 'hydrangea-smooth', 8.8, -0.55, 1, 0.9);
     for (const x of [7.4, 8, 8.6, 9.2]) plant('lavender', x, -5.8);
-    plant('tree-maple-red', 15, -3.4);
+    grown('tree', 'maple-japanese', 15, -3.4, 2.6, 2.5);
     for (const y of [-5.6, -3.7]) for (const x of [5.1, 7.2]) g.put('lamp-bollard', x, y, 0, {elevation: ground, light: {on: true}});
     // garden side
-    plant('tree-broadleaf', -1.2, 16);
-    plant('tree-fruit', 7.6, 16.2);
-    plant('tree-fruit', 14.3, 11.2, {w: 3, d: 3, h: 3.4});
-    plant('tree-birch', -2.5, 0.4, {w: 2.8, d: 2.8, h: 7});
-    plant('shrub-flowering', -3, 3);
-    plant('shrub', -3, 5.2);
-    plant('shrub-flowering', -3, 11.5);
-    plant('shrub', -3.2, 10);
+    grown('tree', 'cherry', -1.2, 16, 5, 5.8);
+    grown('tree', 'apple', 7.6, 16.2, 3.8, 4);
+    grown('tree', 'pear', 14.3, 11.2, 2.8, 4);
+    grown('tree', 'birch', -2.5, 0.4, 3.2, 7.5);
+    grown('shrub', 'rhododendron', -3, 3, 1.6, 1.4);
+    grown('shrub', 'weigela', -3, 5.2, 1.5, 1.7);
+    grown('shrub', 'lilac', -3, 11.5, 1.8, 2.4);
+    grown('shrub', 'dogwood-red', -3.2, 10, 1.5, 1.6);
     for (const [x, y] of [[0.7, 14.1], [1.9, 14.2], [3.4, 14.2]] as const) plant('grass-ornamental', x, y);
     for (const [x, y] of [[2.7, 13.95], [4.3, 14.05], [5.2, 13.9]] as const) plant('lavender', x, y);
     plant('reed', 11.7, 15.9);

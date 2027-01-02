@@ -13,7 +13,9 @@ import {showMeasure} from './units.ts';
 
 /** From here to there, then how far off the number stands. It stays in the drawing. */
 export class MeasureTool extends BaseTool {
-    readonly id = 'measure';
+    readonly id: string = 'measure';
+    /** the line stands with its second end */
+    protected readonly brief: boolean = false;
     #a: Pt | null = null;
     #b: Pt | null = null;
     #snap: Snap | null = null;
@@ -39,7 +41,7 @@ export class MeasureTool extends BaseTool {
         const p = this.#snap!.p;
         if (!this.#a) this.#a = p;
         else if (this.#b) this.#place(this.#offset);
-        else if (dist(this.#a, p) > 0.005) this.#b = p;
+        else if (dist(this.#a, p) > 0.005) { this.#b = p; if (this.brief) { this.#down = null; this.#place(0); } }
     }
     up(e: PlanPointer): void {
         const start = this.#down;
@@ -59,9 +61,13 @@ export class MeasureTool extends BaseTool {
         return this.free(e) ? Math.round(v * 1000) / 1000 : Math.round(v * 20) / 20;
     }
     #place(offset: number): void {
-        const a = this.#a!, b = this.#b!, id = newId('dimension'), levelId = this.levelId;
-        this.editor.store.update(t('tool.measure.step'), d => { d.dimensions[id] = {id, levelId, a: {...a}, b: {...b}, offset}; });
+        const a = this.#a!, b = this.#b!;
+        this.take(a, b, offset);
         this.reset();
+    }
+    protected take(a: Pt, b: Pt, offset: number): void {
+        const id = newId('dimension'), levelId = this.levelId;
+        this.editor.store.update(t('tool.measure.step'), d => { d.dimensions[id] = {id, levelId, a: {...a}, b: {...b}, offset}; });
     }
     override cancel(): boolean {
         if (!this.#a) return false;
@@ -81,6 +87,20 @@ export class MeasureTool extends BaseTool {
     }
     override hint(): string {
         return t(this.#b ? 'tool.measure.hint3' : this.#a ? 'tool.measure.hint2' : 'tool.measure.hint');
+    }
+}
+
+/** A line across the garden: what the ground is like below it, today and as planned, is drawn beside the views (ui/garden-states.ts). */
+export class SectionTool extends MeasureTool {
+    override readonly id = 'section';
+    protected override readonly brief = true;
+    protected override take(a: Pt, b: Pt): void {
+        this.editor.cutLine = {a: {...a}, b: {...b}};
+        this.editor.emit('earth');
+    }
+    override overlay(): OverlayShape[] {
+        const at = this.editor.cutLine;
+        return [...(at ? [{type: 'line' as const, points: [at.a, at.b], style: 'accent' as const}] : []), ...super.overlay()];
     }
 }
 

@@ -1,5 +1,9 @@
 // What the model can do: read the house, change it, look at it, look closer at a photo; and look things up in the person's other houses.
 import type {Editor} from '../app/editor.ts';
+import {earthOf} from '../app/earth.ts';
+import {SOILS, soilOf, TOPSOIL_LOOSE} from '../geom/earthwork.ts';
+import {quantities, QUANTITY_GROUPS} from '../geom/quantities.ts';
+import {groundHeight} from '../geom/terrain.ts';
 import {nearestOnSegment, pointInPolygon, rad} from '../geom/vec.ts';
 import {mainLevel} from '../io/plan-picture.ts';
 import {levelOf} from '../model/doc.ts';
@@ -10,7 +14,7 @@ import {GROUPS, AREAS, PLACE_WORDS, groupNamed, techCategory, type AreaId, type 
 import {offeredTypes} from '../catalog/installed.ts';
 import {findItems, type Query} from '../catalog/search.ts';
 import {describe, facts, outline, overview, said as quoted} from './describe.ts';
-import {detailsText, foundText} from './knowledge.ts';
+import {detailsText, foundText, operationsInFull} from './knowledge.ts';
 import {Bench, carryOut, OPERATIONS, type Source} from './operations.ts';
 import {listHouses, openOther, OtherProblem, preface, title, type About, type Library} from './others.ts';
 import {base64, cropPhoto, type Photo} from './photos.ts';
@@ -92,8 +96,8 @@ export const TOOLS: ToolSpec[] = [
         }, ['summary', 'operations']),
     },
     {
-        name: 'details', description: 'What the list in your instructions leaves out: of a type its slots for finishes, its params with their values and its ready-made sizes; of a material its own colour, params and presets; of a group all its types in full. Ask for everything a task needs in one call, and only before you set single slots, params or a material\'s params you do not know.',
-        input: obj({ids: list(str('the id of a type, of a material, or of a group like "bath"'), 'several at once', 1, 40)}, ['ids']),
+        name: 'details', description: 'What the list in your instructions leaves out: of a type its slots for finishes, its params with their values and its ready-made sizes; of a material its own colour, params and presets; of a group all its types in full; of an operation used seldom (op:line) its fields. Ask for everything a task needs in one call, and only before you set single slots, params or a material\'s params you do not know.',
+        input: obj({ids: list(str('the id of a type, of a material, of a group like "bath", or op:<operation>'), 'several at once', 1, 40)}, ['ids']),
     },
     {
         name: 'find_items', description: 'Looks for things to place, by the search the person has in the catalogue: among everything built in and the models only they have. For "something for the wall, at most 60 wide", for a word that is in no id, or for their own models. Every condition is optional; all given ones must hold. The answer names each hit with its size and group, and the ready-made size that fits what was asked.',
@@ -111,6 +115,10 @@ export const TOOLS: ToolSpec[] = [
             detail: oneOf(['normal', 'high'], 'high: larger, only when something small decides, like the bars of a window or the pattern of a floor; otherwise leave it out'),
             tilt: num('eye: degrees up (+) or down (−); default −6', -80, 60), angle: num('eye: how wide the view is in degrees; a phone photo has about 65, its wide lens 100', 20, 110),
         }, ['view']),
+    },
+    {
+        name: 'quantities', description: 'What there is to order for the garden, counted from the drawing: areas, base courses, edgings, walls, water, plants, pipes; where today\'s garden is recorded also earth to dig off, fill up, carry away (firm and loose m³) and what goes. Any amount you name comes from here, never from a sum of your own.',
+        input: obj({groups: list(oneOf(QUANTITY_GROUPS.map(g => g.id)), 'default: all', 1), only: list(str(), 'short names: only these things', 1)}),
     },
     {
         name: 'zoom_photo', description: 'A part of a photo of the person, enlarged from the original. Give the part as shares of the picture, from its upper left corner.',
@@ -137,6 +145,7 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
             case 'look': return await look(at, a);
             case 'details': return {content: said(detailsText(a['ids'] as string[], offeredTypes(at.editor.store.doc))), failed: false};
             case 'find_items': return {content: said(find(at, a)), failed: false};
+            case 'quantities': return {content: said(await soon(at, counted(at, a))), failed: false};
             default: {
                 const p = at.photos.get(a['photo'] as string);
                 if (!p) throw new Problem(`there is no ${String(a['photo'])}; there are ${[...at.photos.keys()].join(', ') || 'no photos'}`);
@@ -149,6 +158,18 @@ export async function useTool(name: string, input: unknown, at: Workplace): Prom
         if (e instanceof OtherProblem) return {content: said(e.message), failed: e.bad, about: e.about};
         return {content: said(e.message), failed: true};
     }
+}
+
+/** The same rows the person sees in the panel, in English and unrounded enough to go on with. */
+async function counted(at: Workplace, a: Record<string, unknown>): Promise<string> {
+    const {doc} = at.editor.store, earth = await earthOf(doc), names = a['only'] as string[] | undefined, groups = a['groups'] as string[] | undefined;
+    const only = names && new Set(names.map(n => at.refs.find(doc, n).id)), list = quantities(doc, {...(only ? {only} : {}), earth}), rows = list.rows.filter(r => !groups || groups.includes(r.group));
+    if (!rows.length) return 'nothing of that is in the garden';
+    const many = (v: number, unit: string): string => `${unit === 'pcs' ? Math.round(v) : Math.round(v * 100) / 100} ${unit}`;
+    const line = (r: (typeof rows)[number]): string => `${r.state ? `${r.state}: ` : ''}${r.what.en}${r.what.de === r.what.en ? '' : ` (${r.what.de})`}${r.size ? `, ${r.size.en}` : ''}: ${many(r.amount, r.unit)}${r.also ? ` = ${many(r.also.amount, r.also.unit)}` : ''}${r.was === undefined ? '' : `, today ${many(r.was, r.unit)}`}${r.order === undefined ? '' : `, with waste ${many(r.order, r.unit)}`}${r.note ? ` [${r.note.en}]` : ''}`;
+    const s = soilOf(doc), ground = earth ? [`earth: m³ is firm soil as it lies, "m³ loose" dug up (× ${SOILS[s.kind].loose}, topsoil × ${TOPSOIL_LOOSE}); topsoil ${s.topsoil} m is assumed unless the person said so; ± comes from how well the heights are known, estimated ones are no measurements: say so`, ...(earth.measure.length ? [`one measured height of today's ground would help most at (the person types it under Mengen, Hier messen): ${earth.measure.map(p => `[${p.x.toFixed(1)}, ${p.y.toFixed(1)}], for ${Math.round(p.area)} m²`).join('; ')}`] : [])] : [];
+    return [...ground, ...QUANTITY_GROUPS.flatMap(g => { const own = rows.filter(r => r.group === g.id); return own.length ? [`${g.id}:`, ...own.map(line)] : []; }),
+        `assumed, not measured: ${list.assumed.map(x => `${x.name.en} ${x.value} ${x.unit}`).join('; ') || 'nothing'}`].join('\n');
 }
 
 /** The catalogue's own search, with the conditions as the model gives them. */
@@ -243,7 +264,8 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     }), r = carryOut(bench, operations);
     const from = [...others.values()].find(s => !(s instanceof Problem)) as Source | undefined, asked = [...others.values()].find(s => s instanceof OtherProblem) as OtherProblem | undefined;
     const about: {about?: About} = from ? {about: {what: 'copied', name: from.other.name}} : asked ? {about: asked.about} : {};
-    if (bench.doc === before) return {content: said(r.lines.join('\n')), failed: r.done === 0, partly: r.failed + r.cut > 0, ...(from ? {} : about)};
+    const told = said([...r.lines, ...(bench.misread.size ? [`\nHow these are written:\n${operationsInFull([...bench.misread])}`] : [])].join('\n'));
+    if (bench.doc === before) return {content: told, failed: r.done === 0, partly: r.failed + r.cut > 0, ...(from ? {} : about)};
     // the house tool of an empty lawn has nothing to wait for any more
     if (empty && editor.tool?.id === 'house') editor.setTool('select');
     store.adopt([at.by, summary.trim()].filter(Boolean).join(': ').slice(0, 80) || 'Assistant', bench.doc);
@@ -253,7 +275,7 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     const now = store.doc, built = Object.values(now.items).filter(i => !before.items[i.id] && techCategory(i.type));
     editor.welcome(built, Object.values(now.lines).filter(l => bench.laid.has(l.id) || !before.lines[l.id]));
     if (empty) editor.lookAt({to: 'fit'});
-    return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, from: before, names: touched(before, store.doc, at.refs), ...about};
+    return {content: told, failed: false, partly: r.failed + r.cut > 0, made: store.doc, from: before, names: touched(before, store.doc, at.refs), ...about};
 }
 
 const inWall = (doc: HomeDoc, levelId: Id, p: Pt): boolean => plainWalls(doc, levelId).some(w => nearestOnSegment(p, w.a, w.b).d < w.thickness / 2 + 0.05);
@@ -289,7 +311,7 @@ async function look(at: Workplace, a: Record<string, unknown>): Promise<Done> {
         const [p, q] = [a['at'], a['towards']].map(v => ({x: (v as number[])[0]!, y: (v as number[])[1]!})) as [Pt, Pt];
         if (Math.hypot(q.x - p.x, q.y - p.y) < 0.05) throw new Problem('at and towards are the same point');
         const inside = Object.values(doc.rooms).some(r => r.levelId === levelId && pointInPolygon(p, r.polygon));
-        const y = (inside ? level.elevation : doc.site.groundElevation) + ((a['eye_height'] as number | undefined) ?? 1.6), open = rad((a['angle'] as number | undefined) ?? 70);
+        const y = (inside ? level.elevation : groundHeight(doc, p)) + ((a['eye_height'] as number | undefined) ?? 1.6), open = rad((a['angle'] as number | undefined) ?? 70);
         if (inWall(doc, levelId, p)) note = 'You stand in a wall there; choose another point.';
         blob = await at.photograph({eye: [p.x, y, p.y], yaw: Math.atan2(q.x - p.x, p.y - q.y), pitch: rad((a['tilt'] as number | undefined) ?? -6), fov: 2 * Math.atan(Math.tan(open / 2) / 1.5) * 180 / Math.PI}, wide, tall);
     }

@@ -1,4 +1,5 @@
 // The measures of a thing: what stands at it as a number, can be clicked and typed. The plan and the 3D view draw the same list.
+import {wallProfile} from '../../geom/wall-profile.ts';
 import {current, isDraft} from 'immer';
 import {footOf, hangs} from '../../geom/hanging.ts';
 import {baseOnRoof} from '../../geom/roofline.ts';
@@ -15,11 +16,15 @@ import {beamOf} from '../../catalog/projection.ts';
 import {isUpright, pieceLengths} from '../../geom/lines.ts';
 import {isSloped, putHeights, riseOf, slopeEnds, slopeFrame} from '../../geom/slope.ts';
 import {setSlopeLength, setSlopeRise, zoneBase} from './slopes.ts';
+import {isContour, setLandHeight, zeroOf} from './terrain.ts';
+import {groundLevel, hasTerrain} from '../../geom/terrain.ts';
+import {liesLevel} from '../../geom/zone-rings.ts';
+import {middleOf, nodesOf, pathLine, putNodes, putShape, roundAt} from '../../geom/shape.ts';
 import {DEFAULTS, floorToFloor, levelOf, windowInDormer} from '../doc.ts';
 import {dormerFace} from '../../geom/dormer-windows.ts';
 import {windowStorey} from '../../geom/roof-storeys.ts';
 import {changeWindow, placeWindow} from './dormers.ts';
-import type {DormerWindow, EntityRef, HomeDoc, Id, Item, Line, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
+import type {Barrier, DormerWindow, EntityRef, HomeDoc, Id, Item, Line, Opening, Pt, Roof, ShapeNode, Stair, Wall, Zone} from '../types.ts';
 import {
     axisAt, axisLength, axisPoints, clipToStrip, dirOf, extentOf, inBody, isStraight, LINE_TOL, openingsOf, otherEnd, outerSide, parallel,
     plainWall, plainWalls, type End,
@@ -49,6 +54,8 @@ export interface Measure {
     kind: 'level' | 'upright' | 'angle' | 'count';
     /** to a neighbour, not a size of its own: drawn lighter */
     distance?: boolean;
+    /** a height over something, which may also lie below it */
+    signed?: true;
     /** of a distance: the direction on the plan from the thing to its neighbour; what it is called follows from it */
     away?: Pt;
     /** of a wall's distance: what stands there */
@@ -467,6 +474,14 @@ export function measuresOf(doc: HomeDoc, ref: EntityRef): Measure[] {
 }
 /** Without the ways to its neighbours, which take long to find: for asking many things at once. */
 export const ownMeasuresOf = (doc: HomeDoc, ref: EntityRef): Measure[] => measures(doc, ref, true).filter(m => !m.distance);
+/** A height of the ground, as the drawing gives it (from the finished floor) and as one sees it in the garden (from the ground at the house). */
+function heightsOf(doc: HomeDoc, id: string, p: Pt, z: number, put: (d: HomeDoc, z: number) => void): Measure[] {
+    const zero = zeroOf(doc), flat = doc.site.groundElevation, between = (from: number): [number, number] => [Math.min(from, z) - zero, Math.max(from, z) - zero];
+    return [
+        upright(id, 'measure.ground.zero', p, ...between(zero), (d, v) => put(d, zero + v), z - zero, {signed: true}),
+        upright(`${id}-house`, 'measure.ground.house', p, ...between(flat), (d, v) => put(d, flat + v), z - flat, {signed: true}),
+    ];
+}
 function measures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
     switch (ref.kind) {
         case 'wall': return wallMeasures(doc, ref, own);
@@ -481,6 +496,16 @@ function measures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
         case 'zone': return zoneMeasures(doc, ref.id);
         case 'barrier': return barrierMeasures(doc, ref.id);
         case 'line': return lineMeasures(doc, ref.id);
+        case 'spot': {
+            const s = doc.spots[ref.id];
+            return s ? heightsOf(doc, 'z', s.at, s.z, (d, v) => { const at = d.spots[ref.id]!; at.z = r4(v); /* whoever types a number for it has measured it; what was only estimated can be set back */ at.from = 'measured'; }) : [];
+        }
+        case 'landline': {
+            const l = doc.landlines[ref.id];
+            if (!l) return [];
+            if (isContour(l)) return heightsOf(doc, 'z', l.points[0]!, l.points[0]!.z, (d, v) => setLandHeight(d, ref.id, v));
+            return l.points.flatMap((p, i) => heightsOf(doc, `z-${i}`, p, p.z, (d, v) => setLandHeight(d, ref.id, v, i)).slice(0, 1));
+        }
         case 'dimension': return [];
         case 'underlay': {
             const u = doc.underlays[ref.id];
@@ -915,17 +940,47 @@ function stairMeasures(doc: HomeDoc, id: Id): Measure[] {
     return out;
 }
 
+type Bent = Zone | Barrier;
+/** The sides of an open line. What comes after one goes along when it gets longer. */
+const chainMeasures = (nodes: readonly ShapeNode[], offset: number, of: (d: HomeDoc) => Bent): Measure[] => nodes.slice(1).map((b, i) => level(`edge-${i}`, 'measure.length', nodes[i]!, b, offset, (d, v) => {
+    const x = of(d), all = nodesOf(x), p = all[i]!, q = all[i + 1]!, go = mul(norm(sub(q, p)), size(v) - dist(p, q));
+    putNodes(x, all.map((r, k) => (k > i ? {...r, ...roundPt(add(r, go))} : r)));
+}));
+/** How far its sides are bent, and how round its corners are. */
+function bendMeasures(e: Bent, of: (d: HomeDoc) => Bent): Measure[] {
+    if (!e.shape) return [];
+    const nodes = e.shape.nodes, closed = 'polygon' in e || e.closed === true;
+    const put = (d: HomeDoc, i: number, more: Partial<ShapeNode>): void => { const x = of(d); putNodes(x, nodesOf(x).map((n, k) => (k === i ? {...n, ...more} : n))); };
+    return nodes.flatMap((n, i): Measure[] => {
+        const q = nodes[(i + 1) % nodes.length]!, round = n.radius ? roundAt(e.shape!, i, closed) : null;
+        return [
+            ...(n.bulge ? [level(`bulge-${i}`, 'measure.sagitta', lerp(n, q, 0.5), middleOf(nodes, i), 0, (d, v) => put(d, i, {bulge: Math.sign(n.bulge!) * Math.min(Math.max(0, v), dist(n, q))}))] : []),
+            ...(round ? [level(`radius-${i}`, 'measure.radius', round.mid, round.centre, 0, (d, v) => put(d, i, {radius: Math.max(0, v)}), {value: n.radius!})] : []),
+        ];
+    });
+}
+
 function zoneMeasures(doc: HomeDoc, id: Id): Measure[] {
     const z = doc.zones[id];
     if (!z || z.polygon.length < 3) return [];
-    const N = z.polygon.length, s = signedArea(z.polygon) > 0 ? 1 : -1;
-    const out = z.polygon.map((a, i) => level(`edge-${i}`, 'measure.length', a, z.polygon[(i + 1) % N]!, 0.3 * s, (d, v) => {
-        const x = d.zones[id]!, pts = x.polygon.map(p => ({x: p.x, y: p.y}));
+    const corners = nodesOf(z), N = corners.length, s = signedArea(z.polygon) > 0 ? 1 : -1, path = z.shape?.kind === 'path' ? z.shape : null;
+    const out = path ? chainMeasures(corners, path.width / 2 + 0.2, d => d.zones[id]!) : corners.map((a, i) => level(`edge-${i}`, 'measure.length', a, corners[(i + 1) % N]!, 0.3 * s, (d, v) => {
+        const x = d.zones[id]!, pts = nodesOf(x);
         const p = pts[i]!, q = pts[(i + 1) % N]!, r = pts[(i + 2) % N]!, e = norm(sub(q, p)), n = leftOf(norm(sub(r, q)));
         const next = Math.abs(dot(e, n)) > 0.05 ? moveEdges(pts, [(i + 1) % N], n, (v - dist(p, q)) * dot(e, n)) : null;
-        if (next) x.polygon = next;
+        if (next) putNodes(x, next.map((p, k) => ({...pts[k], ...p})));
     }));
-    const c = centroid(z.polygon);
+    if (path) {
+        const l = pathLine(path), k = l.points.length >> 1;
+        // in the middle of its second half, where no corner is most of the time
+        out.push(level('width', 'measure.width', l.right[k]!, l.left[k]!, 0, (d, v) => { const x = d.zones[id]!; if (x.shape?.kind === 'path') putShape(x, {...x.shape, width: size(v, 0.1)}); }, {value: path.width}));
+    }
+    out.push(...bendMeasures(z, d => d.zones[id]!));
+    const c = path ? lerp(corners[0]!, corners[1]!, 0.5) : centroid(z.polygon);
+    if (!isSloped(z) && hasTerrain(doc) && groundLevel(doc)?.id === z.levelId && liesLevel(z)) {
+        const flat = doc.site.groundElevation;
+        return [...out, ...heightsOf(doc, 'top', c, flat + z.height, (d, v) => void (d.zones[id]!.height = r4(v - flat)))];
+    }
     if (!isSloped(z)) return [...out, upright('height', 'measure.height', c, 0, z.height, (d, v) => void (d.zones[id]!.height = r4(v)))];
     const f = slopeFrame(z), ends = slopeEnds(z), base = zoneBase(doc, z) - (levelOf(doc, z.levelId)?.elevation ?? 0), rise = riseOf(z), middle = lerp(ends.low, ends.high, 0.5), up = base + (f.low + f.high) / 2;
     // typed the wrong way round it turns round: the lower end is always the lower one
@@ -953,12 +1008,12 @@ function barrierMeasures(doc: HomeDoc, id: Id): Measure[] {
     const b = doc.barriers[id];
     if (!b || b.points.length < 2) return [];
     const out: Measure[] = [];
-    for (let i = 0; i + 1 < b.points.length; i++) {
-        out.push(level(`edge-${i}`, 'measure.length', b.points[i]!, b.points[i + 1]!, 0.3, (d, v) => {
-            // what comes after goes along
-            const x = d.barriers[id]!, p = x.points[i]!, q = x.points[i + 1]!, go = mul(norm(sub(q, p)), size(v) - dist(p, q));
-            x.points = x.points.map((r, k) => (k > i ? roundPt(add(r, go)) : {x: r.x, y: r.y}));
-        }));
+    out.push(...chainMeasures(nodesOf(b), 0.3, d => d.barriers[id]!), ...bendMeasures(b, d => d.barriers[id]!));
+    if (b.kind === 'wall') {
+        // over the ground behind it, which its top follows
+        const level = doc.levels.find(l => l.id === b.levelId), top = (wallProfile(doc, b)[0]?.stations[0]?.top ?? b.height) - (level?.elevation ?? 0);
+        out.push(upright('height', 'measure.wall.over', b.points[0]!, top - b.height, top, (d, v) => void (d.barriers[id]!.height = size(v)), b.height));
+        return out;
     }
     out.push(upright('height', 'measure.height', b.points[0]!, b.elevation, b.elevation + b.height, (d, v) => void (d.barriers[id]!.height = size(v)), b.height));
     return out;

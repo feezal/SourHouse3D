@@ -1,5 +1,7 @@
 // What can be done to the one thing that is selected. The inspector's buttons, the palette and the menus all run these.
 import type {Action, Editor} from '../app/editor.ts';
+import {sharesOf} from '../geom/planting.ts';
+import {resolvePlanting} from '../model/commands/planting.ts';
 import {itemType} from '../catalog/index.ts';
 import {chargerOf, isPlugged} from '../catalog/charging.ts';
 import {CANDLES} from '../catalog/types.ts';
@@ -9,6 +11,7 @@ import {flipStair, stairPreset} from '../geom/stairs.ts';
 import {t} from '../i18n/index.ts';
 import {isModelStair, modelStair, removeUnderlay, roofAsRamp, roofToRamp, turnSlope, usualLook} from '../model/commands/index.ts';
 import {plug} from '../tools/charge.ts';
+import {gardenStateActions} from './garden-states.ts';
 import {terraceActions} from './terrace-actions.ts';
 import {connectActions} from '../tools/connect.ts';
 import {PHONE} from './base.ts';
@@ -112,10 +115,20 @@ export function registerObjectActions(editor: Editor): void {
             store.update(t(id), d => { for (const x of ids) foldStair(d.stairs[x]!, out); });
         },
     });
+    const beds = () => store.selection.flatMap(r => { const z = r.kind === 'zone' ? store.doc.zones[r.id] : undefined; return z && !z.locked && sharesOf(z.planting).length ? [z.id] : []; });
     editor.registerAction(
+        {
+            id: 'planting.resolve', label: 'planting.resolve', words: 'planting.resolve.words', icon: 'tree', group: 'object', enabled: () => beds().length > 0,
+            run: () => {
+                const ids = beds();
+                let made: Id[] = [];
+                store.update(t('planting.resolve'), d => { made = ids.flatMap(id => resolvePlanting(d, id)); });
+                editor.notify(t('planting.resolve.done', {n: made.length}));
+            },
+        },
         turnTo('screen.on', true), turnTo('screen.off', false),
         plugs('charger.plug', true), plugs('charger.unplug', false),
-        ...connectActions(editor), ...terraceActions(editor),
+        ...connectActions(editor), ...terraceActions(editor), ...gardenStateActions(editor),
         turn('ramp.turn', 180), turn('ramp.across', 90),
         {
             id: 'ramp.fromRoof', label: 'ramp.fromRoof', words: 'ramp.fromRoof.words', icon: 'ramp', group: 'object', enabled: () => !!drawnDrive(),

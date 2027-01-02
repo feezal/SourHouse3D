@@ -3,6 +3,8 @@ import {itemType, resolveParams} from '../catalog/index.ts';
 import type {PlanPath} from '../catalog/types.ts';
 import {openingSymbol, type OpeningLineStyle} from '../geom/openings.ts';
 import {stairSymbol, type StairLayout} from '../geom/stairs.ts';
+import {hedgeThickness} from '../geom/planting.ts';
+import {besideLine, wallThickness} from '../geom/garden-walls.ts';
 import {add, dist, leftOf, mul, norm, sub} from '../geom/vec.ts';
 import {centreOf, uprights} from '../geom/lines.ts';
 import type {Barrier, Item, Line, Opening, Pt, Wall} from '../model/types.ts';
@@ -85,8 +87,8 @@ export function barrierSvg(b: Barrier): string {
     switch (b.kind) {
         case 'hedge': {
             // a row of bushes seen from above
-            const r = 0.3, row = beads(pts, 0.42).map(({p: q}) => `M${n(q.x - r)} ${n(q.y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`).join('');
-            return p('hedge', row) + `<path class="hedge-core" d="${d}"/>`;
+            const r = b.species ? hedgeThickness(b) / 2 : 0.3, row = beads(pts, r * 1.4).map(({p: q}) => `M${n(q.x - r)} ${n(q.y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`).join('');
+            return p('hedge', row) + `<path class="hedge-core"${b.species ? ` style="stroke-width:${n(r * 1.4)}"` : ''} d="${d}"/>`;
         }
         // slanted strokes across the line: little squares would look like handles
         case 'fence': return p('barrier', d) + p('barrier', beads(pts, 0.9).map(({p: q, u}) => {
@@ -95,6 +97,10 @@ export function barrierSvg(b: Barrier): string {
         }).join(''));
         case 'railing': return p('barrier', d) + p('barrier', beads(pts, 1).map(({p: q, u}) => seg(add(q, mul(leftOf(u), 0.05)), add(q, mul(leftOf(u), -0.05)))).join(''));
         case 'glass': return p('glass', d);
+        case 'wall': {
+            const closed = b.closed === true && b.points.length > 2, h = wallThickness(b) / 2, l = besideLine(b.points, closed, h), r = besideLine(b.points, closed, -h);
+            return `<path class="garden-wall" fill-rule="evenodd" d="${closed ? path(l, true) + path(r, true) : path([...l, ...r.toReversed()], true)}"/>`;
+        }
     }
 }
 

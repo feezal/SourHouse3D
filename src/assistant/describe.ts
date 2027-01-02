@@ -1,4 +1,6 @@
 // The house in words and numbers, for a model that cannot see it.
+import {POOL_DEPTH} from '../geom/basin.ts';
+import {wallCap, wallThickness} from '../geom/garden-walls.ts';
 import {outOfRoof} from '../geom/wall-tops.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
 import {allItemTypes, itemType, resolveParams} from '../catalog/index.ts';
@@ -23,14 +25,16 @@ import {installationOf} from '../geom/installation.ts';
 import {lineLength, pieceLengths} from '../geom/lines.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
+import {groundLevel, hasTerrain} from '../geom/terrain.ts';
 import {HEART} from '../geom/shutters.ts';
 import {isSloped, riseOf} from '../geom/slope.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
-import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
+import {isContour, isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel, windowInDormer} from '../model/doc.ts';
-import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Line, Note, Id, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, Stair, Zone, ZoneSlope} from '../model/types.ts';
+import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Landline, Line, Note, Id, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, Spot, Stair, Zone, ZoneSlope} from '../model/types.ts';
+import {hedgeText, plantingText} from './planting.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -202,7 +206,7 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs, brief = false): string
             continue;
         }
         const {outline: shape, facts} = stairLayoutOf(doc, s), b = boundsOf(shape), strip = s.preset === 'winder-ends' ? stairStrip(s) : null;
-        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}${s.handrail && s.railing !== 'none' ? ', only a handrail without bars' : ''}`);
+        out.push(`- ${refs.name('stair', s.id)} ${id(s.preset)}, first step at ${at(s)}, goes up towards ${facing(s.rotation + 180)}, width ${n(s.width)}${strip ? `, a rectangle ${n(strip.length)} long, one gets on ${strip.bottom} and off ${strip.top} (seen going up along it)` : ''}${b ? `, takes ${at({x: b.minX, y: b.minY})}–${at({x: b.maxX, y: b.maxY})}` : ''}, ${s.garden ? `garden steps (${s.garden}) from the ground at the foot to the ground at the head, height ${n(stairLayoutOf(doc, s).rise)}, ` : ''}${facts.steps} risers of ${n(facts.rise)}, treads ${finishText(s.treads)}${s.railingColor ? `, railing ${finishText(s.railingColor)}` : ''}${s.barGap ? `, bar_gap ${n(s.barGap)}` : ''}${s.handrail && s.railing !== 'none' ? ', only a handrail without bars' : ''}`);
     }
     const items = onLevel(doc.items, levelId);
     if (items.length) out.push('Things (middle, size width×depth×height, where the front looks):');
@@ -226,13 +230,22 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs, brief = false): string
     }
     const lights = Object.values(doc.roofWindows).filter(x => doc.roofs[x.roofId]?.levelId !== levelId && windowStorey(doc, x)?.level.id === levelId);
     if (lights.length) out.push('Windows in the roof over this storey, which belongs to one below:', ...lights.map(x => `- ${refs.name('roofWindow', x.id)} ${roofWindowText(doc, x, refs)}`));
-    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${isSloped(z) ? slopeText(z) : Math.abs(z.height - (ZONE_DEFAULTS[z.kind]?.height ?? 0)) > 0.005 ? ` height ${n(z.height)}` : ''} ${finishText(z.finish)}${off(z)}`);
-    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
+    for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${isSloped(z) ? slopeText(z) : Math.abs(z.height - (ZONE_DEFAULTS[z.kind]?.height ?? 0)) > 0.005 ? ` height ${n(z.height)}` : ''} ${finishText(z.finish)}${z.lie ? (z.lie === 'level' ? ', lies level' : ', follows the slope') : ''}${z.bank ? `, bank 1 : ${n(z.bank)}` : ''}${basinText(z)}${z.around ? `, deck round ${refs.name('zone', z.around.pool)}` : ''}${plantingText(doc, z.id)}${off(z)}`);
+    for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.kind === 'wall' ? ` over the ground behind it, thick ${n(wallThickness(b))}, cap ${wallCap(b)}` : ''}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${hedgeText(b)}${off(b)}`);
+    if (groundLevel(doc)?.id === levelId) out.push(...groundLines(doc, refs));
     const lines = onLevel(doc.lines, levelId);
     if (lines.length > FEW && brief) out.push(`There are ${linesText(lines)}. read_house with \`level\` lists them.`);
     else if (lines.length) out.push(LINES, ...lines.map(l => `- ${lineText(doc, l, refs)}`));
     return out.length ? out : ['Nothing on this storey yet.'];
 }
+
+/** The heights of the ground, each with its name; the ground slopes evenly between them. */
+function groundLines(doc: HomeDoc, refs: Refs): string[] {
+    const guess = (x: Spot | Landline): string => `${x.from === 'estimated' ? ' (estimated)' : ''}${off(x)}`, out = Object.values(doc.spots).map(s => `Ground-height ${refs.name('spot', s.id)} ${high({...s.at, z: s.z})}${guess(s)}`);
+    for (const l of Object.values(doc.landlines)) out.push(isContour(l) ? `${l.level && l.closed ? 'Plateau' : 'Contour'} ${refs.name('landline', l.id)} at ${n(l.points[0]!.z)}: ${l.points.map(at).join(' ')}${l.closed ? ' closed' : ''}${l.bank ? ` bank 1 : ${n(l.bank)}` : ''}${guess(l)}` : `Ground-edge ${refs.name('landline', l.id)} ${l.points.map(high).join(' ')}${l.closed ? ' closed' : ''}${guess(l)}`);
+    return out;
+}
+const high = (p: Pt & {z: number}): string => `[${n(p.x)}, ${n(p.y)}, ${n(p.z)}]`;
 
 /** A ramp in as few words as it takes. */
 export const slopeText = (z: Zone & {slope: ZoneSlope}): string => `, ramp from ${n(z.height)} up to ${n(z.slope.high)} towards ${facing(z.slope.rotation + 180)}, ${n(riseOf(z).percent)} %${z.slope.cross ? `, cross fall ${n(z.slope.cross)} %` : ''}`;
@@ -256,7 +269,14 @@ export function facing(rotation: number): string {
 
 const storeyHead = (doc: HomeDoc, l: HomeDoc['levels'][number], refs: Refs, current?: Id): string =>
     `## Storey ${refs.name('level', l.id)} ${said(l.name)}: floor at ${n(l.elevation)}, clear height ${n(l.height)}, floor ${n(l.slab)} thick${l.id === current ? ' (the one on the screen)' : ''}`;
-const houseHead = (doc: HomeDoc): string => `House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}.`;
+/** What was said of it under the water. */
+const basinText = (z: Zone): string => {
+    const b = z.basin;
+    if (!b) return z.stream ? ', a stream down the ground' : '';
+    return z.kind === 'pool' ? `, ${n(b.depth ?? POOL_DEPTH)}${b.deep && b.deep !== b.depth ? ` to ${n(b.deep)}` : ''} deep${b.entry ? `, entry ${b.entry}` : ''}${b.bench ? ', bench' : ''}${b.cover ? `, cover ${n(b.cover)}` : ''}`
+        : `, shelves [width, depth] ${(b.shelves ?? []).map(s => `[${n(s.width)}, ${n(s.depth)}]`).join(' ')}`;
+};
+const houseHead = (doc: HomeDoc): string => `House ${said(doc.name)}. North is ${n(doc.site.north)}° clockwise from the top of the plan. The ground outside lies at ${n(doc.site.groundElevation)}${hasTerrain(doc) ? ' at the house and slopes' : ''}.${!doc.asIs ? '' : doc.asIs.shows ? ' On the screen and below is the garden as it is TODAY, not the plan: a change corrects it, and the plan where that is still the same. For the new garden the person switches to "Planung".' : ' The garden as it is today is recorded; what follows is the plan.'}`;
 
 /** A chimney in a roof: how far it stands out of it, in the words of the field that sets it. */
 function aboveRoof(doc: HomeDoc, i: Item): string {

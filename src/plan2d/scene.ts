@@ -1,18 +1,24 @@
 // The document's current level as a list of drawn things, one per entity and layer. Strings, so that the view can tell
 // what changed by comparing and the export can write them out as they are.
 import {hangs} from '../geom/hanging.ts';
+import {basinLines} from '../geom/basin.ts';
 import {outlineEdges, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {lightShafts} from '../geom/shafts.ts';
 import {isSloped} from '../geom/slope.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
+import {groundAt, groundLevel} from '../geom/terrain.ts';
 import {countsAsLiving, roomFacts} from '../geom/rooms.ts';
-import {add, area as polyArea, cross, dist, lerp, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
+import {pathLine, slabsOf, stepsAlong} from '../geom/shape.ts';
+import {add, area as polyArea, cross, dist, leftOf, lerp, mul, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
-import {fmtArea, language, t} from '../i18n/index.ts';
-import {pictureCorners} from '../model/commands/index.ts';
+import {fmtArea, language, t, tx} from '../i18n/index.ts';
+import {isContour, pictureCorners} from '../model/commands/index.ts';
 import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
-import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room, RoofWindow} from '../model/types.ts';
+import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room, RoofWindow, Zone} from '../model/types.ts';
 import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {speciesById, type Species} from '../catalog/plants/species.ts';
+import {bedPlantsOf, hedgePlants, hedgeThickness, MIXED_HEDGE} from '../geom/planting.ts';
+import {speciesOf} from '../catalog/sets/garden-plants.ts';
 import {plugsOf} from '../catalog/charging.ts';
 import {inFlow, isLineShown, isShown} from '../catalog/fixed.ts';
 import {categoryOf, reachOf, signOf, type TechCategory} from '../catalog/tech.ts';
@@ -27,12 +33,14 @@ import {flowOf, neighboursOf} from '../geom/flow.ts';
 import {crowded, uprights} from '../geom/lines.ts';
 import {wetOf} from '../geom/wet.ts';
 import {runSvg, runsOfLine, wetSvg} from './runs.ts';
+import {compareSvg, type CompareOptions} from './compare.ts';
+import {arrow, contoursOf, fallsOf, hatching} from './terrain.ts';
 import {guardSvg, waysOut} from './way-out.ts';
 import {barrierSvg, isOverhead, itemSvg, linePath, lineSvg, openingSvg, stairSvg} from './symbols.ts';
 
 /** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. Lines lie over the walls: most of them run in one. */
 export const UNDER = ['zone', 'below'] as const;
-export const OVER = ['floor', 'underlay', 'heights', 'barrier', 'stair', 'item', 'wall-line', 'wall-fill', 'opening', 'line', 'overhead', 'roof', 'flow'] as const;
+export const OVER = ['floor', 'underlay', 'heights', 'barrier', 'stair', 'item', 'wall-line', 'wall-fill', 'opening', 'line', 'overhead', 'roof', 'change', 'flow'] as const;
 export type Layer = (typeof UNDER)[number] | (typeof OVER)[number];
 
 export interface PlanNode { key: string; layer: Layer; svg: string }
@@ -45,6 +53,12 @@ const CUT = 1.1;
 
 export interface SceneOptions {
     furniture: boolean;
+    /** the plants of the garden with their names */
+    plantNames?: boolean;
+    /** typed heights, and lines of the same height every so many metres */
+    terrain?: number | null;
+    /** today's garden over the planned one */
+    compare?: CompareOptions | null;
     /** the categories of building services whose devices, and whose pipes and cables, are left out */
     hiddenTech?: readonly TechCategory[];
     hiddenLines?: readonly TechCategory[];
@@ -118,9 +132,9 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     const outlines = outlinesOf(doc, levelId);
 
     /** the wash and the joints of a surface */
-    const surface = (cls: string, d: string, f: Finish, share: number, on: 'paper' | 'ground', color = finishLook(f).color): string => {
+    const surface = (cls: string, d: string, f: Finish, share: number, on: 'paper' | 'ground', color = finishLook(f).color, laid = true): string => {
         const fill = `<path class="${cls}" fill-rule="evenodd" style="fill:${o.wash(color, share, on)}" d="${d}"/>`;
-        const flat = layingOf(f), l = flat && on === 'ground' ? {...flat, id: `${flat.id}-out`, outside: true as const} : flat;
+        const flat = laid ? layingOf(f) : null, l = flat && on === 'ground' ? {...flat, id: `${flat.id}-out`, outside: true as const} : flat;
         if (!l) return fill;
         layings.set(l.id, l);
         return `${fill}<path class="laying" fill-rule="evenodd" style="fill:url(#${l.id})" d="${d}"/>`;
@@ -140,10 +154,22 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
             put('zone', `zone:${z.id}`, ghost(p('off-area', path(z.polygon)), path(z.polygon)));
             continue;
         }
+        if (z.stepping) {
+            // the lawn goes on between them; only the slabs are drawn, and the strip they lie in can be pointed at
+            const h = z.stepping.size / 2, slabs = slabsOf(z).map(({p: c, u}) => {
+                const v = leftOf(u), at = (x: number, y: number): Pt => add(c, add(mul(u, x), mul(v, y)));
+                return path(z.stepping!.round ? Array.from({length: 20}, (_, i) => at(h * Math.cos(i * Math.PI / 10), h * Math.sin(i * Math.PI / 10))) : [at(h, h), at(h, -h), at(-h, -h), at(-h, h)]);
+            }).join('');
+            put('zone', `zone:${z.id}`, `<path class="zone-hit" d="${path(z.polygon)}"/>${surface('zone paving', slabs, z.finish, GROUND.paving.share, 'ground')}`);
+            continue;
+        }
         const border = z.border ? `<path class="zone-border" style="stroke-width:${z.border.width}px" d="${path(z.polygon)}"/>` : '';
         // as long as it is made of what its kind is made of; a bed under bark or a path of clinker looks like that
+        // laid along the path, so its joints go across it wherever it turns
+        const along = z.shape?.kind === 'path' && layingOf(z.finish) ? stepsAlong(pathLine(z.shape), Math.max(0.3, layingOf(z.finish)!.h)).map(({p: c, u}) => { const o = mul(leftOf(u), (z.shape as {width: number}).width / 2); return path([add(c, o), sub(c, o)], false); }).join('') : '';
         const ramp = isSloped(z) ? rampOn(z) : null, look = GROUND[z.kind], own = z.finish.material !== ZONE_DEFAULTS[z.kind].finish.material;
-        put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color) + border + (ramp ? p('thin', ramp.arrow) : ''));
+        const plants = z.planting ? plantsIn(doc, z).map(g => `<path class="bed-plant" style="fill:${o.wash(g.species.bloom?.color ?? g.species.leaf, 45, 'ground')}" d="${g.d}"/>`).join('') : '';
+        put('zone', `zone:${z.id}`, surface(`zone ${z.kind}`, path(z.polygon), z.finish, look.share, 'ground', own || !look.color ? undefined : look.color, !along) + (along ? p('thin', along) : '') + (z.basin ? p('thin', basinLines(z).map(l => path(l, false)).join('')) : '') + plants + border + (ramp ? p('thin', ramp.arrow) : ''));
         if (ramp) texts.push({key: `ramp:${z.id}`, p: ramp.p, space: 1.4, lines: [{cls: 'note', text: ramp.text}]});
     }
 
@@ -290,8 +316,62 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         }
     }
 
+    const ground = garden && o.terrain && groundLevel(doc)?.id === levelId ? groundAt(doc) : null;
+    if (ground) {
+        const zero = level.elevation, all = contoursOf(ground, o.terrain!), few = all.length <= 8;
+        put('below', 'banks', p('bank', hatching(ground)));
+        put('below', 'contours', p('contour', all.filter(c => !c.main).flatMap(c => c.lines.map(l => seg(...l))).join('')) + p('contour main', all.filter(c => c.main).flatMap(c => c.lines.map(l => seg(...l))).join('')));
+        for (const c of all) {
+            const l = c.main || few ? c.lines.reduce((a, b) => (dist(...b) > dist(...a) ? b : a)) : null;
+            if (l && dist(...l) > 1.5) texts.push({key: `contour:${c.z.toFixed(3)}`, p: lerp(...l, 0.5), space: 1.2, lines: [{cls: 'note', text: height(c.z - zero)}]});
+        }
+        const falls = fallsOf(ground);
+        put('below', 'falls', p('fall', falls.map(arrow).join('')));
+        falls.forEach((f, i) => texts.push({key: `fall:${i}`, p: {x: f.p.x - f.dir.y * 0.35, y: f.p.y + f.dir.x * 0.35}, space: 1.2, lines: [{cls: 'slope', text: `${(Math.round(f.share * 1000) / 10).toLocaleString(language())} %`}]}));
+    }
+    if (garden && o.compare && groundLevel(doc)?.id === levelId) {
+        const c = compareSvg(doc, o.compare);
+        if (c.ground) put('below', 'earth', c.ground);
+        put('change', 'change', c.lines);
+        for (const x of c.texts) texts.push({key: `earth:${x.id}`, p: x.p, space: 3, lines: x.lines.map(text => ({cls: 'sub', text}))});
+    }
+    // what somebody typed is there also where the lines between are switched off
+    if (garden && o.terrain !== undefined && groundLevel(doc)?.id === levelId) {
+        const mark = (key: string, at: Pt, z: number, off: boolean | undefined): void => void texts.push({key, p: at, space: 2, lines: [{cls: 'note', text: `${off ? '▽' : '▼'} ${height(z - level.elevation)}`}]});
+        for (const s of Object.values(doc.spots)) {
+            put('heights', `spot:${s.id}`, p(`landspot${s.hidden ? ' off' : ''}`, seg(add(s.at, {x: -0.08, y: -0.08}), add(s.at, {x: 0.08, y: 0.08})) + seg(add(s.at, {x: -0.08, y: 0.08}), add(s.at, {x: 0.08, y: -0.08}))));
+            mark(`spot:${s.id}`, add(s.at, {x: 0, y: -0.25}), s.z, s.hidden);
+        }
+        for (const l of Object.values(doc.landlines)) {
+            put('heights', `landline:${l.id}`, p(`landline${l.hidden ? ' off' : ''}`, path(l.points, l.closed ?? false)));
+            if (isContour(l)) mark(`landline:${l.id}`, lerp(l.points[0]!, l.points[1]!, 0.5), l.points[0]!.z, l.hidden);
+            else l.points.forEach((q, i) => mark(`landline:${l.id}:${i}`, q, q.z, l.hidden));
+        }
+    }
+
     placeLabels(texts, doc, levelId, there, o.off ?? false, r?.lines ?? [], o.keep);
+    if (o.plantNames && o.furniture && garden) for (const i of onLevel(doc.items, levelId)) {
+        const s = i.hidden ? undefined : speciesOf(i);
+        if (s) texts.push({key: `plant:${i.id}`, p: {x: i.x, y: i.y}, space: Math.max(i.w, 0.9), lines: [{cls: 'note', text: i.name ?? tx(s.name)}]});
+    }
+    if (o.plantNames && garden) for (const b of onLevel(doc.barriers, levelId)) {
+        const name = b.hidden || b.kind !== 'hedge' || !b.species ? '' : b.species === MIXED_HEDGE ? t('species.mixed') : tx(speciesById(b.species)?.name ?? ''), i = Math.floor((b.points.length - 1) / 2);
+        if (name) texts.push({key: `hedge:${b.id}`, p: lerp(b.points[i]!, b.points[i + 1] ?? b.points[i]!, 0.5), space: Math.max(hedgeThickness(b), 2.5), lines: [{cls: 'note', text: `${name}, ${hedgePlants(b)}`}]});
+    }
     return {nodes, texts, dimensions, layings: [...layings.values()], ...(runs.length ? {runs} : {})};
+}
+
+/** The plants of a bed as circles, by species; kept as long as the bed is the same, for the plan is drawn with every step of a drag. */
+const beds = new WeakMap<Zone, {species: Species; d: string}[]>();
+function plantsIn(doc: HomeDoc, z: Zone): {species: Species; d: string}[] {
+    let out = beds.get(z);
+    if (!out) {
+        beds.set(z, out = bedPlantsOf(doc, z.id).map(({species, places}) => ({species, d: places.map(p => {
+            const r = Math.round((p.size * species.grown[1] * 1000) / 2) / 1000;
+            return `M${Math.round((p.x - r) * 1000) / 1000} ${Math.round(p.y * 1000) / 1000}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+        }).join('')})));
+    }
+    return out;
 }
 
 /** A hatch in the roof: two lines from the ends of its hinge to the middle of the side that opens. */
@@ -326,6 +406,9 @@ export function shapeOf(doc: HomeDoc, levelId: Id, ref: EntityRef): {d: string; 
         case 'dormerWindow': { const q = windowRect(doc, ref.id, levelId); return q ? {d: path(q)} : null; }
         case 'roofWindow': { const x = doc.roofWindows[ref.id], q = x && roofWindowRect(doc, {...x, hidden: false}, levelId); return q ? {d: path(q)} : null; }
         case 'underlay': { const u = get(doc.underlays); return u && !u.hidden ? {d: path(pictureCorners(u)), open: true} : null; }
+        // a place has no size: a ring around it, in metres, is what is marked
+        case 'spot': { const s = groundLevel(doc)?.id === levelId ? doc.spots[ref.id] : undefined; return s ? {d: `M${n(s.at.x - 0.16)} ${n(s.at.y)}a.16 .16 0 1 0 .32 0a.16 .16 0 1 0 -.32 0`} : null; }
+        case 'landline': { const l = groundLevel(doc)?.id === levelId ? doc.landlines[ref.id] : undefined; return l ? {d: path(l.points, l.closed ?? false), open: true} : null; }
         case 'dimension': { const x = get(doc.dimensions); return x ? {d: (l => seg(l.a, l.b))(dimensionLine(x)), open: true} : null; }
     }
 }

@@ -9,6 +9,8 @@ export interface MeshData {
     /** texture coordinates in METRES along the surface, so a material's real-world scale just works */
     uvs: Float32Array;
     indices: Uint32Array;
+    /** leaves: two for each vertex, how much light comes there and how young the leaf is (catalog/plants) */
+    tint?: Float32Array;
 }
 
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -59,6 +61,11 @@ export class MeshBuilder {
         this.n.push(n[0], n[1], n[2]);
         this.t.push(u, v);
         return this.p.length / 3 - 1;
+    }
+
+    /** Gives the vertices from `from` on another place in the texture. */
+    texture(from: number, at: (p: V3) => readonly [number, number]): void {
+        for (let k = from; k < this.vertexCount; k++) [this.t[2 * k], this.t[2 * k + 1]] = at([this.p[3 * k]!, this.p[3 * k + 1]!, this.p[3 * k + 2]!]);
     }
 
     /** Counter-clockwise from outside. */

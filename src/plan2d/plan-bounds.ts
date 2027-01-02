@@ -1,6 +1,7 @@
 import {isLineShown, isShown} from '../catalog/fixed.ts';
 import type {TechCategory} from '../catalog/tech.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
+import {hedgeThickness} from '../geom/planting.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {levelOf, onLevel} from '../model/doc.ts';
@@ -41,7 +42,7 @@ export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof
         ...onLevel(doc.zones, levelId).filter(z => off || !z.hidden).flatMap(z => z.polygon),
         ...onLevel(doc.roofs, levelId).filter(r => ground.has(r.id) && !r.hidden).flatMap(r => r.footprint),
         // a hedge is wider than its line
-        ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
+        ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => { const r = x.kind === 'hedge' && x.species ? hedgeThickness(x) / 2 : 0.3; return x.points.flatMap(p => [{x: p.x - r, y: p.y - r}, {x: p.x + r, y: p.y + r}]); }),
         ...onLevel(doc.lines, levelId).filter(l => (off || !l.hidden) && isLineShown(l, hiddenLines)).flatMap(l => l.points),
         ...onLevel(doc.items, levelId).filter(i => (off || !i.hidden) && isShown(i, furniture, undefined, hiddenTech)).flatMap(i => itemRect(i)),
     ]);

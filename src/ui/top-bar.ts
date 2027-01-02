@@ -27,7 +27,7 @@ function textWidth(text: string): number {
 
 const FILE_ICONS: Record<string, string> = {
     'file.new': 'plus', 'file.open': 'folder', 'file.projects': 'house', 'file.save': 'download', 'file.saveAs': 'download', 'file.duplicate': 'copy',
-    'file.demo': 'house', 'file.share': 'share', 'file.import.sh3d': 'folder', 'file.export.feezal': 'cube', 'file.export.glb': 'cube', 'file.export.svg': 'plan', 'file.export.png': 'plan',
+    'file.demo': 'house', 'file.share': 'share', 'file.import.sh3d': 'folder', 'file.export.feezal': 'cube', 'file.export.glb': 'cube', 'file.export.svg': 'plan', 'file.export.png': 'plan', 'file.print.quantities': 'list',
 };
 
 type Menu = 'view' | 'share' | 'more' | null;

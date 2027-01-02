@@ -120,7 +120,8 @@ export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: P
             else if (kind !== 'opening') copy.along = r4((copy.along as number) + (copy.width as number) + 0.3);
             if (!now) out.push({kind, id});
         } else {
-            copy.levelId = levelId;
+            // there is one ground, whatever storey one looks at
+            if (kind !== 'spot' && kind !== 'landline') copy.levelId = levelId;
             // copied without its thing the end is free: at the old one it would jump back to it
             if (kind === 'line') rehang(copy as unknown as Line, was => ids.get(was));
             out.push({kind, id});
@@ -284,6 +285,12 @@ function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void 
                 e.points = e.points.map((p, i) => ((i === 0 && from) || (i === last && to) ? p : {...roundPt(c.point(p)), z: p.z}));
                 break;
             }
+            case 'spot':
+                if (draft.spots[id]) draft.spots[id].at = roundPt(c.point(draft.spots[id].at));
+                break;
+            case 'landline':
+                if (draft.landlines[id]) draft.landlines[id].points = draft.landlines[id].points.map(p => ({...roundPt(c.point(p)), z: p.z}));
+                break;
             case 'dimension': {
                 const e = draft.dimensions[id];
                 if (!e) break;
@@ -364,6 +371,8 @@ export function pointsOf(doc: HomeDoc, ref: EntityRef): Pt[] {
         case 'zone': return doc.zones[ref.id]?.polygon ?? [];
         case 'barrier': return doc.barriers[ref.id]?.points ?? [];
         case 'line': return doc.lines[ref.id]?.points ?? [];
+        case 'spot': return doc.spots[ref.id] ? [doc.spots[ref.id]!.at] : [];
+        case 'landline': return doc.landlines[ref.id]?.points ?? [];
         case 'dimension': return doc.dimensions[ref.id] ? [doc.dimensions[ref.id]!.a, doc.dimensions[ref.id]!.b] : [];
         case 'stair': {
             // a folding one is where its hatch is, folded out or not

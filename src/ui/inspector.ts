@@ -1,9 +1,15 @@
 // The inspector: what is selected, with its measures as fields (the same list the views show as clickable dimensions),
 // its options and its finishes. With nothing selected it shows the storey and its rooms.
+import {basinOf} from '../geom/basin.ts';
+import {isWater} from '../geom/zone-rings.ts';
+import {quantities} from '../geom/quantities.ts';
+import {zoneSettings, zoneShape} from '../geom/outside.ts';
+import {bedPlantsOf} from '../geom/planting.ts';
+import {isPlantable} from '../model/commands/planting.ts';
 import {connect, freePorts} from '../tools/connect.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
 import {baseOnRoof} from '../geom/roofline.ts';
-import {css, html, nothing} from 'lit';
+import {css, html, nothing, svg} from 'lit';
 import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
 import {PLUGGED, chargerOf, plugsOf} from '../catalog/charging.ts';
@@ -17,9 +23,14 @@ import {deckOf} from '../geom/terraces.ts';
 import {putDoor} from './terrace-actions.ts';
 import {type WindowPlace, doorRoom, dormerFace, dormerPlaces, dormerWindows, heartRoom, shuttersFit, windowSuffix} from '../geom/dormer-windows.ts';
 import {dormerFrame, hasDoor, roofWindowFrame} from '../geom/roof.ts';
-import {roomFacts, storeyArea} from '../geom/rooms.ts';
+import {offLine} from '../geom/garden-walls.ts';
+import {heldBy, visibleOf, wallProfile} from '../geom/wall-profile.ts';
+import {groundAt, groundLevel} from '../geom/terrain.ts';
+import {nodesOf, outlineOf, putNodes} from '../geom/shape.ts';
+import {levelRooms, roomFacts, storeyArea} from '../geom/rooms.ts';
 import {zoneArea} from '../geom/slope.ts';
-import {add, area, leftOf, mul, pointInPolygon, roundPt} from '../geom/vec.ts';
+import {add, area, dist, leftOf, mul, nearestOnSegment, pointInPolygon, roundPt} from '../geom/vec.ts';
+import {LAYER_NAMES, layersOf} from '../geom/layers.ts';
 import {fmtArea, fmtLength, language, t, tx} from '../i18n/index.ts';
 import {materialDef} from '../materials/index.ts';
 import type {MaterialUse} from '../materials/types.ts';
@@ -28,7 +39,7 @@ import {ROOF_HATCH_SIZES, WINDOW_SIZES} from '../tools/onroof.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, atThing, axisAt, axisLength, dormerAtTerrace, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, putDormerWindows, railingFromModel, remove, roofAsRamp, wallsToTheRoof, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, spreadWindows, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {holdEdges, FALL, setFall, ALIGN_EDGES, atThing, axisAt, axisLength, dormerAtTerrace, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, putDormerWindows, railingFromModel, remove, roofAsRamp, wallsToTheRoof, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, spreadWindows, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
 import {CATEGORIES, MEDIUM_NAMES, categoryOf, lineKindName, type PortPlace} from '../catalog/tech.ts';
 import {gatesOf, neighboursOf} from '../geom/flow.ts';
 import {wetOf} from '../geom/wet.ts';
@@ -46,11 +57,11 @@ import {slideBlock} from '../geom/slide-room.ts';
 import {slideOf} from '../geom/sliding.ts';
 import {HEART, heartOf, hingedShutters} from '../geom/shutters.ts';
 import {atHatch, clearOf, foldOf, HATCHES, hatchOf, hatchPlace, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
-import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
+import {betterSteps, betterStepsFor, stairFactsOf, stairLayoutOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel, windowInDormer} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {Barrier, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, Id, Item, Line, Opening, Roof, RoofWindow, Room, Shutter, Stair, Underlay, Wall, Zone} from '../model/types.ts';
+import type {Barrier, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, Id, Item, Layer, Line, Opening, Roof, RoofWindow, Room, Shutter, Stair, Underlay, Wall, Zone} from '../model/types.ts';
 import {ShElement, controls, dismissable, getPrefs, rememberFinish, sameFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
@@ -87,6 +98,14 @@ const ROOFS = ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'] 
 
 /** the reach of a sprinkler stands among what it is set to */
 const SPRAYED = ['reach', 'sector', 'spray-length', 'spray-width'];
+
+/** The grains of a layer that is cut open, in rows, so that one tells grit from crushed stone without reading. */
+function speckles(what: Layer['what'], y: number, h: number): unknown {
+    const r = {slab: 0, grit: 0.9, gravel: 1.9, ballast: 2.8, topsoil: 0.6}[what], every = r * 3.1;
+    if (!r) return nothing;
+    const at = Array.from({length: Math.floor((h - r) / every)}, (_, j) => Array.from({length: Math.floor(56 / every)}, (_, i) => [(i + (j % 2 ? 0.95 : 0.45)) * every, y + (j + 0.6) * every] as const)).flat().filter(([x]) => x < 55);
+    return svg`<path class="grain" d=${at.map(([a, b]) => `M${(a - r).toFixed(1)} ${b.toFixed(1)}l${r} ${-r}l${r} ${(r * 0.8).toFixed(1)}l${-r * 0.7} ${r}z`).join('')}></path>`;
+}
 
 export class Inspector extends ShElement {
     static override properties = {picking: {state: true}, renaming: {state: true}};
@@ -166,6 +185,13 @@ export class Inspector extends ShElement {
         .forms button[aria-checked='true'] { background: var(--sh-primary-soft); border-color: var(--sh-primary); }
         .formname { text-align: center; color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
         section[data-section='form'] { padding-top: var(--sh-space-1); }
+        .cut { display: flex; gap: var(--sh-space-3); align-items: center; padding: var(--sh-space-1) var(--sh-space-2); }
+        .cut > div { flex: 1; min-width: 0; display: grid; gap: var(--sh-space-1); }
+        .cut svg { flex: none; border: 1px solid var(--sh-border-strong); border-radius: var(--sh-radius-sm); }
+        .lay { fill: var(--sh-surface-sub); stroke: var(--sh-border-strong); stroke-width: 0.6; }
+        .lay.slab { fill: var(--sh-text-muted); }
+        .lay.topsoil { fill: var(--sh-active); }
+        .grain { fill: var(--sh-text-muted); opacity: 0.55; }
         .fact { display: flex; justify-content: space-between; padding: 0 var(--sh-space-2); min-height: 24px; align-items: center; }
         .fact span:first-child { color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
         .fact .num { white-space: nowrap; padding-left: var(--sh-space-2); }
@@ -219,11 +245,12 @@ export class Inspector extends ShElement {
         this.picking = null;
         this.renaming = false;
     }
-    #fixed = false;
+    #fixed = '';
     protected override changed(e: string): void {
         // of the settings only the lock is of interest here
-        if (e === 'settings' && this.#fixed === (this.editor.lock === 'all')) return;
-        this.#fixed = this.editor.lock === 'all';
+        const fixed = this.editor.looksBack ? 'today' : this.editor.lock === 'all' ? 'locked' : '';
+        if (e === 'settings' && this.#fixed === fixed) return;
+        this.#fixed = fixed;
         if (e === 'store:selection' || e === 'store:level') {
             this.#closePicker();
             // the slider went away under the hand and will never say that it was let go
@@ -303,7 +330,7 @@ export class Inspector extends ShElement {
     #measure(ref: EntityRef, m: Measure, all: readonly Measure[], decimals: number, name?: string): TemplateResult {
         // the measure is looked up again in the draft: its `set` belongs to the document it was read from
         return this.#num(name ?? this.#measureLabel(ref, m, all), m.value, m.unit, (d, v) => measuresOf(d, ref).find(x => x.id === m.id)?.set(d, v),
-            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || m.id.startsWith('z-') || ['sill', 'base', 'base-b'].includes(m.id) || (ref.kind === 'zone' && (m.id === 'height' || m.id === 'high')) ? undefined : 0.01, decimals} : {}),
+            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || m.signed || ['sill', 'base', 'base-b'].includes(m.id) || (ref.kind === 'zone' && (m.id === 'height' || m.id === 'high')) ? undefined : 0.01, decimals} : {}),
                 // the views light the chip of the measure the pointer is on
                 hover: {...ref, part: `measure:${m.id}`},
                 // a measure that does not fit is taken as far as it goes: say so, briefly
@@ -715,6 +742,7 @@ export class Inspector extends ShElement {
     }
     #stair(s: Stair, ref: EntityRef): TemplateResult {
         if (isFolding(s)) return this.#foldingStair(s, ref);
+        if (s.garden) return this.#gardenSteps(s, ref);
         const get = (d: HomeDoc) => d.stairs[s.id]!;
         const doc = this.editor.store.doc, lang = language(), row = this.#rows(ref);
         const facts = stairFactsOf(doc, s), better = betterSteps(doc, s), strip = stairStrip(s);
@@ -808,7 +836,7 @@ export class Inspector extends ShElement {
 
     /** The ready-made sizes of a piece: a few as chips, many as one choice per dimension (a shelf comes in 34). */
     #sizes(it: Item, sizes: NonNullable<ItemType['sizes']>): TemplateResult {
-        const get = (d: HomeDoc) => d.items[it.id]!, head = t(itemType(it.type)?.kinds ? 'ui.insp.kinds' : 'ui.insp.sizes');
+        const get = (d: HomeDoc) => d.items[it.id]!, head = t(itemType(it.type)?.kinds && !itemType(it.type)?.stages ? 'ui.insp.kinds' : 'ui.insp.sizes');
         const cm = (v: number) => Math.round(v * 100);
         const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
         const take = (s: (typeof sizes)[number]) => this.#apply(head, d => {
@@ -871,7 +899,7 @@ export class Inspector extends ShElement {
             ${this.#hangs(it)}${this.#connect(it)}
             ${type?.display ? html`<section data-section="screen">${row('light')}</section>` : nothing}
             ${type?.frames ? html`<sh-own-picture .editor=${this.editor} .item=${it.id}></sh-own-picture>` : nothing}
-            ${type && sizesFor(type, params).length ? this.#sizes(it, sizesFor(type, params)) : nothing}
+            ${type?.stages ? this.#sizes(it, type.stages(params)) : type && sizesFor(type, params).length ? this.#sizes(it, sizesFor(type, params)) : nothing}
             ${type?.grid ? html`<section data-section="grid"><h4>${t('ui.grid')}</h4><sh-grid-editor .editor=${this.editor} .item=${it.id}></sh-grid-editor></section>` : nothing}
             ${this.#measures(ref, SPRAYED, outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
@@ -1005,10 +1033,13 @@ export class Inspector extends ShElement {
 
     #zone(z: Zone, ref: EntityRef): TemplateResult {
         const p = z.polygon, side = (i: number) => ({x: p[(i + 1) % 4]!.x - p[i]!.x, y: p[(i + 1) % 4]!.y - p[i]!.y});
-        const rect = p.length === 4 && [0, 1, 2, 3].every(i => Math.abs(side(i).x * side((i + 1) % 4).x + side(i).y * side((i + 1) % 4).y) < 1e-3);
+        const rect = p.length === 4 && !z.shape && [0, 1, 2, 3].every(i => Math.abs(side(i).x * side((i + 1) % 4).x + side(i).y * side((i + 1) % 4).y) < 1e-3);
         return html`
-            <section><div class="fact"><span>${t('ui.insp.area')}</span><span class="num" data-field="area">${fmtArea(zoneArea(z))}</span></div>${this.#rows(ref)('slope')}
+            <section><div class="fact"><span>${t('ui.insp.area')}</span><span class="num" data-field="area">${fmtArea(zoneArea(z))}</span></div>${this.#rows(ref)('slope')}${this.#rows(ref)('lie')}${this.#rows(ref)('bank')}${this.#rows(ref)('fall')}
+                ${z.kind === 'paving' && !z.slope && this.#rows(ref)('fall') !== nothing ? html`<button class="btn outline" data-field="fall-away" ?disabled=${z.locked === true} @click=${() => this.#apply(t('ui.insp.fall'), d => setFall(d, z.id, FALL))}>${t('ui.insp.fall.away')}</button>` : nothing}
                 ${z.slope ? html`<div class="pair long">${(['ramp.turn', 'ramp.across'] as const).map(x => html`<button class="btn outline" data-field=${x} ?disabled=${z.locked === true} @click=${() => this.editor.run(x)}>${t(x)}</button>`)}</div>` : nothing}</section>
+            <section data-section="form">${(['raised', 'edging', 'edge-width', 'edge-height', 'path-ends', 'stepping', 'step-size', 'step-every', 'step-round'] as const).map(x => this.#rows(ref)(x))}${this.#bends(z, ref)}</section>
+            ${this.#basin(z, ref)}${this.#banks(ref)}
             ${this.#measures(ref, [], {
                 edges: true,
                 // a rectangle has a width and a depth, once; any other outline its sides by number
@@ -1018,9 +1049,50 @@ export class Inspector extends ShElement {
                     return i === undefined ? undefined : rect ? t(i === '0' ? 'ui.insp.width' : 'ui.insp.depth') : t('ui.insp.edge', {n: Number(i) + 1});
                 },
             })}
+            ${this.#planting(z, ref)}${this.#layers(z)}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${this.#rows(ref)('finish', {name: t(z.kind === 'meadow' || z.kind === 'soil' ? 'ui.insp.surface' : `ui.kind.${z.kind}`)})}${this.#rows(ref)('sides')}
+                ${this.#rows(ref)('finish', {name: t(z.kind === 'meadow' || z.kind === 'soil' ? 'ui.insp.surface' : `ui.kind.${z.kind}`)})}${this.#rows(ref)('sides')}${this.#rows(ref)('border')}${this.#rows(ref)('basin')}
             </section>`;
+    }
+
+    /** What a pond or a pool is like under the water, what that holds, and the deck round it. */
+    #basin(z: Zone, ref: EntityRef): TemplateResult | typeof nothing {
+        const row = this.#rows(ref), sides = z.around ? [...z.polygon.keys()] : [];
+        if (z.around) return html`<section data-section="surround"><h4>${t('ui.insp.surround')}</h4>${row('deck-width')}${sides.map(i => row(`deck-width-${i}`))}</section>`;
+        if (!isWater(z)) return nothing;
+        const {doc} = this.editor.store, set = zoneSettings(doc, z.levelId).get(z.id), form = z.basin && set ? basinOf(z, zoneShape(z, set)) : null, sheet = z.kind === 'water' ? quantities(doc, {only: new Set([z.id])}).rows.find(r => r.unit === 'm²' && r.size) : undefined;
+        const fact = (id: string, label: string, value: string): TemplateResult => html`<div class="fact"><span>${t(label)}</span><span class="num" data-field=${id}>${value}</span></div>`, volume = (v: number): string => `${v.toLocaleString(language(), {minimumFractionDigits: 1, maximumFractionDigits: 1})} m³`;
+        return html`<section data-section="basin"><h4>${t(z.kind === 'pool' ? 'ui.insp.basin.pool' : 'ui.insp.basin')}</h4>
+            ${(['basin-on', 'basin-depth', 'basin-deep', 'basin-entry', 'basin-at', 'basin-bench', 'basin-cover'] as const).map(x => row(x))}${(z.basin?.shelves ?? []).map((_, i) => html`${row(`shelf-${i}-width`)}${row(`shelf-${i}-depth`)}`)}
+            ${form ? html`${fact('basin-volume', 'ui.insp.basin.volume', volume(form.volume))}${z.kind === 'water' ? fact('basin-deepest', 'ui.insp.basin.deepest', fmtLength(form.deepest)) : nothing}
+                ${sheet ? fact('basin-liner', 'ui.insp.basin.liner', `${fmtArea(sheet.amount)}`) : fact('basin-liner', 'ui.insp.basin.lined', fmtArea(form.lined))}` : nothing}
+            ${form?.left.length ? html`<p class="muted" data-field="basin-left">${t('ui.insp.basin.left')}</p>` : nothing}
+            ${row('surround')}</section>`;
+    }
+
+    /** What a paved or gravelled area is built of, cut open: each layer as thick as it is when it lies there. */
+    #layers(z: Zone): TemplateResult | typeof nothing {
+        const layers = layersOf(z), all = layers.reduce((m, l) => m + l.thickness, 0), {doc} = this.editor.store;
+        if (!layers.length || !(z.kind === 'paving' || z.kind === 'gravel' || z.kind === 'deck') || groundLevel(doc)?.id !== z.levelId) return nothing;
+        const H = 92, k = H / Math.max(all, 0.01), at = (i: number): number => layers.slice(0, i).reduce((m, l) => m + l.thickness * k, 0);
+        return html`<section data-section="layers"><h4>${t('ui.insp.layers')}</h4>
+            ${z.kind === 'deck' ? nothing : this.#select(t('ui.insp.use'), z.use ?? 'walk', (['walk', 'drive'] as const).map(u => [u, t(`ui.insp.use.${u}`)] as const), (d, u) => { const x = d.zones[z.id]!; if (u === 'drive') x.use = 'drive'; else delete x.use; delete x.layers; }, 'use')}
+            <div class="cut"><svg viewBox="0 0 56 ${H}" width="56" height=${H} aria-hidden="true">${layers.map((l, i) => svg`<rect class="lay ${l.what}" x="0" width="56" y=${at(i)} height=${Math.max(1, l.thickness * k)}></rect>${speckles(l.what, at(i), l.thickness * k)}`)}</svg>
+                <div>${layers.map((l, i) => this.#num(tx(LAYER_NAMES[l.what]), l.thickness, 'm', (d, v) => { const x = d.zones[z.id]!; x.layers = layersOf(x).map((o, n) => (n === i ? {what: o.what, thickness: v} : {...o})); }, {id: `layer-${l.what}`, min: 0, max: 2, step: 0.01, decimals: 3}))}</div></div>
+            <div class="fact"><span>${t('ui.insp.layers.total')}</span><span class="num" data-field="layers-total">${fmtLength(all)}</span></div>
+            ${z.layers ? html`<button class="btn outline" data-field="layers-usual" ?disabled=${z.locked === true} @click=${() => this.#apply(t('ui.insp.layers.usual'), d => void delete d.zones[z.id]!.layers)}>${t('ui.insp.layers.usual')}</button>` : nothing}
+        </section>`;
+    }
+
+    /** What stands in a bed, each species with its number and its share. */
+    #planting(z: Zone, ref: EntityRef): TemplateResult | typeof nothing {
+        if (!isPlantable(z)) return nothing;
+        const row = this.#rows(ref), total = bedPlantsOf(this.editor.store.doc, z.id).reduce((n, g) => n + g.count, 0);
+        return html`<section data-section="planting"><h4>${t('ui.insp.planting')}</h4>
+            ${row('planting')}${(z.planting ?? []).map(p => row(`plant-${p.species}`))}${row('plant-add')}
+            ${total ? html`<div class="fact"><span>${t('ui.insp.planting.total')}</span><span class="num" data-field="planting-total">${total.toLocaleString(language())}</span></div>
+                <button class="btn outline" data-field="planting.resolve" ?disabled=${z.locked === true} @click=${() => this.editor.run('planting.resolve')}>${t('planting.resolve')}</button>` : nothing}
+        </section>`;
     }
 
     #dormer(x: Dormer, ref: EntityRef): TemplateResult {
@@ -1090,6 +1162,31 @@ export class Inspector extends ShElement {
                 <span class="num" data-field="bar-gap-real">${near(least, most) ? nothing : `${fmtLength(least, 3)} – `}${fmtLength(most, 3)}</span></div>` : nothing}
             ${child && most > BAR_GAP.child + 5e-4 ? html`<div class="hint" data-hint="bar-gap"><i class="dot"></i>${t('ui.insp.barGap.child')}</div>` : nothing}`;
     }
+    /** a height of the ground: the number first, and whether somebody measured it */
+    #height(ref: EntityRef): TemplateResult {
+        const row = this.#rows(ref);
+        return html`${this.#measures(ref)}<section data-section="form">${row('level')}${row('bank')}${row('from')}</section>${this.#banks(ref)}`;
+    }
+    /** How large the banks around a level area are, and what is odd about them. */
+    #banks(ref: EntityRef): TemplateResult | typeof nothing {
+        const {doc} = this.editor.store, f = groundAt(doc)?.pads.get(ref.id), all = f?.banks.flat() ?? [];
+        if (!f || !all.length) return nothing;
+        const high = Math.max(...all.map(b => Math.abs(b.fall))), wide = Math.max(...all.map(b => dist(b.edge, b.foot))), rings = levelRooms(doc, groundLevel(doc)!.id).exteriors;
+        if (high < 0.05) return nothing;
+        // beside the house a terrace always has a bank that begins at the wall: only one that comes from further off is worth a word
+        const house = all.some(b => rings.some(r => pointInPolygon(b.foot, r) && r.every((c, i) => nearestOnSegment(b.edge, c, r[(i + 1) % r.length]!).d > 0.5)));
+        const over = Object.values(doc.zones).find(z => z.id !== ref.id && z.levelId === groundLevel(doc)!.id && !z.hidden && z.kind !== 'lawn' && z.kind !== 'meadow' && all.some(b => Math.abs(b.fall) > 0.1 && pointInPolygon(b.foot, z.polygon)));
+        const hints = [f.pad.n < 1 ? t('ui.insp.bank.steep') : '', house ? t('ui.insp.bank.house') : '', over ? t('ui.insp.bank.over', {name: titleOf(doc, {kind: 'zone', id: over.id}).name}) : ''].filter(Boolean);
+        return html`<section data-section="banks"><div class="fact"><span>${t('ui.insp.bank.size')}</span><span class="num" data-field="bank-size">${t('ui.insp.bank.sizes', {h: fmtLength(high), w: fmtLength(wide)})}</span></div>
+            <button class="btn outline" data-field="hold" @click=${() => this.#hold(ref)}><sh-icon name="garden-wall" size="16"></sh-icon>${t('ui.insp.hold')}</button>
+            ${hints.map(x => html`<div class="hint" data-hint="bank"><i class="dot"></i>${x}</div>`)}</section>`;
+    }
+    /** Walls at all its edges where earth would slide. */
+    #hold(ref: EntityRef): void {
+        let made: string[] = [];
+        this.#apply(t('ui.insp.hold'), d => { made = holdEdges(d, ref.id); });
+        if (made.length) this.editor.store.select(made.map(id => ({kind: 'barrier' as const, id})));
+    }
     #line(l: Line, ref: EntityRef): TemplateResult {
         const row = this.#rows(ref), {doc} = this.editor.store, total = lineLength(l), last = l.points.length - 1;
         // one row for a level run, and none for what lies on the ground
@@ -1119,8 +1216,9 @@ export class Inspector extends ShElement {
         const total = x.points.reduce((s, q, i) => (i > 0 || x.closed ? s + Math.hypot(q.x - x.points.at(i - 1)!.x, q.y - x.points.at(i - 1)!.y) : s), 0);
         return html`
             <section data-section="form">
-                ${row('kind')}${row('style')}${row('bar-gap')}${bars ? this.#gapNotes(x.barGap, barrierGaps(x), bars !== 'pickets') : nothing}
+                ${row('kind')}${row('species')}${row('cut')}${row('style')}${row('thickness')}${row('plants')}${row('per-metre')}${row('batter')}${row('top')}${row('cap')}${row('bar-gap')}${bars ? this.#gapNotes(x.barGap, barrierGaps(x), bars !== 'pickets') : nothing}${this.#bends(x, ref)}
             </section>
+            ${x.kind === 'wall' ? this.#wallFacts(x) : nothing}
             ${this.#measures(ref, [], {
                 edges: true,
                 name: m => {
@@ -1130,7 +1228,45 @@ export class Inspector extends ShElement {
                 after: x.points.length > 2 ? html`<div class="fact"><span>${t('ui.insp.total')}</span><span class="num" data-field="total">${fmtLength(total, decimalsOf(total))}</span></div>` : nothing,
             })}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${row('finish')}</section>`;
+                ${row('finish')}${row('cap-finish')}</section>`;
+    }
+    /** All corners round, or sharp again; each one alone has its radius among the measures, and a double click on it does the same. */
+    #bends(e: Zone | Barrier, ref: EntityRef): TemplateResult | typeof nothing {
+        const closed = 'polygon' in e || e.closed === true, nodes = nodesOf(e), inner = nodes.length - (closed && e.shape?.kind !== 'path' ? 0 : 2), round = nodes.some(n => n.radius);
+        if (inner < 1) return nothing;
+        const turn = (): void => this.#apply(t(round ? 'ui.insp.round.none' : 'ui.insp.round'), d => {
+            const x = (ref.kind === 'zone' ? d.zones[ref.id] : d.barriers[ref.id])!;
+            putNodes(x, nodesOf(x).map(({radius, ...n}) => (round ? n : {...n, radius: radius ?? 1})));
+        });
+        return html`<button class="btn outline" data-field="round" ?disabled=${e.locked === true} @click=${turn}>${t(round ? 'ui.insp.round.none' : 'ui.insp.round')}</button>
+            ${e.shape && outlineOf(e.shape, closed).eased ? html`<div class="hint" data-hint="eased"><i class="dot"></i>${t('ui.insp.eased')}</div>` : nothing}`;
+    }
+    /** What a garden wall holds, and what one has to clear before building it. */
+    #wallFacts(b: Barrier): TemplateResult {
+        const {doc} = this.editor.store, runs = wallProfile(doc, b), held = heldBy(runs), [low, high] = visibleOf(runs), deep = held + b.height;
+        const guarded = Object.values(doc.barriers).some(o => o.id !== b.id && !o.hidden && o.levelId === b.levelId && o.kind !== 'wall' && o.height >= 0.8 && b.points.some(p => offLine(p, o.points, o.closed === true) < 0.8));
+        const hints = [deep >= 1 && held > 0.3 ? t('ui.insp.wall.static') : '', held >= 1 && b.height < 0.8 && !guarded ? t('ui.insp.wall.fall') : ''].filter(Boolean);
+        return html`<section data-section="wall"><div class="fact"><span>${t('ui.insp.wall.seen')}</span><span class="num" data-field="seen">${high - low < 0.02 ? fmtLength(high) : `${fmtLength(low)} – ${fmtLength(high)}`}</span></div>
+            ${held > 0.05 ? html`<div class="fact"><span>${t('ui.insp.wall.holds')}</span><span class="num" data-field="holds">${fmtLength(held)}</span></div>` : nothing}
+            ${hints.map(x => html`<div class="hint" data-hint="wall"><i class="dot"></i>${x}</div>`)}</section>`;
+    }
+    /** Steps in the garden: their height is the ground's business, their number may be typed. */
+    #gardenSteps(s: Stair, ref: EntityRef): TemplateResult {
+        const {doc} = this.editor.store, row = this.#rows(ref), {facts, rise} = stairLayoutOf(doc, s), cm = (v: number) => `${(v * 100).toLocaleString(language(), {minimumFractionDigits: 1, maximumFractionDigits: 1})} cm`;
+        const get = (d: HomeDoc) => d.stairs[s.id]!;
+        return html`
+            <section data-section="form">${row('garden')}${row('cheeks')}${row('railing')}${row('railing-kind')}</section>
+            <section data-section="facts" class="facts ${facts.rating}">
+                ${this.#num(t('ui.insp.steps'), facts.steps, '', (d, v) => void (get(d).steps = Math.round(v)), {min: 1, max: 200, step: 1, id: 'steps', count: true})}
+                ${s.steps ? html`<button class="btn outline" data-field="steps-auto" ?disabled=${s.locked === true} @click=${() => this.#apply(t('ui.insp.steps'), d => void delete get(d).steps)}>${t('ui.insp.garden.auto')}</button>` : nothing}
+                <div class="fact"><span>${t('ui.insp.garden.rise')}</span><span class="num" data-field="rise-all">${fmtLength(rise)}</span></div>
+                <div class="fact"><span>${t('ui.insp.stair.rise')}</span><span class="num">${cm(facts.rise)}</span></div>
+                <div class="fact"><span>${t('ui.insp.stair.going')}</span><span class="num">${cm(facts.going)}</span></div>
+                <div class="fact"><span>${t('ui.insp.stair.rule')}</span><span class="num"><i class="dot ${facts.hints.includes('outside') ? 'warn' : ''}"></i>${cm(facts.rule)}</span></div>
+                ${facts.hints.map(h => html`<div class="hint" data-hint="steps"><i class="dot"></i>${tx(stairHintText[h])}</div>`)}
+            </section>
+            ${this.#measures(ref, ['steps', 'rise'])}
+            <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>${row('treads')}${row('risers')}${row('structure')}</section>`;
     }
 
     #underlay(u: Underlay, ref: EntityRef): TemplateResult {
@@ -1263,7 +1399,7 @@ export class Inspector extends ShElement {
             .map(r => ({r, a: area(r.footprint), on: r.levelId === level.id ? null : levelOf(doc, r.levelId)})).sort((a, b) => b.a - a.a);
         return html`
             <header><sh-icon class="big" name="layers" size="24"></sh-icon><div class="kind"><small>${t('ui.insp.storey')}</small><b>${level.name}</b></div></header>
-            ${fixed ? html`<div class="fixed"><sh-icon name="lock" size="16"></sh-icon><span>${t('lock.refused.all')}</span><button class="btn outline" id="unlock" @click=${() => this.editor.setLock('off')}>${t('lock.open')}</button></div>` : nothing}
+            ${fixed ? html`<div class="fixed"><sh-icon name="lock" size="16"></sh-icon><span>${t(this.editor.looksBack ? 'asis.refused' : 'lock.refused.all')}</span><button class="btn outline" id="unlock" @click=${() => this.editor.setLock('off')}>${t(this.editor.looksBack ? 'asis.correct' : 'lock.open')}</button></div>` : nothing}
             <div class="scroll"><div class="all" ?inert=${fixed}>
                 <section>
                     ${this.#num(t('ui.level.height'), level.height, 'm', (d, v) => setLevelHeight(d, level.id, v), {min: 1.5, max: 6, id: 'level-height'})}
@@ -1316,7 +1452,7 @@ export class Inspector extends ShElement {
         const body = ref.kind === 'wall' ? this.#wall(e as Wall, ref) : ref.kind === 'opening' ? this.#opening(e as Opening, ref) : ref.kind === 'room' ? this.#room(e as Room, ref)
             : ref.kind === 'roof' ? this.#roof(e as Roof, ref) : ref.kind === 'stair' ? this.#stair(e as Stair, ref) : ref.kind === 'item' ? this.#item(e as Item, ref)
             : ref.kind === 'zone' ? this.#zone(e as Zone, ref) : ref.kind === 'dormer' ? this.#dormer(e as Dormer, ref) : ref.kind === 'dormerWindow' ? this.#windowAlone(ref) : ref.kind === 'roofWindow' ? this.#roofWindow(e as RoofWindow, ref) : ref.kind === 'barrier' ? this.#barrier(e as Barrier, ref)
-            : ref.kind === 'underlay' ? this.#underlay(e as Underlay, ref) : ref.kind === 'line' ? this.#line(e as Line, ref) : this.#measures(ref);
+            : ref.kind === 'underlay' ? this.#underlay(e as Underlay, ref) : ref.kind === 'line' ? this.#line(e as Line, ref) : ref.kind === 'spot' || ref.kind === 'landline' ? this.#height(ref) : this.#measures(ref);
         const rename = (ev: Event) => {
             const v = (ev.target as HTMLInputElement).value.trim();
             this.#apply(t('ui.insp.name'), d => {

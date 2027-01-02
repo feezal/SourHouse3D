@@ -2,6 +2,51 @@
 
 What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
 
+## 1.0.0-beta.2 (2027-01-02)
+
+- **The assistant reads less before each word:** operations it seldom needs (pipes and cables, attic stairs, the look of a stair, copying from another house) it looks up when it needs them. Every conversation gets a little cheaper, and there is
+  room for what it will learn about the garden. Your own AI program finds them the same way.
+- **Trees and shrubs by species.** 55 kinds that grow in German gardens, from *Felsenbirne* to *Zuckerhutfichte*, each with its own crown, leaves, bark, flowers and fruit; no two in a row are the same. The search finds them by German, English and
+  botanical names. They are placed as large as one buys them, the plan shows dashed how large they will be, and *Beim Pflanzen*, *Halb gewachsen* and *Ausgewachsen* set the size. *Wuchsform* makes a *Hochstamm*, a *Spalier*, a *Kopfbaum* or a
+  *Dach* of them; trunk, density, flowers and fruit are yours too. The panel tells the botanical name, the place they like and whether they are *giftig*; *Pflanzennamen* under *Ansicht* writes the names on the plan. Older trees stay in your
+  houses as they are.
+- **The garden in ten years.** Under *Ansicht*, *Pflanzen* shows the garden *Wie gepflanzt*, *In 5 Jahren*, *In 10 Jahren* or *Ausgewachsen*: each plant as large as its species will be by then. It is only a look ahead: no measure changes, the
+  status bar says so and brings you back with a click. Gardens with many plants turn smoothly: those far away are drawn with fewer leaves.
+- **Conifers, trunks and cut shrubs look like their models:** spruces and firs carry tiers of boughs with light between them, old trunks swell gently at the foot and go on into the crown, balls are round and spirals have body. What is selected gets
+  a calm outline instead of one around every leaf.
+- **A house with a large garden opens without standing still.** The picture is prepared beside the page, and the plants appear one after the other.
+- **Hedges, beds and clipped shrubs.** A hedge has a *Heckenpflanze*, from *Hainbuche* and *Eibe* to a flowering *Blütenhecke, gemischt*, a *Schnitt* (*Kasten*, *Trapez*, *Runde Krone*, *Wellen*, *Freiwachsend*) and its width, and says how many
+  plants it needs. A bed gets a *Bepflanzung*: a mix such as *Sonnig und trocken*, or your own species by their share; the plants stand in groups, are counted, and *In einzelne Pflanzen auflösen* makes each one a thing of its own. In the catalogue there
+  are fifty perennials, grasses, ferns, bulbs, herbs, vegetables and water plants, eight climbers for wall, *Rankgitter* and *Rosenbogen*, and shrubs cut as ball, cone, pillar, spiral or clouds. The assistant plants hedges and beds too. Hedges and beds
+  you have drawn before stay as they are until you choose a species.
+- **The ground can slope.** *Garten → Gelände* sets a *Höhenpunkt*: click, type -1,20, and the ground falls from the house to there. A *Höhenlinie* is as high everywhere, a *Geländekante* has a height at each corner, and *Gelände neigen* slopes the
+  whole plot in one pull. In 3D heights are pulled up and down. Lawn, beds, paths, fences, hedges, trees and furniture go along, outer walls reach down, and one walks up and down the slope. The plan shows contour lines and how steep it is;
+  *Gelände* under *Ansicht* switches them, and each height says whether it is *Gemessen* or *Geschätzt*. The ground is in the exports for feezal, GLB and Sweet Home 3D, and the assistant can set heights.
+- **Terraces lie level in the slope.** Paving, decks, pools and ponds lie flat, and the ground beside them is filled up or dug away with a bank (*Böschung 1 : 2*, or whatever one types or pulls). *Im Hang* says *Liegt eben* or *Folgt dem Gelände*, and
+  *2 % vom Haus weg* lets the rain run off. *Plateau* makes lawn level, or a hollow. Hints say where a bank is too steep or leans against the house; the plan draws banks with strokes.
+- **Garden walls hold the slope, and steps lead up it.** *Garten → Gartenmauer* draws a wall of nine kinds, from *Trockenmauer* over *Gabionen* to *Verputzt*, stone by stone; where it stands the bank ends, and *Mit Mauer halten* puts walls round a
+  terrace with one click. Its top goes along with the ground, lies level or goes down in steps. *Gartentreppe* goes from below to above in one pull: the height comes from the ground and the terrace, the number of steps from that, and walls open for
+  it. *Sitzmauer* is a low one with a wooden top. Hints tell when a wall needs a structural design or a railing.
+- **Gardens may have curves.** Pull the small round handle at a side of a lawn, a bed, a hedge, a fence or a garden wall and it bends; a double click on a corner rounds it, with a radius one can type; a double click on a side adds a corner.
+  *Garten → Weg* draws a path along a line: it swings through its bends by itself, opens towards a door, and its paving goes round with it; *Trittsteine* lays single slabs, one a step.
+- **Edging and raised beds.** *Einfassung* borders an area with *Kantensteine*, *Stahlband*, *Pflasterzeile*, *Klinker*, *Holzschwellen*, *Holzbretter*, *Findlinge* or *Gabionen*, set piece by piece; where two areas touch there is one border and not two. Every bed
+  can be a *Hochbeet* built of the same things, as a rectangle, round the corner, round, or of any shape.
+- Columnar conifers look dense from close by, garden steps take the plants of a bed away under them, and a raised bed of dry stone shows stone in its joints.
+- **What to order for the garden.** *Mengen* lists areas, base courses, edging, walls, steps, water and plants as they are drawn, with weights and waste; a click on a row shows where it lies. *Als Tabelle* saves a
+  CSV, *Drucken* a page with the plan. Paving has a *Nutzung* (*Weg und Terrasse* or *Einfahrt*) and an *Aufbau* whose layers can be typed; densities and depths nobody measured stand under *Annahmen*.
+- **Today's garden next to the planned one.** *Bestand festhalten* in *Mengen* records the garden as it is drawn. From then on you plan the new one, and *Bestand | Planung | Vergleich* above the drawing shows either, or what goes, what is new and
+  where how much earth is dug off (*Abtrag*) or filled up (*Auftrag*). *Mengen* then also lists the earthworks, firm and loose, with what has to be brought and carted away and how uncertain it is, and *Abbruch und Rückbau*.
+  *Geländeschnitt* cuts both grounds open along a line. *Bestand korrigieren* changes today's garden, and the plan where it is still the same. The printed page of quantities now shows the whole plot.
+- **Ponds and pools have an inside.** A pond has *Zonen* (*Sumpfzone, Flachwasser, Tiefwasser*) whose widths and depths can be typed, with banks between them. A pool has a *Wassertiefe*, a *Tiefe am anderen Ende*, an *Einstieg*
+  (*Ecktreppe, Treppe über die Breite, Römische Treppe, Leiter*), a *Sitzbank*, an *Abdeckung* and a *Sonnendeck* that goes along when the pool is pulled, as wide at each side as you like. The inspector and *Mengen* say how much water
+  there is and how much liner. *Bachlauf* lets water run down the slope between stones. Ponds and pools you already have stay as they are.
+- **Today's garden from a scan or from photos.** *Höhen aus einem Scan* reads OBJ, GLB, PLY and XYZ files in the browser,
+  finds the ground between trees, cars and the house, and shows how many heights it would take, how exact they are and
+  where data is missing before you take them; *Hier messen* in *Mengen* names up to three places where one measured
+  height makes the amounts of earth most certain; the assistant knows how to rebuild a garden from photos, with every
+  height marked as estimated, and asks for the two or three measures that matter most. This is new and has been tried with made-up gardens only: check
+  the amounts before you order, and tell us how it does with yours.
+
 ## 1.0.0-beta.1 (2027-01-02)
 
 - **Building services: what runs in the walls, under the floor and through the garden.** A house can now have its pipes, hoses and cables, and the things they join: from the service head to the solar panels, from the water meter to the

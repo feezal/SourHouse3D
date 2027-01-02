@@ -1,6 +1,8 @@
 // "Replace by …": what is selected waits for a piece of the catalogue. The panel beside the tools shows it and takes the choice.
 import type {Editor} from '../app/editor.ts';
-import {itemType} from '../catalog/index.ts';
+import {calledAs, itemType} from '../catalog/index.ts';
+import {pieceKey} from '../catalog/spread.ts';
+import type {ItemSize, Params} from '../catalog/types.ts';
 import {t, tx} from '../i18n/index.ts';
 import type {Id} from '../model/types.ts';
 import {replaced} from '../tools/replace.ts';
@@ -36,12 +38,12 @@ export function stopReplacing(editor: Editor): boolean {
     editor.emit('tool');
     return opened;
 }
-export function replaceBy(editor: Editor, type: string): boolean {
-    const ids = replacing(editor), {store} = editor, name = tx(itemType(type)?.name ?? {de: type, en: type});
+export function replaceBy(editor: Editor, type: string, preset?: {size: ItemSize; params: Params}): boolean {
+    const ids = replacing(editor), {store} = editor, known = itemType(type), name = tx(known ? calledAs(known, preset?.params) : {de: type, en: type});
     if (!ids) return false;
-    rememberItem(type);
+    rememberItem(pieceKey(type, preset?.params));
     editor.welcome([{id: '', type}]);
-    const changed = replaced(store.doc, ids, type);
+    const changed = replaced(store.doc, ids, type, preset);
     store.update(t('edit.replace.step', {name}), d => { for (const i of changed) d.items[i.id] = i; });
     editor.notify(t(ids.length > 1 ? 'edit.replace.done.many' : 'edit.replace.done', {n: ids.length, name}), 'success', {label: t('ui.undo'), run: () => store.undo()});
     return stopReplacing(editor);

@@ -5,8 +5,8 @@ import {entityOf} from '../store.ts';
 import type {EntityBase, EntityRef, HomeDoc, Id} from '../types.ts';
 
 /** What stands or lies in the house for itself. Without a wall, a roof, a door or a stair the rest would be another house. */
-type Loose = EntityRef & {kind: 'item' | 'zone' | 'barrier' | 'line'};
-const isLoose = (r: EntityRef): r is Loose => r.kind === 'item' || r.kind === 'zone' || r.kind === 'barrier' || r.kind === 'line';
+type Loose = EntityRef & {kind: 'item' | 'zone' | 'barrier' | 'line' | 'spot' | 'landline'};
+const isLoose = (r: EntityRef): r is Loose => r.kind === 'item' || r.kind === 'zone' || r.kind === 'barrier' || r.kind === 'line' || r.kind === 'spot' || r.kind === 'landline';
 
 /** An imported stair is a piece of furniture, but the floor above has its hole. */
 export function canBeOff(doc: HomeDoc, r: EntityRef): boolean {

@@ -13,7 +13,7 @@ export const LOCKS: readonly Lock[] = ['off', 'building', 'all'];
 /** Round and round, as the switch goes. */
 export const nextLock = (now: Lock): Lock => LOCKS[(LOCKS.indexOf(now) + 1) % LOCKS.length]!;
 
-const BUILT: ReadonlySet<RefKind> = new Set(['wall', 'opening', 'room', 'roof', 'dormer', 'dormerWindow', 'roofWindow', 'stair', 'zone', 'barrier', 'line']);
+const BUILT: ReadonlySet<RefKind> = new Set(['wall', 'opening', 'room', 'roof', 'dormer', 'dormerWindow', 'roofWindow', 'stair', 'zone', 'barrier', 'line', 'spot', 'landline']);
 
 /** Imported houses bring stairs, railings and roofs along as pieces of furniture. */
 const isBuiltItem = (i: Item | undefined): boolean => !!i && (itemType(i.type)?.roof === true || isModelStair(i) || isRailingModel(i));

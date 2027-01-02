@@ -12,6 +12,7 @@ import {shutterColor} from '../model/coats.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {isInHouse, isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
+import {GROUND_ID, groundPart} from '../build/terrain.ts';
 import {runsOf, surfaceOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
 import {floorOf as terraceFloor} from '../geom/terraces.ts';
 import {dormerWindows, windowPart} from '../geom/dormer-windows.ts';
@@ -20,7 +21,7 @@ import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, rotate, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} from '../model/types.ts';
-import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, itemNamed, kindNamed, lampId, lampsOf, lightName, nameOf, openingName, openingNamed, ownName, roomAt} from './entities.ts';
+import {colorOf, leafColors, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, itemNamed, kindNamed, lampId, lampsOf, lightName, nameOf, openingName, openingNamed, ownName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {flameOf, installation, partNames, spinOf, techOf} from './feezal-tech.ts';
 import {append, mm, mm3, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
@@ -80,7 +81,7 @@ class Group {
                 if (p?.image) {
                     this.#sheets.push({image: p.image.index, first, uv: p.image.uv, indices: p.mesh.indices.map(i => i + first), of: ranges});
                     to.add({...p.mesh, indices: new Uint32Array(0)}, p.colors);
-                } else to.add(p?.mesh ?? m.mesh, p?.colors ?? colorOf(m.part.finish));
+                } else to.add(p?.mesh ?? m.mesh, p?.colors ?? leafColors({...m.part, mesh: {...(p?.mesh ?? m.mesh), ...(m.part.mesh.tint ? {tint: m.part.mesh.tint} : {})}}) ?? colorOf(m.part.finish));
             }
             if (to.builder.vertexCount > from) ranges[name] = [from, to.builder.vertexCount - from];
         }
@@ -309,6 +310,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
     const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
 
+    const soil = groundPart(doc);
     const children = doc.levels.filter(l => !l.hidden).flatMap((level, elevationIndex): GlbNode[] => {
         const own = byLevel.get(level.id) ?? [], inner = new Set(Object.values(doc.rooms).filter(r => r.levelId === level.id && isInHouse(doc, r)).map(r => r.id));
         const inside = (r: Room | null): boolean => r !== null && inner.has(r.id), at = (p: Pt): Room | null => roomAt(doc, level.id, p, inner);
@@ -501,6 +503,12 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             if (r.levelId !== level.id || r.hidden) continue;
             nodes.push(room(r.id, r.name, r, terraceFloor(doc, r), r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !isOpenAbove(doc, r), outdoor: !inside(r), ...props(r)}));
         }
+        // the sloping ground is a node of its own, so that a reader with a ground of its own can leave out the one or the other
+        if (soil?.levelId === level.id) {
+            const list = world([soil.part]), box = turnedBox(list.map(m => m.mesh), 0), g = new Group(print);
+            if (box) g.piece(piece('furniture', GROUND_ID, t('io.ground'), 'ground', {position: mm3(box.centre), size: mm3(box.size), angle: 0}), list);
+            singleOutside.push(...g.node('outdoor').map(n => ({...n, name: 'ground'})));
+        }
         const lie = zoneSettings(doc, level.id);
         for (const z of Object.values(doc.zones)) {
             if (z.levelId !== level.id || z.hidden || !z.name) continue;
@@ -539,7 +547,11 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             kind: 'house', format: 'feezal-house/1', units: 'm', up: 'Y', name: doc.name,
             source: {app: 'SourHouse3D', format: doc.format, id: doc.id},
             compass: {northDirection: rad(site.north), latitude: rad(site.latitude), longitude: rad(site.longitude)},
-            storedCameras: [], ground: {elevation: site.groundElevation, color: colorOf(site.ground), kind: floorKind(site.ground)},
+            storedCameras: [], ground: {
+                // a reader without the slopes paints one flat ground: that stays out of their way
+                elevation: soil ? mm(soil.ground.low - 0.05) : site.groundElevation, color: colorOf(site.ground), kind: floorKind(site.ground),
+                ...(soil ? {terrain: {node: 'ground', outline: ring(soil.ground.outline), low: mm(soil.ground.low), high: mm(soil.ground.high)}} : {}),
+            },
             ...installation(doc, new Set(doc.levels.filter(l => !l.hidden).map(l => l.id)), written),
         },
         children,
@@ -612,13 +624,14 @@ async function thinned(doc: HomeDoc, parts: readonly Part[], budget: number, coa
     // only what grows: the tiles of an imported roof are small and loose too, and must not go
     const leafy = (p: Part): boolean => p.ref.kind !== 'item' || itemType(doc.items[p.ref.id]?.type ?? '')?.category === 'plants';
     const simplify = await simplifier(), now = new Map<MeshData, MeshData>();
-    for (const [error, share] of [[0.002, 0.7], [0.004, 0.55], [0.007, 0.45], [0.01, 0.35], [0.02, 0.25], [0.04, 0.15]] as const) {
+    // the last two only take leaves: a garden with more plants than a wall tablet can draw
+    for (const [error, share] of [[0.002, 0.7], [0.004, 0.55], [0.007, 0.45], [0.01, 0.35], [0.02, 0.25], [0.04, 0.15], [0.04, 0.1], [0.04, 0.06]] as const) {
         now.clear();
         let total = 0;
         for (const p of many) {
             const {mesh} = p;
             // from the original each time: errors do not add up
-            const m = now.get(mesh) ?? (barred(p) ? mesh : leafy(p) ? scatter(mesh, share) : null) ?? simplify(mesh, Math.min(error, thin(mesh)));
+            const m = now.get(mesh) ?? (barred(p) ? mesh : leafy(p) ? scatter(mesh, share, p.plant?.slot === 'leaves' ? 12 : 100) : null) ?? simplify(mesh, Math.min(error, thin(mesh)));
             now.set(mesh, m);
             total += count(m);
         }

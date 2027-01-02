@@ -59,7 +59,7 @@ export interface SceneOptions {
     fronts?: boolean;
 }
 /** Garden areas, fences and hedges; a railing may as well stand on a gallery. */
-export const inGarden = (r: {kind: string}, barrier?: string): boolean => r.kind === 'zone' || (r.kind === 'barrier' && (barrier === 'fence' || barrier === 'hedge'));
+export const inGarden = (r: {kind: string}, barrier?: string): boolean => r.kind === 'zone' || (r.kind === 'barrier' && (barrier === 'fence' || barrier === 'hedge' || barrier === 'wall'));
 
 const mod = (v: number, m: number): number => ((v % m) + m) % m;
 /** direction → degrees on the plan, clockwise from +x */
@@ -127,9 +127,9 @@ export function buildScene(doc: HomeDoc, levelId: Id, o: SceneOptions): SnapScen
         }
     }
     for (const z of [...onLevel(doc.zones, levelId), ...onLevel(doc.rooms, levelId).filter(r => !r.auto)]) {
-        if (!skip.has(z.id) && !z.hidden) addPolygon(s, z.id, z.polygon, true);
+        if (!skip.has(z.id) && !z.hidden) addPolygon(s, z.id, z.polygon, true, 'shape' in z && !!z.shape);
     }
-    for (const b of onLevel(doc.barriers, levelId)) if (!skip.has(b.id) && !b.hidden) addPolygon(s, b.id, b.points, b.closed ?? false);
+    for (const b of onLevel(doc.barriers, levelId)) if (!skip.has(b.id) && !b.hidden) addPolygon(s, b.id, b.points, b.closed ?? false, !!b.shape);
     if (o.fronts) addFronts(s, doc);
     if (o.boxes) {
         for (const i of onLevel(doc.items, levelId)) if (!skip.has(i.id) && !i.hidden && !rooms?.exteriors.some(r => pointInPolygon(i, r))) s.boxes.push(boxOf(i));
@@ -205,9 +205,11 @@ function addOuterFaces(s: SnapScene, doc: HomeDoc, levelId: Id, rings: readonly 
     }));
 }
 
-function addPolygon(s: SnapScene, id: Id, points: readonly Pt[], closed: boolean): void {
+function addPolygon(s: SnapScene, id: Id, points: readonly Pt[], closed: boolean, bent = false): void {
     points.forEach((p, i) => {
-        s.points.push({p, word: 'point', key: `p${id}:${i}`});
+        const before = points[i - 1] ?? (closed ? points.at(-1) : undefined), after = points[i + 1] ?? (closed ? points[0] : undefined);
+        // in a bend only the line counts, not each of its many points
+        if (!bent || !before || !after || dot(norm(sub(p, before)), norm(sub(after, p))) < 0.94) s.points.push({p, word: 'point', key: `p${id}:${i}`});
         const q = points[i + 1] ?? (closed ? points[0] : undefined);
         if (q) s.segments.push({a: p, b: q, word: 'edge', key: `e${id}:${i}`});
     });

@@ -41,7 +41,7 @@ const FULL: readonly Spec[] = [
     },
     {
         name: 'details', title: 'Look up furniture and materials', reads: true,
-        description: 'Of a type of furniture its slots for finishes, its params with their values and its ready-made sizes; of a material its own colour, params and presets; of a group all its types in full. Ask for everything a task needs in one call, before you set single slots or params you do not know.',
+        description: 'Of a type of furniture its slots for finishes, its params with their values and its ready-made sizes; of a material its own colour, params and presets; of a group all its types in full; of an operation used seldom (op:line) its fields. Ask for everything a task needs in one call, before you set single slots or params you do not know.',
         input: obj(input('details'), ['ids']),
     },
     {

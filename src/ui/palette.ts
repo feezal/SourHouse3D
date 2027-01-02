@@ -1,6 +1,7 @@
 // Ctrl+K: one field for every command, tool, piece of furniture and material, in both languages.
 import {css, html, nothing} from 'lit';
 import {sizesFor} from '../catalog/index.ts';
+import {presetOf} from '../catalog/spread.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {findItems, fold} from '../catalog/search.ts';
 import {allMaterials} from '../materials/index.ts';
@@ -81,7 +82,7 @@ export class Palette extends ShElement {
         for (const h of findItems(offeredTypes(editor.store.doc), {text: this.query}, lang).slice(0, 30)) {
             const size = h.size === undefined ? undefined : sizesFor(h.type)[h.size];
             scored.push({score: h.score < 2 ? 0 : h.score < 4 ? 1 : 2, e: {group: 'ui.search.items', label: size ? `${h.type.name[lang]}, ${tx(size.label)}` : h.type.name[lang], hay: '', icon: 'item', hint: tx(groupOf(h.type).name),
-                run: () => placeItem(editor, h.type.id, size && {size: size.size, ...(size.params ? {params: size.params} : {})})}});
+                run: () => placeItem(editor, h.type.id, size ? {size: size.size, ...(size.params ? {params: size.params} : {})} : presetOf(h.type))}});
         }
         return scored.sort((a, b) => a.score - b.score).slice(0, 50).map(x => x.e);
     }

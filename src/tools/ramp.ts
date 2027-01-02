@@ -1,4 +1,5 @@
 // Ramps: drawn like any area, or pulled out of a garage door; and the heights of their ends, pulled up and down in 3D.
+import {groundHeight} from '../geom/terrain.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {groundLevel, ZONE_DEFAULTS} from '../geom/outside.ts';
 import {levelRooms} from '../geom/rooms.ts';
@@ -154,7 +155,7 @@ export class RampTool extends OutlineTool {
                 if (at > 0.3 && on > -1e-6 && on < 1 + 1e-6) marks.push({at: r4(at), word: 'edge', rank: 0});
             });
         }
-        const s = snapValue(Math.max(0, alongRay(e, mid, zoneFloor(doc, this.#on), g.out) ?? dot(sub(e.p, mid), g.out)), marks, {pxPerM: e.pxPerM, grid: this.grid, off: this.free(e), held: this.#key});
+        const s = snapValue(Math.max(0, alongRay(e, mid, zoneFloor(doc, this.#on, mid), g.out) ?? dot(sub(e.p, mid), g.out)), marks, {pxPerM: e.pxPerM, grid: this.grid, off: this.free(e), held: this.#key});
         this.#reach = this.#fixed ?? s.v;
         this.#key = s.key;
         this.#word = s.word;
@@ -272,7 +273,7 @@ export class RampTool extends OutlineTool {
     }
 }
 
-const zoneFloor = (doc: HomeDoc, levelId: Id): number => (groundLevel(doc)?.id === levelId ? doc.site.groundElevation : levelOf(doc, levelId)?.elevation ?? 0);
+const zoneFloor = (doc: HomeDoc, levelId: Id, p: Pt): number => (groundLevel(doc)?.id === levelId ? groundHeight(doc, p) : levelOf(doc, levelId)?.elevation ?? 0);
 
 /** Which way an outline rises: to the door at one of its ends, else where there is a difference of height, else along its longest side. */
 function best(doc: HomeDoc, levelId: Id, points: readonly Pt[]): ReturnType<typeof slopeFor> {

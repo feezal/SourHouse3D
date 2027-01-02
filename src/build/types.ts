@@ -1,7 +1,9 @@
 // What the builders make of the document: parts with a mesh, a finish and a reference back to the entity.
+import type {FormChoice, PlantSlot} from '../catalog/plants/form.ts';
+import type {ItemSize} from '../catalog/types.ts';
 import type {EntityRef, Finish, Id, Opening, Pt} from '../model/types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
-import type {Gleam, OwnPicture, Picture, Working} from '../catalog/types.ts';
+import type {Gleam, OwnPicture, Picture, PlantPart, Working} from '../catalog/types.ts';
 
 export type PartRole =
     | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
@@ -59,6 +61,10 @@ export interface Part {
     picture?: Picture | OwnPicture;
     /** the picture on a screen that is on: it shines by itself */
     screen?: true;
+    /** of a plant that grows from its species: the view draws finer and coarser ones of its form, the mesh here is the plain one for files and the pointer */
+    plant?: PlantPart;
+    /** of a hedge or a bed: all its plants of one species that wear this finish. The mesh has them together, in the coordinates of the house, as plain ones */
+    grove?: {slot: PlantSlot; plants: readonly Grown[]};
     /** visible from both sides (leaves of plants, curtains) */
     doubleSided?: boolean;
     /** glass blocks: how they look; the finish says their colour and how much one sees through where nobody knows better */
@@ -70,6 +76,9 @@ export interface Part {
     /** the small flames that light it up when its item's light is on, in the mesh's own coordinates */
     gleam?: Gleam;
 }
+
+/** A plant of a hedge or a bed: its form, its size and where it stands. */
+export interface Grown { choice: FormChoice; size: ItemSize; at: V3; /** radians, three.js's sense */ turn: number }
 
 /** A surface of the garden: an area, or a drive that is drawn as a roof (geom/ground-roofs.ts). */
 export const isGround = (p: Pick<Part, 'ref' | 'role'>): boolean => p.ref.kind === 'zone' || (p.ref.kind === 'roof' && p.role === 'zone');

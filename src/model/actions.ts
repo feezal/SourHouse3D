@@ -12,7 +12,7 @@ import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Pt} from './types.t
 import './strings.ts';
 
 /** What "everything" means: not the rooms (they follow the walls), not the picture to trace. */
-const SELECTABLE: EntityKind[] = ['wall', 'opening', 'roof', 'dormer', 'roofWindow', 'stair', 'item', 'zone', 'barrier', 'line', 'dimension'];
+const SELECTABLE: EntityKind[] = ['wall', 'opening', 'roof', 'dormer', 'roofWindow', 'stair', 'item', 'zone', 'barrier', 'line', 'spot', 'landline', 'dimension'];
 
 export const LOCK_ICONS: Record<Lock, string> = {off: 'unlock', building: 'lock-house', all: 'lock'};
 

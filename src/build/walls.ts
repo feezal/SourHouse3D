@@ -2,6 +2,7 @@
 import type {Finish, Level, Opening, Pt, Room, Wall} from '../model/types.ts';
 import {DEFAULTS} from '../model/doc.ts';
 import {MeshBuilder, norm3, type V3} from '../geom/mesh.ts';
+import {groundAt} from '../geom/terrain.ts';
 import {add, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, signedArea, sub} from '../geom/vec.ts';
 import type {WallOutline} from '../geom/walls.ts';
 import {levelGraph} from '../geom/walls.ts';
@@ -560,6 +561,8 @@ export function buildWalls(ctx: BuildContext): void {
         const deep = lowest || (above > -0.5 && above < 1.5) ? Math.max(level.slab, above + 0.1) : level.slab;
         // but where a cellar is below, its own walls stand in the ground, and its windows look out there
         const under = lowest || deep === level.slab ? [] : levelRooms(doc, doc.levels[index - 1]!.id).exteriors;
+        // where the ground falls away from the house its walls go down after it
+        const terrain = deep === level.slab && !lowest ? null : groundAt(doc);
         const todo: Built[] = [], shown = new Map<string, Opening[]>();
         for (const o of graph.outlines.values()) {
             const wall = o.wall;
@@ -569,7 +572,9 @@ export function buildWalls(ctx: BuildContext): void {
             let lenLeft = 0, lenRight = 0, len = 0;
             const feet: {u: number; left: number; right: number}[] = [];
             const overCellar = wall.sagitta ? [] : under.flatMap(x => spansInside(wall.a, wall.b, x)).map(([t0, t1]) => [t0 * o.length, t1 * o.length] as const);
-            const dropAt = (u: number): number => (overCellar.some(([a, b]) => u > a && u < b) || (wall.sagitta && under.some(x => pointInPolygon(o.axis[o.axis.length >> 1]!, x))) ? level.slab : deep);
+            const falls = terrain ? [1, -1].flatMap(side => { const off = mul(leftOf(norm(sub(wall.b, wall.a))), side * (wall.thickness / 2 + 0.05)); return terrain.along(add(wall.a, off), add(wall.b, off)).map(x => x.z); }).reduce((m, z) => Math.min(m, z), Infinity) : Infinity;
+            const deepHere = Math.max(deep, level.elevation - falls + 0.1);
+            const dropAt = (u: number): number => (overCellar.some(([a, b]) => u > a && u < b) || (wall.sagitta && under.some(x => pointInPolygon(o.axis[o.axis.length >> 1]!, x))) ? level.slab : deepHere);
             const drop = dropAt(o.length / 2);
             for (const st of stretches) {
                 const l = st.u1 - st.u0;

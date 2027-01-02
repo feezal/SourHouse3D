@@ -5,6 +5,7 @@
 // pieces of furniture with the finished mesh.
 import {hangs} from '../geom/hanging.ts';
 import {strToU8, zipSync, type Zippable} from 'fflate';
+import {GROUND_ID, groundPart} from '../build/terrain.ts';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel, Part} from '../build/types.ts';
 import {itemType} from '../catalog/index.ts';
@@ -179,7 +180,7 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
     const all = withOff(doc);
     if (all !== doc) for (const p of new HouseBuilder().build(all).parts) if (isOff(doc, p.ref)) add(p);
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
-    const drives = groundRoofs(doc), furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
+    const soil = groundPart(doc), drives = groundRoofs(doc), furniture: string[] = [], walls: string[] = [], rooms: string[] = [], dimensions: string[] = [];
 
     for (const [index, level] of doc.levels.entries()) {
         for (const w of wallPieces(doc, level)) {
@@ -235,6 +236,7 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
             const off = Math.abs(floorOf(doc, r) - level.elevation) > 0.005, list = of('room', r.id).filter(p => off || p.ref.part === 'guard');
             furniture.push(...(await contents.piece('pieceOfFurniture', level, {id: `${r.id}~guard`}, off ? r.name || t('io.guard') : t('io.guard'), 'barrier-railing', world(list), 0)));
         }
+        if (soil?.levelId === level.id) furniture.push(...(await contents.piece('pieceOfFurniture', level, {id: GROUND_ID}, t('io.ground'), 'ground', world([soil.part]), 0)));
         for (const [kind, rec] of [['zone', doc.zones], ['barrier', doc.barriers]] as const) {
             for (const e of onLevel<EntityBase & {levelId: Id; kind: string}>(rec, level.id)) {
                 furniture.push(...(await contents.piece('pieceOfFurniture', level, e, nameOf(kind, e), `${kind}-${e.kind}`, world(of(kind, e.id)), 0, shownAs(e))));

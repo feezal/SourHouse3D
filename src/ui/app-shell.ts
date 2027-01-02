@@ -33,7 +33,10 @@ import './welcome.ts';
 import './palette.ts';
 import './shortcuts.ts';
 import './catalog-panel.ts';
+import './garden-states.ts';
+import './scan-card.ts';
 import './materials-panel.ts';
+import './quantities-panel.ts';
 import './inspector.ts';
 import './assistant-panel.ts';
 import {anthropic} from '../assistant/anthropic.ts';
@@ -49,7 +52,7 @@ import {entityOf} from '../model/store.ts';
 import '../plan2d/plan-view.ts';
 import '../view3d/house-view.ts';
 
-type Panel = 'catalog' | 'materials' | null;
+type Panel = 'catalog' | 'materials' | 'quantities' | null;
 
 export class AppShell extends ShElement {
     static override properties = {keyboard: {state: true}, panel: {state: true}, overlay: {state: true}, assistant: {state: true}};
@@ -76,7 +79,7 @@ export class AppShell extends ShElement {
             :host([chat]) sh-top-bar, :host([chat]) sh-status-bar, :host([chat]) .main > :not(sh-assistant-panel, .stage), :host([chat]) .stage > :not(sh-toasts) { display: none; }
             /* only its notes are left, over the conversation */
             :host([chat]) .stage { position: absolute; inset: 0; z-index: 14; pointer-events: none; }
-            sh-materials-panel { position: absolute; left: var(--sh-rail); top: 0; bottom: 0; z-index: 12; width: calc(100% - var(--sh-rail)); box-shadow: var(--sh-shadow-2); }
+            sh-materials-panel, sh-quantities-panel { position: absolute; left: var(--sh-rail); top: 0; bottom: 0; z-index: 12; width: calc(100% - var(--sh-rail)); box-shadow: var(--sh-shadow-2); }
             /* the catalogue is a sheet from below: the plan stays in sight above it, and while a piece is placed only a strip of it is left */
             sh-catalog-panel { position: absolute; left: var(--sh-rail); right: 0; bottom: 0; z-index: 12; width: auto; height: 58%; border-right: 0; border-top: 1px solid var(--sh-border); border-left: 1px solid var(--sh-border);
                 border-radius: var(--sh-radius-lg) 0 0 0; box-shadow: var(--sh-shadow-3); }
@@ -87,7 +90,7 @@ export class AppShell extends ShElement {
         }
         /* the places of the panels are counted from behind the tool rail (docking.ts): without it everything moves over */
         @media (min-width: 721px) { :host([calm]) .main { margin-left: calc(-1 * var(--sh-rail)); } }
-        sh-catalog-panel, sh-materials-panel, sh-inspector { flex: none; }
+        sh-catalog-panel, sh-materials-panel, sh-quantities-panel, sh-inspector { flex: none; }
         .divider { flex: none; width: 1px; background: var(--sh-border-strong); position: relative; z-index: 3; cursor: col-resize; touch-action: none; }
         .divider::after { content: ''; position: absolute; inset: 0 -5px; }
         .divider:hover, .divider.drag { background: var(--sh-primary); box-shadow: 0 0 0 1px var(--sh-primary); }
@@ -137,7 +140,7 @@ export class AppShell extends ShElement {
             });
             this.#share();
             // on a phone the panels lie over the drawing instead of beside it
-            this.editor.floating.add(() => (PHONE?.matches ? [...this.renderRoot.querySelectorAll('sh-inspector, sh-catalog-panel, sh-materials-panel')].map(x => x.getBoundingClientRect()) : []));
+            this.editor.floating.add(() => (PHONE?.matches ? [...this.renderRoot.querySelectorAll('sh-inspector, sh-catalog-panel, sh-materials-panel, sh-quantities-panel')].map(x => x.getBoundingClientRect()) : []));
             // a phone is for taking photos and talking about them: it begins with the assistant
             if (PHONE?.matches) this.#toggleAssistant();
             installTooltips();
@@ -327,8 +330,8 @@ export class AppShell extends ShElement {
     // ---- the panels around the drawing
     readonly #dock = new Docking({
         requestUpdate: () => this.requestUpdate(), root: () => this.renderRoot,
-        name: id => t(id === 'chat' ? 'ai.name' : id === 'inspector' ? 'ui.inspector.toggle' : this.panel === 'materials' ? 'ui.materials' : 'ui.catalog'),
-        icon: id => (id === 'chat' ? 'assistant' : id === 'inspector' ? 'panel' : this.panel === 'materials' ? 'paint' : 'item'),
+        name: id => t(id === 'chat' ? 'ai.name' : id === 'inspector' ? 'ui.inspector.toggle' : this.panel === 'materials' ? 'ui.materials' : this.panel === 'quantities' ? 'quantities.title' : 'ui.catalog'),
+        icon: id => (id === 'chat' ? 'assistant' : id === 'inspector' ? 'panel' : this.panel === 'materials' ? 'paint' : this.panel === 'quantities' ? 'list' : 'item'),
         close: id => {
             if (id === 'chat') this.#toggleAssistant();
             else if (id === 'inspector') setPrefs({inspector: false});
@@ -378,13 +381,14 @@ export class AppShell extends ShElement {
         this.style.translate = phone && this.keyboard?.top ? `0 ${this.keyboard.top}px` : '';
         return html`
             <sh-top-bar .editor=${editor}></sh-top-bar>
-            <div class="lines"><sh-sign-in .editor=${editor}></sh-sign-in><sh-namesakes .editor=${editor}></sh-namesakes><sh-stair-hint .editor=${editor}></sh-stair-hint><sh-flow-line .editor=${editor}></sh-flow-line></div>
+            <div class="lines"><sh-sign-in .editor=${editor}></sh-sign-in><sh-namesakes .editor=${editor}></sh-namesakes><sh-stair-hint .editor=${editor}></sh-stair-hint><sh-flow-line .editor=${editor}></sh-flow-line><sh-garden-states .editor=${editor}></sh-garden-states></div>
             <div class="main ${dock.carrying ? 'carrying' : ''}" @sh-panel=${(e: CustomEvent<Panel>) => this.#setPanel(e.detail)} @sh-category=${(e: CustomEvent<string>) => { this.#category = e.detail; this.requestUpdate(); }}>
                 ${this.#calm ? nothing : html`<sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>`}
                 ${panel ? dock.knob('side') : nothing}
                 ${panel === 'catalog' ? html`<sh-catalog-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor} .start=${this.#category}
                     ?folded=${phone && this.#folded} @sh-unfold=${() => { this.#folded = false; this.requestUpdate(); }}></sh-catalog-panel>` : nothing}
                 ${panel === 'materials' ? html`<sh-materials-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor}></sh-materials-panel>` : nothing}
+                ${panel === 'quantities' ? html`<sh-quantities-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor}></sh-quantities-panel>` : nothing}
                 <div class="stage" data-layout=${layout} @sh-menu=${(e: CustomEvent<MenuAsk>) => this.#menu(e.detail, {x: e.detail.pointer.clientX, y: e.detail.pointer.clientY})} style="${phone ? '' : dock.stage()} --split: ${prefs.split}; --mid: ${layout === 'split' ? prefs.split / 2 : 0.5}; --room: ${layout === 'split' ? prefs.split : 1}">
                     <sh-plan .editor=${editor}></sh-plan>
                     ${layout === 'split' ? html`<div class="divider" role="separator" aria-orientation="vertical" @pointerdown=${this.#divide} @pointermove=${this.#divide}
@@ -393,6 +397,7 @@ export class AppShell extends ShElement {
                     <sh-level-bar .editor=${editor}></sh-level-bar>
                     <sh-kind-strip .editor=${editor}></sh-kind-strip>
                     ${this.#empty && !this.panel ? html`<sh-welcome .editor=${editor}></sh-welcome>` : nothing}
+                    <sh-ground-section .editor=${editor}></sh-ground-section><sh-scan-card .editor=${editor}></sh-scan-card>
                     <sh-toasts .editor=${editor}></sh-toasts>
                 </div>
                 ${this.assistant && this.#chat ? html`${dock.knob('chat')}<sh-assistant-panel id="panel-chat" class=${talk.cls} style=${talk.style} ?phone=${phone} .editor=${editor} .chat=${this.#chat}

@@ -16,6 +16,7 @@ import {gleaming, shineThrough} from './shade.ts';
 import type {Maps} from './maps.ts';
 import {OwnPictures} from './own-pictures.ts';
 import type {PaintDone, PaintJob} from './paint-worker.ts';
+import {leafMaterial, sheetTexture} from './leaves.ts';
 
 export interface Look {
     glass?: boolean;
@@ -32,6 +33,10 @@ export interface Look {
     screen?: boolean;
     /** what this side of a room gets of its light, against a wall: the eye tells ceiling, slope and wall apart by it */
     tone?: number;
+    /** cut out of the sheet of leaves (leaves.ts) */
+    sheet?: boolean;
+    /** its colour alone, without a pattern: the pointer needs it, the eye does not see it */
+    plain?: boolean;
     /** a face of glass blocks */
     blocks?: BlockFace;
 }
@@ -89,15 +94,45 @@ export class MaterialLibrary {
     }
     /** maps still being painted */
     get busy(): boolean {
-        return this.#jobs.size > 0 || this.own.busy;
+        return this.#leaves === 'painting' || this.#jobs.size > 0 || this.own.busy;
+    }
+
+    /** small pictures only */
+    small = false;
+    #leaves: DataTexture | 'painting' | null = null;
+    /** Leaves get their sheet, now or when it is painted. */
+    #cut(m: MeshStandardMaterial): void {
+        if (this.#leaves instanceof DataTexture) {
+            m.map = this.#leaves;
+            m.visible = true;
+            return;
+        }
+        if (this.#leaves === 'painting') return;
+        this.#leaves = 'painting';
+        void sheetTexture(this.small).then(t => {
+            this.#leaves = t;
+            if (t) for (const e of this.#entries.values()) if (e.material.userData.leaves) {
+                this.#cut(e.material);
+                e.material.needsUpdate = true;
+            }
+            this.#onChange();
+        });
     }
 
     get(finish: Finish, look: Look = {}): MeshStandardMaterial {
-        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}${look.gleam ? `~${look.gleam.color}${look.gleam.power}/${look.gleam.reach}/${look.gleam.at}` : ''}|${look.picture?.id ?? ''}${look.screen ? '*' : ''}|${look.tone ?? ''}${look.blocks ? `|${look.blocks.pattern}${look.blocks.size}${look.blocks.behind}` : ''}`;
+        const key = `${look.sheet ? 'sheet' : look.plain ? 'plain' : ''}${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}${look.gleam ? `~${look.gleam.color}${look.gleam.power}/${look.gleam.reach}/${look.gleam.at}` : ''}|${look.picture?.id ?? ''}${look.screen ? '*' : ''}|${look.tone ?? ''}${look.blocks ? `|${look.blocks.pattern}${look.blocks.size}${look.blocks.behind}` : ''}`;
         const known = this.#entries.get(key);
         if (known) {
             known.used = this.#run;
             return known.material;
+        }
+        if (look.sheet) {
+            const m = leafMaterial(finishLook(finish).color);
+            m.name = key;
+            m.userData.leaves = true;
+            this.#entries.set(key, {material: m, used: this.#run, copies: []});
+            this.#cut(m);
+            return m;
         }
         const def = materialDef(finish.material);
         const {color, roughness, metalness, opacity, coat} = finishLook(finish);
@@ -148,7 +183,7 @@ export class MaterialLibrary {
             }
             this.own.wear(m, look.picture, look.screen);
         } else if (look.picture) this.#hang(entry, look.picture);
-        else if (def.paint && !look.glass) this.#paint(finish, entry);
+        else if (def.paint && !look.glass && !look.plain) this.#paint(finish, entry);
         return m;
     }
 

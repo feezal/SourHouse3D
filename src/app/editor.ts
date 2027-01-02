@@ -1,4 +1,5 @@
 // The editor: the store, the settings, the tools and the actions. Views and panels get this one object.
+import type {PlantAge} from '../catalog/plants/ages.ts';
 import {isLineShown, isShown} from '../catalog/fixed.ts';
 import {techCategory} from '../catalog/groups.ts';
 import {itemType} from '../catalog/index.ts';
@@ -10,6 +11,8 @@ import {pointInPolygon} from '../geom/vec.ts';
 import {t, tx} from '../i18n/index.ts';
 import {emptyHome} from '../model/doc.ts';
 import {levelIdOf} from '../model/commands/edit.ts';
+import {earthKnown, earthOf} from './earth.ts';
+import type {EarthResult} from '../geom/earthwork.ts';
 import {LOCKS, type Lock, isBuilt} from '../model/lock.ts';
 import '../model/strings.ts';
 import {Store} from '../model/store.ts';
@@ -35,6 +38,10 @@ export interface Settings {
     /** the flow view: this category stands out and everything else pales */
     flow: 'off' | TechCategory;
     showGrid: boolean;
+    /** today's garden and the plan over each other: what goes, what is new, how much earth is dug off and filled up */
+    compare: boolean;
+    /** today's garden is on the screen, and it may be changed there */
+    correct: boolean;
     /** plan exports show the whole plot, not only the house */
     exportGarden: boolean;
     /** 3D exports have the person's own pictures in them */
@@ -42,6 +49,14 @@ export interface Settings {
     /** the plan shows floors with their colour and joints */
     showFloors: boolean;
     showDimensions: boolean;
+    /** the plan names the plants of the garden */
+    showPlantNames: boolean;
+    /** the plan shows the heights of the ground, its contour lines and where it falls */
+    showTerrain: boolean;
+    /** metres from one contour line to the next */
+    contourStep: 0.1 | 0.25 | 0.5 | 1;
+    /** the 3D view shows the garden as it is planted, or some years later */
+    plantAge: PlantAge;
     snap: boolean;
     gridSize: number;
     /** hours, 0…24 */
@@ -56,8 +71,8 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-    layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true, shownLines: [], hiddenTech: [], flow: 'off',
-    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high', lock: 'off',
+    layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true, shownLines: [], hiddenTech: [], flow: 'off', compare: false, correct: false,
+    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, showPlantNames: false, showTerrain: true, contourStep: 0.25, plantAge: 'planted', snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high', lock: 'off',
 };
 
 /** what the 3D view changes by itself to show what one works on */
@@ -87,7 +102,7 @@ export interface Action {
     show?(): void;
 }
 
-export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye' | 'held' | 'cap';
+export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' | 'toast' | 'camera' | 'eye' | 'held' | 'cap' | 'earth';
 
 export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: Offer; /** a second way out */ other?: Offer }
 export interface Offer { label: string; run(): void }
@@ -259,6 +274,10 @@ export class Editor {
         this.set({hiddenTech: this.#settings.hiddenTech.filter(c => c !== category)});
         this.notify(t('model.tech.back', {name: tx(CATEGORIES.find(c => c.id === category)!.name)}));
     }
+    /** What the plan shows of the ground: metres between contour lines. */
+    get terrainShown(): number | undefined {
+        return this.#settings.showTerrain ? this.#settings.contourStep : undefined;
+    }
     showsLine(l: Pick<Line, 'id' | 'medium'>): boolean {
         return isLineShown(l, this.linesAway, this.inHand);
     }
@@ -302,7 +321,11 @@ export class Editor {
     }
     /** What is locked now. On an empty lawn there is nothing to lock. */
     get lock(): Lock {
-        return this.#bare || this.#drawn ? 'off' : this.#settings.lock;
+        return this.looksBack ? 'all' : this.#bare || this.#drawn ? 'off' : this.#settings.lock;
+    }
+    /** Today's garden is only looked at: what one takes there by mistake would falsify what the plan is measured against. */
+    get looksBack(): boolean {
+        return this.store.doc.asIs?.shows === true && !this.#settings.correct;
     }
     get locked(): boolean {
         return this.lock !== 'off';
@@ -318,6 +341,8 @@ export class Editor {
     }
     /** By the person: from now on it stays as it is on this device. */
     setLock(to: Lock): void {
+        // today's garden has a lock of its own
+        if (this.looksBack && to === 'off') return this.set({correct: true});
         const was = this.lock;
         this.#chosen.add('lock');
         this.#relock(() => {
@@ -357,6 +382,7 @@ export class Editor {
     /** Where everything is locked: says so and offers to unlock; `then` is done when that is taken. */
     refuse(then?: () => void): void {
         this.#explained = Date.now();
+        if (this.looksBack) return this.notify(t('asis.refused'), 'info', {label: t('asis.correct'), run: () => { this.set({correct: true}); then?.(); }});
         this.notify(t('lock.refused.all'), 'info', {label: t('lock.open'), run: () => {
             this.setLock('off');
             then?.();
@@ -381,6 +407,19 @@ export class Editor {
         for (const fn of Array.from(this.#listeners)) fn(e);
     }
 
+    /** Cut and fill between today's garden and the plan, as far as it is known; 'earth' tells when it is. While something is pulled at it stays as it was. */
+    get earth(): EarthResult | null {
+        const {doc, busy} = this.store;
+        if (!doc.asIs) return this.#earth = null;
+        const now = earthKnown(doc);
+        if (now !== undefined) return this.#earth = now;
+        if (!busy) void earthOf(doc).then(() => { if (this.store.doc === doc) this.emit('earth'); });
+        return this.#earth;
+    }
+    #earth: EarthResult | null = null;
+    /** a line across the garden, for the section through both grounds */
+    cutLine: {a: Pt; b: Pt} | null = null;
+
     /** The built house; only what changed is built again. */
     get model(): HouseModel {
         return this.#builder.build(this.store.doc);
@@ -402,6 +441,9 @@ export class Editor {
         // nobody wakes up in a room, or in a house that is pale
         delete kept.camera;
         delete kept.flow;
+        delete kept.compare;
+        delete kept.correct;
+        delete kept.plantAge;
         return kept;
     }
     /** Takes `keep` back, from whichever version of the program. */
@@ -412,7 +454,7 @@ export class Editor {
             this.#chosen.add('lock');
             this.#relock(() => (this.#settings = {...this.#settings, lock}));
         }
-        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'lock' && k !== 'camera' && k !== 'flow' && !(FOLLOWING as readonly string[]).includes(k));
+        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'lock' && k !== 'camera' && k !== 'flow' && k !== 'compare' && k !== 'correct' && k !== 'plantAge' && !(FOLLOWING as readonly string[]).includes(k));
         if (!known.length) return;
         const {hiddenTech, shownLines, ...rest} = Object.fromEntries(known) as Partial<Settings>;
         const valid = (list: unknown): TechCategory[] => CATEGORIES.map(c => c.id).filter(id => Array.isArray(list) && list.includes(id));

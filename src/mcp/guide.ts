@@ -1,7 +1,7 @@
 // What a program is told before and while it works. Programs cut long instructions (some after 4,096 characters, some read the first 512 only), so the
 // instructions say what matters most and first, and the rest is handed out by topic, by the tool `guide`. What is true for the assistant too is taken
 // from its instructions, not written twice.
-import {catalogueIndex, operationText, sharedText, systemText} from '../assistant/knowledge.ts';
+import {catalogueIndex, operationsInFull, systemText} from '../assistant/knowledge.ts';
 import {CATEGORIES, MEDIUM_NAMES} from '../catalog/tech.ts';
 import {OPERATIONS} from '../assistant/operations.ts';
 import {Problem} from '../assistant/refs.ts';
@@ -83,8 +83,8 @@ export const topicList = (): string => TOPIC_NAMES.map(k => `${k} (${TOPICS[k].a
 function operations(of: readonly string[]): string {
     const wrong = of.filter(x => !Object.hasOwn(OPERATIONS, x));
     if (wrong.length) throw new Problem(`there is no operation ${wrong.map(x => `"${x}"`).join(', ')}; there are ${Object.keys(OPERATIONS).join(', ')}`);
-    const want = new Set(of.flatMap(x => [x, OPERATIONS[x]!.like ?? x])), head = TOPICS.operations.text().split(/^(?=### )/m)[0]!.trim().replace(sharedText(), sharedText([...want]));
-    return [head, ...operationText().split(/^(?=### )/m).filter(x => want.has(/^### (\w+)/.exec(x)?.[1] ?? '')).map(x => x.trim())].join('\n');
+    const head = TOPICS.operations.text().split(/^(?=### |Fields that stand in an operation)/m)[0]!.trim();
+    return `${head}\n${operationsInFull(of)}`;
 }
 /** Some areas ("indoor") or groups ("bath") of the catalogue. */
 function catalogue(of: readonly string[]): string {

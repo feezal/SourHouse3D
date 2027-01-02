@@ -11,6 +11,11 @@ import type {Session} from './session.ts';
 import type {Sync} from './sync.ts';
 import {planSvg} from '../plan2d/export.ts';
 import {hasMaterial, materialCsv} from './material.ts';
+import {hasQuantities, quantitiesCsv} from './quantities.ts';
+import {earthOf} from '../app/earth.ts';
+import {compareStates} from '../geom/compare.ts';
+import {groundLevel} from '../geom/outside.ts';
+import {asIsOf, planOf} from '../model/commands/as-is.ts';
 
 export function fileActions(editor: Editor, session: Session, files: Files, sync: Sync): Action[] {
     const {store} = editor;
@@ -36,7 +41,7 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
                 editor.notify(t('io.export.failed', {why: whyNot(e)}), 'error');
             }
         }, {enabled: drawn});
-    const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, hiddenTech: editor.settings.hiddenTech, hiddenLines: hiddenLines(editor.settings), dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden});
+    const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, plantNames: editor.settings.showPlantNames, hiddenTech: editor.settings.hiddenTech, hiddenLines: hiddenLines(editor.settings), dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden, terrain: editor.terrainShown});
 
     const own = () => ({own: editor.settings.exportPictures ? ownSource : plainSource});
     // a car that nobody has looked at yet is a block until its shape is fetched
@@ -71,6 +76,12 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
         save('file.export.svg', 'plan', '.svg', 'image/svg+xml', async () => (await shapes(), plan())),
         // 1 : 100 at 300 dpi
         save('file.export.png', 'plan', '.png', 'image/png', async () => (await shapes(), pngOf(plan(), undefined, 300 / 25.4))),
+        {...save('file.export.quantities', 'list', () => ` ${t('quantities.file')}.csv`, 'text/csv;charset=utf-8', async () => quantitiesCsv(store.doc, await earthOf(store.doc))), words: 'file.export.quantities.words', enabled: () => hasQuantities(store.doc)},
+        act('file.print.quantities', 'list', async () => {
+            const {quantitiesPage, printPage} = await import('./print.ts'), {doc} = store, ground = groundLevel(doc), earth = await earthOf(doc), plan = planOf(doc), today = asIsOf(doc), states = compareStates(doc);
+            // it is made to fit the page, so it has no scale to be read from: no title block
+            await printPage(quantitiesPage(doc, ground ? planSvg(plan, ground.id, {furniture: true, plantNames: true, floors: true, margin: 6, garden: true, ...(today && states ? {compare: {today, states, earth}} : {})}) : '', new Date(), earth));
+        }, {words: 'file.print.quantities.words', enabled: () => hasQuantities(store.doc)}),
         {...save('file.export.material', 'pipes', () => ` ${t('material.file')}.csv`, 'text/csv;charset=utf-8', async () => materialCsv(store.doc)), words: 'file.export.material.words', enabled: () => hasMaterial(store.doc)},
     ];
 }

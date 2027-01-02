@@ -17,11 +17,14 @@ import type {MenuAsk, OverlayShape, PlanPointer} from '../tools/types.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
 import {Cinema} from './cinema.ts';
 import {cornersOf, CameraRig, type Pose} from './camera.ts';
+import {groundAt, groundUnderRay} from '../geom/terrain.ts';
+import {drape, drapeOf, type Drape} from './drape.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {groundHoles} from '../geom/outside.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {WindowLight} from './daylight.ts';
 import {onPictures} from '../io/pictures.ts';
+import {CompareView} from './compare.ts';
 import {FLOW_LAYER, FlowLines} from './flow.ts';
 import {Moving} from './moving.ts';
 import {flowOf, neighboursOf} from '../geom/flow.ts';
@@ -39,6 +42,7 @@ import {halton, Stage} from './stage.ts';
 import './strings.ts';
 import {Telly} from './telly.ts';
 import {Walker} from './walk.ts';
+import {Warming} from './warm.ts';
 import {WEAK} from '../app/weak.ts';
 
 type Mode = 'none' | 'tool' | 'maybe' | 'turn' | 'pan' | 'touch' | 'look';
@@ -171,6 +175,7 @@ export class HouseView extends LitElement {
     #touch = false;
     /** the picture on the screen no longer shows the scene as it is */
     #stale = true;
+    #warming: Warming | null = null;
     #refined = 0;
     /** when the picture was last another one */
     #stirred = 0;
@@ -183,6 +188,7 @@ export class HouseView extends LitElement {
     #colors = {selected: new Color(), hovered: new Color()};
     /** of the flow view: the media as light, the paper the house pales to as the screen has it */
     #inks = {medium: Object.fromEntries(MEDIA.map(m => [m, new Color()])) as Record<LineMedium, Color>, paper: new Color()};
+    #compare = new CompareView();
     #flows = new FlowLines(this.#inks);
     /** what runs through them and out of the sprinklers, and its clock: it stands as soon as nothing runs */
     #moving = new Moving(this.#inks, WEAK);
@@ -254,7 +260,11 @@ export class HouseView extends LitElement {
         this.tabIndex = -1;
         this.#stage = new Stage(canvas);
         this.#picture = new Picture(this.#stage.renderer);
-        this.#materials = new MaterialLibrary(() => this.#outdated(), WEAK ? 128 : 256, WEAK ? {
+        this.#warming = new Warming(this.#stage.renderer);
+        this.#materials = new MaterialLibrary(() => {
+            this.#warming!.cold = true;
+            this.#outdated();
+        }, WEAK ? 128 : 256, WEAK ? {
             upload: t => this.#stage!.renderer.initTexture(t),
             worn: () => {
                 const all = new Set<Material>();
@@ -284,7 +294,7 @@ export class HouseView extends LitElement {
         this.#house.lamps = (ref, thick) => this.#lamps!.glow(ref, thick);
         this.#windows = new WindowLight(this.editor, this.#house, this.#stage.renderer.capabilities.maxTextures);
         this.#pictures = new FloorPictures(() => this.#outdated(), this.#materials.anisotropy);
-        this.#stage.scene.add(this.#house.root, this.#lamps.group, this.#windows.group, this.#mirrors.group, this.#contact.plane, this.#pictures.group, this.#cinema.group, this.#flows.group, this.#moving.group);
+        this.#stage.scene.add(this.#house.root, this.#lamps.group, this.#windows.group, this.#mirrors.group, this.#contact.plane, this.#pictures.group, this.#cinema.group, this.#flows.group, this.#moving.group, this.#compare.group);
         this.#walker = new Walker(this.editor, this.rig, this.#house);
         this.#levelElevation = this.#floor();
         this.#listen();
@@ -765,6 +775,12 @@ export class HouseView extends LitElement {
         // towards the horizon the floor runs away: hold it at a distance one can still work with
         const far = Math.max(60, this.rig.focus * 4);
         if (!q || q.distanceTo(ray.origin) > far) q = ray.at(far, new Vector3()).setY(base);
+        const over = up ? null : this.#drape();
+        if (over && !over.inside({x: q.x, y: q.z})) {
+            // outside one points at the ground as it lies, not at the level of the floor
+            const g = groundUnderRay(over.ground, this.editor.store.doc.site.groundElevation, ray.origin.toArray(), ray.direction.toArray());
+            if (g && !over.inside(g) && Math.hypot(g.x - ray.origin.x, g.y - ray.origin.z) < far) q = new Vector3(g.x, over.ground.height(g), g.y);
+        }
         const top = this.#lineAt(ray, x, y, hit) ?? (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
         const {editor} = this, held = editor.held(top) ? top : null;
         // a locked building lets the pointer through where one sees through it, and nowhere else: what stands behind a wall was not meant
@@ -1006,12 +1022,23 @@ export class HouseView extends LitElement {
         return Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || p.z > 1 ? null : {x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height};
     }
 
+    /** how low the eye may go: to the ground below it */
+    #lowest(flat: number): number {
+        const {doc} = this.editor.store, floor = this.#floor(), ground = floor < flat - 0.5 ? null : groundAt(doc), {x, z} = this.rig.position;
+        return ground ? ground.height({x, y: z}) : Math.min(flat, floor);
+    }
+
     /** Where a click leads: to the floor under the pointer, or up to what stands there. */
     #foot(e: {clientX: number; clientY: number}): {p: Vector3; floor: boolean; part?: Part; normal: Vector3} | null {
         // one means what one sees through a window, not its pane or its post
         const ray = this.#ray(e), hit = this.#house!.pick(ray, undefined, this.#opaque());
         if (hit) return {p: hit.point, normal: hit.normal, part: hit.part, floor: ['floor', 'stair', 'zone', 'slab'].includes(hit.part.role) && hit.point.y < this.rig.position.y};
-        const p = ray.intersectPlane(new Plane(UP, -this.editor.store.doc.site.groundElevation), new Vector3());
+        const {doc} = this.editor.store, {groundElevation: flat} = doc.site, sloping = groundAt(doc);
+        if (sloping) {
+            const g = groundUnderRay(sloping, flat, ray.origin.toArray(), ray.direction.toArray()), at = g && new Vector3(g.x, sloping.height(g), g.y);
+            return at && at.distanceTo(ray.origin) < 60 ? {p: at, normal: UP, floor: true} : null;
+        }
+        const p = ray.intersectPlane(new Plane(UP, -flat), new Vector3());
         return p && p.distanceTo(ray.origin) < 60 ? {p, normal: UP, floor: true} : null;
     }
 
@@ -1237,6 +1264,20 @@ export class HouseView extends LitElement {
         return !wait && (first || performance.now() - t + this.#took.draw <= FRAME);
     }
 
+    /** how far a house that is being opened has come: built, taken over, drawn */
+    #opened = {id: '', steps: 0};
+    /** A house that is opened is built, taken over and drawn in frames of their own, so that the page never stands still for all three. */
+    #opens(): boolean {
+        const {id} = this.editor.store.doc, o = this.#opened;
+        if (o.id !== id) Object.assign(o, {id, steps: 0});
+        if (o.steps > 2) return false;
+        // the first frame belongs to the page around it
+        if (o.steps === 1) void this.editor.model;
+        else if (o.steps === 2) this.#house!.sync();
+        o.steps++;
+        return true;
+    }
+
     #scale(coarse: boolean): void {
         const c = this.#stage!.renderer.domElement;
         this.#coarse = coarse;
@@ -1251,6 +1292,7 @@ export class HouseView extends LitElement {
         this.#last = t;
         const pushed = !this.#shot && this.#byCap(t);
         this.#flushMove();
+        if (!this.#shot && this.#opens()) return this.invalidate();
         const apart = this.editor.store.busy && this.editor.lastPointer?.view === '2d';
         if (!apart) {
             house.sync();
@@ -1282,7 +1324,7 @@ export class HouseView extends LitElement {
                 if (back && !this.#walker!.active) r.fly(back.pose, back.focus);
             }
         }
-        if (!this.#walker!.active) this.rig.floor = Math.min(site.groundElevation, this.#floor()) + 0.25;
+        if (!this.#walker!.active) this.rig.floor = this.#lowest(site.groundElevation) + 0.25;
         let busy = pushed;
         if (!this.#shot && this.rig.update(dt)) busy = true;
         if (this.#walker!.active && this.#walker!.update(dt)) busy = true;
@@ -1305,6 +1347,7 @@ export class HouseView extends LitElement {
         // what is under the ground is looked at as if the ground were lower: a little under the floor, however low the lawn is
         const lowest = s.levels === 'exploded' ? Math.min(...this.editor.store.doc.levels.map(l => l.elevation)) : s.levels === 'current' ? this.#floor() : 0;
         const sunk = !walking && lowest < site.groundElevation - 0.5;
+        if (stage.shape(sunk ? null : groundAt(this.editor.store.doc), site.groundElevation)) busy = this.#stale = true;
         if (stage.sink(sunk ? lowest + Math.max(-0.25, Math.min(0, site.groundElevation)) : site.groundElevation, dt, this.rig.reduced)) {
             busy = true;
             house.changed = true;
@@ -1335,12 +1378,16 @@ export class HouseView extends LitElement {
             this.#seen.copy(cam.matrixWorld);
             this.#stale = true;
         }
+        // a garden full of plants grows in over some pictures; a photograph waits for all of them
+        if (this.#stale && house.look(cam, this.#shot ? Infinity : 8)) this.#again = busy = true;
         stage.dressGround(site, this.#materials!);
         const tool = this.editor.tool?.id, from = this.editor.lastPointer;
         const drawing = s.showGrid && s.camera === 'orbit' && !!tool && tool !== 'select' && from?.view === '3d';
         // before the first wall the lawn carries the plan's squares: here one can draw
         const lawn = s.showGrid && s.camera === 'orbit' && !drawing && !house.model?.parts.length;
         if (stage.showGrid(lawn ? new Vector3(0, site.groundElevation, 0) : drawing ? new Vector3(from.p.x, this.#base(), from.p.y) : null, lawn ? 30 : Math.max(4, this.rig.focus * 0.8), lawn ? 0 : from?.pxPerM ?? 0, lawn)) this.#stale = true;
+        const compares = s.compare && !!this.editor.store.doc.asIs;
+        if (this.#compare.sync(this.editor.store.doc, compares, compares ? this.editor.earth : null, this.editor.store.busy)) this.#stale = true;
         const flow = house.flow;
         const shows = (id: Id): boolean => house.shows(id), lift = (id: Id): number => house.lift(id), laid = this.#flows.sync(this.editor.store.doc, flow, shows, lift, flow ? flowOf(this.editor.store.doc).lines : undefined);
         if (laid) this.#stale = true;
@@ -1376,6 +1423,8 @@ export class HouseView extends LitElement {
             this.#stale = true;
         }
         if (this.#stale) this.#stirred = t;
+        // the last picture stays until the driver has the programs for the next one
+        if (this.#stale && !this.#shot && this.#warming!.waits(stage.scene, cam, picture.target, t)) return this.invalidate();
         // refining has light of its own; begun between two steps of a drag it would cost more than the drag
         const resting = t - this.#stirred > REST;
         if (this.#stale) {
@@ -1481,6 +1530,7 @@ export class HouseView extends LitElement {
         const st = this.editor.store;
         if (st.doc.id !== this.#docId) {
             this.#docId = st.doc.id;
+            this.#warming!.cold = true;
             this.#untouched = true;
             this.#framed = '';
             this.#housed = false;
@@ -1522,6 +1572,10 @@ export class HouseView extends LitElement {
         if (lit() !== before) h.relight();
         return other;
     }
+    /** outlines and corners lie on the ground where it slopes; storeys that are lifted apart have no ground */
+    #drape(): Drape | null {
+        return this.#lift() ? null : drapeOf(this.editor.store.doc, this.editor.store.levelId);
+    }
     #overlay(): void {
         const el = this.renderRoot.querySelector<SVGSVGElement>('svg.overlay')!;
         const walk = this.#walker!.active, ring = walk && this.#mode === 'none' ? this.#ring : null;
@@ -1534,7 +1588,8 @@ export class HouseView extends LitElement {
         for (const x of this.renderRoot.querySelectorAll<SVGElement>('.upright')) x.setAttribute('transform', `rotate(${(-turn - Number(x.dataset.turn)).toFixed(1)} 0 -21)`);
         const cut = walk ? null : this.#cut(), floor = this.#floor(), up = this.#lift();
         const pr = new Projector(this.rig.camera, this.#width, this.#height, floor + up, cut && (e => this.#house!.liftOf(cut, floor + e) - up));
-        const {content, targets, chips} = drawOverlay(shapes, pr, this.#hot, this.#touch, {
+        const over = walk ? null : this.#drape();
+        const {content, targets, chips} = drawOverlay(over ? drape(shapes, over) : shapes, pr, this.#hot, this.#touch, {
             pointer: this.#near, subject: shapes.length ? this.editor.tool?.subject?.() ?? null : null, before: this.#chips,
         });
         this.#targets = targets;

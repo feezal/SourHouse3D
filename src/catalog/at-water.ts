@@ -1,5 +1,6 @@
 // What stands at a pool or in a tank: which one it is, where it goes when it is put down there, and that it stays there. Pure.
 import {current, isDraft} from 'immer';
+import {isWater} from '../geom/zone-rings.ts';
 import {rimOf, zoneHeight, zoneRings, zoneSettings} from '../geom/outside.ts';
 import {add, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rotate, signedArea, sub} from '../geom/vec.ts';
 import type {HomeDoc, Id, Item, Pt, Zone} from '../model/types.ts';
@@ -10,7 +11,7 @@ import {INLET_DEPTH, POOL_FREE, POOL_WALL, SKIMMER_PROUD, SKIMMER_WATER} from '.
 const NEAR = 0.5;
 /** The flange of an inlet stands so far out of the wall of the basin. */
 const PROUD = 0.01;
-const isPool = (z: Zone, levelId: Id): boolean => z.levelId === levelId && !z.hidden && (z.kind === 'pool' || z.kind === 'water') && z.polygon.length >= 3;
+const isPool = (z: Zone, levelId: Id): boolean => z.levelId === levelId && !z.hidden && isWater(z) && z.polygon.length >= 3;
 const edges = (ring: readonly Pt[]): [Pt, Pt][] => ring.map((a, k) => [a, ring[(k + 1) % ring.length]!]);
 /** From a place to an area; 0 within it. */
 const wayTo = (ring: readonly Pt[], p: Pt): number => (pointInPolygon(p, ring) ? 0 : Math.min(...edges(ring).map(([a, b]) => nearestOnSegment(p, a, b).d)));

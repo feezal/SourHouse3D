@@ -8,6 +8,8 @@ import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
 import {MaterialLibrary} from './materials.ts';
 import {geometryOf} from './crowd.ts';
+import {plantForm} from '../catalog/plants/form.ts';
+import {unitGeometry} from './plants.ts';
 import {SkyLight} from './sky.ts';
 import {WEAK} from '../app/weak.ts';
 
@@ -84,6 +86,7 @@ function open(): Studio {
         if (materials.busy) return;
         for (const go of waiting.splice(0)) go();
     }, 128);
+    materials.small = true;
     const idle = () => (materials.busy ? new Promise<void>(go => {
         waiting.push(go);
         // a material that never arrives costs its pattern, not the picture
@@ -125,11 +128,13 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     for (const part of type.build(size, params)) {
         const finish = o.finishes?.[part.slot] ?? slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};
         const pose = part.motion ? poseOf({mesh: part.mesh, motion: part.motion, state: part.state ?? 0, node: {position: part.pivot ?? [0, 0, 0], rotationY: 0}} as Part) : null;
-        const m = new Mesh(geometryOf(pose?.mesh ?? part.mesh), materials.get(finish, {
+        const grown = part.plant && plantForm(part.plant.choice, 'near').find(x => x.slot === part.plant!.slot), leaves = grown?.sheet;
+        const m = new Mesh(grown ? unitGeometry(grown.mesh, part.plant!.choice) : geometryOf(pose?.mesh ?? part.mesh), materials.get(finish, leaves ? {sheet: true} : {
             ...(part.glass ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(part.glow && type.light ? {glow: {color: '#fff1d6', power: 0.8}, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}),
             ...(part.gleam ? {gleam: {...part.gleam, color: '#ffc06a', power: 0.8}} : {}),
         }));
         m.castShadow = m.receiveShadow = !part.glass && !part.glow;
+        if (grown) m.scale.set(size.w, size.h, size.d);
         if (pose) {
             m.rotation.order = 'YXZ';
             m.rotation.set(pose.rotationX, pose.rotationY, 0);

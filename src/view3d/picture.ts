@@ -1,6 +1,8 @@
 // From the scene to the screen: HDR picture → ambient occlusion → tone mapping → averaged over several frames while nothing moves →
 // outlines of what is selected. While the camera moves one frame has to do; at rest the picture settles within half a second
 // into smooth edges and soft shadows, and then nothing is computed any more.
+import type {Part} from '../build/types.ts';
+import {silhouetteOf} from './silhouette.ts';
 import {
     AddEquation, AdditiveBlending, Color, CustomBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, MeshBasicMaterial, NearestFilter, NoBlending,
     OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, RedFormat, SrcAlphaFactor, ShaderMaterial, UnsignedByteType, Vector2, WebGLRenderTarget, DoubleSide,
@@ -283,6 +285,10 @@ export class Picture {
     get depth(): DepthTexture | null {
         return this.#scene.depthTexture;
     }
+    /** what the scene itself is drawn into */
+    get target(): WebGLRenderTarget {
+        return this.#scene;
+    }
     get size(): {width: number; height: number} {
         return {width: this.#scene.width, height: this.#scene.height};
     }
@@ -402,10 +408,17 @@ export class Picture {
         r.clear();
         r.autoClear = false;
         // both at once: a multisampled target does not keep its samples for a second round
-        const own = new Map<Mesh, Mesh['material']>(), made: Material[] = [];
+        const own = new Map<Mesh, Mesh['material']>(), formed = new Map<Mesh, Mesh['geometry']>(), made: Material[] = [];
         const wear = (all: readonly Mesh[], material: MeshBasicMaterial): void => {
             for (const m of all) {
-                if (!own.has(m)) own.set(m, m.material);
+                if (!own.has(m)) {
+                    own.set(m, m.material);
+                    const shape = silhouetteOf((m.userData.entry as {part: Part} | undefined)?.part);
+                    if (shape) {
+                        formed.set(m, m.geometry);
+                        m.geometry = shape;
+                    }
+                }
                 m.layers.enable(30);
                 // what is drawn wider than it is has a silhouette of its own
                 const mask = (m.userData.mask as ((c: Color) => Material) | undefined)?.(material.color);
@@ -423,6 +436,7 @@ export class Picture {
             m.layers.disable(30);
             m.material = material;
         }
+        for (const [m, geometry] of formed) m.geometry = geometry;
         for (const m of made) m.dispose();
         scene.background = background;
         camera.layers.mask = layers;

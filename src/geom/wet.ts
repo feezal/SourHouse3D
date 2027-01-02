@@ -7,6 +7,7 @@ import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
 import {groundLevel, inHouse as isIn} from './outside.ts';
 import type {Rings} from './region.ts';
 import {levelRooms} from './rooms.ts';
+import {groundHeight} from './terrain.ts';
 import {add, cross, nearestOnSegment, sub} from './vec.ts';
 
 export type Spray = ReturnType<NonNullable<Tech['spray']>>;
@@ -79,7 +80,7 @@ function make(i: Item, spray: Spray, walls: Rings): Wet {
 /** How high the lawn is where a sprinkler stands, over the floor of its storey: that is where the water comes down. */
 export const lawnOf = (doc: HomeDoc, i: Item): number => {
     const ground = groundLevel(doc);
-    return ground?.id === i.levelId ? doc.site.groundElevation - ground.elevation : i.elevation;
+    return ground?.id === i.levelId ? groundHeight(doc, i) - ground.elevation : i.elevation;
 };
 const known = new WeakMap<Item, {walls: Rings; wet: Wet}>();
 /** What this thing wets where it stands; null for everything that is no sprinkler. */

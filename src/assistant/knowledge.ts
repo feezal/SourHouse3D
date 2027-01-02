@@ -3,6 +3,7 @@
 import {builtInTypes, sizesFor} from '../catalog/index.ts';
 import {gridText} from '../catalog/grid.ts';
 import {AREAS, givenHome, groupNamed, groupOf, type Group} from '../catalog/groups.ts';
+import {speciesById} from '../catalog/plants/species.ts';
 import {findItems, type Hit} from '../catalog/search.ts';
 import type {ItemType} from '../catalog/types.ts';
 import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
@@ -59,13 +60,40 @@ export const sharedText = (of?: readonly string[]): string => {
     const all = [...sharedFields(of).values()];
     return all.length ? `Fields that stand in an operation with their name alone mean the same in all of them: ${all.join('; ')}` : '';
 };
-export const operationText = (): string => {
+const isRare = (op: string): boolean => Boolean(OPERATIONS[op]!.rare);
+/** The operations in full; `of`: these only. */
+export const operationText = (of: readonly string[] = Object.keys(OPERATIONS)): string => {
     const shared = sharedFields();
     /** the same fields inside of another one, as of each window of a dormer */
     const named = (text: string): string => [...shared.values()].reduce((s, one) => ['{', ', '].reduce((u, before) => u.replaceAll(before + one, before + one.slice(0, one.indexOf(':'))), s), text);
-    return Object.entries(OPERATIONS).map(([op, o]) =>
+    return Object.entries(OPERATIONS).filter(([op]) => of.includes(op)).map(([op, o]) =>
         `### ${op}\n${o.about}\n${told(op).map(([k, text]) => (shared.get(k) === text ? text.slice(0, text.indexOf(':')) : named(text))).join('; ')}${o.like ? `; and the fields of ${o.like}` : ''}`).join('\n');
 };
+
+/** How a garden is rebuilt from photos: asked for when one is, as op:garden, like the operations it takes. */
+const GARDEN = `### garden (no operation: how to rebuild a garden from photos)
+1. The house first: without it nothing has a place. Is there none, build its outline with the side that faces the garden. Say which wall each photo looks from or at; when you cannot tell, ask that before you draw.
+2. From large to small, in few calls: boundary with fences, walls and hedges; lawn under everything; terrace, drive (drive: true) and paths; beds; water; then steps, walls, sheds; then plants.
+3. Sizes from things you know: fence panel 1.8 wide, gate 1 wide, slab 0.4 or 0.5, paving block 0.1×0.2, bin 0.58 wide 1.07 high, car 1.8×4.5, a door of the house 2.0 high. Count slabs and panels along a side.
+4. Heights from what can be counted: garden steps × 0.15 m, courses of a dry wall 0.15 to 0.2, of blocks as their size, steps at the terrace door × 0.17. Where the lawn meets a fence of level panels, the gap below tells the fall. Set them with terrain height, at the top and the foot of every slope, wall and flight, all \`from: "estimated"\`. "measured" only for a number the person gave. Never say a height from a photo is exact.
+5. Walls and steps where the ground jumps (barrier, steps); they hold what the heights say.
+6. Plants by species, as far as leaf, growth and flower tell; otherwise the nearest of that growth, and say so. Their size as in the photo, not as when bought.
+7. Compare once: look with view "eye" from where a photo was taken.
+8. Then ask for two or three measures, no more: those on which most hangs, first the height between the terrace and the lowest corner, then the longest side of the garden. Say where each one is by what the person sees ("from the left corner of the terrace to the fence at the bottom"), and that a hose level or a long straight board with a spirit level does it. What they answer goes in as measured, and everything between follows.
+9. Say plainly what is estimated and what the photos do not show. At the end offer to record it as today's garden (operation today; the person finds it as "Bestand festhalten"). Do it only after a yes, and plan nothing new before.
+A scan (LiDAR) is not for you: the person opens it with "Höhen aus einem Scan"; its heights are then there with from "scan".`;
+
+/** The operations that are needed all the time. The others have one line in the instructions. */
+const often = (): string[] => Object.keys(OPERATIONS).filter(op => !isRare(op));
+const rareText = (): string => `### Used seldom
+For their fields ask \`details\` first, as op:line.
+${Object.entries(OPERATIONS).flatMap(([op, o]) => (o.rare ? [`- ${op}: ${o.rare}`] : [])).join('\n')}
+- garden: how to rebuild a garden from photos; read it before you start one`;
+/** Some operations as they would stand in the instructions, with what they share and the one whose fields they have: for `details`, and for whoever got a field wrong. */
+export function operationsInFull(ops: readonly string[]): string {
+    const want = [...new Set(ops.flatMap(op => [op, OPERATIONS[op]!.like ?? op]))], shared = sharedText(want);
+    return `${shared ? `${shared}\n` : ''}${operationText(want)}`;
+}
 
 /** the usual value comes first, or in brackets */
 /** of no use to somebody who copies a photo */
@@ -88,7 +116,7 @@ export function catalogueText(): string {
     const groups = new Map<string, string[]>();
     // not what an add-on set brings: this text is the same for everybody
     let drive = false;
-    for (const t of builtInTypes()) {
+    for (const t of builtInTypes().filter(x => !x.retired)) {
         // all cars have it, and it is said once
         const cars = t.params?.some(p => p.id === 'drive') ?? false;
         groups.set(t.category, [...(groups.get(t.category) ?? []), typeLine(t, cars && drive)]);
@@ -112,7 +140,7 @@ function says(t: ItemType, g: Group | undefined): boolean {
  * model needs only while it colours or sets one. The same text for everybody and every time: nothing of the house, of installed models or of add-on sets.
  */
 export function catalogueIndex(): string {
-    const all = builtInTypes(), paramsOf = (t: ItemType): string => runs((t.params ?? []).filter(p => !dull.has(p.id) && !(p.type === 'select' && p.options.length < 2)).map(p => p.id)).replaceAll(', ', ',');
+    const all = builtInTypes().filter(t => !t.retired), paramsOf = (t: ItemType): string => runs((t.params ?? []).filter(p => !dull.has(p.id) && !(p.type === 'select' && p.options.length < 2)).map(p => p.id)).replaceAll(', ', ',');
     /** `before`: the params of the entry before it in its line, which `[=]` stands for */
     const entry = (t: ItemType, before: string): string => {
         const params = paramsOf(t);
@@ -127,18 +155,20 @@ export function catalogueIndex(): string {
 }
 /** What `details` says of types, materials and groups; an id nobody knows is answered with what comes close. `types`: what can be placed in this house. */
 export function detailsText(ids: readonly string[], types: readonly ItemType[]): string {
-    return ids.map(raw => {
-        const id = raw.trim(), type = types.find(t => t.id === id || typeName(t.id) === id), group = groupNamed(id);
+    const named = ids.map(x => x.trim()), ops = named.flatMap(x => (x.startsWith('op:') && x !== 'op:garden' ? [x.slice(3)] : [])), known = ops.filter(op => Object.hasOwn(OPERATIONS, op));
+    const wrong = ops.filter(op => !known.includes(op)).map(op => `op:${op}: there is no such operation; there are ${Object.keys(OPERATIONS).join(', ')}`);
+    return [...(named.includes('op:garden') ? [GARDEN] : []), ...(known.length ? [operationsInFull(known)] : []), ...wrong, ...named.filter(x => !x.startsWith('op:')).map(id => {
+        const type = types.find(t => t.id === id || typeName(t.id) === id), group = groupNamed(id);
         if (type) {
             const sizes = sizesFor(type);
-            return `${typeLine(type)}${sizes.length ? `\n  ready-made sizes: ${sizes.map(s => `${typeof s.label === 'string' ? s.label : s.label.en} = ${sizeOf(s.size)}`).join('; ')}` : ''}${type.id.startsWith('asset:') ? `\n  surfaces: ${surfacesText(type, true)}` : ''}`;
+            return `${typeLine(type)}${type.spread ? `\n  species, size when planted → full grown: ${sizes.map(s => { const p = speciesById(s.params?.species); return `${p!.id} ${p!.planted.join('×')} → ${p!.grown.join('×')}`; }).join('; ')} (height × width)` : sizes.length ? `\n  ready-made sizes: ${sizes.map(s => `${typeof s.label === 'string' ? s.label : s.label.en} = ${sizeOf(s.size)}`).join('; ')}` : ''}${type.id.startsWith('asset:') ? `\n  surfaces: ${surfacesText(type, true)}` : ''}`;
         }
         if (hasMaterial(id)) return materialLine(materialDef(id));
         if (group) return `### ${group.id}\n${types.filter(t => groupOf(t) === group).toSorted((x, y) => (group.ids.indexOf(x.id) + 1 || 1e6) - (group.ids.indexOf(y.id) + 1 || 1e6)).map(t => typeLine(t)).join('\n')}`;
         const near = findItems(types, {text: id.replace(/[^a-z0-9]+/gi, ' ')}, 'en').slice(0, 8).map(h => typeName(h.type.id));
         const stuff = allMaterials().filter(m => m.id.includes(id.split('-')[0]!) || m.category === id).map(m => m.id);
         return `${id}: there is no such type, material or group${near.length ? `; similar types: ${near.join(', ')}` : ''}${stuff.length ? `; similar materials: ${stuff.join(', ')}` : ''}`;
-    }).join('\n');
+    })].join('\n');
 }
 const sizeOf = (s: {w: number; d: number; h: number}): string => [s.w, s.d, s.h].map(v => Math.round(v * 1000) / 1000).join('×');
 function materialLine(m: MaterialDef): string {
@@ -154,11 +184,15 @@ export function materialIndex(): string {
     for (const m of allMaterials()) for (const u of m.uses) uses.set(u, [...(uses.get(u) ?? []), `${m.id}${m.tintable ? '' : '!'}`]);
     return [...uses].map(([u, ids]) => `${u}: ${ids.join(' ')}`).join('\n');
 }
+function speciesText(id: string): string {
+    const s = speciesById(id);
+    return s ? ` (${s.botanical}), full grown ${s.grown[0]} high × ${s.grown[1]} wide in ${s.years} years, ${s.light}${s.perMetre ? `, as a hedge ${s.perMetre.join('–')} a metre` : ''}${s.perM2 ? `, ${s.perM2} a m²` : ''}${s.poisonous ? ', poisonous' : ''}` : '';
+}
 /** What `find_items` answers: the hits of the catalogue's own search, each with where it is at home and the ready-made size that was asked for. */
 export function foundText(hits: readonly Hit[], most = 40): string {
     const lines = hits.slice(0, most).map(h => {
         const size = h.size === undefined ? undefined : sizesFor(h.type)[h.size], g = groupOf(h.type);
-        return `${typeName(h.type.id)}${h.type.mount === 'floor' ? '' : h.type.mount === 'wall' ? '^' : '*'} ${said(h.type.name.en)} ${sizeText(h.type)} ${g.area}/${g.id}${size ? `; comes as ${typeof size.label === 'string' ? size.label : size.label.en}: w ${size.size.w}, d ${size.size.d}, h ${size.size.h}${size.params ? `, params ${JSON.stringify(size.params)}` : ''}` : ''}`;
+        return `${typeName(h.type.id)}${h.type.mount === 'floor' ? '' : h.type.mount === 'wall' ? '^' : '*'} ${said(h.type.name.en)} ${sizeText(h.type)} ${g.area}/${g.id}${h.type.kind === undefined ? '' : `; species ${h.type.kind}${speciesText(h.type.kind)}`}${size ? `; comes as ${typeof size.label === 'string' ? size.label : size.label.en}: w ${size.size.w}, d ${size.size.d}, h ${size.size.h}${size.params ? `, params ${JSON.stringify(size.params)}` : ''}` : ''}`;
     });
     return `${lines.join('\n')}${hits.length > most ? `\n… and ${hits.length - most} more: narrow it down` : ''}`;
 }
@@ -211,8 +245,9 @@ A conversation ends some day, the notes stay with the house, and the person read
 # Operations of change_house
 Point = [x, y]. Finish = {material: id, color?: "#rrggbb", preset?, params?: {…}, rotation?: degrees}. Fields with ? may be left out; a level is a short name (L1) or its name, by default the storey on the screen; \`as\` is a name of your own for what is made; lengths in metres, angles in degrees.
 Write less: in ${Object.entries(MANY).map(([op, field]) => `${op} (${field})`).join(', ')} that field may be a list of short names, which does the same to each of them. ${REPEAT.join(', ')} take repeat: {times: int 2..40, step: Point}: so many in a row, the first at \`at\`, each next one moved by step; an \`as\` gets 1, 2, … at its end.
-${sharedText()}
-${operationText()}
+${sharedText(often())}
+${operationText(often())}
+${rareText()}
 
 # Catalogue
 Everything there is to place, by area and group: id width×depth×height [names of its params; = the same as the one before]. ^ after an id: it hangs on a wall, *: on the ceiling, ~ before what a \`line\` can bring there; in round brackets what the id does not say. Sizes can be changed.

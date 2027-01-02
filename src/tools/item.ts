@@ -1,5 +1,5 @@
 // Furniture and everything else from the catalogue: it hangs on the pointer as the real thing and turns its back to walls.
-import {itemType, resolveParams} from '../catalog/index.ts';
+import {calledAs, itemType, resolveParams} from '../catalog/index.ts';
 import {intoWater} from '../catalog/at-water.ts';
 import {underEave} from '../catalog/eaves.ts';
 import {intoRoof} from '../catalog/on-roofs.ts';
@@ -276,7 +276,7 @@ export class ItemTool extends BaseTool {
         if (!e || !type) return;
         if (!this.live.on) {
             this.#scene = buildScene(this.editor.store.doc, this.levelId, {walls: 'faces', below: false, boxes: true});
-            this.live.begin(t('tool.item.step', {name: tx(type.name)}));
+            this.live.begin(t('tool.item.step', {name: tx(calledAs(type, (this.options as ItemOptions).params))}));
         }
         const size = this.#size, id = this.#newId;
         const aimed = (type.onRoof || type.inRoof) && !this.free(e) ? roofAt(this.editor.store.doc, e, id) : null;

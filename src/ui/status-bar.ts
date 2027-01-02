@@ -48,6 +48,8 @@ export class StatusBar extends ShElement {
         });
         return html`
             <span class="hint" id="hint">${parts.map((x, i) => html`${i ? html`<span aria-hidden="true">  ·  </span>` : nothing}${x}`)}</span>
+            ${s.plantAge === 'planted' ? nothing : html`<button class="sw" id="plant-age" aria-pressed="true" title=${t('ui.view.plants.back')} @click=${() => this.editor.set({plantAge: 'planted'})}>
+                <sh-icon name="undo" size="16"></sh-icon>${t(`ui.status.plants.${s.plantAge}`)}</button>`}
             ${this.editor.lock === 'all' && handheld() ? nothing : html`<button class="sw" id="snap" aria-pressed=${s.snap} title="${t('ui.view.snap')} (Alt)" @click=${() => this.editor.set({snap: !s.snap})}>
                 <sh-icon name="magnet" size="16"></sh-icon>${t('ui.view.snap')}</button>`}
             <button class="sw" id="unit" data-tip=${t('ui.units')} data-tip-side="up-end" aria-label=${t('ui.units')} @click=${() => setPrefs({unit: units[(units.indexOf(getPrefs().unit) + 1) % 3]!})}>

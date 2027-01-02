@@ -2,15 +2,16 @@
 import {LitElement, css, html, nothing} from 'lit';
 import type {PropertyValues} from 'lit';
 import {unsafeSVG} from 'lit/directives/unsafe-svg.js';
-import {catalogVersion, freshOf, itemType, resolveParams, sizesFor} from '../catalog/index.ts';
+import {calledAs, catalogVersion, freshOf, itemType, resolveParams, sizesFor} from '../catalog/index.ts';
 import type {Item} from '../model/types.ts';
 import {installedTurn, offeredTypes, want} from '../catalog/installed.ts';
 import {AREAS, areaOf, groupNamed, groupOf, placesNamed, placesOf, type Area, type AreaId, type Group, type Place} from '../catalog/groups.ts';
 import {pointInPolygon} from '../geom/vec.ts';
 import {MARKS, findItems, type Hit, type Mark} from '../catalog/search.ts';
-import type {ItemSize, ItemType} from '../catalog/types.ts';
+import type {ItemSize, ItemType, Params} from '../catalog/types.ts';
 import {language, t, tx} from '../i18n/index.ts';
 import {DRAG_TYPE} from '../plan2d/plan-view.ts';
+import {keyOf, kindsOf, pictureOf, pieceKey, presetOf, spreadOut} from '../catalog/spread.ts';
 import {renderThumbnail} from '../view3d/thumbs.ts';
 import {PHONE, ShElement, controls, getPrefs} from './base.ts';
 import {forgetReplacing, replaceBy, replacing, stopReplacing} from './replacing.ts';
@@ -75,7 +76,7 @@ export class Thumb extends LitElement {
         if (!changed.has('type')) return;
         this.#seen?.disconnect();
         this.#seen = null;
-        const id = this.type?.id, key = this.type?.fresh ? `${id}|${catalogVersion()}` : id;
+        const type = this.type, id = type?.id, key = type?.kind !== undefined ? keyOf(type) : type?.fresh ? `${id}|${catalogVersion()}` : id;
         this.url = pictures.get(key) ?? null;
         if (this.url || pictures.get(key) === null) return;
         this.#seen = new IntersectionObserver(entries => {
@@ -83,9 +84,9 @@ export class Thumb extends LitElement {
             this.#seen?.disconnect();
             // an installed model is read when somebody sees its tile; the type that comes then is a new one
             if (this.type.pending) return want(this.type);
-            void renderThumbnail(id, 192).then(url => {
+            void renderThumbnail(id, 192, pictureOf(type)).then(url => {
                 pictures.set(key, url);
-                if (this.type.id === id) this.url = url;
+                if (this.type === type || (this.type.id === id && this.type.kind === type.kind)) this.url = url;
             });
         }, {rootMargin: '200px'});
         this.#seen.observe(this);
@@ -343,7 +344,7 @@ export class CatalogPanel extends ShElement {
         const i = ref.kind === 'item' ? doc.items[ref.id] : undefined, piece = i && itemType(i.type);
         if (!i || !piece) return null;
         const room = Object.values(doc.rooms).find(r => r.levelId === i.levelId && pointInPolygon(i, r.polygon));
-        return {title: i.name ?? tx(piece.name), places: room ? placesNamed(room.name) : [], piece};
+        return {title: i.name ?? tx(calledAs(piece, i.params)), places: room ? placesNamed(room.name) : [], piece};
     }
     /** What goes to these places, the groups taking turns, so the first few are of several kinds. */
     #fitting(all: readonly ItemType[], places: readonly Place[]): ItemType[] {
@@ -361,7 +362,7 @@ export class CatalogPanel extends ShElement {
         // one row of pictures, like what was taken last: the contents below stay in sight
         const few = (list: ItemType[]) => html`<div class="strip">${list.slice(0, 8).map(x => this.#mini(x))}</div>`, piece = where.piece;
         if (piece) {
-            const home = groupOf(piece), similar = all.filter(x => groupOf(x) === home && x.id !== piece.id);
+            const home = groupOf(piece), similar = all.filter(x => groupOf(x) === home && keyOf(x) !== keyOf(piece));
             // over what stands with its back to a wall there is room for a picture, a shelf, a lamp
             const above = piece.mount === 'floor' && piece.snapBack ? all.filter(x => x.mount === 'wall' && ['wall-decor', 'lamps', 'shelves'].includes(groupOf(x).id)) : [];
             return html`<div class="fits" data-fits="piece">
@@ -379,8 +380,8 @@ export class CatalogPanel extends ShElement {
     #fits: Where | null = null;
 
     #active(): string | undefined {
-        const tool = this.editor.tool as {id: string; options?: {type?: string}} | null;
-        return tool?.id === 'item' ? tool.options?.type : undefined;
+        const tool = this.editor.tool as {id: string; options?: {type?: string; params?: Params}} | null;
+        return tool?.id === 'item' && tool.options?.type ? pieceKey(tool.options.type, tool.options.params) : undefined;
     }
     /** what was opened for this goes with it */
     #leave(opened: boolean): void {
@@ -390,17 +391,17 @@ export class CatalogPanel extends ShElement {
         e.dataTransfer?.setData(DRAG_TYPE, x.id);
         e.dataTransfer?.setData('text/plain', tx(x.name));
         if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
-        placeItem(this.editor, x.id);
+        placeItem(this.editor, x.id, presetOf(x));
     }
     /** While something waits to be replaced a click on a tile does that, and nothing is placed. */
     #take(x: ItemType, size?: NonNullable<ItemType['sizes']>[number]): void {
-        if (this.#swaps) this.#leave(replaceBy(this.editor, x.id));
-        else placeItem(this.editor, x.id, size && {size: size.size, ...(size.params ? {params: size.params} : {})});
+        if (this.#swaps) this.#leave(replaceBy(this.editor, x.id, presetOf(x)));
+        else placeItem(this.editor, x.id, size ? {size: size.size, ...(size.params ? {params: size.params} : {})} : presetOf(x));
     }
     /** `preset`: the ready-made size somebody searched for; the tile shows it and a click takes the piece in it */
     #tile(x: ItemType, active: string | undefined, preset?: number) {
         const cm = (v: number) => Math.round(v * 100), {size} = freshOf(x), sizes = sizesFor(x), swaps = this.#swaps, asked = preset === undefined ? undefined : sizes[preset];
-        return html`<button class="tile" style=${swaps ? 'cursor: pointer' : ''} draggable=${swaps ? 'false' : 'true'} data-item=${x.id} aria-pressed=${!swaps && active === x.id} title=${tx(x.name)}
+        return html`<button class="tile" style=${swaps ? 'cursor: pointer' : ''} draggable=${swaps ? 'false' : 'true'} data-item=${x.id} data-kind=${x.kind ?? nothing} aria-pressed=${!swaps && active === keyOf(x)} title=${tx(x.name)}
             @click=${() => this.#take(x, asked)} @contextmenu=${(e: MouseEvent) => (swaps ? undefined : rowMenu(this.editor, () => menuOfPiece(this.editor, x), e))}
             @dragstart=${(e: DragEvent) => (swaps ? e.preventDefault() : this.#drag(e, x))}>
             ${sizes.length > 1 && !asked ? html`<span class="tag">${t(x.kinds ? 'ui.catalog.kinds' : 'ui.catalog.sizes', {n: sizes.length})}</span>` : nothing}
@@ -409,7 +410,7 @@ export class CatalogPanel extends ShElement {
             <div class="name" lang=${language()}>${tx(x.name)}</div>
             ${asked ? html`<div class="size num asked" data-size=${preset!}>${tx(asked.label)}</div>` : html`<div class="size num">${cm(size.w)} × ${cm(size.d)} × ${cm(size.h)}</div>`}
         </button>
-        ${!swaps && active === x.id && sizes.length ? html`<div class="sizes">${sizes.map(s => html`<button class="num"
+        ${!swaps && active === keyOf(x) && sizes.length ? html`<div class="sizes">${sizes.map(s => html`<button class="num"
             @click=${() => placeItem(this.editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}>${tx(s.label)}</button>`)}</div>` : nothing}`;
     }
     #mini(x: ItemType) {
@@ -427,7 +428,7 @@ export class CatalogPanel extends ShElement {
             <div class="grid">${lists.get(x)!.map(i => this.#tile(i, active, presets?.get(i)))}</div></section>`);
     }
     #contents(all: readonly ItemType[]) {
-        const recent = getPrefs().recentItems.map(id => all.find(x => x.id === id)).filter(x => x !== undefined);
+        const recent = getPrefs().recentItems.map(id => all.find(x => keyOf(x) === id)).filter(x => x !== undefined);
         const count = (a: Area) => all.filter(x => areaOf(groupOf(x)) === a).length, here = thingsIn(this.editor.store.doc).length;
         return html`
             ${this.#suggested(all)}
@@ -448,8 +449,8 @@ export class CatalogPanel extends ShElement {
 
     /** The strip that is left of the sheet while a piece is put down: what is in hand, what was taken last, and the way back. */
     #strip(all: readonly ItemType[]) {
-        const active = this.#active(), held = all.find(x => x.id === active);
-        const recent = getPrefs().recentItems.map(id => all.find(x => x.id === id)).filter(x => x !== undefined && x !== held) as ItemType[];
+        const active = this.#active(), held = all.find(x => keyOf(x) === active);
+        const recent = getPrefs().recentItems.map(id => all.find(x => keyOf(x) === id)).filter(x => x !== undefined && x !== held) as ItemType[];
         const unfold = () => this.dispatchEvent(new CustomEvent('sh-unfold', {bubbles: true, composed: true}));
         return html`<div class="peek">
             <div class="strip">${held ? html`<span class="mini held" title=${tx(held.name)}><sh-thumb .type=${held}></sh-thumb></span>` : nothing}${recent.map(x => this.#mini(x))}</div>
@@ -460,13 +461,13 @@ export class CatalogPanel extends ShElement {
     }
 
     override render() {
-        const old = replacing(this.editor), all = offeredTypes(this.editor.store.doc);
+        const old = replacing(this.editor), all = spreadOut(offeredTypes(this.editor.store.doc));
         this.#swaps = old !== null;
         if (this.folded && !old) return this.#strip(all);
         const active = this.#active(), searching = this.query.trim() !== '';
         const mark = MARKS.find(k => k === this.area), area = AREAS.find(a => a.id === this.area), house = this.area === HOUSE && !searching;
         this.#items = this.editor.store.doc.items;
-        const things = house ? thingsIn(this.editor.store.doc).filter(x => all.some(i => i.id === x.like.type)) : [];
+        const things = house ? thingsIn(this.editor.store.doc).filter(x => itemType(x.like.type)?.retired || all.some(i => i.id === x.like.type)) : [];
         const hits = searching ? findItems(all, {text: this.query}, language()) : [];
         const fits = this.area === FITS && !searching ? this.#fits : null;
         const shown = searching ? hits.map(h => h.type) : mark ? all.filter(x => x[mark]) : fits ? all.filter(x => placesOf(x).some(p => fits.places.includes(p))) : all;
@@ -503,10 +504,10 @@ export class CatalogPanel extends ShElement {
         for (const g of AREAS.flatMap(a => a.groups)) if (things.some(x => of(x) === g)) order.push(g);
         return order.map(g => html`<section data-group=${g.id}><h3>${tx(areaOf(g).name)} › ${tx(g.name)}<span class="num">${things.filter(x => of(x) === g).length}</span></h3>
             <div class="grid">${things.filter(x => of(x) === g).map(({like, count}) => {
-                const type = itemType(like.type)!, name = like.name ?? tx(type.name);
+                const type = itemType(like.type)!, name = like.name ?? tx(calledAs(type, like.params));
                 return html`<button class="tile" style="cursor: pointer" data-item=${type.id} data-like=${like.id} title=${name} @click=${() => (this.#swaps ? this.#take(type) : placeLike(this.editor, like))}>
                     ${count > 1 ? html`<span class="tag num">${count}×</span>` : nothing}
-                    <sh-thumb .type=${type}></sh-thumb><div class="name" lang=${language()}>${name}</div><div class="size num">${cm(like.w)} × ${cm(like.d)} × ${cm(like.h)}</div></button>`;
+                    <sh-thumb .type=${kindsOf(type).find(k => k.kind === like.params?.species) ?? type}></sh-thumb><div class="name" lang=${language()}>${name}</div><div class="size num">${cm(like.w)} × ${cm(like.d)} × ${cm(like.h)}</div></button>`;
             })}</div></section>`);
     }
     /** What a search found: the best first, and with them the others of their group, under its name. */

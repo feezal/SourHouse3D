@@ -1,6 +1,7 @@
 // Looking for things of the catalogue by what somebody types or asks for. One search for the panel, the command palette and the assistant. Pure.
 import {freshOf, sizesFor} from './index.ts';
 import {GROUPS, PLACE_WORDS, areaOf, groupOf, groupsOf, isOutdoor, placesOf, type AreaId, type Place} from './groups.ts';
+import {spreadOut} from './spread.ts';
 import type {ItemSize, ItemType} from './types.ts';
 
 export const MARKS = ['modern', 'flatpack'] as const;
@@ -127,7 +128,7 @@ export function findItems(types: readonly ItemType[], q: Query, lang: 'de' | 'en
     const said = understand(q.text ?? ''), sized = said.measures.length > 0 || said.limit !== undefined || q.maxWidth !== undefined || q.maxDepth !== undefined || q.maxHeight !== undefined;
     const group = q.group === undefined ? undefined : GROUPS.find(g => g.id === q.group);
     const hits: (Hit & {at: number})[] = [];
-    types.forEach((type, at) => {
+    spreadOut(types).forEach((type, at) => {
         if (q.group !== undefined && !(group && groupsOf(type).includes(group))) return;
         if (q.area !== undefined && groupOf(type).area !== q.area) return;
         if (q.place !== undefined && !placesOf(type).some(p => p === q.place || p === 'anywhere')) return;

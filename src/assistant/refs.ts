@@ -8,7 +8,7 @@ import {said as quoted} from './describe.ts';
 export class Problem extends Error {}
 
 const PREFIX: Record<EntityKind, string> = {
-    wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', line: 'ln', dimension: 'dim', underlay: 'pic',
+    wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', line: 'ln', spot: 'sp', landline: 'll', dimension: 'dim', underlay: 'pic',
 };
 export type Kind = EntityKind | 'level';
 type Known = EntityRef & {kind: EntityKind};

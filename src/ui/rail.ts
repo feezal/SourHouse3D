@@ -12,6 +12,8 @@ export interface Kind {
     options?: Record<string, unknown>;
     /** opens the catalogue at this group (catalog/groups.ts) instead of starting a tool */
     category?: string;
+    /** opens this side panel instead */
+    opens?: 'quantities';
     /** i18n key: what the name does not say by itself */
     about?: string;
     /** i18n key: what else one may search for */
@@ -127,17 +129,29 @@ export const RAIL: RailTool[] = [
     {id: 'item', icon: 'item', label: 'ui.tool.item', tools: ['item'], panel: 'catalog', action: 'tool.item'},
     {id: 'paint', icon: 'paint', label: 'ui.tool.paint', tools: ['paint'], panel: 'materials', action: 'tool.paint'},
     {
-        id: 'outside', icon: 'outside', label: 'ui.tool.outside', tools: ['zone', 'ramp', 'barrier'], action: 'tool.zone',
+        id: 'outside', icon: 'outside', label: 'ui.tool.outside', tools: ['zone', 'path', 'ramp', 'barrier', 'steps', 'terrain', 'scan'], action: 'tool.zone',
         groups: [
             {
                 label: 'ui.group.areas',
                 // a terrace is the first thing one lays out; it starts as slabs and is a paved area like any other afterwards
                 kinds: [k('terrace-area', 'zone', {kind: 'paving', name: 'ui.kind.terrace-area'}, {icon: 'deck'}),
-                    ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x})), k('ramp', 'ramp', undefined, {about: 'ui.kind.ramp.about'})],
+                    ...['lawn', 'meadow', 'flowerbed', 'soil', 'paving', 'gravel', 'deck', 'water', 'pool'].map(x => k(x, 'zone', {kind: x})), k('stream', 'path', {kind: 'water', stream: true, name: 'ui.kind.stream'}, {icon: 'water', about: 'ui.kind.stream.about'}), k('ramp', 'ramp', undefined, {about: 'ui.kind.ramp.about'})],
             },
+            {
+                label: 'ui.group.paths',
+                kinds: [k('garden-path', 'path', {kind: 'paving', name: 'ui.kind.garden-path'}, {about: 'ui.kind.garden-path.about'}), k('gravel-path', 'path', {kind: 'gravel', name: 'ui.kind.gravel-path'}, {icon: 'garden-path'}),
+                    k('stepping-stones', 'path', {kind: 'paving', stepping: true, name: 'ui.kind.stepping-stones'}, {about: 'ui.kind.stepping-stones.about'})],
+            },
+            {
+                label: 'ui.group.raised',
+                kinds: [k('raised-bed', 'zone', {kind: 'flowerbed', raised: true, name: 'ui.insp.raised'}), k('raised-bed-angle', 'zone', {kind: 'flowerbed', raised: true, form: 'angle', name: 'ui.insp.raised'}), k('raised-bed-round', 'zone', {kind: 'flowerbed', raised: true, form: 'round', name: 'ui.insp.raised'})],
+            },
+            {label: 'ui.group.terrain', kinds: ([['height-spot', 'spot'], ['contour', 'contour'], ['land-pad', 'pad'], ['land-edge', 'edge'], ['land-tilt', 'tilt']] as const).map(([id, mode]) => k(id, 'terrain', {mode}, {about: `ui.kind.${id}.about`, words: `ui.kind.${id}.words`})).concat(k('land-scan', 'scan', undefined, {about: 'ui.kind.land-scan.about', words: 'ui.kind.land-scan.words'}))},
+            {label: 'ui.group.masonry', kinds: [k('garden-wall', 'barrier', {kind: 'wall', style: 'dry'}, {about: 'ui.kind.garden-wall.about'}), k('seat-wall', 'barrier', {kind: 'wall', style: 'blocks', cap: 'wood', thickness: 0.4, height: 0.45}, {about: 'ui.kind.seat-wall.about'}),
+                k('garden-steps', 'steps', undefined, {about: 'ui.kind.garden-steps.about'})]},
             {label: 'ui.group.borders', kinds: ['fence', 'hedge', 'railing', 'glass'].map(x => k(x, 'barrier', {kind: x}))},
             {label: 'ui.group.catalog', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'trees'}), k('garden-things', 'item', undefined, {icon: 'item', category: 'garden-furniture'}),
-                k('refuse', 'item', undefined, {icon: 'trash', category: 'refuse'})]},
+                k('refuse', 'item', undefined, {icon: 'trash', category: 'refuse'}), k('quantities', 'select', undefined, {icon: 'list', label: 'quantities.title', opens: 'quantities', about: 'ui.kind.quantities.about'})]},
         ],
     },
     {

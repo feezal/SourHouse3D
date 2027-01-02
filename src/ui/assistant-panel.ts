@@ -525,7 +525,7 @@ export class AssistantPanel extends ShElement {
     #piece(p: Piece) {
         if (p.kind === 'text') return html`<div class="text">${prose(p.text)}</div>`;
         if (p.kind === 'note') return html`<div class="note">${p.text}</div>`;
-        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'list_houses', 'change_house', 'look', 'zoom_photo', 'details', 'find_items'].includes(p.tool);
+        const going = p.state === 'coming' || p.state === 'running', known = ['read_house', 'list_houses', 'change_house', 'look', 'zoom_photo', 'details', 'find_items', 'quantities'].includes(p.tool);
         // what was looked at in another house stands there by name: nobody shall wonder what was read
         const {about} = p, other = about ? t(`ai.other.${about.what}${about.storey ? '.storey' : ''}`, {name: about.name ?? '', storey: about.storey ?? ''}) : '';
         const large = this.large === p.id;

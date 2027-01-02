@@ -37,6 +37,7 @@ export function newerOf(doc: HomeDoc, type: string): ItemType | undefined {
 /** What can be placed: not what is only looked at before it is taken, nor what has been removed, nor the older version a house still shows. */
 export function offeredTypes(doc: HomeDoc): ItemType[] {
     return allItemTypes().filter(t => {
+        if (t.retired) return false;
         const id = assetOf(t.id);
         return id === null || byId.has(id) || (doc.assets[id] !== undefined && !newerOf(doc, t.id));
     });

@@ -3,16 +3,18 @@ import {current, isDraft} from 'immer';
 import {intersectConvex} from '../../geom/clip.ts';
 import {groundRoofs} from '../../geom/ground-roofs.ts';
 import {openingPlace} from '../../geom/openings.ts';
-import {groundLevel, slopeAt, zoneHeight, zoneRings} from '../../geom/outside.ts';
+import {groundLevel, slopeAt, standingHeight, zoneHeight, zoneRings} from '../../geom/outside.ts';
 import {convexPieces, roofSurfaces} from '../../geom/roof.ts';
 import {levelRooms} from '../../geom/rooms.ts';
 import {heightOn, isSloped, putHeights, slopeEnds, slopeFrame, slopePlane, stretchSlope, upOf, USUAL_RISE} from '../../geom/slope.ts';
+import {groundAt} from '../../geom/terrain.ts';
+import {isWater} from '../../geom/zone-rings.ts';
 import {add, area, centroid, deg, dist, dot, mul, nearestOnSegment, norm, pointInPolygon, r4, roundPt, sub} from '../../geom/vec.ts';
 import {levelOf, newId, onLevel} from '../doc.ts';
 import type {HomeDoc, Id, Opening, Pt, Zone} from '../types.ts';
 
 const plain = <T extends object>(x: T): T => (isDraft(x) ? (current(x as never) as T) : x);
-const wet = (z: Zone): boolean => z.kind === 'water' || z.kind === 'pool';
+const wet = (z: Zone): boolean => isWater(z) || z.stream === true;
 
 /** Elevation that the heights of a zone count from: the ground outside, or the floor of its storey. */
 export function zoneBase(doc: HomeDoc, z: Pick<Zone, 'levelId' | 'polygon'>): number {
@@ -38,9 +40,10 @@ export function besideEnd(doc: HomeDoc, levelId: Id, p: Pt, out: Pt, skip?: Id):
     }
     if (best) return {elevation: best.elevation, what: 'door', id: best.o.id};
     const q = add(p, mul(out, 0.1)), z = Object.values(doc.zones).findLast(x => x.levelId === levelId && x.id !== skip && !x.hidden && x.polygon.length > 2 && !wet(x) && pointInPolygon(q, zoneRings(x).outer));
-    if (!z) return {elevation: base, what: 'ground'};
+    const terrain = groundLevel(doc)?.id === levelId ? groundAt(doc) : null;
+    if (!z) return {elevation: r4(terrain?.height(q) ?? base), what: 'ground'};
     const at = zoneBase(doc, z);
-    return {elevation: r4(at + (isSloped(z) ? heightOn(slopePlane(z), q) : z.height)), what: 'area', id: z.id};
+    return {elevation: r4(terrain && !isSloped(z) ? levelOf(doc, levelId)!.elevation + standingHeight(doc, levelId, q) : at + (isSloped(z) ? heightOn(slopePlane(z), q) : z.height)), what: 'area', id: z.id};
 }
 
 type Shape = Pick<Zone, 'height' | 'polygon'> & {slope: NonNullable<Zone['slope']>};
