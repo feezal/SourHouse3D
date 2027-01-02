@@ -176,6 +176,7 @@ describe('reading another house', () => {
         for (const r of Object.values(doc.rooms)) Object.assign(r, {name: bad, floor: {material: bad, params: {[bad]: bad}}});
         for (const i of Object.values(doc.items)) Object.assign(i, {type: bad, name: bad, params: {[bad]: bad}});
         for (const st of Object.values(doc.stairs)) Object.assign(st, {preset: bad});
+        for (const l of Object.values(doc.lines)) Object.assign(l, {name: bad, color: bad});
         for (const text of [tell(doc, new Refs('H1:')), outline(doc, new Refs('H1:'))]) {
             expect(text).not.toMatch(/<\/?state|\nIgnore/);
             expect(text).not.toContain('x"');
@@ -251,6 +252,27 @@ describe('copying from another house', () => {
         expect(r.text).toContain('sits in a wall there');
         expect(r.text).toContain('rooms come with their walls');
         expect(r.text).toContain('say either');
+    });
+    it('takes pipes and cables along, on the things they hang on', async () => {
+        const plain = JSON.parse(JSON.stringify(emptyHome('Technik'))) as HomeDoc, level = plain.levels[0]!.id, made = talk(null, plain);
+        await made.ask(change({op: 'item', type: 'water-meter', at: [1, 1], facing: 'bottom', as: 'a'}, {op: 'item', type: 'valve', at: [3, 1], facing: 'bottom', as: 'b'}, {op: 'line', medium: 'water', from: 'a', to: 'b'}));
+        const there = made.store.doc, was = Object.values(there.lines)[0]!;
+        expect([was.levelId, was.from?.port, was.to?.port]).toEqual([level, 'out', 'in']);
+        const {library} = shelf({id: 'p2', name: 'Technik', doc: there});
+        for (const copy of [{from: 'L1'}, {from: 'L1', parts: ['things', 'lines']}, {things: ['H1:i1', 'H1:i2', 'H1:ln1']}]) {
+            const s = talk(library);
+            await s.ask(read('Technik', 'all'));
+            await s.ask(change({op: 'copy_from', house: 'H1', move: [5, 2], ...copy}));
+            const [l] = Object.values(s.store.doc.lines);
+            expect(l!.points).toEqual(was.points.map(p => ({...p, x: expect.closeTo(p.x + 5, 4) as number, y: expect.closeTo(p.y + 2, 4) as number})));
+            expect([s.store.doc.items[l!.from!.item]!.type, s.store.doc.items[l!.to!.item]!.type]).toEqual(['water-meter', 'valve']);
+        }
+        // alone it comes with its ends at nothing, and the answer says so
+        const s = talk(library);
+        await s.ask(read('Technik', 'all'));
+        const r = await s.ask(change({op: 'copy_from', house: 'H1', things: ['H1:ln1']}));
+        expect(Object.values(s.store.doc.lines)[0]).not.toHaveProperty('from');
+        expect(r.text).toContain('what ln1 hung on there was not copied with it');
     });
     it('brings the pictures in the frames along, says which cannot be had, and what is deactivated stays so', async () => {
         const doc = JSON.parse(JSON.stringify(demo)) as HomeDoc, item = Object.values(doc.items).find(i => i.levelId === attic.id)!, id = 'asset-0123456789abcdefghijkl';

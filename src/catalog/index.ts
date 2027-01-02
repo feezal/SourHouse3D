@@ -6,6 +6,11 @@ import type {Look} from './looks.ts';
 import {metalTypes} from './sets/metal.ts';
 import {seating} from './sets/seating.ts';
 import {gaming} from './sets/gaming.ts';
+import {games} from './sets/games.ts';
+import {hall} from './sets/hall.ts';
+import {fitness} from './sets/fitness.ts';
+import {party} from './sets/party.ts';
+import {music} from './sets/music.ts';
 import {printers} from './sets/printer.ts';
 import {flatpack} from './sets/flatpack.ts';
 import {household} from './sets/household.ts';
@@ -28,9 +33,20 @@ import {decor} from './sets/decor.ts';
 import {smarthome} from './sets/smarthome.ts';
 import {carsInto, vehicles} from './sets/vehicles.ts';
 import {bikesInto, twoWheelers} from './sets/two-wheelers.ts';
+import {techPower} from './sets/tech-power.ts';
+import {techWater} from './sets/tech-water.ts';
+import {techHeating} from './sets/tech-heating.ts';
+import {techNetwork} from './sets/tech-network.ts';
+import {techIrrigation} from './sets/tech-irrigation.ts';
+import {techPool} from './sets/tech-pool.ts';
+import {techAir} from './sets/tech-air.ts';
 
 const types = new Map<string, ItemType>();
-for (const x of [seating, gaming, printers, lounge, tables, beds, storage, modular, flatpack, household, modern, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, bins, building, aerials, gates, decor, smarthome, twoWheelers, vehicles].flat()) {
+for (const x of [seating, gaming, games, hall, fitness, printers, lounge, tables, beds, storage, modular, flatpack, household, modern, metalTypes(), media, kitchen, bath, lighting, plants, outdoor, party, bins, building, aerials, gates, decor, smarthome, twoWheelers, vehicles, techPower, techWater, techHeating, techNetwork, techIrrigation, techPool, techAir].flat()) {
+    if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
+    types.set(x.id, x);
+}
+for (const x of music) {
     if (types.has(x.id)) throw new Error(`catalogue: ${x.id} is there twice`);
     types.set(x.id, x);
 }

@@ -5,7 +5,7 @@ import type {Gleam, OwnPicture, Picture, Working} from '../catalog/types.ts';
 
 export type PartRole =
     | 'wall' | 'wall-top' | 'floor' | 'ceiling' | 'slab' | 'roof' | 'roof-lining' | 'roof-trim'
-    | 'frame' | 'glass' | 'leaf' | 'shutter' | 'board' | 'stair' | 'railing' | 'item' | 'zone' | 'barrier';
+    | 'frame' | 'glass' | 'leaf' | 'shutter' | 'board' | 'stair' | 'railing' | 'item' | 'zone' | 'barrier' | 'line';
 
 export type Motion =
     /** about the node's vertical axis, radians in three.js's sense */
@@ -23,6 +23,11 @@ export type Motion =
      * each about its place [y, z] as modelled, while the state goes from `from` to `to`
      */
     | {type: 'fold'; joints: readonly {at: readonly [number, number]; turn: number; from: number; to: number}[]};
+
+/** What is behind the face of glass blocks one looks at: the open air, a room while one stands outside, or another room. */
+export type Behind = 'sky' | 'room' | 'next';
+/** One face of a wall of glass blocks. Its UVs count the blocks, 0…1 across each, not metres. */
+export interface BlockFace { pattern: 'clear' | 'wavy' | 'frosted'; /** of one block, metres */ size: readonly [number, number]; behind: Behind }
 
 export interface Part {
     /** unique in the house and stable over rebuilds: `${kind}:${id}:${part}` */
@@ -52,8 +57,12 @@ export interface Part {
     making?: boolean;
     /** a picture instead of the finish's material (its colour stays the finish); the mesh's UVs count its repeats */
     picture?: Picture | OwnPicture;
+    /** the picture on a screen that is on: it shines by itself */
+    screen?: true;
     /** visible from both sides (leaves of plants, curtains) */
     doubleSided?: boolean;
+    /** glass blocks: how they look; the finish says their colour and how much one sees through where nobody knows better */
+    blocks?: BlockFace;
     /** emits light when its item's light is on (a lamp's bulb or shade), a TV's screen */
     glow?: boolean;
     /** the bulbs behind a thin shade, in the mesh's own coordinates: it glows around them */

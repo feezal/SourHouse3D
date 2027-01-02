@@ -8,6 +8,7 @@
 //   &view=back|front|top|side            another view than 3/4 from the front; &yaw=30&pitch=20
 //   &views=0/5,90/4,38/14              several views of each, as yaw/pitch
 //   &same=1                              all at the scale of the largest, on one ground line
+//   &fit=1                               framed by what is built, not by the size: coats hang down below their rack
 //   &cols=5&cell=280                     the grid
 import * as THREE from 'three';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -112,7 +113,7 @@ function symbol(e: Entry): SVGElement | undefined {
         x.setAttribute('stroke', '#444');
         x.setAttribute('stroke-width', '1');
         x.setAttribute('vector-effect', 'non-scaling-stroke');
-        if (p.style === 'dash') x.setAttribute('stroke-dasharray', '3 2');
+        if (p.style === 'dash' || p.style === 'wet') x.setAttribute('stroke-dasharray', '3 2');
         s.append(x);
     }
     return s;
@@ -148,13 +149,14 @@ for (const e of entries) for (const [yaw, pitch] of angles) {
             scene.add(mesh);
             triangles += p.mesh.indices.length / 3;
         }
-        const {w, d, h} = e.size, big = Math.max(w, d, h), radius = same || Math.hypot(w, d, h) / 2;
-        const target = new THREE.Vector3(0, same ? same * 0.26 : h / 2, 0);
+        const {w, d, h} = e.size, big = Math.max(w, d, h), built = q.get('fit') ? new THREE.Box3().setFromObject(scene) : null;
+        const radius = same || (built ? built.getSize(new THREE.Vector3()).length() / 2 : Math.hypot(w, d, h) / 2);
+        const target = built ? built.getCenter(new THREE.Vector3()) : new THREE.Vector3(0, same ? same * 0.26 : h / 2, 0);
         const plane = new THREE.Mesh(new THREE.PlaneGeometry(40 * big, 40 * big), new THREE.MeshStandardMaterial({color: '#d9d5cd', roughness: 1}));
         if (e.type.mount === 'wall') plane.position.set(0, h / 2, -d / 2 - 0.0005);
         else {
             plane.rotation.x = -Math.PI / 2;
-            plane.position.y = e.type.mount === 'ceiling' ? -big * 0.3 : -0.0005;
+            plane.position.y = e.type.mount === 'ceiling' ? Math.min(-big * 0.3, (built?.min.y ?? 0) - 0.3) : -0.0005;
         }
         plane.receiveShadow = true;
         scene.add(plane);

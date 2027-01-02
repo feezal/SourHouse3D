@@ -5,11 +5,13 @@
 // only where the front starts and how far the planes are lifted differs. Several roofs and the dormers are then
 // merged by "the higher one wins" (clip.ts).
 import earcut from 'earcut';
+import {dormerWindows} from '../model/doc.ts';
 import type {Dormer, HomeDoc, Id, Level, Pt, Roof, RoofEdge, RoofFoot, RoofWindow} from '../model/types.ts';
 import {area, centroid, signedArea} from './vec.ts';
 import {type Region, cutConvex, dissolve, inRegion, intersectConvex, positive, segmentInRegion, splitConvex} from './clip.ts';
 import {type SkPhase, solveSkeleton} from './skeleton.ts';
 import {groundRoofs} from './ground-roofs.ts';
+import {type Step, doorSteps} from './door-steps.ts';
 
 /** elevation = a·x + b·y + c, absolute */
 export interface Plane { a: number; b: number; c: number }
@@ -37,6 +39,8 @@ export interface CoverCell {
     part: 'foot' | 'main' | 'upper' | 'flat';
     /** set when this piece of ceiling belongs to a dormer of the roof */
     dormerId?: Id;
+    /** the sky: where one steps out of a dormer, and in a cut of the slope. What stands there ends at the floor */
+    open?: true;
 }
 
 /** What is above a level: a partition of the covered area into pieces with one underside plane each. */
@@ -70,6 +74,8 @@ interface EdgePlan {
     planes: {c: number; m: number}[];
     /** which of them is the slope itself: those before it are its flatter foot */
     main: number;
+    /** sticks out as far, whatever its type does */
+    out?: number;
 }
 interface Spec {
     /** positive orientation, without repeated points */
@@ -103,6 +109,8 @@ export interface SolvedRoof {
     outline: Pt[];
     /** for each outline edge the roof's edge index */
     outlineEdges: number[];
+    /** solved as one plane cut by the outline (`sheetFaces`) */
+    sheet?: true;
 }
 
 function cleanFootprint(roof: Roof): {poly: Pt[]; edges: number[]} {
@@ -158,7 +166,7 @@ function buildSpec(roof: Roof, hipHeights: number[] | null): Spec {
         const l = Math.hypot(b.x - a.x, b.y - a.y);
         const d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l}, nn = {x: -d.y, y: d.x};
         const s = settings[k]!;
-        const plan: EdgePlan = {edge: edges[k]!, type: s.type, d, n: nn, cl: nn.x * a.x + nn.y * a.y, planes: [], main: 0};
+        const plan: EdgePlan = {edge: edges[k]!, type: s.type, d, n: nn, cl: nn.x * a.x + nn.y * a.y, planes: [], main: 0, ...(s.overhang === undefined ? {} : {out: s.overhang})};
         plans.push(plan);
         if (flat || s.type === 'gable' || s.pitch >= MAX_PITCH) continue;
         const m = clampPitch(s.pitch);
@@ -213,7 +221,61 @@ function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
     return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
-function solveSpec(spec: Spec, roof: Roof, base: number, variant: RoofVariant): SolvedRoof {
+/** Two edges of an outline that lie in one line and look the same way, to the rounding of their ends. */
+function inOneLine(poly: readonly Pt[], i: number, j: number): boolean {
+    const n = poly.length, a = poly[i]!, b = poly[(i + 1) % n]!, p = poly[j]!, q = poly[(j + 1) % n]!, l = Math.hypot(b.x - a.x, b.y - a.y) || 1, d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l};
+    const off = (v: Pt): number => Math.abs((v.x - a.x) * d.y - (v.y - a.y) * d.x);
+    return (q.x - p.x) * d.x + (q.y - p.y) * d.y > 0 && off(p) < 3e-4 && off(q) < 3e-4;
+}
+const edgeLength = (poly: readonly Pt[], i: number): number => Math.hypot(poly[(i + 1) % poly.length]!.x - poly[i]!.x, poly[(i + 1) % poly.length]!.y - poly[i]!.y);
+/** Of these edges the ones that lie furthest out in the direction edge `like` looks to, in one line with the longest of them: the low side of a lean-to roof. */
+function outermost(poly: readonly Pt[], like: number, among: readonly number[]): number[] {
+    const l = edgeLength(poly, like) || 1, a = poly[like]!, b = poly[(like + 1) % poly.length]!, s = signedArea(poly) < 0 ? -1 : 1, d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l};
+    const way = among.filter(i => { const p = poly[i]!, q = poly[(i + 1) % poly.length]!, m = edgeLength(poly, i); return m > 1e-6 && ((q.x - p.x) * d.x + (q.y - p.y) * d.y) / m > 0.99999; });
+    const out = (i: number): number => { const p = poly[i]!, q = poly[(i + 1) % poly.length]!; return s * (((p.x + q.x) / 2 - a.x) * d.y - ((p.y + q.y) / 2 - a.y) * d.x); };
+    const most = Math.max(...way.map(out)), line = way.filter(i => out(i) > most - 3e-4), first = line.reduce((x, i) => (edgeLength(poly, i) > edgeLength(poly, x) + 1e-6 ? i : x));
+    return line.filter(i => i === first || inOneLine(poly, first, i));
+}
+/** The edges of the eave of a lean-to roof, which is one plane: all its slopes, when they lie in one line and have one pitch. Empty for any other roof. */
+export function lowEdges(roof: Pick<Roof, 'footprint' | 'edges' | 'mansard' | 'flatTop'>): number[] {
+    const up = roof.edges.flatMap((e, i) => (e.type === 'gable' ? [] : [i])), first = up[0];
+    if (first === undefined || roof.edges.length < 3 || roof.mansard || roof.flatTop !== undefined) return [];
+    return up.every(i => roof.edges[i]!.type === 'slope' && Math.abs(roof.edges[i]!.pitch - roof.edges[first]!.pitch) < 1e-6 && (i === first || inOneLine(roof.footprint, first, i))) ? up : [];
+}
+/**
+ * The outline of a lean-to roof has changed: what of its eave (`was`) is no longer furthest out is a cut in its plane now, no eave of its own at the same
+ * height. Returns the edges that stay; what sat on the others belongs to these.
+ */
+export function keepOnePlane(roof: Roof, was: readonly number[]): readonly number[] {
+    if (was.length < 2 || was.some(i => i >= roof.edges.length) || lowEdges(roof).length) return was;
+    const stay = outermost(roof.footprint, was.reduce((x, i) => (edgeLength(roof.footprint, i) > edgeLength(roof.footprint, x) ? i : x)), was);
+    for (const i of was) if (!stay.includes(i)) roof.edges[i]!.type = 'gable';
+    return stay;
+}
+
+/**
+ * A lean-to roof as what it is: one plane, or the two or three of a flared foot below each other, cut by the outline however that runs. What lies in
+ * front of the eave's line goes on down. A front that shrinks from the eave alone would never come to what does not lie straight behind it.
+ */
+function sheetFaces(spec: Spec, outline: readonly Pt[], base: number, lift: (m: number) => number): SolvedFace[] {
+    const low = spec.plans.flatMap((p, i) => (p.planes.length ? [i] : [])), ref = spec.plans[low.reduce((x, i) => (edgeLength(spec.poly, i) > edgeLength(spec.poly, x) + 1e-6 ? i : x))]!, {d, n, planes} = ref;
+    const along = (p: Pt): number => p.x * d.x + p.y * d.y, ends = low.map(i => ({edge: spec.plans[i]!.edge, u0: along(spec.poly[i]!), u1: along(spec.poly[(i + 1) % spec.poly.length]!)})).sort((a, b) => a.u0 - b.u0);
+    const whole = convexPieces(outline), band = (pieces: Pt[][], v: Pt, from: number, to: number): Pt[][] => pieces.flatMap(p => {
+        const over = from === -Infinity ? p : splitConvex(p, v.x, v.y, from)[0], under = over && (to === Infinity ? over : splitConvex(over, v.x, v.y, to)[1]);
+        return under ? [under] : [];
+    });
+    const turn = (j: number): number => { const p = planes[j - 1]!, q = planes[j]!; return ref.cl + (q.c + lift(q.m) - p.c - lift(p.m)) / (p.m - q.m); };
+    return planes.flatMap((q, j) => {
+        const tier = band(whole, n, j ? turn(j) : -Infinity, j + 1 < planes.length ? turn(j + 1) : Infinity);
+        // each piece of the eave keeps what lies behind it, as dormers ask for the face of their edge; between two pieces they meet in the middle
+        return ends.map((e, k): SolvedFace => ({
+            edge: e.edge, part: j > ref.main ? 'upper' : j < ref.main ? 'foot' : 'main', m: q.m, d, n, plane: {a: q.m * n.x, b: q.m * n.y, c: base + q.c + lift(q.m) - q.m * ref.cl}, ...(j < ref.main ? {tier: j} : {}), regions: [],
+            pieces: band(tier, d, k ? (ends[k - 1]!.u1 + e.u0) / 2 : -Infinity, k + 1 < ends.length ? (e.u1 + ends[k + 1]!.u0) / 2 : Infinity),
+        }));
+    });
+}
+
+function solveSpec(spec: Spec, roof: Roof, base: number, variant: RoofVariant, sheet = false): SolvedRoof {
     const n = spec.poly.length;
     if (n < 3) return {faces: [], outline: [], outlineEdges: []};
     const th = variant === 'top' ? Math.max(0, roof.thickness) : 0;
@@ -222,7 +284,7 @@ function solveSpec(spec: Spec, roof: Roof, base: number, variant: RoofVariant): 
     if (variant !== 'faces') {
         // a notch narrower than two overhangs would close: then the overhang is what gives way
         for (const f of [1, 0.5, 0.25, 0.1, 0]) {
-            const o = spec.plans.map(p => f * Math.max(0, spec.flat || (p.type === 'slope' && p.planes.length) ? roof.overhang : roof.overhangGable));
+            const o = spec.plans.map(p => f * Math.max(0, p.out !== undefined ? p.out : spec.flat || (p.type === 'slope' && p.planes.length) ? roof.overhang : roof.overhangGable));
             // neighbours in one line cannot stick out differently
             for (let pass = 0; pass < 2; pass++) {
                 for (let k = 0; k < n; k++) {
@@ -239,6 +301,11 @@ function solveSpec(spec: Spec, roof: Roof, base: number, variant: RoofVariant): 
         }
     }
     const lift = (m: number): number => th * Math.sqrt(1 + m * m);
+    if (sheet) {
+        const faces = sheetFaces(spec, outline, base, lift).filter(f => f.pieces.length);
+        for (const f of faces) f.regions = dissolve(f.pieces);
+        return {faces: faces.filter(f => f.regions.length), outline, outlineEdges: spec.plans.map(p => p.edge), sheet: true};
+    }
     const phases: SkPhase[][] = [];
     /** per edge: which of its planes each phase follows */
     const planeOf: number[][] = [];
@@ -328,6 +395,8 @@ export function solveRoof(roof: Roof, levelElevation: number, variant: RoofVaria
             spec = buildSpec(roof, solveSkeleton(spec.poly, phases, 0, spec.stop).vanish);
         }
         r = solveSpec(spec, roof, levelElevation + roof.eave, variant);
+        // only where the front leaves something over, so that a roof that came out right stays as it is to the last digit
+        if (!spec.flat && lowEdges(roof).length && (r.faces.some(f => f.edge < 0) || (variant !== 'faces' && solveRoof(roof, levelElevation).sheet))) r = solveSpec(spec, roof, levelElevation + roof.eave, variant, true);
         per.set(key, r);
     }
     return r;
@@ -335,6 +404,22 @@ export function solveRoof(roof: Roof, levelElevation: number, variant: RoofVaria
 function breakPhase(p: {c: number; m: number}, q: {c: number; m: number}): SkPhase[] {
     const x = (q.c - p.c) / (p.m - q.m);
     return x > 0 ? [{t: p.c + x * p.m, s: 1 / q.m}] : [];
+}
+
+/**
+ * From where to where along an edge its slope goes: as long as the edge is. A lean-to roof with a notch or a step in its eave goes on beside it as the
+ * same plane, and a dormer may sit there as well: over the notch, more often than not.
+ */
+export function slopeSpan(roof: Roof, edge: number): {from: number; to: number} {
+    const fp = roof.footprint, a = fp[edge], l = a ? edgeLength(fp, edge) : 0;
+    if (!a || l < 1e-6 || !lowEdges(roof).includes(edge)) return {from: 0, to: l};
+    const b = fp[(edge + 1) % fp.length]!, along = fp.map(p => ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l);
+    return {from: Math.min(0, ...along.filter(u => u < -1e-4)), to: Math.max(l, ...along.filter(u => u > l + 1e-4))};
+}
+/** The middle of something of this width on the slope over an edge, pushed along until it has room. */
+export function onSpan(roof: Roof, edge: number, along: number, width: number, rim = 0): number {
+    const {from, to} = slopeSpan(roof, edge);
+    return Math.min(Math.max(along, from + width / 2 + rim), Math.max(from + width / 2, to - width / 2 - rim));
 }
 
 /** The faces of one roof (hips, valleys, ridges solved), underside, absolute elevations. */
@@ -362,13 +447,13 @@ function boxOf(poly: readonly Pt[]): Box {
 const apart = (a: Box, b: Box): boolean => a.x1 <= b.x0 + 1e-9 || b.x1 <= a.x0 + 1e-9 || a.y1 <= b.y0 + 1e-9 || b.y1 <= a.y0 + 1e-9;
 
 export interface SheetFace<T> { plane: Plane; pieces: Pt[][]; tag: T }
-export interface Cutter { poly: Pt[]; plane: Plane; box: Box }
+export interface Cutter { poly: Pt[]; plane: Plane; box: Box; /** a hole in this roof only, not in the one that lies under it */ only?: Id }
 /**
  * A surface that is a function of the place: faces to be shown and the pieces that hide what is below them.
  * `rim` is what of the surface lies outside its own house (the overhang): two rims cut each other only where their
  * planes cross (the valley in the inner corner between two eaves); an eave that merely hangs over a lower one leaves it alone.
  */
-export interface Sheet<T> { faces: SheetFace<T>[]; cutters: Cutter[]; rim?: (Cutter & {used?: boolean})[] }
+export interface Sheet<T> { faces: SheetFace<T>[]; cutters: Cutter[]; roof?: Id; rim?: (Cutter & {/** the roofs it cut */ used?: Set<Id>})[] }
 
 export const cutter = (poly: Pt[], plane: Plane): Cutter => ({poly, plane, box: boxOf(poly)});
 
@@ -385,6 +470,7 @@ export function upperEnvelope<T>(sheets: readonly Sheet<T>[]): {tag: T; plane: P
             sheets.forEach((other, oi) => {
                 if (oi === si || !frags.length) return;
                 for (const c of other.cutters) {
+                    if (c.only && c.only !== sheet.roof) continue;
                     const da = c.plane.a - face.plane.a, db = c.plane.b - face.plane.b, dc = c.plane.c - face.plane.c;
                     const same = Math.abs(da) < 1e-9 && Math.abs(db) < 1e-9 && Math.abs(dc) < 1e-7;
                     if (same && oi > si) continue;
@@ -420,7 +506,7 @@ export function upperEnvelope<T>(sheets: readonly Sheet<T>[]): {tag: T; plane: P
                             if (!zone) continue;
                             const [higher, lower] = splitConvex(zone, da, db, -dc, 1e-7);
                             if (!higher || !lower) continue;
-                            c.used = true;
+                            if (sheet.roof) (c.used ??= new Set()).add(sheet.roof);
                             frags = frags.flatMap(f => (apart(boxOf(f), boxOf(higher)) || !intersectConvex(f, higher) ? [f] : cutConvex(f, higher).outside));
                             cut = true;
                         }
@@ -479,12 +565,33 @@ export interface DormerFrame extends EdgeFrame {
     low: boolean;
     /** by how much its roof, as it was given, would stand above the ridge; it is built lower then, so that it ends there. 0: it fits */
     over: number;
+    /** of a cut: from where to where it goes, horizontally in from the footprint edge; `f0` and `f1` are then the wall at its back */
+    cut?: {x0: number; x1: number};
 }
 
 /** Thickness of a dormer's front wall and cheeks. */
 export const DORMER_WALL = 0.14;
 /** How far a dormer's front wall has to stand out of the tiles at least. */
 export const DORMER_MIN_FRONT = 0.3;
+/** As much of the slope stays in front of a cut: over the outer wall, and the wall of the cut behind that. */
+export const CUT_FRONT = 0.55;
+export const CUT_DEPTH = 1.8;
+const CUT_LEAST = 0.6;
+/** A dormer with a door in its front: it stands on the floor, and the roof before it gives way. */
+export const hasDoor = (d: Dormer): boolean => d.kind !== 'cut' && dormerWindows(d).some(w => w.door);
+
+/** A rectangle out of the slope: no roof of its own, `roof` is only its outline and, as `eave`, the slope's underside over the wall at its back. */
+function cutFrame(dormer: Dormer, owner: Roof, ef: EdgeFrame, levelElevation: number): DormerFrame | null {
+    const most = ef.reach - 0.15, x0 = Math.max(CUT_FRONT, Math.min(dormer.setback, most - CUT_LEAST)), x1 = Math.min(most, x0 + Math.max(CUT_LEAST, dormer.depth ?? CUT_DEPTH)), w = dormer.width;
+    if (x1 - x0 < CUT_LEAST - 1e-6) return null;
+    const at = (u: number, x: number): Pt => ({x: ef.a.x + ef.d.x * u + ef.n.x * x, y: ef.a.y + ef.d.y * u + ef.n.y * x}), u0 = dormer.along - w / 2, u1 = u0 + w;
+    const f0 = at(u0, x1), f1 = at(u1, x1), gable: RoofEdge = {type: 'gable', pitch: 0};
+    const roof: Roof = {
+        id: owner.id, levelId: owner.levelId, footprint: [at(u0, x0), at(u1, x0), f1, f0], edges: [gable, gable, gable, gable], eave: planeAt(ef.plane, f0) - levelElevation,
+        thickness: owner.thickness, overhang: 0, overhangGable: 0, covering: owner.covering, gutters: false, ...(owner.lining ? {lining: owner.lining} : {}),
+    };
+    return {...ef, f0, f1, depth: DORMER_WALL, roof, minEave: 0, low: false, over: 0, cut: {x0, x1}};
+}
 const dormerFrames = new WeakMap<Dormer, {owner: Roof; elevation: number; frame: DormerFrame | null}>();
 
 /** A dormer is a small roof of its own that is merged with the big one: the higher one wins, which cuts the hole. */
@@ -493,7 +600,8 @@ export function dormerFrame(dormer: Dormer, owner: Roof, levelElevation: number)
     if (hit && hit.owner === owner && hit.elevation === levelElevation) return hit.frame;
     let frame: DormerFrame | null = null;
     const ef = edgeFrame(owner, dormer.edge, levelElevation);
-    if (ef && dormer.width > 0.05) {
+    if (ef && dormer.kind === 'cut') frame = dormer.width > 0.3 ? cutFrame(dormer, owner, ef, levelElevation) : null;
+    else if (ef && dormer.width > 0.05) {
         // never so far up that nothing of it would fit below the ridge
         const thick = owner.thickness * Math.sqrt(1 + ef.m * ef.m);
         const w = dormer.width, set = Math.max(0, Math.min(dormer.setback, ef.reach - (thick + DORMER_MIN_FRONT + 0.1) / ef.m));
@@ -541,9 +649,10 @@ export function dormerFrame(dormer: Dormer, owner: Roof, levelElevation: number)
 }
 
 /** How far up its slope a dormer can go, keeping its height above the tiles, before its roof would pass the ridge. */
-export function dormerLimit(d: Pick<Dormer, 'kind' | 'width' | 'eave' | 'pitch' | 'setback' | 'edge'>, owner: Roof): number {
+export function dormerLimit(d: Pick<Dormer, 'kind' | 'width' | 'eave' | 'pitch' | 'setback' | 'edge' | 'depth'>, owner: Roof): number {
     const ef = edgeFrame(owner, d.edge, 0);
     if (!ef) return Infinity;
+    if (d.kind === 'cut') return Math.max(CUT_FRONT, ef.reach - 0.15 - (d.depth ?? CUT_DEPTH));
     const md = Math.tan(Math.min(80, Math.max(0, d.pitch)) * DEG), h = d.eave - planeAt(ef.plane, ef.a) - d.setback * ef.m;
     const need = d.kind === 'shed' ? (ef.m > md ? h / (ef.m - md) : Infinity) : (h + (d.kind === 'flat' ? 0 : d.width / 2 * md)) / ef.m;
     return Math.max(0, ef.reach - need);
@@ -579,7 +688,7 @@ export const squareShift = (thickness: number, m: number): number => (thickness 
 
 /** The usual pitch of a dormer's own roof. A lean-to roof only meets the slope behind it when it is flatter. */
 export const dormerPitch = (kind: Dormer['kind'], slope: number): number =>
-    (kind === 'flat' ? 3 : kind === 'shed' ? Math.min(15, Math.max(3, slope - 15)) : 38);
+    (kind === 'cut' ? 0 : kind === 'flat' ? 3 : kind === 'shed' ? Math.min(15, Math.max(3, slope - 15)) : 38);
 
 /**
  * A new dormer on the plane of an edge, sized so that it is a real one: its front wall stands clear above the tiles
@@ -588,11 +697,10 @@ export const dormerPitch = (kind: Dormer['kind'], slope: number): number =>
 export function dormerDefaults(roof: Roof, edge: number, along: number, kind: Dormer['kind'] = 'gable'): Omit<Dormer, 'id'> | null {
     const ef = edgeFrame(roof, edge, 0);
     if (!ef) return null;
-    const fp = roof.footprint, a = fp[edge]!, b = fp[(edge + 1) % fp.length]!;
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const a = roof.footprint[edge]!, span = slopeSpan(roof, edge), length = span.to - span.from;
     const width = Math.min(kind === 'shed' || kind === 'flat' ? 2.4 : 1.6, Math.max(0.8, length - 1));
     const setback = Math.max(0, Math.min(0.3, ef.reach - 1.2));
-    const pos = Math.min(Math.max(along, width / 2 + 0.4), Math.max(width / 2, length - width / 2 - 0.4));
+    const pos = onSpan(roof, edge, along, width, 0.4);
     // the tiles at the front wall, and what is left below the ridge
     const front = planeAt(ef.plane, a) + setback * ef.m + roof.thickness * Math.sqrt(1 + ef.m * ef.m);
     const ridge = planeAt(ef.plane, a) + ef.reach * ef.m;
@@ -608,15 +716,14 @@ export function dormerDefaults(roof: Roof, edge: number, along: number, kind: Do
 export function roofWindowDefaults(roof: Roof, edge: number, along: number): Omit<RoofWindow, 'id'> | null {
     const ef = edgeFrame(roof, edge, 0);
     if (!ef) return null;
-    const fp = roof.footprint, a = fp[edge]!, b = fp[(edge + 1) % fp.length]!;
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const a = roof.footprint[edge]!, span = slopeSpan(roof, edge), length = span.to - span.from;
     const cos = 1 / Math.sqrt(1 + ef.m * ef.m);
     const low = planeAt(ef.plane, a), high = low + ef.reach * ef.m;
     const width = Math.min(0.78, Math.max(0.4, length - 0.6));
     // lower edge about 1 m above the floor, never nearer than 30 cm (in the slope) to eave or ridge
     const sill = Math.round(Math.max(low + 0.3 * ef.m * cos, Math.min(1.0, high - 0.9)) * 100) / 100;
     const height = Math.round(Math.max(0.4, Math.min(1.4, (high - sill) / (ef.m * cos) - 0.3)) * 100) / 100;
-    const pos = Math.min(Math.max(along, width / 2 + 0.3), Math.max(width / 2, length - width / 2 - 0.3));
+    const pos = onSpan(roof, edge, along, width, 0.3);
     return {roofId: roof.id, edge, along: Math.round(pos * 1e4) / 1e4, sill, width, height, reveal: 'square'};
 }
 
@@ -676,6 +783,8 @@ export interface RoofBody {
     level: Level;
     /** a drive or ramp (geom/ground-roofs.ts): it covers nothing, and no real roof cuts it or is cut by it */
     ground: boolean;
+    /** of a dormer one steps out of, and of a cut: the floor behind its door, and what one steps on before it (geom/door-steps.ts) */
+    step?: Step;
 }
 export interface SurfaceFace { body: RoofBody; face: SolvedFace; regions: Region[] }
 export interface RoofSurfaces {
@@ -688,14 +797,15 @@ export interface RoofSurfaces {
     windows: {frame: WindowFrame; body: RoofBody}[];
 }
 
-interface Derived { levels: HomeDoc['levels']; dormers: HomeDoc['dormers']; windows: HomeDoc['roofWindows']; ground: string; bodies?: RoofBody[]; surfaces?: RoofSurfaces; covers: Map<Id, RoofCover> }
+interface Derived { levels: HomeDoc['levels']; dormers: HomeDoc['dormers']; windows: HomeDoc['roofWindows']; ground: string; steps: string; bodies?: RoofBody[]; cuts?: RoofBody[]; surfaces?: RoofSurfaces; covers: Map<Id, RoofCover> }
 const derived = new WeakMap<HomeDoc['roofs'], Derived>();
 function derivedOf(doc: HomeDoc): Derived {
     // which of them are ground depends on the walls too, but only a change of the answer matters
     const ground = [...groundRoofs(doc)].join();
+    const found = doorSteps(doc), steps = found.size ? JSON.stringify([...found]) : '';
     let d = derived.get(doc.roofs);
-    if (!d || d.ground !== ground || d.levels !== doc.levels || d.dormers !== doc.dormers || d.windows !== doc.roofWindows) {
-        d = {levels: doc.levels, dormers: doc.dormers, windows: doc.roofWindows, ground, covers: new Map()};
+    if (!d || d.ground !== ground || d.steps !== steps || d.levels !== doc.levels || d.dormers !== doc.dormers || d.windows !== doc.roofWindows) {
+        d = {levels: doc.levels, dormers: doc.dormers, windows: doc.roofWindows, ground, steps, covers: new Map()};
         derived.set(doc.roofs, d);
     }
     return d;
@@ -712,12 +822,50 @@ export function roofBodies(doc: HomeDoc): RoofBody[] {
     for (const dormer of Object.values(doc.dormers)) {
         const owner = doc.roofs[dormer.roofId], level = owner && doc.levels.find(l => l.id === owner.levelId);
         const frame = owner && level ? dormerFrame(dormer, owner, level.elevation) : null;
-        if (owner && level && frame) bodies.push({roof: frame.roof, owner, dormer, frame, level, ground: false});
+        const step = doorSteps(doc).get(dormer.id);
+        if (owner && level && frame && !frame.cut) bodies.push({roof: frame.roof, owner, dormer, frame, level, ground: false, ...(step ? {step} : {})});
     }
     for (const body of bodies.filter(b => !b.dormer)) {
         for (const cross of crossGables(body.owner, body.level.elevation)) bodies.push({roof: cross.roof, owner: body.owner, cross, level: body.level, ground: body.ground});
     }
     return (d.bodies = bodies);
+}
+
+/** The cuts in the slopes: nothing of a roof, so they are in no list of roofs that are merged. */
+export function cutBodies(doc: HomeDoc): RoofBody[] {
+    const d = derivedOf(doc);
+    return (d.cuts ??= Object.values(doc.dormers).flatMap((dormer): RoofBody[] => {
+        const owner = dormer.kind === 'cut' ? doc.roofs[dormer.roofId] : undefined, level = owner && doc.levels.find(l => l.id === owner.levelId);
+        const frame = owner && level ? dormerFrame(dormer, owner, level.elevation) : null, step = doorSteps(doc).get(dormer.id);
+        return owner && level && frame && step ? [{roof: frame.roof, owner, dormer, frame, level, ground: false, step}] : [];
+    }));
+}
+/** A dormer or a cut as it is built. */
+export const dormerBody = (doc: HomeDoc, id: Id): RoofBody | undefined => (doc.dormers[id]?.kind === 'cut' ? cutBodies(doc) : roofBodies(doc)).find(b => b.dormer?.id === id);
+
+/** A rectangle on the plan in a dormer's own measures: along its front from `f0`, and from there into the roof. */
+export const inFront = (fr: DormerFrame, u0: number, u1: number, x0: number, x1: number): Pt[] =>
+    ([[u0, x0], [u1, x0], [u1, x1], [u0, x1]] as const).map(([u, x]) => ({x: fr.f0.x + fr.d.x * u + fr.n.x * x, y: fr.f0.y + fr.d.y * u + fr.n.y * x}));
+/** how far the front of a dormer stands behind the edge of the footprint */
+export const behindEdge = (fr: DormerFrame): number => (fr.f0.x - fr.a.x) * fr.n.x + (fr.f0.y - fr.a.y) * fr.n.y;
+/** a hair under the floor: the floor itself goes on there */
+export const UNDER_FLOOR = 0.003;
+/** What is open to the sky at a dormer one steps out of (before its front) and in a cut. `walls`: with the walls around it, which the room gives up too. */
+export function openPlace(body: RoofBody, walls = false): Pt[] {
+    const fr = body.frame!, w = body.dormer!.width, t = walls ? DORMER_WALL : 0;
+    if (fr.cut) return inFront(fr, -t, w + t, fr.cut.x0 - fr.cut.x1 - t, t);
+    return inFront(fr, -t, w + t, -behindEdge(fr) - 0.05, DORMER_WALL);
+}
+const openCache = new WeakMap<RoofBody, Pt[]>();
+/** What the rooms of a storey lose to cuts in the roof and to the ways out of dormers; `walls`: with the walls around them, which stand on the floor. */
+export function openPlaces(doc: HomeDoc, levelId: Id, walls = true): Pt[][] {
+    if (!doorSteps(doc).size) return [];
+    return [...roofBodies(doc), ...cutBodies(doc)].filter(b => b.step?.levelId === levelId && !b.dormer!.hidden && !b.owner.hidden).map(b => {
+        if (!walls) return openPlace(b);
+        let p = openCache.get(b);
+        if (!p) openCache.set(b, (p = openPlace(b, true)));
+        return p;
+    });
 }
 
 const HOLE: Plane = {a: 0, b: 0, c: 1e9};
@@ -733,7 +881,8 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
         const frame = body && !win.hidden ? roofWindowFrame(win, body.owner, body.level.elevation) : null;
         if (body && frame) windows.push({frame, body});
     }
-    const holes = (of: 'rect' | 'inner'): Sheet<SurfaceFace> => ({faces: [], cutters: windows.map(w => cutter(positive([...w.frame[of]]), HOLE))});
+    const cuts = cutBodies(doc).filter(b => !b.dormer!.hidden);
+    const holes = (of: 'rect' | 'inner'): Sheet<SurfaceFace> => ({faces: [], cutters: windows.map(w => positive([...w.frame[of]])).map(p => cutter(p, HOLE)).concat(cuts.map(b => ({...cutter(positive(openPlace(b, of === 'inner')), HOLE), only: b.owner.id})))});
     const hides: Cutter[][] = [];
     const tops: Sheet<SurfaceFace>[] = [], unders: Sheet<SurfaceFace>[] = [];
     for (const body of bodies) {
@@ -750,7 +899,9 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
             }
         }
         // in front of a cross gable the big roof's eave is interrupted
-        const front = body.cross ? [cutter(positive(body.cross.front), HOLE)] : [];
+        // … and before a dormer one steps out of
+        const way = body.step && body.frame && !body.dormer!.hidden ? inFront(body.frame, 0, body.dormer!.width, -behindEdge(body.frame) - Math.max(body.owner.overhang, body.owner.overhangGable) - 0.25, 0) : null;
+        const front = body.cross ? [cutter(positive(body.cross.front), HOLE)] : way ? [{...cutter(positive(way), HOLE), only: body.owner.id}] : [];
         hide.push(...front);
         hides.push(hide);
         const rimOf = (solved: SolvedRoof): Cutter[] => solved.faces.flatMap(f => f.pieces.flatMap(piece => {
@@ -758,8 +909,9 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
             for (const q of own) rest = rest.flatMap(x => cutConvex(x, q).outside);
             return rest.map(x => cutter(x, f.plane));
         }));
-        tops.push({faces: top.faces.map(face => ({plane: face.plane, pieces: face.pieces, tag: {body, face, regions: []}})), cutters: hide, rim: rimOf(top)});
+        tops.push({roof: body.owner.id, faces: top.faces.map(face => ({plane: face.plane, pieces: face.pieces, tag: {body, face, regions: []}})), cutters: hide, rim: rimOf(top)});
         unders.push({
+            roof: body.owner.id,
             faces: under.faces.map(face => ({plane: face.plane, pieces: face.pieces, tag: {body, face, regions: []}})),
             cutters: [...inner.faces.flatMap(f => f.pieces.map(p => cutter(p, f.plane))), ...front],
             rim: rimOf(under),
@@ -768,8 +920,8 @@ export function roofSurfaces(doc: HomeDoc): RoofSurfaces {
     const run = (sheets: Sheet<SurfaceFace>[], of: 'rect' | 'inner'): SurfaceFace[] => upperEnvelope([...sheets, holes(of)]).map(r => ({...r.tag, regions: r.regions}));
     const both = (sheets: Sheet<SurfaceFace>[], of: 'rect' | 'inner'): SurfaceFace[] => [false, true].flatMap(g => run(sheets.filter((_, i) => bodies[i]!.ground === g), of));
     const top = both(tops, 'rect'), under = both(unders, 'inner');
-    // an overhang that cut another one also hides that one's boards and gutter below it
-    tops.forEach((sheet, i) => hides[i]!.push(...(sheet.rim ?? []).filter(r => r.used)));
+    // an overhang that cut another one also hides that one's boards and gutter below it; a third one, that it only hangs over, keeps them
+    tops.forEach((sheet, i) => hides[i]!.push(...(sheet.rim ?? []).flatMap(r => [...r.used ?? []].map(only => ({...r, only})))));
     return (d.surfaces = {bodies, top, under, hides, windows});
 }
 
@@ -792,7 +944,7 @@ export function coverUnderFronts(doc: HomeDoc, levelId: Id, fronts: readonly Und
     return cover;
 }
 
-type CellTag = Pick<CoverCell, 'roofId' | 'edge' | 'part' | 'dormerId'>;
+type CellTag = Pick<CoverCell, 'roofId' | 'edge' | 'part' | 'dormerId' | 'open'>;
 
 /** Behind a dormer's front wall and between its cheeks; null when it is too narrow to have a room. */
 function dormerRoom(fr: DormerFrame, w: number): Pt[] | null {
@@ -808,6 +960,13 @@ function makeCover(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[] = []
         const bodies = roofBodies(doc);
         // there is no roof over the opening of such a dormer, also where the wall ends lower than the roof would be
         const openings = bodies.map(b => (b.frame && fronts.some(f => f.dormerId === b.dormer!.id) ? dormerRoom(b.frame, b.dormer!.width) : null)).filter(r => r !== null);
+        // where one is outside already, what stands on the floor ends there
+        for (const body of [...bodies, ...cutBodies(doc)]) {
+            if (!body.step || body.dormer!.hidden || body.owner.hidden || body.level.elevation > level.elevation + 1e-6) continue;
+            const place = positive(openPlace(body)), plane = {a: 0, b: 0, c: body.step.floor - UNDER_FLOOR};
+            openings.push(place);
+            sheets.push({faces: [{plane, pieces: [place], tag: {roofId: body.owner.id, edge: body.dormer!.edge, part: 'main', dormerId: body.dormer!.id, open: true}}], cutters: []});
+        }
         for (const body of bodies) {
             if (body.ground || body.level.elevation > level.elevation + 1e-6) continue;
             // the room under a dormer begins behind its front wall and between its cheeks: an outer wall that stands
@@ -815,7 +974,7 @@ function makeCover(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[] = []
             const room = body.frame ? dormerRoom(body.frame, body.dormer!.width) : null, low = fronts.find(f => f.dormerId === body.dormer?.id);
             const tag = (f: SolvedFace): CellTag => ({roofId: body.owner.id, edge: body.dormer ? body.dormer.edge : body.cross ? body.cross.edge : f.edge, part: f.part, ...(body.dormer ? {dormerId: body.dormer.id} : {})});
             const solved = solveRoof(body.roof, body.level.elevation).faces;
-            const faces = low ? (room ? [{plane: {a: 0, b: 0, c: low.z}, pieces: [room], tag: tag(solved[0]!)}] : [])
+            const faces = low ? (room ? [{plane: {a: 0, b: 0, c: low.z}, pieces: [room], tag: {...tag(solved[0]!), ...(body.step ? {open: true as const} : {})}}] : [])
                 : solved.map(f => ({plane: f.plane, pieces: room ? f.pieces.flatMap(q => { const x = intersectConvex(q, room); return x ? [x] : []; }) : openings.reduce((q, o) => q.flatMap(x => cutConvex(x, o).outside), f.pieces), tag: tag(f)}));
             sheets.push({faces, cutters: faces.flatMap(f => f.pieces.map(p => cutter(p, f.plane)))});
         }
@@ -824,7 +983,7 @@ function makeCover(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[] = []
     for (const f of upperEnvelope(sheets)) {
         for (const r of f.regions) {
             // a lower storey's roof that stays below this floor everywhere is nobody's ceiling here
-            if (level && r.outer.every(p => planeAt(f.plane, p) <= level.elevation + 1e-6)) continue;
+            if (level && !f.tag.open && r.outer.every(p => planeAt(f.plane, p) <= level.elevation + 1e-6)) continue;
             cells.push({polygon: r.outer, holes: r.holes, plane: f.plane, ...f.tag, box: boxOf(r.outer)});
         }
     }
@@ -833,6 +992,7 @@ function makeCover(doc: HomeDoc, levelId: Id, fronts: readonly UnderFront[] = []
         at(p) {
             let best: number | null = null;
             for (const c of cells) {
+                if (c.open) continue;
                 if (p.x < c.box.x0 - 1e-7 || p.x > c.box.x1 + 1e-7 || p.y < c.box.y0 - 1e-7 || p.y > c.box.y1 + 1e-7) continue;
                 if (!inRegion(p, c.polygon, c.holes)) continue;
                 const z = planeAt(c.plane, p);
@@ -991,7 +1151,7 @@ export interface RoofPresetOptions {
     gables?: number[];
     /** for a plain rectangle: the ridge runs along the plan's x or y instead of along the longer side */
     ridge?: 'x' | 'y';
-    /** shed: the edge of the eave (the low side); default the longest */
+    /** shed: the edge of the eave, or one that looks to the low side; default the longest */
     eaveEdge?: number;
     /** halfhip: share of the gable's height that stays vertical; default 0.6 */
     hipStart?: number;
@@ -1080,7 +1240,9 @@ export function roofPreset(kind: RoofKind, footprint: readonly Pt[], options: Ro
             const p = options.pitch ?? 15;
             let eave = options.eaveEdge ?? 0;
             if (options.eaveEdge === undefined) for (const i of all) if (length(i) > length(eave) + 1e-6) eave = i;
-            return shape(all.map(i => (i === eave ? slope(p) : gable(p))));
+            // it is one plane: where its low side has a notch or a step, the eave is what lies furthest out, and the rest is cut out of the plane
+            const low = new Set(outermost(footprint, eave, all));
+            return shape(all.map(i => (low.has(i) ? slope(p) : gable(p))));
         }
         case 'mansard': {
             const g = options.hipped ? new Set<number>() : gables();

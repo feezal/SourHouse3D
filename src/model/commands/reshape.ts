@@ -1,6 +1,7 @@
 // Pulling walls and corners: one thing moves, the house follows.
-import {add, cross, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, same, sub} from '../../geom/vec.ts';
+import {add, cross, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
 import type {HomeDoc, Id, Item, Opening, Pt, Roof, Wall} from '../types.ts';
+import {keepOnePlane, lowEdges, onSpan} from '../../geom/roof.ts';
 import {stairLayoutOf} from '../../geom/stairs.ts';
 import {clone, newId} from '../doc.ts';
 import {
@@ -210,7 +211,7 @@ export function fitOpenings(list: Opening[], L: number): void {
     }
 }
 
-/** What touches a face of the chain on this level. A stair between two walls stays with the one that does not move. */
+/** What touches a face of the chain on this level; pipes and cables on it follow by themselves (`followWalls`). A stair between two walls stays with the one that does not move. */
 function followThings(draft: HomeDoc, a: Affected, origin: Pt, d: Pt, n: Pt, delta: number): void {
     /** On which side of one of the walls it stands: 1 = the one n points to. */
     const sideOf = (c: readonly Pt[], walls: readonly Wall[]): Set<1 | -1> => {
@@ -326,16 +327,30 @@ export function moveEdges(poly: readonly Pt[], edges: readonly number[], n: Pt, 
     return ok ? out : null;
 }
 
+/** After a lean-to roof with these low edges has got another outline than `before` it is still one plane, and dormers and windows stay where they are on it. */
+export function leanOn(draft: HomeDoc, roof: Roof, was: readonly number[], before: readonly Pt[]): void {
+    const stay = keepOnePlane(roof, was), to = stay[0];
+    if (to === undefined || stay === was) return;
+    const fp = roof.footprint, a = fp[to]!, d = norm(sub(fp[(to + 1) % fp.length]!, a)), inward = mul(leftOf(d), signedArea(fp) > 0 ? -1 : 1);
+    for (const x of [...Object.values(draft.dormers), ...Object.values(draft.roofWindows)]) {
+        if (x.roofId !== roof.id || !was.includes(x.edge) || stay.includes(x.edge)) continue;
+        const off = sub(before[x.edge]!, a);
+        x.along = r4(x.along + dot(off, d));
+        if ('setback' in x) x.setback = r4(Math.max(0, x.setback + dot(off, inward)));
+        x.edge = to;
+    }
+}
 /** A new footprint with the same edges; dormers and roof windows stay where they are along the eaves. */
 export function setFootprint(draft: HomeDoc, roof: Roof, next: readonly Pt[]): void {
-    const old = roof.footprint.map(p => ({x: p.x, y: p.y}));
+    const old = roof.footprint.map(p => ({x: p.x, y: p.y})), low = lowEdges(roof);
     roof.footprint = next.map(roundPt);
+    leanOn(draft, roof, low, old);
     for (const x of [...Object.values(draft.dormers), ...Object.values(draft.roofWindows)]) {
         if (x.roofId !== roof.id) continue;
         const a = old[x.edge], b = old[(x.edge + 1) % old.length], c = next[x.edge], e = next[(x.edge + 1) % next.length];
         if (!a || !b || !c || !e) continue;
         const along = x.along + dot(sub(a, c), norm(sub(b, a)));
-        x.along = r4(Math.max(x.width / 2, Math.min(along, dist(c, e) - x.width / 2)));
+        x.along = r4(onSpan(roof, x.edge, along, x.width));
     }
     dropSteps(draft, roof);
 }

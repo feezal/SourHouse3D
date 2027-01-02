@@ -352,7 +352,7 @@ const bathMirror: ItemType = {
     symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d)).paths, light: mirrorLight,
 };
 const mirrorCabinet: ItemType = {
-    ...wall, id: 'mirror-cabinet', name: {de: 'Spiegelschrank', en: 'Mirror cabinet'}, keywords: ['bad', 'spiegelschrank', 'alibert', 'mirror', 'cabinet'], elevation: 1.15,
+    ...wall, id: 'mirror-cabinet', name: {de: 'Spiegelschrank', en: 'Mirror cabinet'}, keywords: ['bad', 'spiegelschrank', 'mirror', 'cabinet'], elevation: 1.15,
     size: {w: 0.8, d: 0.16, h: 0.7}, sizes: [0.6, 0.8, 1, 1.2].map(w => ({label: `${cm(w)} cm`, size: {w, d: 0.16, h: 0.7}})), min: {w: 0.4, d: 0.1, h: 0.4}, max: {w: 1.8, d: 0.25, h: 1},
     slots: [...slots('body'), mirror, led],
     build({w, d, h}) {

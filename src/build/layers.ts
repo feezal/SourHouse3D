@@ -2,7 +2,6 @@
 // piece is a part of its storey. Only the 3D view asks for it, and only for as long as the storeys are apart: nothing of it is kept in the
 // house model, and the exports do not know it. Put together again the pieces are exactly the house. Walls and dormers are cut in the same way
 // when a storey is looked at without the one above it, and with the roof shown its own piece of that. Pure.
-import {itemType} from '../catalog/index.ts';
 import {cutDormer, frontLine} from '../geom/dormer-place.ts';
 import {windowPart} from '../geom/dormer-windows.ts';
 import {splitConvex} from '../geom/clip.ts';
@@ -13,7 +12,8 @@ import {type Plane, planeAt, roofBodies, type RoofBody, type RoofSurfaces, roofS
 import {type Cut, roofCuts, roofUnder, storeyAt} from '../geom/roof-storeys.ts';
 import {boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
 import {DEFAULTS} from '../model/doc.ts';
-import type {EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
+import type {EntityRef, HomeDoc, Id, Pt, Wall} from '../model/types.ts';
+import {hangingOf} from './hung.ts';
 import {poseOf} from './motion.ts';
 import {cutEdges} from './roof-edges.ts';
 import type {Part} from './types.ts';
@@ -21,18 +21,6 @@ import type {Part} from './types.ts';
 const NONE: readonly Cut[] = [];
 /** so far over the next floor a wall has to go to be cut there when the storeys are lifted: one that only ends in the slab stays whole, or a strip of it would hang under the storey above */
 const PAST = 0.05;
-
-/** The wall something hangs on; what stands on the floor beside one does not. */
-export function hungOn(doc: HomeDoc, it: Item | undefined): Id | null {
-    if (!it || it.elevation < 0.25 || itemType(it.type)?.mount !== 'wall') return null;
-    let best: Id | null = null, near = 0.08;
-    for (const w of Object.values(doc.walls)) {
-        if (w.levelId !== it.levelId) continue;
-        const d = nearestOnSegment({x: it.x, y: it.y}, w.a, w.b).d - w.thickness / 2 - Math.min(it.d, it.w) / 2;
-        if (d < near) [near, best] = [d, w.id];
-    }
-    return best;
-}
 
 /** The cut faces of the roofs belong to them like their boards, but they are no surface of the house. */
 export const isCutFace = (p: Pick<Part, 'key'>): boolean => p.key.includes(':r-cut');
@@ -145,10 +133,12 @@ export class Layers {
                 const item = doc.items[p.ref.id], on = item && p.role.startsWith('roof') && p.ref.part !== 'flashing' ? roofUnder(doc, item) : null, name = nameOf(p.ref);
                 // without the roof nothing stands on it
                 if (on && !this.#roofs) continue;
-                const wall = on ? null : hungOn(doc, item), cuts = on ? this.#cuts.get(on.id) : wall ? this.#wallCuts(doc, wall) : undefined;
+                const hung = on || !item ? null : hangingOf(doc, item.id), cuts = on ? this.#cuts.get(on.id) : hung ? this.#wallCuts(doc, hung.wall) : undefined;
                 if (!cuts?.length) continue;
+                // the books go where their shelf goes
+                const held = doc.items[hung?.chain.at(-1) ?? '']! ?? item!;
                 const own = on ? doc.roofs[on.id]!.levelId : item!.levelId, base = doc.levels.find(l => l.id === item!.levelId)?.elevation ?? 0;
-                out.set(name, calm?.get(name) ?? storeyAt(own, cuts, on ? on.z : base + item!.elevation + item!.h / 2));
+                out.set(name, calm?.get(name) ?? storeyAt(own, cuts, on ? on.z : base + held.elevation + held.h / 2));
                 continue;
             }
             if (!isWhole(p)) continue;

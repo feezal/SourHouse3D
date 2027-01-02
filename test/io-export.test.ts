@@ -1,6 +1,6 @@
 import {strFromU8, unzipSync} from 'fflate';
 import {XMLParser, XMLValidator} from 'fast-xml-parser';
-import {expect, test} from 'vitest';
+import {describe, expect, test} from 'vitest';
 import {HouseBuilder} from '../src/build/house.ts';
 import {feezalGlb} from '../src/io/feezal.ts';
 import {modelGlb} from '../src/io/model-glb.ts';
@@ -9,6 +9,9 @@ import {importHome} from '../src/io/sh3d-import/import.ts';
 import {keyhole} from '../src/io/sh3d-walls.ts';
 import {area} from '../src/geom/vec.ts';
 import {exportHouse} from './io-house.ts';
+import {installationsHouse} from '../dev/installations-house.ts';
+import {lineFinish} from '../src/catalog/tech.ts';
+import {finishLook} from '../src/materials/index.ts';
 
 interface Node { name: string; extras?: Record<string, unknown>; children?: number[]; mesh?: number; translation?: number[] }
 interface Gltf {
@@ -129,4 +132,35 @@ test('notes on the house are for its people: no export has them', async () => {
     const files = unzipSync(await sh3dFile(noted, built, async () => ({bytes: new Uint8Array(8), mime: 'image/png'})));
     expect(Object.keys(files).length).toBeGreaterThan(0);
     for (const f of Object.values(files)) expect(has(f)).toBe(false);
+});
+
+describe('pipes, hoses and cables', () => {
+    const lined = installationsHouse(), house = new HouseBuilder().build(lined), blank = async () => ({bytes: new Uint8Array(8), mime: 'image/png' as const});
+    const laid = Object.values(lined.lines).filter(l => l.kind !== 'radio');
+
+    test('are pieces of their storey in the .sh3d, and come back from it at their place', async () => {
+        const off = {...lined, lines: {...lined.lines, 'data-tv': {...lined.lines['data-tv']!, hidden: true}}};
+        const bytes = await sh3dFile(off, new HouseBuilder().build(off), blank), xml = strFromU8(unzipSync(bytes)['Home.xml']!).replaceAll('"', "'");
+        const tags = [...xml.matchAll(/<pieceOfFurniture [^>]*catalogId='SourHouse3D#line-[^>]*>/g)].map(m => m[0]), of = (id: string) => tags.find(x => x.includes(`id='${id}'`))!;
+        expect(tags).toHaveLength(laid.length);
+        expect(of('hose-main')).toContain("level='ground'");
+        expect(of('hose-main')).toContain("name='Hose to the valve box'");
+        expect(of('gas-1')).toContain("level='cellar'");
+        expect(tags.filter(x => x.includes("visible='false'"))).toEqual([of('data-tv')]);
+        const back = Object.values((await importHome(bytes)).doc.items).filter(i => laid.some(l => l.name === i.name));
+        expect(back).toHaveLength(laid.length);
+        const xs = lined.lines['hose-main']!.points.map(p => p.x), hose = back.find(i => i.name === 'Hose to the valve box')!;
+        expect(hose.x).toBeCloseTo((Math.min(...xs) + Math.max(...xs)) / 2, 1);
+    });
+    test('are in the GLB with their colour and a name', async () => {
+        const g = json((await modelGlb(lined, house, blank)).glb) as Gltf & {materials: {pbrMetallicRoughness: {baseColorFactor?: number[]}}[]; meshes: {primitives: {material: number}[]}[]};
+        const nodes = g.nodes.filter(n => n.extras?.['kind'] === 'line');
+        expect(nodes.map(n => n.extras!['id']).toSorted()).toEqual(laid.map(l => l.id).toSorted());
+        const red = nodes.find(n => n.extras!['id'] === 'spare-hose')!, holder = red.mesh === undefined ? g.nodes[red.children![0]!]! : red, material = g.materials[g.meshes[holder.mesh!]!.primitives[0]!.material]!;
+        const [r, green, b] = material.pbrMetallicRoughness.baseColorFactor!;
+        expect(finishLook(lineFinish(lined.lines['spare-hose']!)!).color).toBe('#c8372d');
+        expect(r).toBeGreaterThan(4 * Math.max(green!, b!));
+        const nameless = {...lined, lines: {x: {...lined.lines['hose-main']!, id: 'x', name: undefined}}} as unknown as typeof lined;
+        expect(json((await modelGlb(nameless, new HouseBuilder().build(nameless), blank)).glb).nodes.find(n => n.extras?.['id'] === 'x')!.name).toMatch(/Gartenschlauch|Garden hose/);
+    });
 });

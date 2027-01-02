@@ -120,6 +120,16 @@ export const NARROW = typeof matchMedia === 'function' ? matchMedia('(max-width:
 export const PHONE = typeof matchMedia === 'function' ? matchMedia('(max-width: 720px)') : null;
 /** Where a finger points: other words, and no shortcuts. */
 export const TOUCH = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
+/**
+ * Is it a phone, however it is held? Lying on its side it is wider than the phone's frame, and a narrow window on a desk is no phone: a finger points, and the
+ * frame is the phone's or the screen is small. A tablet counts as one only where its window or its screen is as small as that.
+ */
+export const handheld = (): boolean => !!TOUCH?.matches && (!!PHONE?.matches || Math.min(screen.width, screen.height) <= 720);
+/** Now, and whenever it becomes one or is none any more. */
+export function onHandheld(fn: (small: boolean) => void): void {
+    fn(handheld());
+    for (const q of [PHONE, TOUCH]) q?.addEventListener('change', () => fn(handheld()));
+}
 /** Is the inspector on screen? Asked for, and either there is room or there is something to show. */
 /** Below this width there is no room for a side panel, two views and the inspector at once. */
 export const TIGHT = typeof matchMedia === 'function' ? matchMedia('(max-width: 1500px)') : null;

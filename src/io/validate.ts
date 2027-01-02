@@ -40,12 +40,22 @@ const color: Check = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const finish = shape({material: str}, {color, rotation: num, params: record(scalar)});
 /** a colour, or a finish: model/coats.ts */
 const coat: Check = v => color(v) || finish(v);
-const shutter = shape({kind: one('roller', 'venetian', 'awning')}, {color, closed: num});
+const shutter = shape({kind: one('roller', 'venetian', 'awning', 'hinged')}, {
+    color: coat, closed: num, style: one('panel', 'louvre', 'boards', 'heart'), heart: pos, leaves: v => v === 1 || v === 2,
+});
+/** in a roof nothing can lie open beside the window */
+const roofShutter: Check = v => shutter(v) && (v as Obj)['kind'] !== 'hinged';
 
 /** Required fields: without them the entity goes. Optional ones: a broken value is dropped, the entity stays. */
 const panes: Check = v => list(pos)(v) && (v as unknown[]).length === 2;
 const foot = shape({width: nonNeg, pitch: num});
-const dormerWindow = shape({width: pos, height: pos, sashes: pos}, {id: v => str(v) && /^[\w-]{1,24}$/.test(v as string), at: num, sill: num, shutter, panes});
+const dormerWindow = shape({width: pos, height: pos, sashes: pos}, {id: v => str(v) && /^[\w-]{1,24}$/.test(v as string), at: num, sill: num, shutter, panes, door: bool});
+const edges = list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num, overhang: nonNeg}), 3), mansard = shape({height: num, pitch: num});
+const guard = shape({kind: one('railing', 'glass', 'parapet', 'none')}, {height: pos, style: str, finish});
+const terrace: Check = v => shape({}, {roofId: str, dormerId: str, part: bool, buildUp: nonNeg, guard})(v) && ((v as Obj)['roofId'] === undefined) !== ((v as Obj)['dormerId'] === undefined);
+const before: Check = v => shape({footprint: list(point, 3), edges, eave: num, thickness: pos, overhang: num, overhangGable: num}, {kneeInside: num, mansard, foot, flatTop: num, rest: list(str)})(v)
+    && ((v as Obj)['footprint'] as unknown[]).length === ((v as Obj)['edges'] as unknown[]).length;
+const lineEnd = shape({item: str}, {port: str});
 const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string, Check>}> = {
     walls: {
         need: {levelId: str, a: point, b: point, thickness: pos},
@@ -55,27 +65,28 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
         need: {wallId: str, kind: one('door', 'window', 'opening'), type: str, pos: num, width: pos, height: pos, sill: num},
         may: {
             sashes: nonNeg, flipHinge: bool, flipSide: bool, open: num, frameColor: coat, leafColor: coat, handleColor: coat, shutter,
-            panes, boards: bool, shaft: bool,
+            panes, boards: bool, shaft: bool, blocks: shape({}, {size: one('19x19', '24x24', '19x9.4'), pattern: one('clear', 'wavy', 'frosted'), color, joints: color}),
+            slide: shape({}, {run: one('rail', 'barn', 'covered', 'pocket', 'niche'), leaf: one('plain', 'panel', 'glass', 'loft', 'boards'), telescope: bool}),
         },
     },
     rooms: {
         need: {levelId: str, name: str, polygon: list(point, 3), auto: bool, floor: finish, ceiling: finish},
-        may: {holes: list(list(point, 3)), openCeiling: bool, livingArea: bool},
+        may: {holes: list(list(point, 3)), openCeiling: bool, livingArea: bool, terrace},
     },
     roofs: {
         need: {
-            levelId: str, footprint: list(point, 3), edges: list(shape({type: one('slope', 'gable', 'halfhip'), pitch: num}, {hipStart: num}), 3),
+            levelId: str, footprint: list(point, 3), edges,
             eave: num, thickness: pos, overhang: num, overhangGable: num, covering: finish,
         },
-        may: {kneeInside: num, mansard: shape({height: num, pitch: num}), flatTop: num, foot, lining: finish, fasciaColor: coat, gutters: bool, downpipes: bool, snowGuards: one('lattice', 'tubes')},
+        may: {kneeInside: num, mansard, flatTop: num, foot, before, lining: finish, fasciaColor: coat, gutters: bool, downpipes: bool, snowGuards: one('lattice', 'tubes')},
     },
     dormers: {
-        need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip'), pitch: num},
-        may: {window: dormerWindow, moreWindows: Array.isArray, covering: finish, cheeks: finish, fasciaColor: coat, overhang: nonNeg, overhangGable: nonNeg, foot},
+        need: {roofId: str, edge: nonNeg, along: num, setback: num, width: pos, eave: num, kind: one('gable', 'shed', 'flat', 'hip', 'cut'), pitch: num},
+        may: {window: dormerWindow, moreWindows: Array.isArray, covering: finish, cheeks: finish, fasciaColor: coat, overhang: nonNeg, overhangGable: nonNeg, foot, depth: pos},
     },
     roofWindows: {
         need: {roofId: str, edge: nonNeg, along: num, sill: num, width: pos, height: pos},
-        may: {open: num, frameColor: coat, shutter, type: str, reveal: str, hinge: str},
+        may: {open: num, frameColor: coat, shutter: roofShutter, type: str, reveal: str, hinge: str},
     },
     stairs: {
         need: {
@@ -97,6 +108,11 @@ const ENTITIES: Record<string, {need: Record<string, Check>; may?: Record<string
     barriers: {
         need: {levelId: str, kind: one('fence', 'hedge', 'railing', 'glass'), points: list(point, 2), height: pos, elevation: num},
         may: {closed: bool, finish, style: str, barGap: pos, follows: bool},
+    },
+    // a medium or a kind of a newer version is drawn as the plainest, and stays what it is
+    lines: {
+        need: {levelId: str, medium: str, kind: str, points: list(v => point(v) && num((v as Obj)['z']), 2), diameter: nonNeg},
+        may: {from: lineEnd, to: lineEnd, color, spacing: pos, role: str},
     },
     dimensions: {need: {levelId: str, a: point, b: point, offset: num}},
     underlays: {
@@ -217,7 +233,7 @@ export function readHome(input: unknown): ReadHome {
             problems.push(`${key}.${id}`);
         }
     };
-    for (const k of ['walls', 'rooms', 'roofs', 'stairs', 'items', 'zones', 'barriers', 'dimensions', 'underlays'] as const) {
+    for (const k of ['walls', 'rooms', 'roofs', 'stairs', 'items', 'zones', 'barriers', 'lines', 'dimensions', 'underlays'] as const) {
         drop<{levelId: string}>(k, d[k], e => storeys.has(e.levelId));
     }
     drop('roofs', d.roofs, r => r.edges.length === r.footprint.length);
@@ -225,6 +241,19 @@ export function readHome(input: unknown): ReadHome {
     const onRoof = (e: {roofId: string; edge: number}) => Object.hasOwn(d.roofs, e.roofId) && Number.isInteger(e.edge) && e.edge < d.roofs[e.roofId]!.edges.length;
     drop('dormers', d.dormers, onRoof);
     drop('roofWindows', d.roofWindows, onRoof);
+    // a terrace without what it lies on stays as an ordinary floor
+    for (const [id, r] of Object.entries(d.rooms)) {
+        const on = r.terrace;
+        if (!on || (on.roofId !== undefined ? Object.hasOwn(d.roofs, on.roofId) : Object.hasOwn(d.dormers, on.dormerId!) && d.dormers[on.dormerId!]!.kind === 'cut')) continue;
+        delete r.terrace;
+        problems.push(`rooms.${id}.terrace`);
+    }
+    // a line is where its points are, also without the thing it ended at
+    for (const [id, l] of Object.entries(d.lines)) for (const end of ['from', 'to'] as const) {
+        if (!l[end] || Object.hasOwn(d.items, l[end].item)) continue;
+        delete l[end];
+        problems.push(`lines.${id}.${end}`);
+    }
     drop('underlays', d.underlays, u => Object.hasOwn(d.assets, u.assetId));
     return {doc: d, problems};
 }
@@ -239,8 +268,10 @@ export function readSteps(input: unknown, doc: HomeDoc): Step[] {
         } catch {
             break;
         }
-        // as it is, not the checked copy: steps share what they have in common, and the views build only what differs
-        steps.unshift({label: s['label'] as string, doc: freeze(s['doc'] as unknown as HomeDoc, true)});
+        // as it is, not the checked copy: steps share what they have in common, and the views build only what differs.
+        // Only a collection that came later is put in
+        const {lines = {}} = s['doc'] as Partial<HomeDoc>;
+        steps.unshift({label: s['label'] as string, doc: freeze({...(s['doc'] as unknown as HomeDoc), lines}, true)});
     }
     return steps;
 }

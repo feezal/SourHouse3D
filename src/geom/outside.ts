@@ -5,6 +5,7 @@ import type {Plane} from './roof.ts';
 import {levelRooms} from './rooms.ts';
 import {lightShafts, shaftHole} from './shafts.ts';
 import {heightOn, isSloped, slopePlane} from './slope.ts';
+import {terraceAt} from './terraces.ts';
 import {area, boundsOf, centroid, cross, dist, dot, leftOf, mul, norm, pointInPolygon, signedArea, sub, add, type Bounds} from './vec.ts';
 
 /** What a new zone starts with. */
@@ -119,13 +120,16 @@ export function zoneShape(z: Zone, s: ZoneSetting): ZoneShape {
         rim: inner === outer ? null : minus([outer], [[inner]], cut),
     };
 }
+let openings: (doc: HomeDoc, levelId: Id) => Pt[][] = () => [];
+/** The catalogue says which things stand open in the ground (catalog/tech.ts `openInGround`); it is told so here because it builds on this module. */
+export const openedBy = (f: typeof openings): void => { openings = f; };
 /** What `zoneShape` needs to know, and only what can change it: a zone far away does not count. */
 export function zoneSettings(doc: HomeDoc, levelId: Id): Map<Id, ZoneSetting> {
     const level = doc.levels.find(l => l.id === levelId), out = new Map<Id, ZoneSetting>();
     const zones = Object.values(doc.zones).filter(z => z.levelId === levelId && !z.hidden && z.polygon.length >= 3 && area(z.polygon) > 1e-4);
     if (!level || !zones.length) return out;
     const exteriors = levelRooms(doc, levelId).exteriors, ground = groundLevel(doc)?.id === levelId ? doc.site.groundElevation : null;
-    const boxes = zones.map(z => boundsOf(zoneRings(z).outer)!), pits = ground === null ? [] : lightShafts(doc).map(shaftHole);
+    const boxes = zones.map(z => boundsOf(zoneRings(z).outer)!), pits = ground === null ? [] : [...lightShafts(doc).map(shaftHole), ...openings(doc, levelId)];
     const slopes = zones.map(z => isSloped(z)), reach = boxes.map(b => ({minX: b.minX - 0.02, minY: b.minY - 0.02, maxX: b.maxX + 0.02, maxY: b.maxY + 0.02}));
     const cellar = ground !== null && slopes.includes(true) ? doc.levels.filter(l => l.elevation < level.elevation).flatMap(l => levelRooms(doc, l.id).exteriors) : [];
     zones.forEach((z, i) => {
@@ -154,6 +158,7 @@ export function groundHoles(doc: HomeDoc): Pt[][] {
     const level = groundLevel(doc);
     const out: Pt[][] = lightShafts(doc).map(shaftHole);
     if (!level) return out;
+    out.push(...openings(doc, level.id));
     for (const [id, s] of zoneSettings(doc, level.id)) {
         const z = doc.zones[id]!;
         if (isSloped(z)) {
@@ -188,6 +193,8 @@ export function slopeAt(doc: HomeDoc, levelId: Id, p: Pt): {zone: Zone; plane: P
 export function standingHeight(doc: HomeDoc, levelId: Id, p: Pt): number {
     const level = doc.levels.find(l => l.id === levelId);
     if (!level) return 0;
+    const deck = terraceAt(doc, levelId, p);
+    if (deck) return deck.up;
     const {zone, set} = topmost(doc, levelId, p) ?? {}, inside = inHouse(p, levelRooms(doc, levelId).exteriors)
         || Object.values(doc.rooms).some(r => r.levelId === levelId && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
     if (zone && set && (!inside || set.ground === null || mostlyInside(zone.polygon, set.exteriors))) {

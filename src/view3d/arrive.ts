@@ -1,6 +1,9 @@
 // Where one stands when one steps into a room, and which way one looks: from a door, or wherever nothing is in the way, along the
 // longest view the room has, with its windows and its furniture in the picture. Whoever arrives before a wall or in the shower wonders where they are.
 // In the garden one looks at the house.
+import type {Part} from '../build/types.ts';
+import {dormerDoors} from '../geom/dormer-doors.ts';
+import {pointedAt} from '../geom/dormer-windows.ts';
 import {footAt} from '../geom/hanging.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {roofCover} from '../geom/roof.ts';
@@ -9,7 +12,7 @@ import {isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {stairHoleOf, stairLayoutOf} from '../geom/stairs.ts';
 import {area, boundsOf, centroid, dist, nearestOnSegment, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {levelBelow} from '../model/doc.ts';
-import type {HomeDoc, Id, Item, Opening, Pt, Room, Zone} from '../model/types.ts';
+import type {HomeDoc, Id, Item, Opening, Pt, Room, Wall, Zone} from '../model/types.ts';
 
 export const EYE = 1.65;
 /** between the eye and a slope; whoever is taller stoops, down to a crouch */
@@ -19,6 +22,12 @@ export interface Arrival { p: Pt; /** as in the camera: clockwise from "up the p
 
 /** One walks through it, not over it: doors, also those to the terrace. */
 export const isDoor = (o: Opening | undefined): boolean => !!o && o.sill < 0.45 && o.height > 1.7;
+/** The door a part belongs to, in a wall or in the front of a dormer, and the height of the floor behind it. */
+export function doorIn(doc: HomeDoc, {ref}: Pick<Part, 'ref'>): {opening: Opening; wall: Wall; floor: number} | null {
+    if (ref.kind === 'dormer') return dormerDoors(doc).get(pointedAt(ref).id) ?? null;
+    const opening = ref.kind === 'opening' ? doc.openings[ref.id] : undefined, wall = opening && doc.walls[opening.wallId], level = wall && doc.levels.find(l => l.id === wall.levelId);
+    return opening && wall && level && isDoor(opening) ? {opening, wall, floor: level.elevation} : null;
+}
 
 const CELL = 0.15, BODY = 0.3, WAYS = 24, FAR = 9;
 /** half of what one sees from side to side; at its edge a window counts for nothing */
@@ -134,7 +143,8 @@ export function arrivalIn(doc: HomeDoc, room: Room, near?: Pt, there: (i: Item) 
         const c = openingPlace(o, w).p;
         return room.polygon.some((a, i) => nearestOnSegment(c, a, room.polygon[(i + 1) % room.polygon.length]!).d < w.thickness) ? [{o, c}] : [];
     });
-    const doors = own.filter(x => isDoor(x.o)).map(x => x.c), lights = own.filter(x => x.o.kind === 'window').map(({o, c}) => ({p: c, width: o.width}));
+    const steps = room.terrace ? [...dormerDoors(doc).values()].map(x => openingPlace(x.opening, x.wall).p).filter(c => room.polygon.some((a, i) => nearestOnSegment(c, a, room.polygon[(i + 1) % room.polygon.length]!).d < 0.5)) : [];
+    const doors = [...own.filter(x => isDoor(x.o)).map(x => x.c), ...steps], lights = own.filter(x => x.o.kind === 'window').map(({o, c}) => ({p: c, width: o.width}));
     // what one knows a room by: the bed, the sofa, the tub. No rug, no flowerpot
     const big = items.filter(i => i.h > 0.25 && i.w * i.d > 0.2 && i.elevation < 0.3 && pointInPolygon(i, room.polygon)), all = big.reduce((n, i) => n + i.w * i.d, 0);
     const pieces = big.map((i): Piece => ({p: {x: i.x, y: i.y}, r: Math.min(i.w, i.d) / 2, share: i.w * i.d / all}));

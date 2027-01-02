@@ -1,5 +1,6 @@
 // Another piece from the catalogue in the place of one that is there. It stays the same thing: its id is what a dashboard has bound a device to.
 import {freshOf, itemType, resolveParams} from '../catalog/index.ts';
+import {sunkBy} from '../catalog/tech.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import {ceilingAt, onRoof} from '../geom/on-roof.ts';
 import {standingHeight} from '../geom/outside.ts';
@@ -69,7 +70,7 @@ function one(d: HomeDoc, id: Id, typeId: string, o: Other): Item[] {
 
 /** Where the new one stands or hangs when it takes the place of the old one. */
 function heightOf(d: HomeDoc, was: Item, now: Item, skip: ReadonlySet<Id>): number {
-    const type = itemType(now.type)!, before = itemType(was.type), ground = standingHeight(d, now.levelId, now), top = was.elevation + was.h;
+    const type = itemType(now.type)!, before = itemType(was.type), ground = standingHeight(d, now.levelId, now), top = was.elevation + was.h, base = was.elevation + sunkBy(before);
     if (type.mount === 'ceiling') {
         const over = ceilingAt(d, now.levelId, now);
         return over === null ? ground : Math.max(0, over - now.h);
@@ -79,7 +80,8 @@ function heightOf(d: HomeDoc, was: Item, now: Item, skip: ReadonlySet<Id>): numb
         const hung = before?.mount === 'wall' || was.elevation > ground + 0.3;
         return !hung ? type.elevation ?? 1 : type.hangs || before?.hangs ? Math.max(0, top - now.h) : was.elevation;
     }
+    if (sunkBy(type)) return ground - sunkBy(type);
     if (type.elevation !== undefined) return (standsOnThings(now) ? tableAt(d, now.levelId, now, skip) : null) ?? type.elevation;
-    const below = standsOnThings(now) && !isSeat(type) ? surfaceAt(d, now.levelId, now, skip, was.elevation + STANDS) : ground;
-    return Math.abs(was.elevation - below) < STANDS ? was.elevation : below;
+    const below = standsOnThings(now) && !isSeat(type) ? surfaceAt(d, now.levelId, now, skip, base + STANDS) : ground;
+    return Math.abs(base - below) < STANDS ? base : below;
 }

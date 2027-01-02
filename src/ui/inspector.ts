@@ -1,5 +1,6 @@
 // The inspector: what is selected, with its measures as fields (the same list the views show as clickable dimensions),
 // its options and its finishes. With nothing selected it shows the storey and its rooms.
+import {connect, freePorts} from '../tools/connect.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
 import {baseOnRoof} from '../geom/roofline.ts';
 import {css, html, nothing} from 'lit';
@@ -7,12 +8,15 @@ import type {TemplateResult} from 'lit';
 import {itemType, lacksLook, resolveParams, sizesFor} from '../catalog/index.ts';
 import {PLUGGED, chargerOf, plugsOf} from '../catalog/charging.ts';
 import {troubleText} from '../tools/charge.ts';
-import {CANDLES, type ItemSize, type ItemType} from '../catalog/types.ts';
+import {CANDLES, type ItemSize, type ItemType, type Text as Words} from '../catalog/types.ts';
 import {itemName, lampsOf, lightName} from '../io/entities.ts';
 import {beamOf, beside, fitted, throwOf} from '../catalog/projection.ts';
 import {ceilingAt, roofTrouble} from '../geom/on-roof.ts';
-import {type WindowPlace, dormerPlaces, dormerWindows, windowSuffix} from '../geom/dormer-windows.ts';
-import {dormerFrame, roofWindowFrame} from '../geom/roof.ts';
+import {comesThrough, fallsApart, floatsOver} from '../geom/roof-rest.ts';
+import {deckOf} from '../geom/terraces.ts';
+import {putDoor} from './terrace-actions.ts';
+import {type WindowPlace, doorRoom, dormerFace, dormerPlaces, dormerWindows, heartRoom, shuttersFit, windowSuffix} from '../geom/dormer-windows.ts';
+import {dormerFrame, hasDoor, roofWindowFrame} from '../geom/roof.ts';
 import {roomFacts, storeyArea} from '../geom/rooms.ts';
 import {zoneArea} from '../geom/slope.ts';
 import {add, area, leftOf, mul, pointInPolygon, roundPt} from '../geom/vec.ts';
@@ -24,19 +28,29 @@ import {ROOF_HATCH_SIZES, WINDOW_SIZES} from '../tools/onroof.ts';
 import {offerNear} from '../tools/near.ts';
 import './own-model.ts';
 import './grid-editor.ts';
-import {ALIGN_EDGES, axisAt, axisLength, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, putDormerWindows, railingFromModel, remove, roofAsRamp, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, spreadWindows, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {ALIGN_EDGES, atThing, axisAt, axisLength, dormerAtTerrace, duplicate, facesOfRooms, finishAt, hangOnRoof, hiddenWindows, isOff, isRailingModel, measuresOf, outerSide, outsideOf, paintAll, plainWalls, putDormerWindows, railingFromModel, remove, roofAsRamp, wallsToTheRoof, roofKindOf, resizeItem, setLevelHeight, setOff, setPitch, setRoofKind, spreadWindows, besideStair, isModelStair, modelStair, takeStairLook, usualLook, surfacesOf} from '../model/commands/index.ts';
+import {CATEGORIES, MEDIUM_NAMES, categoryOf, lineKindName, type PortPlace} from '../catalog/tech.ts';
+import {gatesOf, neighboursOf} from '../geom/flow.ts';
+import {wetOf} from '../geom/wet.ts';
+import {lineLength} from '../geom/lines.ts';
+import {endName, onGround} from '../tools/line-snap.ts';
 import {barrierGaps, barsOf} from '../build/barriers.ts';
 import {downpipes} from '../build/roofs.ts';
 import {stairGaps} from '../build/stairs.ts';
+import {blockGrid, blockSide, blockSizeOf, evenSizes} from '../geom/glass-blocks.ts';
 import {openingSpecs, sashesOf} from '../geom/openings.ts';
 import {BAR_GAP, type GapRange} from '../geom/bars.ts';
 import {isCovered} from '../geom/overlap.ts';
+import {shutterBlock} from '../geom/shutter-room.ts';
+import {slideBlock} from '../geom/slide-room.ts';
+import {slideOf} from '../geom/sliding.ts';
+import {HEART, heartOf, hingedShutters} from '../geom/shutters.ts';
 import {atHatch, clearOf, foldOf, HATCHES, hatchOf, hatchPlace, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {betterSteps, betterStepsFor, stairFactsOf, stairHintText, stairPreset, stairPresets, stairStrip, stripStair, turnEnds, type StairEnd, type StairStrip} from '../geom/stairs.ts';
 import type {Measure, SharedFinish, Surface} from '../model/commands/index.ts';
 import {COLLECTION, floorToFloor, levelOf, onLevel, windowInDormer} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {Barrier, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, Id, Item, Opening, Roof, RoofWindow, Room, Stair, Underlay, Wall, Zone} from '../model/types.ts';
+import type {Barrier, Dormer, DormerWindow, EntityRef, Finish, HomeDoc, Id, Item, Line, Opening, Roof, RoofWindow, Room, Shutter, Stair, Underlay, Wall, Zone} from '../model/types.ts';
 import {ShElement, controls, dismissable, getPrefs, rememberFinish, sameFinish, shortcutLabel} from './base.ts';
 import {formatValue, unitLabel} from './parse.ts';
 import {onSwatches, swatchStyle} from './material-picker.ts';
@@ -71,11 +85,17 @@ const decimalsOf = (m: number): number => (Math.abs(m * 100 - Math.round(m * 100
 const COMPASS = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'] as const;
 const ROOFS = ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'] as const;
 
+/** the reach of a sprinkler stands among what it is set to */
+const SPRAYED = ['reach', 'sector', 'spray-length', 'spray-width'];
+
 export class Inspector extends ShElement {
     static override properties = {picking: {state: true}, renaming: {state: true}};
     static override styles = [controls, css`
         :host { display: flex; flex-direction: column; width: var(--sh-panel); min-height: 0; background: var(--sh-surface); border-left: 1px solid var(--sh-border); position: relative; }
         .scroll { flex: 1; }
+        .all[inert] { opacity: 0.7; }
+        .fixed { display: flex; align-items: center; gap: var(--sh-space-2); padding: 0 var(--sh-space-3) var(--sh-space-3); color: var(--sh-text-muted); }
+        .fixed span { flex: 1; }
         header { display: flex; align-items: center; gap: var(--sh-space-2); padding: var(--sh-space-3) var(--sh-space-2) var(--sh-space-2) var(--sh-space-3); }
         header .kind { flex: 1; min-width: 0; }
         header .kind small { display: block; color: var(--sh-text-muted); font-size: var(--sh-font-xs); line-height: 1.3; }
@@ -129,7 +149,8 @@ export class Inspector extends ShElement {
         .plan .room { flex: 1; min-width: 0; }
         .enter { width: 100%; margin-top: var(--sh-space-2); }
         .plan .btn[aria-pressed] { background: none; color: var(--sh-text-muted); }
-        .add { align-self: flex-start; color: var(--sh-primary-text); }
+        .add { align-self: flex-start; color: var(--sh-primary-text); max-width: 100%; }
+        .add .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .jobs { display: flex; gap: var(--sh-space-1); }
         .jobs .btn { flex: 1 1 auto; padding: 0 var(--sh-space-1); font-size: var(--sh-font-sm); }
         .total { display: flex; justify-content: space-between; padding: var(--sh-space-2) var(--sh-space-2) 0; border-top: 1px solid var(--sh-border); margin-top: var(--sh-space-1); font-weight: 600; }
@@ -147,6 +168,7 @@ export class Inspector extends ShElement {
         section[data-section='form'] { padding-top: var(--sh-space-1); }
         .fact { display: flex; justify-content: space-between; padding: 0 var(--sh-space-2); min-height: 24px; align-items: center; }
         .fact span:first-child { color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .fact .num { white-space: nowrap; padding-left: var(--sh-space-2); }
         .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--sh-success); }
         .dot.warn, .hint .dot { background: var(--sh-warn); }
         .hint { display: flex; align-items: baseline; padding: 2px var(--sh-space-2); font-size: var(--sh-font-sm); line-height: 1.35; }
@@ -158,6 +180,7 @@ export class Inspector extends ShElement {
         .dims span { color: var(--sh-text-muted); font-size: var(--sh-font-xs); padding-left: var(--sh-space-2); }
         .dims select { max-width: none; width: 100%; }
         .acts { display: flex; flex-wrap: wrap; gap: 2px; }
+        .line-ends .fact { gap: var(--sh-space-2); }
         .acts.lines { gap: 2px var(--sh-space-2); flex-wrap: nowrap; }
         .acts.lines .btn { min-width: 30px; padding: 0 5px; }
         .row.slide input { flex: 1; min-width: 0; accent-color: var(--sh-primary-fill); }
@@ -172,12 +195,18 @@ export class Inspector extends ShElement {
             border-radius: var(--sh-radius-sm); text-overflow: ellipsis; }
         header .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: left; width: calc(100% + 5px);
             margin-left: -5px; padding: 1px 4px; border-radius: var(--sh-radius-sm); font: 600 var(--sh-font-lg) / 1.3 var(--sh-font); cursor: text; overflow-wrap: anywhere; }
+        /* one long word: a little smaller before it would break in its middle */
+        header .title.long { font-size: var(--sh-font-sm); letter-spacing: -.01em; }
+        /* the buttons move together for it: "Gartenschlauch" and "Außenwasserhahn" are one word */
+        header > .btn { flex: none; }
+        header > .btn + .btn { margin-left: calc(-1 * var(--sh-space-2)); }
+        @media (min-width: 721px) { header > .btn { min-width: 30px; padding: 0 var(--sh-space-1); } }
         header .title:hover { background: var(--sh-hover); }
         header input.name::placeholder { color: var(--sh-text); opacity: 1; }
         header input.name:focus::placeholder { color: var(--sh-text-muted); }
         header input.name:hover { background: var(--sh-hover); border-color: transparent; }
     `];
-    protected override watch = ['store:doc', 'store:selection', 'store:level', 'lang', 'prefs', 'actions'] as const;
+    protected override watch = ['store:doc', 'store:selection', 'store:level', 'lang', 'prefs', 'actions', 'settings'] as const;
     /** the finish that is being picked: its key, where the popover stands and how to write it */
     declare picking: {key: string; top: number; left: number | null} | null;
     declare renaming: boolean;
@@ -190,7 +219,11 @@ export class Inspector extends ShElement {
         this.picking = null;
         this.renaming = false;
     }
+    #fixed = false;
     protected override changed(e: string): void {
+        // of the settings only the lock is of interest here
+        if (e === 'settings' && this.#fixed === (this.editor.lock === 'all')) return;
+        this.#fixed = this.editor.lock === 'all';
         if (e === 'store:selection' || e === 'store:level') {
             this.#closePicker();
             // the slider went away under the hand and will never say that it was let go
@@ -270,7 +303,7 @@ export class Inspector extends ShElement {
     #measure(ref: EntityRef, m: Measure, all: readonly Measure[], decimals: number, name?: string): TemplateResult {
         // the measure is looked up again in the draft: its `set` belongs to the document it was read from
         return this.#num(name ?? this.#measureLabel(ref, m, all), m.value, m.unit, (d, v) => measuresOf(d, ref).find(x => x.id === m.id)?.set(d, v),
-            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || ['sill', 'base', 'base-b'].includes(m.id) || (ref.kind === 'zone' && (m.id === 'height' || m.id === 'high')) ? undefined : 0.01, decimals} : {}),
+            {id: m.id, ...(m.kind === 'count' ? {step: 1, min: 1, count: true} : {}), ...(m.unit === 'm' && m.kind !== 'count' ? {min: m.distance || m.id.startsWith('z-') || ['sill', 'base', 'base-b'].includes(m.id) || (ref.kind === 'zone' && (m.id === 'height' || m.id === 'high')) ? undefined : 0.01, decimals} : {}),
                 // the views light the chip of the measure the pointer is on
                 hover: {...ref, part: `measure:${m.id}`},
                 // a measure that does not fit is taken as far as it goes: say so, briefly
@@ -454,13 +487,16 @@ export class Inspector extends ShElement {
         const get = (d: HomeDoc) => d.openings[o.id]!;
         const spec = openingSpecs[o.type];
         const row = this.#rows(ref);
+        // a pair that goes apart has no end it opens to
+        const slides = o.type === 'door-sliding', {run, telescope} = slideOf(o), apart = slides && sashesOf(o) > 1 && !telescope && run !== 'niche';
         const cm = (v: number) => (v * 100).toLocaleString(language(), {maximumFractionDigits: 1});
         const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
         const fit = this.editor.model.fitted.get(o.id);
         const hint = fit === null ? t('ui.insp.offWall') : fit && fit.sill > o.sill + 1e-3 ? t('ui.insp.tooLow', {h: fmtLength(fit.sill)}) : fit ? t('ui.insp.tooHigh', {h: fmtLength(fit.sill + fit.height)}) : isCovered(this.editor.store.doc, o) ? t('ui.insp.covered') : '';
         return html`
             ${hint ? html`<section data-section="hints"><div class="hint"><i class="dot"></i>${hint}</div></section>` : nothing}
-            ${spec.sizes.length > 1 ? html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">
+            ${slides ? this.#slideHint(o) : nothing}
+            ${spec.sizes.length > 1 && (o.type !== 'window-blocks' || blockSizeOf(o) === '19x19') ? html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">
                 ${spec.sizes.map(([w, h]) => html`<button class="num" aria-pressed=${near(w, o.width) && near(h, o.height)}
                     @click=${() => this.#apply(t('ui.insp.sizes'), d => {
                         // through the measures, so the wall's rules about what fits hold for a preset too
@@ -468,17 +504,62 @@ export class Inspector extends ShElement {
                         measuresOf(d, ref).find(m => m.id === 'height')?.set(d, h);
                     })}>${cm(w)} × ${cm(h)}</button>`)}</div></section>` : nothing}
             ${this.#measures(ref)}
-            ${spec.kind === 'window' ? this.#panes(o, sashesOf(o), get, d => Object.values(d.openings).filter(x => x.type === o.type && sashesOf(x) === sashesOf(o) && !x.locked)) : nothing}
+            ${o.type === 'window-blocks' ? this.#blocks(o, ref) : spec.kind === 'window' ? this.#panes(o, sashesOf(o), get, d => Object.values(d.openings).filter(x => x.type === o.type && sashesOf(x) === sashesOf(o) && !x.locked)) : nothing}
             <section data-section="options"><h4>${t('ui.insp.options')}</h4>
-                ${row('type')}${row('sashes')}
-                ${spec.flips ? html`<div class="pair">
-                    <button class="btn outline" data-field="flipHinge" @click=${() => this.editor.run('opening.flipHinge')}><sh-icon name="mirror-x" size="16"></sh-icon>${t('ui.insp.flipHinge')}</button>
-                    <button class="btn outline" data-field="flipSide" @click=${() => this.editor.run('opening.flipSide')}><sh-icon name="mirror-y" size="16"></sh-icon>${t("ui.insp.flipSide")}</button></div>` : nothing}
-                ${row('open')}${row('shutter-kind')}${row('shutter')}${row('boards')}${row('shaft')}
+                ${row('type')}${row('block-size')}${row('block-pattern')}${row('slide-run')}${row('slide-leaf')}${row('panes-x')}${row('panes-y')}${row('sashes')}${row('slide-way')}
+                ${spec.flips && !(apart && run === 'pocket') ? html`<div class="pair">
+                    ${o.type === 'window-blocks' || apart ? nothing : html`<button class="btn outline" data-field="flipHinge" @click=${() => this.editor.run('opening.flipHinge')}><sh-icon name="mirror-x" size="16"></sh-icon>${t(slides ? 'ui.insp.slide.to' : 'ui.insp.flipHinge')}</button>`}
+                    ${slides && run === 'pocket' ? nothing : html`<button class="btn outline" data-field="flipSide" @click=${() => this.editor.run('opening.flipSide')}><sh-icon name="mirror-y" size="16"></sh-icon>${t('ui.insp.flipSide')}</button>`}</div>` : nothing}
+                ${row('open')}${row('shutter-kind')}${row('shutter-style')}${row('shutter-leaves')}${row('shutter-heart')}${row('shutter')}${this.#shutterHint(o)}${row('boards')}${row('shaft')}
             </section>
             ${o.type === 'passage' ? nothing : html`<section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
-                ${row('frame')}${row('leaf', o.type === 'door-garage' ? {name: t('ui.insp.leaf.garage')} : {})}${row('handle')}${row('shutter-color')}
+                ${row('block-color')}${row('block-joints')}${row('frame')}${row('leaf', o.type === 'door-garage' ? {name: t('ui.insp.leaf.garage')} : {})}${row('handle')}${row('shutter-color')}
             </section>`}`;
+    }
+
+    /** What the leaves of a sliding door meet, with the measures that do not go together. */
+    #slideHint(o: Opening): TemplateResult | typeof nothing {
+        const {doc} = this.editor.store, meets = slideBlock(doc, o);
+        if (!meets) return nothing;
+        const own = meets.pocket && ['corner', 'opening', 'leaf', 'curve'].includes(meets.by) ? '.pocket' : '';
+        return html`<section data-section="hints"><div class="hint" data-hint="slide-${meets.by}"><i class="dot"></i>${t(`ui.insp.slide.meets.${meets.by}${own}`,
+            'need' in meets ? {need: fmtLength(meets.need), has: fmtLength(meets.has)} : meets.by === 'thing' ? {name: itemName(doc.items[meets.id]!)} : {})}</div></section>`;
+    }
+    /** What the open leaves of hinged shutters meet on the wall, and a heart that is cut smaller than it was typed. */
+    #shutterHint(o: Opening): TemplateResult | typeof nothing {
+        const {doc} = this.editor.store, wall = doc.walls[o.wallId], h = wall && hingedShutters(o, wall);
+        if (!h) return nothing;
+        const meets = shutterBlock(doc, o);
+        return html`${this.#heartHint(o.shutter!, heartOf(h).most)}${meets ? html`<div class="hint" data-hint="shutter-meets"><i class="dot"></i>${
+            t(`ui.insp.shutter.meets.${meets.by}`, meets.by === 'thing' ? {name: itemName(doc.items[meets.id]!)} : {})}</div>` : nothing}`;
+    }
+    #heartHint(s: Shutter, most: number | undefined): TemplateResult | typeof nothing {
+        if (s.style !== 'heart' || most === undefined || (s.heart ?? HEART) < most + 0.005) return nothing; // less than one reads in the hint
+        return html`<div class="hint" data-hint="heart-small"><i class="dot"></i>${most < 0.005 ? t('ui.insp.shutter.heart.none') : t('ui.insp.shutter.heart.small', {h: fmtLength(most)})}</div>`;
+    }
+
+    /** How many blocks there are, what happens to the rest, and the sizes near this one at which whole blocks fit. */
+    #blocks(o: Opening, ref: EntityRef): TemplateResult {
+        const {doc} = this.editor.store, {across, up} = blockGrid(o), n = across.count * up.count, w = doc.walls[o.wallId];
+        const cm = (v: number) => (v * 100).toLocaleString(language(), {maximumFractionDigits: 1});
+        const say = (way: 'across' | 'up'): string => {
+            const r = way === 'across' ? across : up, off = r.size - blockSide(o, way);
+            return r.fit === 'even' ? '' : t(`ui.insp.blocks.${way}.${r.fit}`, r.fit === 'edge' ? {e: cm(r.edge)}
+                : {e: (Math.abs(off) * 1000).toLocaleString(language(), {maximumFractionDigits: 1, minimumFractionDigits: 1}), how: t(`ui.insp.blocks.${off > 0 ? 'larger' : 'smaller'}`)});
+        };
+        const hints = [say('across'), say('up')].filter(Boolean), of = new Map(measuresOf(doc, ref).map(m => [m.id, m.value]));
+        // only what fits beside the neighbours and into the wall
+        const wide = o.width + (of.get('dist-a') ?? 0) + (of.get('dist-b') ?? 0) + 1e-6, high = (w?.height ?? doc.levels.find(l => l.id === w?.levelId)?.height ?? Infinity) - o.sill + 1e-6;
+        const sizes = evenSizes(o).filter(s => (s.width <= o.width || s.width <= wide) && (s.height <= o.height || s.height <= high)).slice(0, 4);
+        return html`<section data-section="blocks"><h4>${t('ui.kind.window-blocks')}</h4>
+            <div class="fact"><span>${t('ui.insp.blocks.count', {x: across.count, y: up.count})}</span><span class="num" data-field="blocks-count">${n === 1 ? t('ui.insp.blocks.one') : t('ui.insp.blocks.n', {n})}</span></div>
+            ${hints.length ? hints.map(x => html`<div class="hint" data-hint="blocks-rest"><i class="dot"></i>${x}</div>`) : html`<div class="fact" data-field="blocks-even"><span>${t('ui.insp.blocks.even')}</span></div>`}
+            ${sizes.length ? html`<div class="fact"><span>${t('ui.insp.blocks.fits')}</span></div><div class="chips">${sizes.map(s => html`<button class="num" data-even="${s.across}x${s.up}" title=${t('ui.insp.blocks.count', {x: s.across, y: s.up})}
+                @click=${() => this.#apply(t('ui.insp.blocks.fit'), d => {
+                    measuresOf(d, ref).find(m => m.id === 'width')?.set(d, s.width);
+                    measuresOf(d, ref).find(m => m.id === 'height')?.set(d, s.height);
+                })}>${cm(s.width)} × ${cm(s.height)}</button>`)}</div>` : nothing}
+        </section>`;
     }
 
     /** Glazing bars, said as the panes they make in each sash. `alike`: the windows that can take them over. */
@@ -516,13 +597,30 @@ export class Inspector extends ShElement {
                     <div class="fact"><span>${t('ui.insp.heights')}</span><span class="num">${facts.heightMin.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 2})} – ${fmtLength(facts.heightMax)}</span></div>` : nothing}
             </section>
             ${this.#measures(ref)}
+            ${r.terrace ? this.#terrace(r, ref) : nothing}
             <section data-section="finishes"><h4>${t('ui.insp.finishes')}</h4>
                 ${this.#finish('floor', t('ui.insp.floor'), r.floor, (d, f) => void (get(d).floor = f), 'floor')}
-                ${walls ? this.#finish('walls', t('ui.insp.walls'), wornBy(doc, walls), putOn(walls.refs), 'wall') : nothing}
-                ${this.#finish('ceiling', t('ui.insp.ceiling'), r.ceiling, (d, f) => void (get(d).ceiling = f), 'ceiling')}
+                ${r.terrace ? this.#rows(ref)('guard-finish') : nothing}
+                ${walls && !r.terrace ? this.#finish('walls', t('ui.insp.walls'), wornBy(doc, walls), putOn(walls.refs), 'wall') : nothing}
+                ${r.terrace ? nothing : this.#finish('ceiling', t('ui.insp.ceiling'), r.ceiling, (d, f) => void (get(d).ceiling = f), 'ceiling')}
             </section>
-            <section>
+            ${r.terrace ? nothing : html`<section>
                 ${this.#rows(ref)('openCeiling')}${this.#rows(ref)('livingArea')}
+            </section>`}`;
+    }
+    /** What a terrace lies on, what is at its edges, and what is still missing to get out onto it. */
+    #terrace(r: Room, ref: EntityRef): TemplateResult {
+        const {store} = this.editor, {doc} = store, row = this.#rows(ref), deck = deckOf(doc, r), up = deck ? deck.z - (levelOf(doc, r.levelId)?.elevation ?? 0) : 0, roof = doc.roofs[r.terrace!.roofId ?? ''], enabled = (id: string) => !store.busy && this.editor.actions.get(id)?.enabled?.();
+        const act = (id: string, icon: string) => (enabled(id) ? html`<button class="btn outline" data-field=${id} @click=${() => this.editor.run(id)}><sh-icon name=${icon} size="16"></sh-icon>${t(id)}</button>` : nothing);
+        const without = Object.values(doc.dormers).filter(x => !hasDoor(x) && dormerAtTerrace(doc, x.id)?.id === r.id);
+        return html`<section data-section="terrace"><h4>${t(r.terrace!.dormerId ? 'ui.insp.terrace.loggia' : 'ui.insp.terrace')}</h4>
+                ${['guard', 'guard-style', 'guard-height', 'buildUp'].map(x => row(x))}
+                ${deck ? html`<div class="fact"><span>${t('ui.insp.terrace.step')}</span><span class="num" data-field="terrace-step">${fmtLength(up)}</span></div>` : nothing}
+                ${up > 0.15 ? html`<div class="hint" data-hint="terrace-high"><i class="dot"></i>${t('ui.insp.terrace.stepHigh', {by: fmtLength(up)})}</div>` : up < -0.05 ? html`<div class="hint" data-hint="terrace-low"><i class="dot"></i>${t('ui.insp.terrace.stepLow', {by: fmtLength(-up)})}</div>` : nothing}
+                ${without.map(x => html`<div class="hint" data-hint="terrace-no-door"><i class="dot"></i>${t('ui.insp.terrace.noDoor')}</div><button class="btn outline" data-door=${x.id} @click=${() => putDoor(this.editor, x.id)}><sh-icon name="opening" size="16"></sh-icon>${t('dormer.door')}</button>`)}
+                ${act('terrace.whole', 'roof-terrace')}${act('terrace.restore', 'roof')}
+                ${r.terrace!.dormerId ? html`<button class="btn outline" data-field="to-cut" @click=${() => store.select([{kind: 'dormer', id: r.terrace!.dormerId!}])}><sh-icon name="roof-cut" size="16"></sh-icon>${t('ui.insp.terrace.toCut')}</button>`
+                    : roof ? html`<button class="btn outline" data-field="to-roof" @click=${() => store.select([{kind: 'roof', id: roof.id}])}><sh-icon name="roof" size="16"></sh-icon>${t('ui.insp.terrace.toRoof')}</button>` : nothing}
             </section>`;
     }
 
@@ -546,6 +644,8 @@ export class Inspector extends ShElement {
         return html`
             ${ramp ? html`<section data-section="ramp"><div class="hint" data-hint="to-ramp"><i class="dot"></i>${t(`ui.insp.toRamp.${ramp.soil.length ? (ramp.soil.length > 1 ? 'many' : 'one') : 'none'}`, {n: ramp.soil.length})}</div>
                 <button class="btn outline" data-field="to-ramp" @click=${() => this.editor.run('ramp.fromRoof')}><sh-icon name="ramp" size="16"></sh-icon>${t('ramp.fromRoof')}</button></section>` : nothing}
+            ${this.#roofRest(r)}
+            ${(['terrace.make', 'terrace.restore'] as const).filter(x => !this.editor.store.busy && this.editor.actions.get(x)?.enabled?.()).map(x => html`<section><button class="btn outline" data-field=${x} @click=${() => this.editor.run(x)}><sh-icon name=${x === 'terrace.make' ? 'roof-terrace' : 'roof'} size="16"></sh-icon>${t(x)}</button></section>`)}
             <section data-section="form"><div class="forms" role="radiogroup" aria-label=${t('ui.group.roofs')}>
                 ${ROOFS.map(k => html`<button role="radio" data-roof=${k} aria-checked=${kind === k} title=${t(`ui.kind.roof-${k}`)} aria-label=${t(`ui.kind.roof-${k}`)}
                     @click=${() => this.#apply(t(`ui.kind.roof-${k}`), d => setRoofKind(d, r.id, k))}><sh-icon name="roof-${k}" size="28"></sh-icon></button>`)}
@@ -566,6 +666,21 @@ export class Inspector extends ShElement {
                 ${['covering', 'lining', 'fascia', 'thickness', 'gutters', 'downpipes', 'snowGuards', 'foot', 'foot-width', 'foot-pitch'].map(x => row(x))}
                 ${r.gutters !== false && r.downpipes && !r.hidden && !downpipes(this.editor.store.doc).has(r.id) ? html`<div class="hint" data-hint="downpipes"><i class="dot"></i>${t('ui.insp.downpipes.none')}</div>` : nothing}
             </section>`;
+    }
+
+    /** A roof that does not lie on its walls, or is no whole roof. What is meant to stand free is none of it (geom/roof-rest.ts). */
+    #roofRest(r: Roof): TemplateResult | typeof nothing {
+        const doc = this.editor.store.doc;
+        if (r.hidden || this.editor.store.busy) return nothing;
+        const floats = floatsOver(doc, r.id), out = comesThrough(doc, r.id), apart = fallsApart(r);
+        if (!floats.length && !out.length && !apart) return nothing;
+        const gap = Math.max(...floats.map(x => x.most)), even = floats.every(x => x.most - x.gap < 0.01 && gap - x.gap < 0.01), act = t('ui.insp.roof.toWalls');
+        return html`<section data-section="hints">
+            ${floats.length ? html`<div class="hint" data-hint="roof-floats"><i class="dot"></i>${t(`ui.insp.roof.floats${even ? '' : '.upTo'}`, {h: fmtLength(gap)})}</div>` : nothing}
+            ${out.length ? html`<div class="hint" data-hint="roof-through"><i class="dot"></i>${t('ui.insp.roof.through', {h: fmtLength(Math.max(...out.map(x => x.out)))})}</div>` : nothing}
+            ${(floats.length || out.length) && !r.locked ? html`<button class="btn outline" data-field="walls-to-roof" title=${t('ui.insp.roof.toWalls.tip')} @click=${() => this.#apply(act, d => void wallsToTheRoof(d, r.id))}>${act}</button>` : nothing}
+            ${apart ? html`<div class="hint" data-hint="roof-apart"><i class="dot"></i>${t('ui.insp.roof.apart')}</div>` : nothing}
+        </section>`;
     }
 
     /** How one gets on or off a stair that fills a rectangle; it stays where it is. */
@@ -693,10 +808,10 @@ export class Inspector extends ShElement {
 
     /** The ready-made sizes of a piece: a few as chips, many as one choice per dimension (a shelf comes in 34). */
     #sizes(it: Item, sizes: NonNullable<ItemType['sizes']>): TemplateResult {
-        const get = (d: HomeDoc) => d.items[it.id]!;
+        const get = (d: HomeDoc) => d.items[it.id]!, head = t(itemType(it.type)?.kinds ? 'ui.insp.kinds' : 'ui.insp.sizes');
         const cm = (v: number) => Math.round(v * 100);
         const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
-        const take = (s: (typeof sizes)[number]) => this.#apply(t('ui.insp.sizes'), d => {
+        const take = (s: (typeof sizes)[number]) => this.#apply(head, d => {
             resizeItem(get(d), s.size);
             if (s.params) get(d).params = {...get(d).params, ...s.params};
         });
@@ -704,7 +819,7 @@ export class Inspector extends ShElement {
         const params = resolveParams(itemType(it.type)!, it.params), other = (s: (typeof sizes)[number]) => Object.entries(s.params ?? {}).filter(([k, v]) => params[k] !== v).length;
         const same = (a: ItemSize, b: ItemSize) => near(a.w, b.w) && near(a.d, b.d) && near(a.h, b.h), taken = sizes.filter(s => same(s.size, it)).sort((a, b) => other(a) - other(b))[0];
         if (sizes.length <= 8) {
-            return html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="chips">
+            return html`<section data-section="sizes"><h4>${head}</h4><div class="chips">
                 ${sizes.map(s => html`<button class="num" data-size-of=${tx(s.label)} title="${cm(s.size.w)} × ${cm(s.size.d)} × ${cm(s.size.h)}"
                     aria-pressed=${s === taken} @click=${() => take(s)}>${tx(s.label)}</button>`)}
             </div></section>`;
@@ -717,7 +832,7 @@ export class Inspector extends ShElement {
             const best = fits.sort((a, b) => far(a) - far(b) || other(a) - other(b))[0];
             if (best) take(best);
         };
-        return html`<section data-section="sizes"><h4>${t('ui.insp.sizes')}</h4><div class="dims">
+        return html`<section data-section="sizes"><h4>${head}</h4><div class="dims">
             ${dims.map(([k, label]) => {
                 const values = [...new Set(sizes.map(s => cm(s.size[k])))].sort((a, b) => a - b);
                 const now = cm(it[k]);
@@ -735,9 +850,9 @@ export class Inspector extends ShElement {
         const has = measuresOf(this.editor.store.doc, ref).some(m => m.id === 'rotation');
         // a tree's gap to a house wall metres away says nothing
         const outdoors = type?.category === 'plants' || type?.category === 'outdoor';
-        const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, facts = type?.facts?.(it, params) ?? [];
+        const trouble = type?.onRoof ? roofTrouble(this.editor.store.doc, it) : null, gates = gatesOf(this.editor.store.doc, it.id), facts = this.#facts(it, type?.facts?.(it, params) ?? []);
         // a projector's throw ratio stands with its picture
-        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && p.id !== CANDLES && !(type!.lens && p.id === 'throw') && !(type!.charger && CHARGING.has(p.id)));
+        const options = (type?.params ?? []).filter(p => p.type !== 'grid' && p.id !== CANDLES && !(type!.lens && p.id === 'throw') && !(type!.charger && CHARGING.has(p.id)) && !gates.some(g => g.id === p.id));
         const covers = hiddenWindows(this.editor.store.doc, it).length;
         const row = this.#rows(ref);
         return html`
@@ -752,15 +867,18 @@ export class Inspector extends ShElement {
                     if (to) this.editor.store.select([to]);
                 }}><sh-icon name="railing" size="16"></sh-icon>${t('ui.insp.railingModel.do')}</button></section>` : nothing}
             ${isModelStair(it) && !besideStair(this.editor.store.doc, it) ? this.#stairModel(it) : nothing}
+            ${gates.length ? html`<section data-section="gates">${gates.map(g => row(g.id))}</section>` : nothing}
+            ${this.#hangs(it)}${this.#connect(it)}
+            ${type?.display ? html`<section data-section="screen">${row('light')}</section>` : nothing}
             ${type?.frames ? html`<sh-own-picture .editor=${this.editor} .item=${it.id}></sh-own-picture>` : nothing}
             ${type && sizesFor(type, params).length ? this.#sizes(it, sizesFor(type, params)) : nothing}
             ${type?.grid ? html`<section data-section="grid"><h4>${t('ui.grid')}</h4><sh-grid-editor .editor=${this.editor} .item=${it.id}></sh-grid-editor></section>` : nothing}
-            ${this.#measures(ref, [], outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
+            ${this.#measures(ref, SPRAYED, outdoors ? {keep: m => !m.id.startsWith('dist-') || m.value < 2} : {})}
             <section data-section="position">
                 ${has ? nothing : this.#num(t('ui.insp.rotation'), it.rotation, '°', (d, v) => void (get(d).rotation = ((v % 360) + 360) % 360), {step: 15, id: 'rotation'})}
-                ${row('aboveRoof')}${row('mirrored')}${type?.lamp ? nothing : row('light')}
+                ${row('aboveRoof')}${row('mirrored')}${type?.lamp || type?.display ? nothing : row('light')}
             </section>
-            ${type?.lamp ? this.#candles(it, row) : nothing}
+            ${type?.lamp ? (type.lamp.id === CANDLES ? this.#candles(it, row) : this.#ownLamp(it, row)) : nothing}
             ${type?.charger ? this.#charging(it, row) : nothing}
             ${options.length ? html`<section data-section="options"><h4>${t('ui.insp.options')}</h4>
                 ${options.map(p => row(p.id))}
@@ -774,6 +892,44 @@ export class Inspector extends ShElement {
                 ${it.locked ? nothing : html`<button class="btn outline" data-act="edit.replace" @click=${() => this.editor.run('edit.replace')}><sh-icon name="replace" size="16"></sh-icon>${t('edit.replace')}</button>`}
             </section>
             ${it.type.startsWith('asset:') && !isRailingModel(it) ? html`<sh-own-model .editor=${this.editor} .item=${it.id}></sh-own-model>` : nothing}`;
+    }
+
+    /** A sprinkler waters as far as the house lets it; its type knows only how far it could. */
+    #facts(it: Item, facts: readonly {id: string; label: Words; value: Words}[]): readonly {id: string; label: Words; value: Words}[] {
+        const wet = wetOf(this.editor.store.doc, it.id);
+        if (!wet?.cut) return facts;
+        const value = (l: string): string => `${wet.area.toLocaleString(l, {maximumFractionDigits: 1})} m²`;
+        return facts.map(f => (f.id === 'wetted' ? {...f, value: {de: value('de-DE'), en: value('en-GB')}} : f));
+    }
+    /** What is supplied by it, and what it is supplied by: the next things along its lines, each one click away. */
+    #hangs(it: Item): TemplateResult | typeof nothing {
+        const {store} = this.editor, {doc} = store, all = neighboursOf(doc, it.id);
+        if (!all.length) return nothing;
+        // what runs there is said where it is not the same everywhere
+        const several = new Set(all.map(x => categoryOf(x.medium))).size > 1, take = (id: Id): void => {
+            const level = doc.items[id]?.levelId;
+            if (level && level !== store.levelId) store.setLevel(level);
+            store.select([{kind: 'item', id}]);
+        };
+        return html`<section data-section="hangs">${(['from', 'to', 'joined'] as const).map(how => {
+            const list = all.filter(x => x.how === how);
+            return list.length ? html`<h4>${t(`ui.insp.hangs.${how}`)}</h4><div class="rooms" data-how=${how}>${list.map(x => {
+                const name = titleOf(doc, {kind: 'item', id: x.thing}).name, c = CATEGORIES.find(k => k.id === categoryOf(x.medium)), level = doc.items[x.thing]!.levelId === it.levelId ? null : levelOf(doc, doc.items[x.thing]!.levelId);
+                return html`<button class="room" data-thing=${x.thing} title=${name} @click=${() => take(x.thing)}
+                    @pointerenter=${() => store.setHover({kind: 'item', id: x.thing})} @pointerleave=${() => store.setHover(null)}>
+                    <span>${name}</span>${several || level ? html`<span class="muted">${[several && c ? tx(c.name) : '', level?.name ?? ''].filter(Boolean).join(' · ')}</span>` : nothing}</button>`;
+            })}</div>` : nothing;
+        })}</section>`;
+    }
+
+    /** From here to the next thing: the line begins at a connection of this one. By name where there are several. */
+    #connect(it: Item): TemplateResult | typeof nothing {
+        const free = freePorts(this.editor.store.doc, it.id);
+        if (!free.length) return nothing;
+        const go = (p: PortPlace) => () => connect(this.editor, p);
+        return html`<section data-section="connect">${free.length === 1
+            ? html`<button class="btn outline" data-port=${free[0]!.id} title=${tx(free[0]!.label)} @click=${go(free[0]!)}><sh-icon name="pipes" size="16"></sh-icon>${t('line.connect')}</button>`
+            : html`<h4>${t('line.connect')}</h4><div class="chips">${free.map(p => html`<button data-port=${p.id} @click=${go(p)}>${tx(p.label)}</button>`)}</div>`}</section>`;
     }
 
     /** What a wall box charges: a switch for each cable, the car it is in and how much of the cable that takes, or why it does not get there. */
@@ -790,16 +946,26 @@ export class Inspector extends ShElement {
             ${row('length')}${row('state')}</section>`;
     }
 
+    /** What the lamp on a thing is called for others, where it is a piece of its own there. */
+    #lightName(it: Item): TemplateResult {
+        const name = t('ui.insp.candles.name');
+        return html`<label class="row"><span>${name}</span><input type="text" data-field="light-name" aria-label=${name} placeholder=${lightName({...it, lightName: ''})} .value=${it.lightName ?? ''}
+            @change=${(e: Event) => {
+                const v = (e.target as HTMLInputElement).value.trim();
+                this.#apply(name, d => { if (v) d.items[it.id]!.lightName = v; else delete d.items[it.id]!.lightName; });
+            }} @keydown=${(e: KeyboardEvent) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()}></label>`;
+    }
+    /** The lamp in a device: switched and named by itself, the device stays what it is. */
+    #ownLamp(it: Item, row: Rows): TemplateResult {
+        return html`<section data-section="own-lamp"><h4>${t('ui.insp.ownLamp')}</h4>
+            ${row('light')}${row('light-color')}${this.#lightName(it)}
+            <div class="hint muted" data-hint="own-lamp">${t('ui.insp.ownLamp.hint')}</div></section>`;
+    }
     /** Candles on a tree: a button puts them on it, then they are a lamp with a name of its own. */
     #candles(it: Item, row: Rows): TemplateResult {
-        const lit = lampsOf(it).length > 0, name = t('ui.insp.candles.name');
+        const lit = lampsOf(it).length > 0;
         return html`<section data-section="candles"><h4>${t('ui.insp.candles')}</h4>
-            ${lit ? html`${row(CANDLES, {name: t('ui.insp.candles.count')})}${row('light')}${row('light-color')}
-                <label class="row"><span>${name}</span><input type="text" data-field="light-name" aria-label=${name} placeholder=${lightName({...it, lightName: ''})} .value=${it.lightName ?? ''}
-                    @change=${(e: Event) => {
-                        const v = (e.target as HTMLInputElement).value.trim();
-                        this.#apply(name, d => { if (v) d.items[it.id]!.lightName = v; else delete d.items[it.id]!.lightName; });
-                    }} @keydown=${(e: KeyboardEvent) => (e.key === 'Enter' || e.key === 'Escape') && (e.target as HTMLInputElement).blur()}></label>
+            ${lit ? html`${row(CANDLES, {name: t('ui.insp.candles.count')})}${row('light')}${row('light-color')}${this.#lightName(it)}
                 <div class="hint muted" data-hint="candles">${t('ui.insp.candles.hint')}</div>` : nothing}
             <button class="btn outline" data-field="candles-do" @click=${() => this.editor.run(lit ? 'tree.candles.off' : 'tree.candles')}><sh-icon name="candle" size="16"></sh-icon>${t(lit ? 'tree.candles.off' : 'tree.candles')}</button>
         </section>`;
@@ -860,34 +1026,39 @@ export class Inspector extends ShElement {
     #dormer(x: Dormer, ref: EntityRef): TemplateResult {
         const get = (d: HomeDoc) => d.dormers[x.id]!;
         const doc = this.editor.store.doc, roof = doc.roofs[x.roofId], level = roof && levelOf(doc, roof.levelId), places = dormerPlaces(doc, x.id), wins = dormerWindows(x);
-        const frame = roof && level ? dormerFrame(x, roof, level.elevation) : null, row = this.#rows(ref);
+        const frame = roof && level ? dormerFrame(x, roof, level.elevation) : null, row = this.#rows(ref), short = doorRoom(doc, x.id);
         return html`
             <section data-section="form">
                 ${row('kind')}${row('frame')}
+                ${short ? html`<div class="hint" data-hint="door-low"><i class="dot"></i>${t(x.kind === 'cut' ? 'ui.insp.dormer.low.cut' : 'dormer.door.low', {has: fmtLength(short.has), needs: fmtLength(short.needs)})}</div>
+                    <button class="btn outline" data-field="raise" @click=${() => this.editor.run('dormer.raise')}><sh-icon name="dormer" size="16"></sh-icon>${x.kind === 'cut' ? t('ui.insp.dormer.deepen') : t('ui.insp.dormer.raise', {to: fmtLength(short.needs)})}</button>` : nothing}
+                ${!this.editor.store.busy && this.editor.actions.get('dormer.door')?.enabled?.() ? html`<button class="btn outline" data-field="dormer-door" @click=${() => putDoor(this.editor, x.id)}><sh-icon name="opening" size="16"></sh-icon>${t('dormer.door')}</button>` : nothing}
                 ${frame?.low ? html`<div class="hint" data-hint="dormer-low"><i class="dot"></i>${t('ui.insp.dormer.low', {height: fmtLength(Math.ceil(frame.minEave * 100) / 100)})}</div>` : nothing}
                 ${frame?.over ? html`<div class="hint" data-hint="dormer-over"><i class="dot"></i>${t('ui.insp.dormer.over', {by: fmtLength(Math.max(0.01, frame.over))})}</div>` : nothing}
             </section>
             ${this.#measures(ref)}
-            <section data-section="windows"><h4>${t('ui.insp.dormer.windows')}</h4>
+            <section data-section="windows"><h4>${t(x.kind === 'cut' ? 'ui.insp.dormer.back' : 'ui.insp.dormer.windows')}</h4>
                 ${row('window-count')}${wins.length ? html`<div class="fact"><span>${t('ui.insp.dormer.outside')}</span></div>` : nothing}
                 ${wins.some(w => w.at !== undefined) ? html`<button class="btn outline" data-field="window-spread" @click=${() => this.#apply(t('ui.insp.dormer.spread'), d => spreadWindows(get(d)))}>
                     <sh-icon name="distribute-x" size="16"></sh-icon>${t('ui.insp.dormer.spread')}</button>` : nothing}
             </section>
             ${wins.map((w, i) => this.#dormerWindow(x, w, i, wins.length, places[i], row))}
-            <section data-section="roof"><h4>${t('ui.insp.dormer.roof')}</h4>
-                ${['foot', 'foot-width', 'foot-pitch', 'overhang', 'overhang-gable', 'fascia'].map(id => row(id))}
+            <section data-section="roof"><h4>${t(x.kind === 'cut' ? 'ui.insp.finishes' : 'ui.insp.dormer.roof')}</h4>
+                ${['cheeks', 'foot', 'foot-width', 'foot-pitch', 'overhang', 'overhang-gable', 'fascia'].map(id => row(id))}
             </section>`;
     }
     /** One window of a dormer. `place`: what came of what was typed. */
     #dormerWindow(x: Dormer, w: DormerWindow, i: number, count: number, place: WindowPlace | undefined, row: Rows, alone = false): TemplateResult {
-        const get = (d: HomeDoc) => dormerWindows(d.dormers[x.id]!)[i]!, no = i ? `-${i + 1}` : '', built = place?.built, surface: EntityRef = {kind: 'dormer', id: x.id, part: `frame${windowSuffix(w)}`};
+        const get = (d: HomeDoc) => dormerWindows(d.dormers[x.id]!)[i]!, no = i ? `-${i + 1}` : '', built = place?.built, face = w.shutter?.kind === 'hinged' ? dormerFace(this.editor.store.doc, x.id) : null, surface: EntityRef = {kind: 'dormer', id: x.id, part: `frame${windowSuffix(w)}`};
         return html`<section data-section="window${no}">${alone ? nothing : html`<h4>${count > 1 ? t('ui.insp.dormer.window', {n: i + 1}) : t('ui.insp.kind.window')}</h4>`}
                 ${place?.limited ? html`<div class="hint" data-hint="window-limited${no}"><i class="dot"></i>${built
                     ? t('ui.insp.dormer.limited', {w: fmtLength(built.width), h: fmtLength(built.height), at: fmtLength(built.at), sill: fmtLength(built.sill)}) : t('ui.insp.dormer.noRoom')}</div>` : nothing}
-                ${row(`window-at${no}`, {name: t('ui.insp.dormer.at')})}${row(`window-width${no}`, {name: t('measure.width')})}${row(`window-height${no}`, {name: t('measure.height')})}${row(`window-sill${no}`, {name: t('ui.insp.dormer.sill')})}
+                ${row(`window-door${no}`)}${row(`window-at${no}`, {name: t('ui.insp.dormer.at')})}${row(`window-width${no}`, {name: t('measure.width')})}${row(`window-height${no}`, {name: t('measure.height')})}${row(`window-sill${no}`, {name: t('ui.insp.dormer.sill')})}
                 ${row(`window-sashes${no}`, {name: t('ui.insp.sashes')})}
                 ${count > 1 || alone ? this.#finish(`window-frame${no}`, t('ui.insp.frame'), finishAt(this.editor.store.doc, surface) ?? undefined, putOn([surface]), 'joinery', undefined, undefined, offersFor('window')) : nothing}
-                ${row(`shutter-kind${no}`, {name: t('ui.insp.shutter')})}${w.shutter ? html`${row(`shutter${no}`, {name: t('ui.insp.shutter.closed', {what: t(`ui.insp.shutter.${w.shutter.kind}`)})})}${row(`shutter-color${no}`, {name: t(`ui.insp.shutter.${w.shutter.kind}`)})}` : nothing}
+                ${row(`shutter-kind${no}`, {name: t('ui.insp.shutter')})}${row(`shutter-style${no}`, {name: t('ui.insp.shutter.style')})}${row(`shutter-heart${no}`, {name: t('ui.insp.shutter.heart')})}${w.shutter ? html`${row(`shutter${no}`, {name: t('ui.insp.shutter.closed', {what: t(`ui.insp.shutter.${w.shutter.kind}`)})})}${row(`shutter-color${no}`, {name: t(`ui.insp.shutter.${w.shutter.kind}`)})}` : nothing}
+                ${w.shutter?.kind === 'hinged' ? this.#heartHint(w.shutter, heartRoom(place)) : nothing}${w.shutter?.kind === 'hinged' && built && face && !shuttersFit(face, i)
+                    ? html`<div class="hint" data-hint="shutter-meets"><i class="dot"></i>${t('ui.insp.shutter.meets.dormer')}</div>` : nothing}
                 ${count > 1 && !alone ? html`<button class="btn outline" data-field="window-remove${no}" @click=${() => this.#apply(t('ui.insp.dormer.remove'), d => putDormerWindows(d.dormers[x.id]!, dormerWindows(d.dormers[x.id]!).filter((_, k) => k !== i)))}>
                     <sh-icon name="trash" size="16"></sh-icon>${t('ui.insp.dormer.remove')}</button>` : nothing}
             </section>${this.#panes(w, w.sashes, get, d => dormerWindows(d.dormers[x.id]!), no, t('ui.insp.dormer.alike'))}`;
@@ -918,6 +1089,30 @@ export class Inspector extends ShElement {
         return html`${wanted !== undefined && real && !(near(least, wanted) && near(most, wanted)) ? html`<div class="fact"><span title=${t('ui.insp.barGap.why')}>${t('ui.insp.barGap.real')}</span>
                 <span class="num" data-field="bar-gap-real">${near(least, most) ? nothing : `${fmtLength(least, 3)} – `}${fmtLength(most, 3)}</span></div>` : nothing}
             ${child && most > BAR_GAP.child + 5e-4 ? html`<div class="hint" data-hint="bar-gap"><i class="dot"></i>${t('ui.insp.barGap.child')}</div>` : nothing}`;
+    }
+    #line(l: Line, ref: EntityRef): TemplateResult {
+        const row = this.#rows(ref), {doc} = this.editor.store, total = lineLength(l), last = l.points.length - 1;
+        // one row for a level run, and none for what lies on the ground
+        const told = (i: number): boolean => onGround(doc, l, i) || (i > 0 && !atThing(l, i - 1) && l.points[i - 1]!.z === l.points[i]!.z);
+        const end = (which: 'from' | 'to') => html`<div class="fact"><span>${t(`ui.insp.line.${which}`)}</span><span data-field="end-${which}">${l[which] ? endName(doc, l[which]) : t('ui.insp.line.free')}</span>
+            ${l[which] && l.kind !== 'radio' ? html`<button class="btn" data-field="off-${which}" @click=${() => this.#apply(t('ui.insp.line.off.step'), d => { delete d.lines[l.id]![which]; })}>${t('ui.insp.line.off')}</button>` : nothing}</div>`;
+        return html`
+            <section data-section="form">
+                <div class="fact"><span>${t('ui.insp.line.medium')}</span><span data-field="medium">${tx(MEDIUM_NAMES[l.medium] ?? lineKindName(l))}</span></div>
+                ${row('kind')}${row('role')}${row('laid')}${row('size')}${row('diameter')}${row('spacing')}
+            </section>
+            ${this.#measures(ref, [], {
+                edges: true,
+                // what is beside it stands at the line itself
+                keep: m => !/^(side|under)-/.test(m.id) && !(m.id.startsWith('z-') && told(Number(m.id.slice(2)))),
+                name: m => {
+                    const [, what, i] = /^(edge|z)-(\d+)$/.exec(m.id) ?? [];
+                    return what === 'edge' ? (last > 1 ? t('ui.insp.line.piece', {n: Number(i) + 1}) : undefined) : what === 'z' ? t('ui.insp.line.height', {n: Number(i) + 1}) : undefined;
+                },
+            })}
+            <section data-section="ends" class="line-ends"><h4>${t('ui.insp.line.ends')}</h4>${end('from')}${end('to')}
+                <div class="fact"><span>${t('ui.insp.total')}</span><span class="num" data-field="total">${fmtLength(total, decimalsOf(total))}</span></div></section>
+            <section data-section="finishes">${row('color')}</section>`;
     }
     #barrier(x: Barrier, ref: EntityRef): TemplateResult {
         const row = this.#rows(ref), bars = barsOf(x);
@@ -999,9 +1194,9 @@ export class Inspector extends ShElement {
 
     /** Things lie on each other; the one that is covered is hard to point at. */
     #below(): TemplateResult | typeof nothing {
-        const next = beneath(this.editor);
-        return next ? html`<section data-section="below"><button class="btn add" data-act="below" @click=${() => this.editor.run('edit.below')}>
-            <sh-icon name="below" size="16"></sh-icon>${t('edit.below')}<span class="muted">${titleOf(this.editor.store.doc, next).name}</span></button></section>` : nothing;
+        const next = beneath(this.editor), name = next && titleOf(this.editor.store.doc, next).name;
+        return next ? html`<section data-section="below"><button class="btn add" data-act="below" title=${name} @click=${() => this.editor.run('edit.below')}>
+            <sh-icon name="below" size="16"></sh-icon>${t('edit.below')}<span class="muted">${name}</span></button></section>` : nothing;
     }
 
     /** Several things: what they are, what they share, and what can be done to all of them. */
@@ -1041,7 +1236,7 @@ export class Inspector extends ShElement {
     /** Everything in the house that is deactivated: in 3D it cannot be pointed at, and it may lie on another storey. */
     #offList(): TemplateResult | typeof nothing {
         const {store} = this.editor, {doc} = store;
-        const list = (['item', 'zone', 'barrier'] as const).flatMap(kind => Object.values<Item | Zone | Barrier>(doc[COLLECTION[kind]]).filter(e => e.hidden)
+        const list = (['item', 'zone', 'barrier', 'line'] as const).flatMap(kind => Object.values<Item | Zone | Barrier | Line>(doc[COLLECTION[kind]]).filter(e => e.hidden)
             .map(e => ({ref: {kind, id: e.id}, name: titleOf(doc, {kind, id: e.id}).name, on: e.levelId === store.levelId ? null : levelOf(doc, e.levelId),
                 take: () => { store.setLevel(e.levelId); store.select([{kind, id: e.id}]); }})))
             .sort((a, b) => Number(a.on !== null) - Number(b.on !== null) || a.name.localeCompare(b.name, language(), {numeric: true}));
@@ -1056,7 +1251,7 @@ export class Inspector extends ShElement {
 
     #overview(): TemplateResult {
         const {store} = this.editor;
-        const doc = store.doc, level = levelOf(doc, store.levelId);
+        const doc = store.doc, level = levelOf(doc, store.levelId), fixed = this.editor.lock === 'all';
         if (!level) return html``;
         const plans = onLevel(doc.underlays, level.id);
         const rooms = onLevel(doc.rooms, level.id).map(r => ({r, f: roomFacts(doc, r.id)})).sort((a, b) => a.r.name.localeCompare(b.r.name, language(), {numeric: true}));
@@ -1068,7 +1263,8 @@ export class Inspector extends ShElement {
             .map(r => ({r, a: area(r.footprint), on: r.levelId === level.id ? null : levelOf(doc, r.levelId)})).sort((a, b) => b.a - a.a);
         return html`
             <header><sh-icon class="big" name="layers" size="24"></sh-icon><div class="kind"><small>${t('ui.insp.storey')}</small><b>${level.name}</b></div></header>
-            <div class="scroll">
+            ${fixed ? html`<div class="fixed"><sh-icon name="lock" size="16"></sh-icon><span>${t('lock.refused.all')}</span><button class="btn outline" id="unlock" @click=${() => this.editor.setLock('off')}>${t('lock.open')}</button></div>` : nothing}
+            <div class="scroll"><div class="all" ?inert=${fixed}>
                 <section>
                     ${this.#num(t('ui.level.height'), level.height, 'm', (d, v) => setLevelHeight(d, level.id, v), {min: 1.5, max: 6, id: 'level-height'})}
                 </section>
@@ -1102,7 +1298,7 @@ export class Inspector extends ShElement {
                     <button class="btn add" data-act="underlay" @click=${() => this.editor.run('file.underlay')}><sh-icon name="plus" size="16"></sh-icon>${t('file.underlay')}</button>
                 </section>` : nothing}
                 ${this.#offList()}
-            </div>`;
+            </div></div>`;
     }
 
     override render() {
@@ -1120,7 +1316,7 @@ export class Inspector extends ShElement {
         const body = ref.kind === 'wall' ? this.#wall(e as Wall, ref) : ref.kind === 'opening' ? this.#opening(e as Opening, ref) : ref.kind === 'room' ? this.#room(e as Room, ref)
             : ref.kind === 'roof' ? this.#roof(e as Roof, ref) : ref.kind === 'stair' ? this.#stair(e as Stair, ref) : ref.kind === 'item' ? this.#item(e as Item, ref)
             : ref.kind === 'zone' ? this.#zone(e as Zone, ref) : ref.kind === 'dormer' ? this.#dormer(e as Dormer, ref) : ref.kind === 'dormerWindow' ? this.#windowAlone(ref) : ref.kind === 'roofWindow' ? this.#roofWindow(e as RoofWindow, ref) : ref.kind === 'barrier' ? this.#barrier(e as Barrier, ref)
-            : ref.kind === 'underlay' ? this.#underlay(e as Underlay, ref) : this.#measures(ref);
+            : ref.kind === 'underlay' ? this.#underlay(e as Underlay, ref) : ref.kind === 'line' ? this.#line(e as Line, ref) : this.#measures(ref);
         const rename = (ev: Event) => {
             const v = (ev.target as HTMLInputElement).value.trim();
             this.#apply(t('ui.insp.name'), d => {
@@ -1138,7 +1334,7 @@ export class Inspector extends ShElement {
                             @change=${rename} @blur=${() => (this.renaming = false)}
                             @keydown=${(ev: KeyboardEvent) => (ev.key === 'Enter' || ev.key === 'Escape') && (ev.target as HTMLInputElement).blur()}>`
                         : ref.kind === 'dormerWindow' ? html`<span class="title">${title.name}</span>`
-                        : html`<button class="title" data-field="name" title="${title.name} – ${t('ui.insp.rename')}" @click=${() => this.rename()}>${title.name}</button>`}</div>
+                        : html`<button class="title ${/\S{13}/.test(title.name) ? 'long' : ''}" data-field="name" title="${title.name} – ${t('ui.insp.rename')}" @click=${() => this.rename()}>${title.name}</button>`}</div>
                 ${this.#actions(!autoRoom && ref.kind !== 'roof' && ref.kind !== 'underlay')}</header>
             <div class="scroll">
                 ${this.#offNote(sel)}

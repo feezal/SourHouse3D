@@ -1,8 +1,9 @@
 import {expect, it} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
+import {dormerFrame, planeAt, roofFaces, roofPreset} from '../src/geom/roof.ts';
 import {area, boundsOf} from '../src/geom/vec.ts';
-import {addHouseBlock, addWallChain} from '../src/model/commands/index.ts';
+import {addHouseBlock, addWallChain, setFootprint} from '../src/model/commands/index.ts';
 import type {Roof} from '../src/model/types.ts';
 import {pick} from '../src/plan2d/pick.ts';
 import {registerTools} from '../src/tools/index.ts';
@@ -83,4 +84,43 @@ it('the side whose row is hovered in the panel lights up', () => {
     const n = e.tool!.overlay!().length;
     e.store.setHover({kind: 'roof', id, part: 'edge-1'});
     expect(e.tool!.overlay!()).toHaveLength(n + 1);
+});
+
+it('on a lean-to roof with a notch a dormer finds its place over the notch too, and stays there when the eave is pulled', () => {
+    const notch = [[0, 0], [1, 0], [1, 0.5], [5, 0.5], [5, 0], [6, 0], [6, 4], [0, 4]].map(([x, y]) => ({x: x! + 20, y: y! + 20})), e = start();
+    e.store.update('roof', d => { d.roofs.r = {id: 'r', levelId: d.levels[0]!.id, footprint: notch, ...roofPreset('shed', notch, {pitch: 35, eaveEdge: 2}), eave: 2.5, thickness: 0.28, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles'}}; });
+    for (const x of [20.9, 23, 24.6]) {
+        e.setTool('dormer', {kind: 'flat'});
+        for (const t of ['move', 'down', 'up'] as const) e.pointer(t, {...at(x, 20.9), alt: true});
+        const d = Object.values(e.store.doc.dormers).at(-1)!, f = () => dormerFrame(e.store.doc.dormers[d.id]!, e.store.doc.roofs.r!, 0)!, mid = () => (f().f0.x + f().f1.x) / 2;
+        expect(mid()).toBeCloseTo(Math.max(20.9, x), 1);
+        const was = f();
+        e.store.update('pull', doc => { setFootprint(doc, doc.roofs.r!, doc.roofs.r!.footprint.map((p, i) => (i < 2 ? {x: p.x, y: 20.3} : {...p}))); });
+        expect(e.store.doc.roofs.r!.edges[0]!.type).toBe('gable');
+        expect(f().f0.x).toBeCloseTo(was.f0.x, 3);
+        expect(f().f0.y).toBeCloseTo(was.f0.y, 3);
+        e.store.undo();
+        e.store.undo();
+    }
+    expect(Object.keys(e.store.doc.dormers)).toEqual([]);
+});
+it('a lean-to roof with a notch stays one plane whichever of its edges is pulled', () => {
+    const notch = [[0, 0], [1, 0], [1, 0.5], [5, 0.5], [5, 0], [6, 0], [6, 4], [0, 4]].map(([x, y]) => ({x: x! + 20, y: y! + 20})), T = Math.tan((35 * Math.PI) / 180);
+    for (const [i, by] of [[0, 0.3], [0, 0.8], [0, -0.4], [2, 0.4], [2, -1], [4, 0.2], [6, 1]] as const) {
+        const e = start();
+        e.store.update('roof', d => { d.roofs.r = {id: 'r', levelId: d.levels[0]!.id, footprint: notch, ...roofPreset('shed', notch, {pitch: 35, eaveEdge: 2}), eave: 2.5, thickness: 0.28, overhang: 0.5, overhangGable: 0.3, covering: {material: 'roof-tiles'}}; });
+        e.store.select([{kind: 'roof', id: 'r'}]);
+        e.setTool('select');
+        const a = notch[i]!, b = notch[i + 1]!, x = (a.x + b.x) / 2, own = {handle: `edge:${i}`, hit: {kind: 'roof' as const, id: 'r'}, alt: true};
+        e.pointer('down', {...at(x, a.y), ...own});
+        e.pointer('move', {...at(x, a.y + by), ...own});
+        const mid = e.store.doc.roofs.r!;
+        e.pointer('up', {...at(x, a.y + by), ...own});
+        const r = e.store.doc.roofs.r!;
+        expect(r.footprint[i]!.y - a.y, `edge ${i}`).toBeCloseTo(by, 3);
+        expect(mid.edges).toEqual(r.edges);
+        const low = r.footprint[r.edges.findIndex(x => x.type === 'slope')]!.y, faces = roofFaces(r, 0);
+        expect(faces.reduce((s, f) => s + area(f.polygon), 0)).toBeCloseTo(area(r.footprint), 6);
+        for (const f of faces) for (const p of f.polygon) expect(planeAt(f.plane, p)).toBeCloseTo(2.5 + (p.y - low) * T, 6);
+    }
 });

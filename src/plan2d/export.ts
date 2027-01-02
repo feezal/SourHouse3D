@@ -1,5 +1,6 @@
 // The plan as a file: a sheet of a real paper size at a real scale, with a title block, fixed inks, and nothing that needs the app
 // around it. Or, with `margin`, only a picture of the house.
+import type {TechCategory} from '../catalog/tech.ts';
 import {language, t} from '../i18n/index.ts';
 import {levelOf} from '../model/doc.ts';
 import type {HomeDoc, Id} from '../model/types.ts';
@@ -17,6 +18,9 @@ export interface PlanSvgOptions {
     /** 100 = 1 : 100; without it the largest usual scale that fits on paper */
     scale?: number;
     furniture?: boolean;
+    /** the categories of building services whose devices, and whose pipes and cables, are left out */
+    hiddenTech?: readonly TechCategory[];
+    hiddenLines?: readonly TechCategory[];
     roof?: boolean;
     dimensions?: boolean;
     /** floors with their colour and joints */
@@ -77,7 +81,7 @@ export function planSvg(doc: HomeDoc, levelId: Id, o: PlanSvgOptions = {}): stri
     const none = {minX: 0, minY: 0, maxX: 1, maxY: 1};
     let w: number, h: number, scale: number, x: number, y: number, title = '';
     if (o.margin === undefined) {
-        const content = contentSeen(doc, levelId, dims, roof, furniture);
+        const content = contentSeen(doc, levelId, dims, roof, furniture, false, o);
         const seen = (garden ? content?.plot : content?.all) ?? [{p: {x: 0, y: 0}}, {p: {x: 1, y: 1}}];
         const sheet = sheetFor(q => { const b = extent(seen, pxPerM(q)); return {w: (b.maxX - b.minX) / PX, h: (b.maxY - b.minY) / PX}; }, o.scale);
         scale = pxPerM(sheet.scale);
@@ -96,7 +100,7 @@ export function planSvg(doc: HomeDoc, levelId: Id, o: PlanSvgOptions = {}): stri
         h = (b.maxY - b.minY + 2 * m) * scale;
     }
     const v = {x, y, scale};
-    const {nodes, texts, dimensions, layings} = planScene(doc, levelId, {furniture, roof, below: false, floors: o.floors ?? true, dimensions: dims, garden, wash: washPaper});
+    const {nodes, texts, dimensions, layings} = planScene(doc, levelId, {furniture, ...(o.hiddenTech ? {hiddenTech: o.hiddenTech} : {}), ...(o.hiddenLines ? {hiddenLines: o.hiddenLines} : {}), roof, below: false, floors: o.floors ?? true, dimensions: dims, garden, wash: washPaper});
     const layer = (l: Layer): string => {
         const s = nodes.filter(q => q.layer === l).map(q => q.svg).join('');
         return s && `<g id="${l}">${s}</g>`;

@@ -93,7 +93,7 @@ function symbol(size: ItemSize, p: Params): PlanPath[] {
 const DARK = painted('#34373a');
 
 export const gates: ItemType[] = [{
-    id: 'garden-gate', category: 'outdoor', mount: 'floor', shelter: true, name: {de: 'Gartentor', en: 'Garden gate'},
+    id: 'garden-gate', kinds: true, category: 'outdoor', mount: 'floor', shelter: true, name: {de: 'Gartentor', en: 'Garden gate'},
     keywords: ['gartentür', 'gartenpforte', 'pforte', 'tor', 'törchen', 'zauntor', 'zauntür', 'hoftor', 'eingangstor', 'einfahrtstor', 'doppeltor', 'flügeltor', 'drehtor', 'zaun', 'gate', 'fence gate', 'wicket', 'yard gate', 'driveway gate', 'double gate', 'swing gate'],
     size: {w: 1.1, d: 0.08, h: 1.2}, min: {w: 0.8, d: 0.06, h: 0.8}, max: {w: 3, d: 0.2, h: 2},
     sizes: [

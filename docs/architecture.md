@@ -12,9 +12,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 | Folder | Holds | Entry |
 | --- | --- | --- |
 | `model/` | the document's types, defaults, the store (history, selection), commands, model actions | `types.ts`, `store.ts` |
-| `geom/` | pure plan geometry: wall joints, rooms, roofs, stairs | `vec.ts`, `mesh.ts`, `walls.ts`, `rooms.ts`, `roof.ts` |
+| `geom/` | pure plan geometry: wall joints, rooms, roofs, stairs, the routes of pipes and cables and how they hang together | `vec.ts`, `mesh.ts`, `walls.ts`, `rooms.ts`, `roof.ts`, `lines.ts`, `installation.ts` |
 | `build/` | document → `Part[]` (mesh + finish + reference to the entity), incremental through `PartCache` | `house.ts` |
-| `catalog/` | furniture that builds itself from size and parameters, and its plan symbols | `types.ts`, `index.ts`, `sets/` |
+| `catalog/` | furniture that builds itself from size and parameters, and its plan symbols; what lines start with and look like, and the ports of things | `types.ts`, `index.ts`, `sets/`, `tech.ts` |
 | `packages/` | model packages: furniture as data from outside, read, checked and built; the checker's pictures. Pure, also in the server and the command | `format.ts`, `read.ts`, `recipe.ts`, `type.ts` |
 | `materials/` | the material library, painted procedurally at real scale | `types.ts`, `index.ts`, `sets/` |
 | `view3d/` | `<sh-view3d>`: three.js scene from the parts, camera, light, picking, overlay | `house-view.ts` |
@@ -52,6 +52,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   the room above. The ledge is a part of its own in the finish of the inside. A wall that stands wholly behind the front goes up to the dormer's roof.
 - **An opening is shown as far as there is a wall for it:** walls side by side leave each other's openings open (`guestsOf`), and one that is higher than its wall
   (a gable's window when the roof is gone) is cut in the picture only (`fitOpening`, `HouseModel.fitted`; the inspector says so). Exports read `fitted` too.
+- **Glass blocks are an opening** (`window-blocks`, `geom/glass-blocks.ts`): the grid is derived from width and height, never stored. What does not come out even goes into the blocks up to 3 mm each, else into the mortar at both ends;
+  only the panel's sizes and a pull at the side aim at whole blocks. In 3D there are bars of mortar and two flat faces a block; `view3d/glass-blocks.ts` follows the ray through one hollow block in the shader. `Part.blocks.behind` says
+  what light it finds there, because a face cannot know whether a room or the open air lies behind the wall.
 - **A window that reaches below the ground outside has a light shaft** (`geom/shafts.ts`): derived from window, wall and ground, never stored; `Opening.shaft: false` leaves
   it out. Its parts belong to the window (`ref.part: 'shaft'`), its hole to `groundHoles`.
 - **Bars are spread, their gap is stored** (`geom/bars.ts`): `barGap` of a barrier or a stair is the widest clear gap between two bars, because that is what the building rules ask for. How many
@@ -68,6 +71,12 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   given heights. One roof is solved three times with the same planes: underside over the footprint (`roofFaces`, `roofCover`), underside out to the
   overhang, upper surface (lifted by the thickness square to each slope). Roofs and dormers (small roofs of their own) are then cut against each other
   as convex pieces and melted back into outlines (`roofSurfaces`); `roofLines` names ridge, hip, valley, break, eave and verge for the plan.
+- **A lean-to roof is one plane** (`lowEdges`: all its slopes lie in one line), whatever its outline does: a notch for a balcony, a step, a bay. The preset makes the eave of what lies furthest out on the
+  low side; the other edges there are cuts in the plane. The shrinking front cannot come to what lies beside its eave and leaves flat pieces over; only then `sheetFaces` cuts the plane by the outline, so roofs that came out right stay as they are.
+  `slopeSpan` says how far along an edge its slope goes (beyond the edge itself, so that a dormer sits over the notch); `leanOn` keeps it one plane when the outline is pulled.
+- **What covers the house does its work, or it is said** (`geom/roof-rest.ts`): a roof floats over its walls or they stand through it, slopes leave level pieces, roofs side by side differ by a hair, a room has nothing
+  over it. A roof belongs to a storey, and only that storey's walls go up to it: one drawn on a storey above its walls floats, or leaves its gables open. `roofToStorey` gives it to another storey without moving it. Nothing is mended by itself.
+  A large gap is meant (carport, canopy, the low wall of a loggia), so it counts only when the roof lay on that wall before. The panel shows the first three as a hint; the assistant hears all of them, and only those that are new (`newFaults`).
 - **The windows of a dormer** are `Dormer.window`, which older documents have, and `moreWindows` beside it; everybody reads them through `dormerWindows()`. `geom/dormer-windows.ts` finds where they have room
   in the front (`dormerPlaces`: wanted, built, `limited`); what was typed is never changed. The window without an `id` goes by the dormer's own in the exports; the others are `<dormer>~<id>` there and `frame:<id>` as parts.
   They are no `Opening`s: those hang on a wall, and half of the program reads that wall. To be clicked and changed one by one they have a reference of their own, `dormerWindow` with the id `<dormer>:w2`
@@ -82,6 +91,13 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   together, and keeps nothing of them afterwards. A piece of another storey hangs in that storey's `loft`, so it is seen as long as its own storey is. Whoever asks how much higher a thing is drawn asks `liftOf(ref, height)` or takes
   `Hit.lift`; `lift(level)` is for storeys. Tools know nothing of all this: the view gives them pointer, ray and overlay in the house's own heights, shifted like the piece under the hand (`HouseView` `#lift`, `#cut`, `Projector.raise`);
   a tool that works on roofs says so with `onRoofs`. During a gesture nothing changes its storey.
+- **A terrace on a roof** is a drawn room with `Room.terrace` (`roofId`) on the storey one steps out of; `geom/terraces.ts` says from that how high it lies (`deckOf`: on the roof, level with the floor inside when that
+  is near), where one could fall (`freeEdges`, `guardLine`) and what closes the roof beside it (`besideFlat`), `followTerraces` keeps its outline on the roof. Only flat ground can be walked on: a pitched roof becomes flat, and with a
+  part of it the rest goes on as roofs of its own. `Roof.before` keeps what it was (form, outline, `rest`: the pieces), so that `restoreRoof` or deleting the terrace puts it back. While a terrace is seen, the flat roof under it is too.
+- **A door in a dormer** is `DormerWindow.door`. It stands on the floor: `geom/door-steps.ts` finds the storey and the threshold (roofs ask it, so it may not ask for roofs), and the roof before the front gives way, as do the wall and the room
+  (`openPlaces`, `CoverCell.open`). `dormerDoors` has such doors as ordinary openings in a wall, for building, drawing and walking. The front is never raised by itself: the panel and the assistant say what is missing (`doorRoom`) and offer it (`raiseForDoor`).
+- **A cut in the slope** (loggia) is a dormer of the kind `cut` with a `depth`: a hole with walls, its door in the wall at the back, its floor a room with `terrace.dormerId` that a reconciler keeps. It has no roof, so it is in `cutBodies`, not in
+  `roofBodies`. Holes of dormers and cuts are for their own roof only (`Cutter.only`): one that lies under them stays closed.
 - **The roof switched off** (`showRoof: false`) takes away what slopes, not the dormers' fronts, cheeks and windows (`isDormerWall` in `view3d/scene.ts`). `geom/dormer-place.ts` says which storey they open onto (with an attic
   under the same roof not always the one the roof is kept with) and which wall stands under the front. In 3D they then hang in that storey's group and are parts of that wall: lowered, cut and lifted with it, with a cap of
   their own (`cutDormer`). Without a wall under it a front is cut by itself. Lifted apart, what of a front lies over the next floor goes up with that, with the roof on and off.
@@ -152,14 +168,49 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - `handrail` of a stair: a rail on brackets, without posts and bars. A stair that is switched off has no hole in the floor above.
 - **Everything visible is a `Part`** with a stable key and a reference to its entity (and which part of it), so picking, painting
   and exporting need no second model.
-- **Furniture, areas and barriers can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;
+- **A line is a route with a height at each point** (`Line`: pipe, hose, drip line, cable, duct, a hop through the air). Points are sharp corners in the heights of the line's storey, stored as typed; two of them above each other
+  are an upright piece. Every length goes along the stored points (`geom/lines.ts`); that a hose is drawn in round bends (`centreOf`) is the picture only. What a sort of line starts with and looks like is one table in `catalog/tech.ts`;
+  a medium or kind this version does not know is kept and drawn as a grey cable. An end may name a thing and one of its ports (`from`, `to`): while it does, the reconciler `followThings` keeps that point at the port, or at the
+  place on the piece it had, and moves no other; nothing is ever rerouted. When the thing goes, the point stays and the reference goes. The point is always stored, so a reader that knows no ports still has the route.
+- **Laying a line on the house** (`tools/line.ts`, `geom/line-route.ts`, `geom/line-faces.ts`): the faces of walls are closed rings, one around each room, one around the house, one around each free wall; what one
+  walks on is at their left. A line on a wall has its axis half a diameter in front of the face, one in the wall lies `COVER` behind it. That is all there is: nothing says "fastened to wall X", `laidOf` reads it from the
+  coordinates. So is the way: along the ring and round its corners, level or plumb, overhead with a bend where the slope or the ridge begins (`bendsOverhead`), through a wall only when the other side is clicked or `D` is pressed.
+  So a line can follow the house: the reconciler `followWalls` (`model/commands/line-walls.ts`, after `followThings`) reads from the document before the step what lay on which wall, under the ceiling or on a slope, and puts it back
+  there, whatever command or tool changed the wall, the storey or the roof. Along the wall a point does what doors and windows do (`setEnds`) and stays beside the one it was within 30 cm of; a bend in a corner stays in the corner; within 30 cm
+  of the ceiling the height counts from the ceiling, else from the floor. A piece gets a corner more where the walls it ran along no longer lie in one line. Points that were changed in the same step, and locked lines, are left alone.
+  The tool keeps the wall it works on standing (`Editor.holdWall`) and switches the lines of its category on (`Editor.showTech`).
+  `geom/line-way.ts` (`layBetween`) finds a whole way where only the two ends are given, for the assistant and programs: the best one over the same rings and the places where one can drill from one to the other, at the
+  usual heights; doors and windows, and leaving the house on the way, are priced in metres (`COST`). Outside it goes along the ground and round the house. `metBy` says what a line crosses; the assistant passes that on
+  (`assistant/lines.ts`). It is laid once, when asked for: nothing is rerouted when the house changes.
+- **How lines hang together is found, not stored** (`geom/installation.ts`, remembered while lines, things and storeys are the same): an end that lies on another line of the same medium is joined to it, in the heights of the
+  house, so a riser meets the line of the storey above. Media meet only in a thing. `installationOf` is the graph, `waysBetween` the shortest way for each medium, `hangsOn` the direct neighbours. What a thing is for the lines
+  (gives, takes, lets through, its ports) says `ItemType.tech`. What the fittings of water, gas and heating have in common is in `catalog/kit/services.ts`: their pipes run at one distance in front of the wall, and mounted as they
+  come, meter, valve and filter have theirs at one height. A thing that takes one medium and gives another (boiler, heat pump) is a `store` with a `pump`. What turns steadily (a meter's disc) is a part with `work: {part}` and no way.
+  What is let into the ground (a pop-up sprinkler, a valve box) stands on the floor with a negative `elevation`; `sunkBy` keeps it so deep
+  wherever it is carried, and `ItemType.opening` says where the lawn is open above it (`openInGround`).
+  Two things hang together without a line where the water does it (`tech.meets`): skimmer and inlet at the same pool, a submersible pump and the tank it stands in. `catalog/at-water.ts` says which pool and which tank that is, and puts such
+  a thing in its place when it is put down or dragged there (`intoWater`); in the graph it is as if a line without length lay between them. A pool is an area (`zones`), a pool that stands on the lawn (a piece, oval, joined with what is in its wall by its own ports too) or a tub.
+  The reconciler `stayInWater` keeps them there, as doors stay in their wall: in the same edge of the area, as far from the corner that moved less, at the same place round an oval, at the same place of the tank's bottom. What sits beside
+  the edge on purpose, or was moved itself in the same step, is left alone.
+- **Furniture, areas, barriers and lines can be deactivated** (`hidden`; `model/commands/off.ts` says what can): never built, so gone from 3D, pictures and exports, and in nobody's way;
   the plan on the screen draws them in a look of their own (`SceneOptions.off`). Only the Sweet Home 3D file keeps them, as pieces that are not visible.
-- **The building can be locked** (`Settings.locked`, what counts as built in `model/lock.ts`): purely a matter of the hand, kept with the settings of the device. `Editor.held(ref)` is the one question: the views give the select tool what lies
-  below a locked thing as `hit` and the thing itself as `held` (in 3D only through glass: what is hidden behind a wall was not meant), and the select tool neither drags nor frames it, nor shows handles. Built is also what is drawn outside
-  (areas, fences) and what an import brought as a piece of furniture (stairs, railings, roofs). The document, the store, panels, undo and the assistant know nothing of it. A tool that `builds` unlocks when it is taken; the brush meets everything.
+- **The lock has three steps** (`Settings.lock`: `off`, `building`, `all`; what counts as built in `model/lock.ts`): purely a matter of the hand, kept with the settings of the device. What holds just now is `Editor.lock`: on an empty lawn, and
+  while the first house is being drawn on it by hand, nothing is locked. `Editor.held(ref)` is the one question: the views give the select tool what lies below a locked thing as `hit` and the thing itself as `held` (in 3D only through glass:
+  what is hidden behind a wall was not meant), and the select tool neither drags nor frames it, nor shows handles. The document, the store, undo and the assistant know nothing of it.
+  - `building`: built is also what is drawn outside (areas, fences), the lines, and what an import brought as a piece of furniture (stairs, railings, roofs). Panels change everything. A tool that `builds` unlocks when it is taken; the brush meets everything.
+  - `all`: one only looks. Everything is held, nothing stays selected whoever selects it, and a drag moves the view, in the plan too. `setTool` takes only tools that change nothing (`Tool.looks`) and `run` no action that does
+    (`Action.changes`; by itself those of the groups `edit` and `object`): `refuse()` says so and offers to unlock. Whatever else writes to the document after a click outside the panels of a selection asks `lock === 'all'` itself.
+  - As long as nobody has chosen a step, it goes by the device (`handheld()` in `ui/base.ts`, `followDevice`): `all` on a phone, however it is held, else `off`. A narrow window with a mouse is no phone.
 - **The panels dock around the drawing** without being moved in the page: `ui/dock.ts` (pure) turns an arrangement and the window's size into rectangles, `ui/docking.ts` draws edges,
   tabs, handles and what is seen while carrying. So the 3D view keeps its context and the conversation its place. Arrangement and widths belong to the device; phones know none of it.
 - **Moving parts** (door leaves, shutters) are parts with a `node` and a `motion`, which feezal animates with live states.
+- **Hinged shutters** (`Shutter.kind: 'hinged'`) are stored as a style, a heart's height and how far they are closed; `geom/shutters.ts` derives the rest from the window and its wall: where the pins are, how wide a leaf is, whether it closes
+  in the reveal or on the face of a thin wall, and how far it turns until it lies on the wall (half a turn, on a curved wall until it touches). `geom/shutter-room.ts` says what open leaves meet; that is a hint in the panel and moves nothing.
+  `build/shutter-leaf.ts` makes wood and iron; a heart is cut out of the boards themselves, so light falls through it. In the file for feezal their way is called `swing`, not `motion`, or a window contact would move them
+  ([feezal-format.md](feezal-format.md#hinged-shutters)).
+- **A sliding door says in `Opening.slide` how it is built** (`geom/sliding.ts`): on the wall, into it, or as a front on tracks in the opening. Without the field it is the plain leaf under an open rail it has always been, built by the
+  code of then. `slidingLeaves` in `geom/openings.ts` gives the leaves with their laps and tracks, `slideWays` what they need beside the opening; 3D, plan and hint all go by these. A pocket is no hole in the wall's mesh: the leaf runs into
+  the solid wall behind a dark slot. `geom/slide-room.ts` says what is in the way, with both measures; that is a hint in the panel and a note to the assistant and moves nothing.
 - **An awning that can be run out** (`ItemType.awning`, `ItemPart.limb`): the bar slides (`slide`, drawn in), the cloth rolls (`roll`, drawn out, so its state is the other way round), and the halves of the folding arms are parts at their joints
   without a motion, drawn as they stand. `extension` sets the states; the file for feezal names shoulder, hand, elbow direction and length so that a reader can stand the arms anew ([feezal-format.md](feezal-format.md#awnings)).
 - **Machines at work** (`ItemType.work`, `ItemPart.work`; the 3D printer): the parts are modelled where their ways begin and carry these ways into the file for feezal; in our own view nothing moves by itself.
@@ -179,7 +230,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   (`Editor.floating` says what does), and what counts is how much of floor and furniture is hidden behind walls that do not give way, tall furniture, stairs, dormers and trees; steeper only where that shows clearly more, and of
   equal views the one that turns least. `HouseScene.sight` describes the room for it. Afterwards one turns around the room.
 - **Walls in the way** (`Settings.wallView`): `full`, `half` and `auto` (nearly to the floor) are the steps of one button, `cut` cuts all walls of the storey whether they are in the way or not. `remains` in `view3d/overview.ts` is the one
-  place that says how much is left; `HouseScene.aimWalls` draws by it and `sight` reckons with it. In the way is a wall between the camera and a room that is indoors (`isIndoors`), found between walls or drawn by hand.
+  place that says how much is left; `HouseScene.aimWalls` draws by it and `sight` reckons with it. In the way is a wall between the camera and a room that lies in the house (`isInHouse` in `geom/rooms.ts`, which the exports ask too), found between walls or drawn by hand.
 - **The storey bar floats** over the drawing and is moved at its grip with the same carrying as the panels (`ui/carry.ts`). `ui/spot.ts` (pure) keeps it by the corner it is nearest to, inside the drawing whatever the window, the panels or
   a phone's sheet leave of it, and says to which side its list opens. Place and folding belong to the device, like the arrangement of the panels, and go back with it. On a phone it always comes to rest at the left or right edge.
 - **Into a room on foot** (`Editor.stepInto`, from the inspector and the menu): the walk, begun in that room, so one leaves it as ever and has the view from before. `view3d/arrive.ts` chooses the place: free floor with headroom,
@@ -193,7 +244,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A number that is none (NaN, Infinity) does not get into the document**: the store refuses that change and says so in the console, and `derive` throws.
   `io/validate.ts` would otherwise leave out the whole wall or roof when the house is opened again.
 - **Exports read the built parts**, not the document's geometry: `io/feezal.ts` (merged, thinned, moving parts as nodes), `io/model-glb.ts` (with textures),
-  `io/sh3d-export.ts` (walls and rooms as such, everything else as pieces with their mesh). `node scripts/check-feezal.mjs` reads the results with the
+  `io/sh3d-export.ts` (walls and rooms as such, everything else as pieces with their mesh). Lines are tubes in the last two; the file for feezal has them as routes with their ends, without a mesh (`io/feezal-tech.ts`). `node scripts/check-feezal.mjs` reads the results with the
   code of a feezal checkout next to this one; what the file for feezal says beyond feezal's own format: [feezal-format.md](feezal-format.md).
 - **Materials are painted, not photographed.** A material = parameters (`materials/sets/`) + a painter (`materials/painters.ts` →
   `materials/paint/`): layouts say which piece lies where, surfaces colour one piece, loose things are thrown on one by one. A sheet
@@ -223,13 +274,36 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   A file is always drawn anew on the device (`io/read-picture.ts`: upright, at most 2048 px, no metadata) and is an asset named by its content. The bytes are not in the
   document: they may come later from the server, and until then the frame shows blank paper. 3D keeps one texture per picture, only while it is seen (`view3d/own-pictures.ts`).
   GLB and Sweet Home 3D get the picture itself; feezal gets the part that is seen, small, and coloured points for its older versions (`io/own-export.ts`). The assistant hears the file name and never sees the picture.
+- **Screens** (`ItemType.display`: televisions, monitor, laptop) are off until `Item.light.on`: dark glass. On, their one frame has the person's picture or ours (`catalog/screen-picture.ts`, computed), and its part
+  is a `screen`: the 3D view lets it shine as bright as white paper by day, whatever the hour. `light` gives the glow in the room; it takes one of the few real lights only when no lamp wants it.
+  An animated GIF is kept byte for byte (`readScreenPicture`; a larger one than `MOVING` becomes a still). `io/gif.ts` reads it, purely, and never holds more than one canvas; a worker (`view3d/film-worker.ts`) unpacks
+  three pictures ahead, at most 25 a second and 640 pixels long (384 on a phone); the same file on several screens is one `Film`.
+  While the camera moves, a film is part of the scene. At rest only the screens are drawn, over the averaged picture and behind what stands before them (`Picture.show`), as often as their pictures change: no shadow, no reflection, nothing of the house.
+  Behind glass that is not possible, so there the house is drawn, ten times a second at most. `view3d/telly.ts` asks who is seen at all: nobody looks, nothing is unpacked. `app/motion.ts`: a device set to less motion shows the first picture.
 - **A frame, a leaf, a handle, a railing wears a `Coat`**: a colour alone (`'#rrggbb'`, in the material such a thing is usually made of) or a finish. One field, read and written through
   `model/coats.ts`, so files from before stay as they are, letter for letter. What such things are usually made of here (`materials/offers.ts`) is offered first by the picker, by name. Wooden frames
-  are built of four boards, so the grain runs along each. Shutters have a colour only.
+  are built of four boards, so the grain runs along each. Slats and cloth of a shutter have a colour only, the wood of hinged ones may be any finish.
 - **The switch for the furniture** (`showFurniture`) asks `catalog/fixed.ts` what belongs to the building and stays. `isShown` is the one rule for the 3D view, the plan, its export and the pointer; a
   selected piece is always seen. The 3D view keeps what is away in one set (`view3d/scene.ts` `#gone`), so nobody bumps into it on foot; hidden lamps of a room go on giving light, screens and fires
   do not. `Editor.welcome` shows the furniture again when a piece is taken in hand. Its button is in the
   storey bar like the roof's; the folded bar shows it only while the furniture is away, as it does with the lock.
+- **What hangs on a wall goes when it is lowered**, and so does what stands, hangs or leans on that: `build/hung.ts` finds the wall and the chain of things up to it, once per change of pieces or walls; the storeys lifted apart ask the same.
+  A type says `fromWall` (it hangs there though it reaches the floor: curtains) and `staysUp` (a television, a wall lamp: they stay, whole and at their height). Imported models say nothing, so one that touches a wall, is well above the floor and stands on nothing hangs there.
+- **Building services** have two switches per category (`CATEGORIES` in `catalog/tech.ts`): their devices, shown unless in `hiddenTech`, and their pipes and cables, hidden unless in `shownLines`. The rules are again `isShown` and `isLineShown`;
+  what is selected or in hand is always seen, and `Editor.showTech` / `showDevices` switch a category on for a tool. A line does not give way with a lowered wall. The storey bar's card, the menu and the commands (`ui/tech-view.ts`) turn the same switches.
+  Files of the house, exports of the model and what the assistant sees have everything; the plan's file is as the plan on the screen.
+- **The flow view** (`settings.flow`, not kept) shows one category through everything else. The house itself is drawn as ever, with its shadows and in as few calls as ever; the last step of the picture (`view3d/picture.ts`) mixes it towards the
+  paper, and what stands out is drawn into a picture of its own on top (`view3d/flow.ts`: lines at least four pixels wide with a rim). So nothing gets a see-through copy of its material. The plan does it with a class and CSS.
+  What stands out is `inFlow` (`catalog/fixed.ts`): the devices of the category, and whatever else its lines end at, such as the television. A hop through the air is a low arch there (`archOf`); its length is the straight way.
+- **Joining two things and buying the material** (`tools/connect.ts`, `geom/material.ts`): `freePorts` says which connections of a thing nothing ends at yet (of numbered outlets the first one), and `connect` hands such a place to the line tool as
+  `LineOptions.from`, so that the line has begun there. `materialOf` adds up lines by medium, kind, diameter and drip spacing and counts the devices; `io/material.ts` writes that as CSV with the separator and decimal sign of the language.
+- **What runs is found, not stored** (`geom/flow.ts`, over `geom/installation.ts`): `flowOf(doc)` says for every line on which stretch something runs and which way: on the shortest way from what gives (an open source, a store through a running pump,
+  a battery) to what takes, on which every gate lets through; then, beside these, over every piece that leaves what runs and comes back to it at another place (`geom/branches.ts`: two radiators on one return, a ring). What ends nowhere stands still. Gates are read only from `tech` (`gate` of the thing and of its ports, `unless`), with `gatesOf`. Where two givers would send the other way through one line, panels come before the street and a battery last. A thing that says
+  nothing of itself (a washbasin) takes. `stillOf` says why nothing runs, `neighboursOf` what hangs on a thing and who supplies whom, whatever is shut. It is a picture, not a calculation: no amounts.
+- **What a sprinkler wets** (`geom/wet.ts` `wetOf`) ends in every direction at the first outer wall of its storey. Plan, 3D, and the square metres in the inspector read it; the type's own fact knows nothing of the house.
+- **What moves in the flow view** (`view3d/moving.ts`) is drawn over the finished picture, like a film on a screen: the house is not drawn again for it. All drops are one instanced mesh whose ways the card works out (at most 2,000); light runs along the same tubes the lines have. The clock is `Pace`
+  (`app/motion.ts`): 20 pictures a second, 10 on a weak device, none while nothing runs or nobody looks. A weak device and `prefers-reduced-motion` get a still veil instead of drops, the latter arrows instead of running marks. On the plan the marks are dashes moved by one CSS variable (`plan2d/runs.ts`).
+- **How far a thing sends** (`tech.reach`, metres) is a circle on the plan while the thing is selected, and around every sender in the flow view of the network. It is an illustration: nothing counts walls.
 - **A piece made of compartments** (`catalog/grid.ts`) keeps its structure in one parameter, as one line of text: widths of the columns, then per row its height and a word per
   cell (`400 800 / 200 drawer drawer#93a08c / 400 - flap`). So undo, copying, files, the server and the assistant need nothing of their own for it. The inspector shows it
   as a front view (`ui/grid-editor.ts`). The outside size always follows from it: typing one stretches the lines, or offers the nearest there are.
@@ -270,7 +344,9 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
   `catalog/groups.ts` with its size, where it hangs and the names of its parameters, and every material by its use. Slots, the values of parameters, ready-made sizes and what a
   material can be set to come from the tool `details` (types, materials or a whole group, several at once); `find_items` is `catalog/search.ts` with its conditions, over what can
   be placed in the open house, so the person's own models are found too. Because every id stands in the index, the model knows what exists without asking; a wrong slot, parameter,
-  type, material or group is answered with the right ones. The index is made of the built-in catalogue only and says the same every time. A conversation keeps the instructions and
+  type, material or group is answered with the right ones. The index is made of the built-in catalogue only and says the same every time. What would be said every time is said once: a field that reads
+  the same in several operations stands before them and is only named in them (`sharedText`; `mcp/guide.ts` hands out the part a few operations need), an entry with the params of the one before it has `[=]`,
+  and a name the id, group and area already say is left out. A conversation keeps the instructions and
   tools it was begun with (`anthropic.ts` `Head`), so an older one goes on as it was and its cache stays.
 - **Another house is only ever read** (`assistant/others.ts`, behind the interface `Library`, which `io/library.ts` fills from `Sync.survey` and `Sync.peek`): these two ask the
   database and the server and write nothing down, not even in the list of houses; `have`, `open` and `sync` are not for this. Its short names carry the house in front (`H1:w3`) and
@@ -317,7 +393,7 @@ document (model/)  ──►  geometry (geom/)  ──►  parts (build/)  ─�
 - **A menu on right click has nothing of its own** (`ui/menus.ts`): its entries are names of commands from `ui/commands.ts`, which is what the palette lists and the rail
   shows; `test/menus.test.ts` fails when one is not there. A new function is an `Action` first, then a line in `MENUS`. The views only say that a menu was asked for and where
   (`sh-menu`, when the right button was let go without a drag); the shell opens it, and only over a tool that has `menu()`: whoever draws gets none. Lists use `rowMenu`.
-- **What a phone has room for** (`view3d/weak.ts` `WEAK`; a page that needs too much memory is thrown away without a word). The 3D view stays behind the chat with its context, but ten seconds after nobody has looked
+- **What a phone has room for** (`app/weak.ts` `WEAK`; a page that needs too much memory is thrown away without a word). The 3D view stays behind the chat with its context, but ten seconds after nobody has looked
   at it, it gives back what only its next picture needs (`#doze`: what is drawn into, shadows, reflections). Painted patterns lie on the graphics card only (`Sparing` in `view3d/materials.ts`), go when nothing wears them and are painted again
   when they are wanted or the card has forgotten them (`reload`); on every machine colours of one material share their relief. The small renderer of the catalogue's pictures closes when it has nothing to do.
   A request to the model is put together from bytes made once per message (`bodyOf` in `assistant/anthropic.ts`): as one text a conversation with photos would be there three times for a moment, at each step.

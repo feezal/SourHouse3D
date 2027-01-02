@@ -25,6 +25,8 @@ export const tokens = css`
     --sh-rail: 68px; --sh-panel: 288px; --sh-status: 28px;
     /* what is deactivated, on the plan and in the panel: no other thing there is violet */
     --sh-off: #7c3aed;
+    /* what runs in pipes and cables, on the plan and in the flow view; each reads on the plan's paper (3 : 1 at least) */
+    --sh-medium-power: #c2570c; --sh-medium-water: #1d6fd1; --sh-medium-garden: #2e7d32; --sh-medium-gas: #927300; --sh-medium-heat: #d12c2c; --sh-medium-data: #8e3bd0; --sh-medium-air: #587590;
     --sh-warn: #b45309; --sh-focus: 0 0 0 2px var(--sh-surface), 0 0 0 4px var(--sh-primary);
     --sh-glass: rgba(255, 255, 255, 0.86); --sh-scrim: rgba(24, 24, 27, 0.32);
     /* the daylight slider: night, dawn, noon */
@@ -40,6 +42,7 @@ export const tokens = css`
     --sh-primary: #38bdf8; --sh-primary-fill: #0369a1; --sh-primary-fill-hover: #0284c7; --sh-primary-text: #38bdf8; --sh-tip: #f4f4f5; --sh-on-tip: #18181b; --sh-primary-soft: rgba(56, 189, 248, 0.18);
     --sh-guide: #f472b6; --sh-danger: #ef5350; --sh-success: #4ade80;
     --sh-off: #a78bfa;
+    --sh-medium-power: #fb923c; --sh-medium-water: #60a5fa; --sh-medium-garden: #5fc46a; --sh-medium-gas: #eac12c; --sh-medium-heat: #f87171; --sh-medium-data: #c084fc; --sh-medium-air: #9db4c8;
     --sh-warn: #fbbf24; --sh-glass: rgba(42, 42, 44, 0.86); --sh-scrim: rgba(0, 0, 0, 0.5);
     --sh-picture-blend: screen; --sh-picture-filter: invert(1) hue-rotate(180deg);
     --sh-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.5); --sh-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.45); --sh-shadow-3: 0 16px 40px rgba(0, 0, 0, 0.6);

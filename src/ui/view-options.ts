@@ -1,8 +1,12 @@
 // What the views show: storeys, walls, roof, furniture, and the time of day.
 import {css, html} from 'lit';
-import {t} from '../i18n/index.ts';
+import {t, tx} from '../i18n/index.ts';
 import type {Settings} from '../app/editor.ts';
+import {CATEGORIES, signOf} from '../catalog/tech.ts';
+import {LOCK_ICONS} from '../model/actions.ts';
+import {LOCKS} from '../model/lock.ts';
 import {PHONE, ShElement, controls, inspectorShown} from './base.ts';
+import {amounts, isNone, toggleFlow, toggleLines, toggleThings} from './tech-view.ts';
 import './icons.ts';
 import './sun.ts';
 
@@ -24,6 +28,7 @@ export class ViewOptions extends ShElement {
             display: inline-flex; align-items: center; gap: var(--sh-space-1); color: var(--sh-text-muted);
             transition: background var(--sh-duration) var(--sh-ease), color var(--sh-duration) var(--sh-ease); }
         @media (max-width: 720px) and (pointer: coarse) { .chip { height: var(--sh-control-lg); } }
+        .piece { width: 14px; height: 4px; border-radius: 2px; margin: 0 var(--sh-space-1); }
         .chip:hover { background: var(--sh-hover); }
         .chip[aria-pressed='true'] { background: var(--sh-primary-soft); border-color: transparent; color: var(--sh-primary-text); }
     `];
@@ -32,7 +37,7 @@ export class ViewOptions extends ShElement {
     #seg<K extends 'levels' | 'wallView' | 'showRoof' | 'quality'>(key: K, values: readonly Settings[K][], prefix: string) {
         const s = this.editor.settings;
         return html`<div class="seg fill" role="radiogroup" data-key=${key}>${values.map(v => html`<button role="radio" data-value=${String(v)}
-            aria-checked=${s[key] === v} @click=${() => this.editor.set({[key]: v} as Partial<Settings>)}>${t(`${prefix}.${String(v)}`)}</button>`)}</div>`;
+            aria-checked=${s[key] === v} @click=${() => this.editor.set({[key]: v} as Partial<Pick<Settings, K>>)}>${t(`${prefix}.${String(v)}`)}</button>`)}</div>`;
     }
     #chip(key: Shown, label: string) {
         const on = this.editor.settings[key];
@@ -52,15 +57,27 @@ export class ViewOptions extends ShElement {
             ${reset?.enabled?.() ? html`<button class="chip" data-key="view.panels.reset" @click=${run('view.panels.reset')}><sh-icon name="undo" size="16"></sh-icon>${t(reset.label)}</button>` : ''}</div>`;
     }
 
+    /** Building services one by one, and the view in which one of them stands out: only what the house has, or what is not as usual. */
+    #tech() {
+        const {shownLines, hiddenTech, flow} = this.editor.settings, has = amounts(this.editor.store.doc);
+        const chips = (key: string, title: string, ids: typeof CATEGORIES, on: (id: typeof CATEGORIES[number]['id']) => boolean, run: typeof toggleLines) => !ids.length ? '' : html`<h4>${t(title)}</h4><div class="chips">${ids.map(({id, name}) => html`
+            <button class="chip" data-key="${key}-${id}" aria-pressed=${on(id)} @click=${() => run(this.editor, id)}>${key === 'flow' ? html`<i class="piece" style="background: var(--sh-medium-${signOf(id)})"></i>` : html`<sh-icon name=${on(id) ? 'eye' : 'eye-off'} size="16"></sh-icon>`}${tx(name)}</button>`)}</div>`;
+        return html`${chips('lines', 'ui.tech.lines.head', CATEGORIES.filter(c => has.get(c.id)!.lines), id => shownLines.includes(id), toggleLines)}
+            ${chips('things', 'ui.tech.things.head', CATEGORIES.filter(c => has.get(c.id)!.things || hiddenTech.includes(c.id)), id => !hiddenTech.includes(id), toggleThings)}
+            ${chips('flow', 'ui.flow', CATEGORIES.filter(c => !isNone(has.get(c.id)!) || flow === c.id), id => flow === id, toggleFlow)}`;
+    }
+
     override render() {
-        const s = this.editor.settings, all = this.editor.actions.get('edit.showAll');
+        const s = this.editor.settings, {lock} = this.editor, all = this.editor.actions.get('edit.showAll');
         return html`
             <h4>${t('ui.view.levels')}</h4>
             ${this.#seg('levels', ['current', 'all', 'exploded'], 'ui.view.levels')}
             <div class="chips walk"><button class="chip" data-key="walk" aria-pressed=${s.camera === 'walk'} data-tip="${t('ui.view.walk')}  N" @click=${() => this.editor.walk()}>
                 <sh-icon name="walk" size="16"></sh-icon>${t('ui.view.walk')}</button>
-                <button class="chip" data-key="lock" aria-pressed=${s.locked} data-tip=${t('lock.what')} @click=${() => this.editor.run('building.lock')}>
-                    <sh-icon name=${s.locked ? 'lock' : 'unlock'} size="16"></sh-icon>${t(s.locked ? 'lock.is' : 'lock.on')}</button></div>
+                </div>
+            ${this.editor.lockable ? html`<h4>${t('lock.name')}</h4>
+            <div class="seg fill" role="radiogroup" aria-label=${t('lock.name')} data-key="lock">${LOCKS.map(x => html`<button role="radio" data-value=${x} aria-checked=${lock === x} data-tip=${t(`lock.what.${x}`)}
+                @click=${() => this.editor.setLock(x)}><sh-icon name=${LOCK_ICONS[x]} size="16"></sh-icon>${t(`lock.step.${x}`)}</button>`)}</div>` : ''}
             <h4>${t('ui.view.walls')}</h4>
             ${this.#seg('wallView', ['full', 'half', 'auto', 'cut'], 'ui.view.walls')}
             <h4>${t('ui.view.roof')}</h4>
@@ -71,6 +88,7 @@ export class ViewOptions extends ShElement {
                 ${this.#chip('showFloors', 'ui.view.floors')}${this.#chip('showDimensions', 'ui.view.dimensions')}${this.#chip('showGrid', 'ui.view.grid')}
                 ${all?.enabled?.() ? html`<button class="chip" data-key="all-on" @click=${() => { this.editor.run('edit.showAll'); this.requestUpdate(); }}><sh-icon name="eye-off" size="16"></sh-icon>${t('edit.showAll')}</button>` : ''}
             </div>
+            ${this.#tech()}
             ${PHONE?.matches ? '' : this.#panels()}
             <h4>${t('ui.view.daylight')}</h4>
             <sh-daylight .editor=${this.editor}></sh-daylight>

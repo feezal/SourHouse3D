@@ -16,6 +16,8 @@ Wenn du magst, baut ein Assistent mit: nach deinen Worten, nach Fotos von einem 
 und er ist aus, bis du einen einträgst. Oder du lässt [ein KI-Programm, das du schon hast](docs/mcp.md), am geöffneten Haus arbeiten: Claude, ChatGPT oder ein Modell auf deinem eigenen Rechner.
 Und wenn du ein Smart Home hast, kann das fertige Haus zu [feezal](https://github.com/feezal/feezal) wandern, wo Lampen, Rollläden und Türen lebendig werden.
 
+Auch was in den Wänden steckt, hat seinen Platz: [Rohre, Kabel und die Bewässerung im Garten](docs/installations.md) (englisch), unsichtbar, bis du sie sehen willst.
+
 Kein Konto, keine Cloud: Ohne KI verlässt nichts deinen Computer. [Was der Assistent verschickt](#datenschutz)
 
 **Das ist eine Beta.** Das Dateiformat kann sich noch ändern. Heb dir von allem, was dir wichtig ist, eine exportierte Kopie auf. [Was ist neu?](CHANGELOG.md) (englisch)

@@ -3,8 +3,11 @@ import type {V3} from '../../geom/mesh.ts';
 import {Model, Plan, ellipseOutline, ellipsePath, linePath, metal, painted, plain, plastic, polyPath, rectOutline, rectPath, spline} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import type {Finish} from '../../model/types.ts';
+import {port, signInFront} from '../kit/services.ts';
+import {cameras} from './cameras.ts';
 import {chargers} from './charger.ts';
-import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
+import {REACH, reachFacts} from './tech-network.ts';
+import type {ItemSize, ItemType, ParamSpec, SlotSpec, TechPort} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
@@ -106,6 +109,12 @@ function radiator({w, d, h}: ItemSize, p: Params): Model {
     if (head) valve(m, cx + side * bw / 2, h - 0.045, z0 + deep / 2, side);
     return m;
 }
+/** The flow goes in at the valve, the return leaves below it; without a valve both are under the right end, a hand's breadth from the side. */
+function radiatorPorts({w, d, h}: ItemSize, p: Params): TechPort[] {
+    const side = p.valve === 'left' ? -1 : 1, none = p.valve === 'none', head = none ? 0 : 0.075, gap = Math.min(0.04, d * 0.35), z = -d / 2 + gap + (d - gap) / 2, x = side * (w / 2 - head);
+    const [flow, back]: V3[] = none ? [[w / 2 - 0.06, 0, z], [w / 2 - 0.11, 0, z]] : [[x + side * 0.01, h - 0.045, z], [x, 0.045, z]];
+    return [port('flow', 'heat', flow!, 'Vorlauf', 'Flow'), port('return', 'heat', back!, 'Rücklauf', 'Return')];
+}
 function fan(m: Model, x: number, y: number, z: number, r: number): void {
     // a fan behind its grille, looking to +Z
     m.slot('dark').cylinder([x, y, z - 0.012], r, 0.008, {tilt: -90, edge: 0, seg: 40});
@@ -185,6 +194,7 @@ export const smarthome: ItemType[] = [
         id: 'socket', name: {de: 'Steckdose', en: 'Socket'}, keywords: ['steckdose', 'schuko', 'strom', 'outlet'], elevation: 0.26, size: {w: FRAME, d: 0.013, h: FRAME}, sizes: gangs(0.013), min: {w: FRAME}, max: {w: FRAME + 4 * GRID}, resize: {w: true, d: false, h: false},
         slots: [slot('case', 'Rahmen', 'Frame', WHITE), slot('rocker', 'Einsatz', 'Insert', WHITE), slot('holes', 'Kontakte', 'Holes', DARK), slot('contact', 'Schutzkontakt', 'Earth', metal('steel'))],
         build: s => socket(s).parts(), symbol: wallBox,
+        tech: {role: 'sink', media: ['power'], equipment: 'socket', ports: s => [port('feed', 'power', [0, s.h / 2, -s.d / 2], 'Zuleitung', 'Feed')]},
     }),
     device({
         id: 'smart-plug', name: {de: 'Zwischenstecker', en: 'Smart plug'}, keywords: ['steckdose', 'zwischenstecker', 'schaltsteckdose', 'plug'], elevation: 0.27, size: {w: 0.056, d: 0.06, h: 0.056}, ...fixed, slots: [caseSlot(), slot('holes', 'Kontakte', 'Holes', DARK), ledSlot()],
@@ -196,6 +206,7 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: wallBox,
+        tech: {role: 'sink', media: ['power'], equipment: 'socket', ports: s => [port('feed', 'power', [0, s.h / 2, -s.d / 2], 'Aus der Steckdose', 'From the socket')]},
     }),
     device({
         id: 'smoke-detector', name: {de: 'Rauchmelder', en: 'Smoke detector'}, keywords: ['rauchmelder', 'brandmelder', 'feuer', 'smoke'], mount: 'ceiling', size: {w: 0.11, d: 0.11, h: 0.045}, ...fixed, slots: [caseSlot(), slot('holes', 'Schlitze', 'Slots', DARK), ledSlot('#d23b30')],
@@ -238,6 +249,7 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w * 0.88, d, w * 0.3)).line(linePath([-w / 2, d / 2], [0, d / 2 - w * 0.6], [w / 2, d / 2])).paths,
+        tech: {role: 'sink', media: ['data'], equipment: 'camera', ports: s => [port('lan', 'data', [0, s.h - s.w * 0.42, -s.d / 2], 'LAN', 'LAN')]},
     }),
     device({
         id: 'doorbell', name: {de: 'Video-Türklingel', en: 'Video doorbell'}, keywords: ['klingel', 'türklingel', 'gegensprechanlage', 'doorbell', 'kamera'], elevation: 1.3, size: {w: 0.062, d: 0.028, h: 0.13}, min: {w: 0.045, d: 0.02, h: 0.09}, max: {w: 0.12, d: 0.05, h: 0.3},
@@ -252,7 +264,7 @@ export const smarthome: ItemType[] = [
         symbol: wallBox,
     }),
     device({
-        id: 'tablet-wall', name: {de: 'Tablet an der Wand', en: 'Wall tablet'}, keywords: ['tablet', 'dashboard', 'ipad', 'display', 'panel', 'bedienpanel'], elevation: 1.35, size: {w: 0.25, d: 0.018, h: 0.175}, min: {w: 0.12, d: 0.01, h: 0.09}, max: {w: 0.62, d: 0.05, h: 0.4},
+        id: 'tablet-wall', name: {de: 'Tablet an der Wand', en: 'Wall tablet'}, keywords: ['tablet', 'dashboard', 'display', 'panel', 'bedienpanel'], elevation: 1.35, size: {w: 0.25, d: 0.018, h: 0.175}, min: {w: 0.12, d: 0.01, h: 0.09}, max: {w: 0.62, d: 0.05, h: 0.4},
         sizes: [{label: '8″', size: {w: 0.2, d: 0.016, h: 0.125}}, {label: '10″', size: {w: 0.25, d: 0.018, h: 0.175}}, {label: '10″ hoch', size: {w: 0.175, d: 0.018, h: 0.25}}, {label: '13″', size: {w: 0.29, d: 0.018, h: 0.215}}, {label: '22″', size: {w: 0.51, d: 0.035, h: 0.31}}],
         slots: [caseSlot(DARK), slot('screen', 'Bildschirm', 'Screen', plain('screen', '#1c232c')), slot('tile', 'Kacheln', 'Tiles', plain('plastic', '#39434f')), slot('accent', 'Akzent', 'Accent', plain('plastic', '#f0b445'))],
         build: ({w, d, h}) => {
@@ -266,9 +278,11 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: wallBox,
+        tech: {role: 'sink', media: ['data'], equipment: 'tablet', sign: signInFront, ports: s => [port('lan', 'data', [0, s.h / 2, -s.d / 2], 'LAN', 'LAN')]},
     }),
     device({
-        id: 'router', name: {de: 'Router', en: 'Router'}, keywords: ['router', 'wlan', 'wifi', 'internet', 'gateway', 'zentrale', 'hub', 'fritzbox'], mount: 'floor', elevation: 0.75, size: {w: 0.25, d: 0.16, h: 0.18}, min: {w: 0.15, d: 0.1, h: 0.06}, max: {w: 0.35, d: 0.25, h: 0.3},
+        id: 'router', name: {de: 'Router', en: 'Router'}, keywords: ['router', 'wlan', 'wifi', 'internet', 'gateway', 'zentrale', 'hub'], mount: 'floor', elevation: 0.75, size: {w: 0.25, d: 0.16, h: 0.18}, min: {w: 0.15, d: 0.1, h: 0.06}, max: {w: 0.35, d: 0.25, h: 0.3},
+        params: [REACH], facts: reachFacts,
         slots: [caseSlot(), slot('dark', 'Antennen', 'Aerials', DARK), ledSlot()],
         build: ({w, d, h}) => {
             const m = new Model(), c = m.slot('case'), bh = Math.min(0.045, h * 0.4);
@@ -279,6 +293,11 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.03)).line(...[-0.4, 0, 0.4].map(x => linePath([x * w, -d / 2], [x * w, -d / 2 + 0.03]))).paths,
+        tech: {
+            role: 'pass', media: ['data'], equipment: 'router', reach: p => Number(p['reach']),
+            // in a row at the back, between the feet of its aerials
+            ports: s => ['WAN', 'LAN 1', 'LAN 2', 'LAN 3', 'LAN 4'].map((name, i) => port(name.toLowerCase().replace(' ', ''), 'data', [(2 - i) * s.w * 0.11, Math.min(0.045, s.h * 0.4) * 0.45, -s.d / 2], name, name)),
+        },
     }),
     device({
         id: 'radiator', name: {de: 'Heizkörper', en: 'Radiator'}, keywords: ['heizkörper', 'heizung', 'thermostat', 'radiator'], elevation: 0.12, size: {w: 1, d: 0.13, h: 0.6},
@@ -295,6 +314,7 @@ export const smarthome: ItemType[] = [
             const plan = new Plan().body(rectPath(x, 0.015, bw, d - 0.03)).line(linePath([x - bw / 2, 0.015], [x + bw / 2, 0.015]));
             return head ? plan.body(rectPath(side * (w / 2 - 0.03), 0.015, 0.06, 0.05, 0.005)).paths : plan.paths;
         },
+        tech: {role: 'sink', media: ['heat'], equipment: 'radiator', ports: radiatorPorts},
     }),
     device({
         id: 'aircon', name: {de: 'Klimaanlage, Innengerät', en: 'Air conditioner, indoor'}, keywords: ['klimaanlage', 'klimagerät', 'split', 'aircon', 'air conditioning'], elevation: 2.05, size: {w: 0.85, d: 0.21, h: 0.29}, min: {w: 0.6, d: 0.16, h: 0.22}, max: {w: 1.2, d: 0.28, h: 0.36},
@@ -313,14 +333,22 @@ export const smarthome: ItemType[] = [
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.02)).line(linePath([-w * 0.42, d / 2 - 0.04], [w * 0.42, d / 2 - 0.04])).paths,
     }),
     device({
-        id: 'heat-pump', name: {de: 'Wärmepumpe, Außengerät', en: 'Heat pump, outdoor unit'}, keywords: ['wärmepumpe', 'außengerät', 'klimaanlage', 'heizung', 'heat pump'], mount: 'floor', snapBack: true, size: {w: 1.1, d: 0.42, h: 0.95},
+        id: 'heat-pump', kinds: true, name: {de: 'Wärmepumpe, Außengerät', en: 'Heat pump, outdoor unit'}, keywords: ['wärmepumpe', 'außengerät', 'klimaanlage', 'heizung', 'heat pump'], mount: 'floor', snapBack: true, size: {w: 1.1, d: 0.42, h: 0.95},
         sizes: [{label: 'Ein Lüfter', size: {w: 1.1, d: 0.42, h: 0.95}}, {label: 'Zwei Lüfter', size: {w: 1.1, d: 0.42, h: 1.4}}, {label: 'Klimaanlage', size: {w: 0.8, d: 0.3, h: 0.58}}], min: {w: 0.65, d: 0.25, h: 0.5}, max: {w: 1.6, d: 0.8, h: 1.8},
         slots: [caseSlot(painted('#d9d8d2')), slot('dark', 'Öffnungen', 'Openings', painted('#232527')), slot('blades', 'Lüfter', 'Fan', plastic('#4a4d51', 'matt')), slot('grille', 'Gitter', 'Grille', painted('#c9c8c2'))],
         build: s => outdoorUnit(s).parts(),
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.01)).line(linePath([-w * 0.42, d / 2 - 0.03], [w * 0.22, d / 2 - 0.03]), polyPath([[-w * 0.3, 0], [-w * 0.1, -d * 0.2], [-w * 0.1, d * 0.2]]), polyPath([[w * 0.1, 0], [-w * 0.1, -d * 0.2], [-w * 0.1, d * 0.2]])).paths,
+        tech: {
+            role: 'store', media: ['power', 'heat'], equipment: 'heat-pump', pump: true,
+            // behind, low on the side without the fan
+            ports: s => [
+                port('feed', 'power', [s.w * 0.44, 0.22, -s.d / 2], 'Stromanschluss', 'Power supply'), port('flow', 'heat', [s.w * 0.36, 0.16, -s.d / 2], 'Vorlauf ins Haus', 'Flow to the house'),
+                port('return', 'heat', [s.w * 0.26, 0.16, -s.d / 2], 'Rücklauf aus dem Haus', 'Return from the house'),
+            ],
+        },
     }),
     device({
-        id: 'heat-pump-indoor', name: {de: 'Wärmepumpe, Innengerät', en: 'Heat pump, indoor unit'}, keywords: ['wärmepumpe', 'speicher', 'warmwasser', 'heizung', 'boiler', 'gastherme'], mount: 'floor', snapBack: true, size: {w: 0.6, d: 0.65, h: 1.9}, min: {w: 0.4, d: 0.35, h: 0.8}, max: {w: 0.9, d: 0.9, h: 2.2},
+        id: 'heat-pump-indoor', name: {de: 'Wärmepumpe, Innengerät', en: 'Heat pump, indoor unit'}, keywords: ['wärmepumpe', 'speicher', 'warmwasser', 'heizung', 'boiler'], mount: 'floor', snapBack: true, size: {w: 0.6, d: 0.65, h: 1.9}, min: {w: 0.4, d: 0.35, h: 0.8}, max: {w: 0.9, d: 0.9, h: 2.2},
         slots: [caseSlot(painted('#f1f0ea')), slot('dark', 'Fuge', 'Joint', DARK), screenSlot, ledSlot()],
         build: ({w, d, h}) => {
             const m = new Model(), z = d / 2;
@@ -332,8 +360,17 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: wallBox,
+        tech: {
+            role: 'store', media: ['power', 'heat', 'water'], equipment: 'heat-pump', pump: true, sign: signInFront,
+            // all pipes leave through the top, near the wall
+            ports: s => ([
+                ['source-flow', 'heat', 'Vorlauf vom Außengerät', 'Flow from the outdoor unit'], ['source-return', 'heat', 'Rücklauf zum Außengerät', 'Return to the outdoor unit'], ['cold', 'water', 'Kaltwasser', 'Cold water'], ['hot', 'water', 'Warmwasser', 'Hot water'],
+                ['flow', 'heat', 'Heizung Vorlauf', 'Heating flow'], ['return', 'heat', 'Heizung Rücklauf', 'Heating return'], ['feed', 'power', 'Stromanschluss', 'Power supply'],
+            ] as const).map(([id, medium, de, en], i) => port(id, medium, [(i - 3) * s.w * 0.135, s.h, -s.d * 0.32], de, en)),
+        },
     }),
     ...chargers.map(device),
+    ...cameras,
     device({
         id: 'battery', name: {de: 'Stromspeicher', en: 'Battery storage'}, keywords: ['batteriespeicher', 'speicher', 'photovoltaik', 'pv', 'akku', 'battery'], mount: 'floor', snapBack: true, size: {w: 0.6, d: 0.3, h: 1.3}, min: {w: 0.4, d: 0.18, h: 0.5}, max: {w: 1, d: 0.6, h: 2},
         slots: [caseSlot(painted('#f1f0ea')), slot('dark', 'Sockel und Fugen', 'Base and joints', DARK), ledSlot()],
@@ -346,6 +383,7 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.01)).line(linePath([-0.05, 0], [0.05, 0]), linePath([0, -0.05], [0, 0.05])).paths,
+        tech: {role: 'store', media: ['power'], equipment: 'battery', ports: s => [port('feed', 'power', [s.w * 0.3, s.h, -s.d * 0.3], 'Zum Wechselrichter', 'To the inverter')]},
     }),
     device({
         id: 'inverter', name: {de: 'Wechselrichter', en: 'Inverter'}, keywords: ['wechselrichter', 'photovoltaik', 'pv', 'solar', 'inverter'], elevation: 1.2, size: {w: 0.5, d: 0.2, h: 0.45}, min: {w: 0.25, d: 0.12, h: 0.25}, max: {w: 0.9, d: 0.35, h: 0.9},
@@ -359,6 +397,11 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d, 0.01)).line(linePath([-w / 2, d / 2], [w / 2, -d / 2])).paths,
+        tech: {
+            role: 'pass', media: ['power'], equipment: 'inverter', sign: signInFront,
+            // at the glands its cables come out of
+            ports: s => [port('pv', 'power', [-0.3 * s.w, 0, s.d * 0.1], 'Solarmodule', 'Solar panels'), port('battery', 'power', [0.12 * s.w, 0, s.d * 0.1], 'Stromspeicher', 'Battery storage'), port('house', 'power', [0.3 * s.w, 0, s.d * 0.1], 'Hausnetz', 'House supply')],
+        },
     }),
     device({
         id: 'meter-cabinet', name: {de: 'Zählerschrank', en: 'Meter cabinet'}, keywords: ['zählerschrank', 'sicherungskasten', 'verteiler', 'stromzähler', 'unterverteilung', 'fuse box'], elevation: 0.7, size: {w: 0.8, d: 0.21, h: 1.1}, min: {w: 0.25, d: 0.09, h: 0.3}, max: {w: 1.6, d: 0.3, h: 1.6},
@@ -393,9 +436,17 @@ export const smarthome: ItemType[] = [
             return m.parts();
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0, w, d)).line(linePath([-w / 2, d / 2], [w / 2, -d / 2])).paths,
+        tech: {
+            role: 'pass', media: ['power'], equipment: 'meter-cabinet', sign: signInFront,
+            // the cable of the street comes from below, those of the house go up: four to a field of 25 cm
+            ports: s => {
+                const n = Math.max(4, Math.round(s.w / 0.25) * 4);
+                return [port('in', 'power', [-s.w * 0.25, 0, -s.d * 0.2], 'Vom Hausanschluss', 'From the service head'), ...Array.from({length: n}, (_, i) => port(`out${i + 1}`, 'power', [((i + 0.5) / n - 0.5) * (s.w - 0.04), s.h, -s.d * 0.2], `Abgang ${i + 1}`, `Outlet ${i + 1}`))];
+            },
+        },
     }),
     device({
-        id: 'robot-vacuum', name: {de: 'Saugroboter', en: 'Robot vacuum'}, keywords: ['saugroboter', 'staubsauger', 'wischroboter', 'vacuum', 'roomba'], mount: 'floor', size: {w: 0.35, d: 0.35, h: 0.1}, ...fixed,
+        id: 'robot-vacuum', name: {de: 'Saugroboter', en: 'Robot vacuum'}, keywords: ['saugroboter', 'staubsauger', 'wischroboter', 'vacuum'], mount: 'floor', size: {w: 0.35, d: 0.35, h: 0.1}, ...fixed,
         slots: robotSlots, build: s => robotVacuum(s, false).parts(),
         symbol: ({w}) => new Plan().body(ellipsePath(0, 0, w / 2)).line(ellipsePath(0, -w * 0.15, 0.046)).paths,
     }),

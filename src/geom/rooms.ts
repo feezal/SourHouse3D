@@ -5,7 +5,7 @@ import {DEFAULTS, isCellar, newId} from '../model/doc.ts';
 import {t} from '../i18n/index.ts';
 import './strings.ts';
 import {add, leftOf, mul, pointInPolygon, roundPt, signedArea} from './vec.ts';
-import {roofCover, type RoofCover} from './roof.ts';
+import {openPlaces, roofCover, type RoofCover} from './roof.ts';
 import {region, trianglesArea, under} from './region.ts';
 import {openingPlace, thresholdLine, wallArc} from './openings.ts';
 import {graphOfLevel, hostOf, levelGraph, pointAlong, wallCycles, wallGraph, type Spoke, type WallCycle, type WallGraph} from './walls.ts';
@@ -36,7 +36,8 @@ const MIN_AREA = 0.02;
 
 /** Without points that lie on the line between their neighbours, starting at the smallest point: the same room gives the same polygon. */
 function tidy(poly: Pt[]): Pt[] {
-    let pts = poly.map(roundPt);
+    // two joints may give the same corner, each from its side. Of such a pair each lies on the line to the other one, and both would go
+    let pts = poly.map(roundPt).filter((p, i, all) => { const q = all[(i + all.length - 1) % all.length]!; return p.x !== q.x || p.y !== q.y; });
     for (let pass = 0; pass < 2; pass++) {
         const out: Pt[] = [];
         for (let i = 0; i < pts.length; i++) {
@@ -196,6 +197,9 @@ export function levelRooms(doc: HomeDoc, levelId: Id): LevelRooms {
 const samePoly = (p: readonly Pt[], q: readonly Pt[]): boolean => p.length === q.length && p.every((a, i) => a.x === q[i]!.x && a.y === q[i]!.y);
 const sameHoles = (p: readonly (readonly Pt[])[] | undefined, q: readonly (readonly Pt[])[]): boolean =>
     (p?.length ?? 0) === q.length && q.every((h, i) => samePoly(p![i]!, h));
+
+/** a name nobody gave (`newName` below), in either language */
+export const isPlainName = (name: string): boolean => /^(Raum|Room) \d+$/.test(name.trim());
 
 interface Box { minX: number; minY: number; maxX: number; maxY: number }
 function boxOf(poly: readonly Pt[]): Box {
@@ -428,9 +432,10 @@ export function thresholdStrip(o: Opening, wall: Wall, side: 1 | -1, meet: numbe
     return [...at(face), ...at(meet).toReversed()];
 }
 
-/** Hand-drawn rooms of a level. Inside a room between walls they take their part of it (the dining corner of an open plan). */
-export const drawnRooms = (doc: HomeDoc, levelId: Id): Pt[][] =>
-    Object.values(doc.rooms).filter(r => r.levelId === levelId && !r.auto && !r.hidden && r.polygon.length >= 3).map(r => r.polygon);
+/** Hand-drawn rooms of a level, with `slabs` only those with a slab of their own. Inside a room between walls they take their part of it (the dining corner of an open plan). */
+export const drawnRooms = (doc: HomeDoc, levelId: Id, slabs = false): Pt[][] =>
+    // a terrace has no slab of its own: it lies on a roof, or on the storey's floor
+    Object.values(doc.rooms).filter(r => r.levelId === levelId && !r.auto && !r.hidden && r.polygon.length >= 3 && !(slabs && r.terrace)).map(r => r.polygon);
 
 /** The floor of a storey above, as what is overhead here. */
 export interface FloorOver { levelId: Id; outlines: Pt[][]; /** the underside of its slab, absolute */ z: number }
@@ -441,7 +446,7 @@ export function floorsOver(doc: HomeDoc, levelId: Id): FloorOver[] {
     if (!level) return [];
     return doc.levels
         .filter(l => !l.hidden && l.elevation - l.slab > level.elevation + 1)
-        .map(l => ({levelId: l.id, outlines: [...levelRooms(doc, l.id).exteriors, ...drawnRooms(doc, l.id)], z: l.elevation - Math.max(l.slab, 0.004)}))
+        .map(l => ({levelId: l.id, outlines: [...levelRooms(doc, l.id).exteriors, ...drawnRooms(doc, l.id, true)], z: l.elevation - Math.max(l.slab, 0.004)}))
         .filter(f => f.outlines.length > 0)
         .toSorted((a, b) => a.z - b.z);
 }
@@ -460,6 +465,7 @@ const placeOf = new WeakMap<Room, {rooms: LevelRooms; indoors: boolean}>();
  */
 export function isIndoors(doc: HomeDoc, room: Room): boolean {
     if (room.auto || room.livingArea === true) return true;
+    if (room.terrace) return false;
     const rooms = levelRooms(doc, room.levelId), hit = placeOf.get(room);
     if (hit?.rooms === rooms) return hit.indoors;
     const rings = [room.polygon, ...(room.holes ?? [])];
@@ -467,6 +473,21 @@ export function isIndoors(doc: HomeDoc, room: Room): boolean {
     const indoors = inside > trianglesArea(region([rings], i => i[0]!)) / 2;
     placeOf.set(room, {rooms, indoors});
     return indoors;
+}
+/**
+ * Does the room lie in the house, so that it is no terrace and no garden? Walls that do not quite meet, as they come out of an import, make no
+ * outline, and then `isIndoors` finds nothing: most of it under the outline of a storey above does as well, or over that of a storey below and
+ * under a roof of its own. Asked for walls that give way and by the exports.
+ */
+export function isInHouse(doc: HomeDoc, room: Room): boolean {
+    if (isIndoors(doc, room)) return true;
+    if (room.terrace) return false;
+    const here = doc.levels.find(l => l.id === room.levelId), most = Math.abs(signedArea(room.polygon)) / 2;
+    if (!here || room.polygon.length < 3) return false;
+    const at = (side: 1 | -1): {outlines: Pt[][]}[] => doc.levels.filter(l => !l.hidden && side * (l.elevation - here.elevation) > 1).map(l => ({outlines: levelRooms(doc, l.id).exteriors}));
+    if (isBelowStorey(room, at(1), most)) return true;
+    const roofs = Object.values(doc.roofs).filter(r => r.levelId === room.levelId && !r.hidden).map(r => r.footprint);
+    return roofs.length > 0 && isBelowStorey(room, [{outlines: roofs}], most) && isBelowStorey(room, at(-1), most);
 }
 /** Whether the room counts as living area: as it was said, else when it is indoors. */
 export const countsAsLiving = (doc: HomeDoc, room: Room): boolean => room.livingArea ?? isIndoors(doc, room);
@@ -492,7 +513,7 @@ export function roomFacts(doc: HomeDoc, roomId: Id): RoomFacts | null {
     const room = doc.rooms[roomId], level = room && doc.levels.find(l => l.id === room.levelId);
     if (!room || !level) return null;
     const cover = roofCover(doc, level.id), living = countsAsLiving(doc, room);
-    const minus = room.auto ? drawnRooms(doc, level.id) : [], drawn = minus.length ? JSON.stringify(minus) : '';
+    const minus = room.auto ? [...drawnRooms(doc, level.id), ...openPlaces(doc, level.id)] : [], drawn = minus.length ? JSON.stringify(minus) : '';
     const hit = factsOf.get(room);
     if (hit && hit.level === level && hit.cover === cover && hit.drawn === drawn && hit.living === living) return hit.facts;
     const facts = measureRoom(room, level, cover, minus, living);

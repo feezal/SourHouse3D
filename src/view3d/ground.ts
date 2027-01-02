@@ -2,6 +2,7 @@
 // door although nobody drew them. Asked by height: from where one stands only what a foot reaches counts. Nobody falls.
 import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
+import {dormerDoors} from '../geom/dormer-doors.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {groundHoles, inHouse} from '../geom/outside.ts';
 import {isFoldedOut, isFolding} from '../geom/folding-stair.ts';
@@ -73,6 +74,10 @@ export class Ground {
         this.#lastSteps();
         // walls that enclose nothing yet have no floor to be seen, and one walks there all the same
         this.#bare = doc.levels.filter(l => !l.hidden && !floored.has(l.id)).map(l => ({y: l.elevation, levelId: l.id}));
+        for (const {opening: o, wall: w, floor, levelId} of dormerDoors(doc).values()) {
+            const q = openingPlace(o, w);
+            if (!hidden.has(levelId)) this.#sills.push({a: q.at(-q.width / 2, 0), dir: q.dir, length: q.width, depth: w.thickness / 2 + 0.05, y: floor, levelId});
+        }
         for (const o of Object.values(doc.openings)) {
             const w = doc.walls[o.wallId], level = w && doc.levels.find(l => l.id === w.levelId);
             if (!level || level.hidden || o.hidden || !isDoor(o)) continue;

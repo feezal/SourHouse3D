@@ -2,6 +2,62 @@
 
 What changes for those who use SourHouse3D, newest first. How versions are counted: [docs/releasing.md](docs/releasing.md).
 
+## 1.0.0-beta.1 (2027-01-02)
+
+- **Building services: what runs in the walls, under the floor and through the garden.** A house can now have its pipes, hoses and cables, and the things they join: from the service head to the solar panels, from the water meter to the
+  sprinkler, from the street to the television. The example house has all of it. [How it works](docs/installations.md)
+  - **Drawing:** the tool *Leitung* (`L`) lays hoses, pipes, cables, air ducts and wireless links, click by click, in the plan and in 3D right on walls, floor and ceiling. Lengths and heights are typed. They go round corners by themselves, lie *Auf der Wand*
+    or *In der Wand*, go through a wall with *Hindurch* and to the next storey with *Bild auf/ab*. *Leitung anschließen* in the panel of a device begins at its free connection, and a click on the other device joins the two; they stay joined when one is moved. Every length, every height and the distance to corner and ceiling of a
+    selected line can be clicked and typed. Pull at a wall or give the storey another height, and the lines on it go along.
+  - **Out of sight until you want them:** pipes and cables are hidden at first, devices are shown. The button *Haustechnik* in the storey bar brings them all (`Shift+T`); its card switches lines and devices of each category, and says how many metres and
+    devices the house has.
+  - **The flow view** (*Fluss* in the same card, `Shift+F` for the next one) lets one category stand out, through walls and ground, while the house pales, and shows what runs as it is drawn: marks move along the lines, sprinklers spray, and a click opens a tap
+    or a valve. When nothing runs, the line above the drawing says why. It is a picture of how things hang together, not a calculation.
+  - **The catalogue** has an area *Haustechnik* with eighty-five devices for electricity, water, gas and heating, network, garden watering, pool and ventilation, all in real sizes. Sprinklers show on the plan what they wet, as far as the house lets
+    them, and one pulls at their reach; router and access point show how far they send. Levers, taps and lids open, and each valve of a box and each channel of a switching actuator has its own switch.
+  - **Pool and growing** (*Haustechnik*, group *Pool & Anzucht*): skimmer, inlet, pool pump and sand filter, and for plants a nutrient tank, submersible pump, grow channel and ebb-and-flow table. Skimmer and inlet go into the edge of the pool by
+    themselves, a submersible pump to the bottom of its tank, and in the flow view the water runs in a circle as soon as the pump is on. Ventilation ducts end at kitchen hoods and dryers, too.
+  - **More for garden, pool, growing and network:** cistern and domestic waterworks, tap timer and distributor, hose cart, drippers and micro-sprayers, rain sensor; an above-ground pool, pool heat pump, solar absorber, salt chlorinator and dosing
+    unit; grow tower, grow tent and plant lamp; repeater, server, uninterruptible power supply and satellite multiswitch. Skimmer and inlet stay in the edge of the pool when you move or reshape it, and a pump stays in its tank.
+  - **The assistant and your own AI program** lay lines too: "Lege einen Schlauch vom Außenwasserhahn zum Regner und schließe ihn an" is enough. The way goes along the walls or over the ground to the right connection.
+  - **A list for the shop:** *Materialliste als CSV* in the file menu has the metres of every sort of pipe and cable and the number of devices, ready for a spreadsheet.
+  - **In the exports:** lines are in the GLB and Sweet Home 3D files. The one for feezal also says what each line joins and what the meters, valves, pumps and sprinklers are; their levers, discs and lights are parts of their own there.
+- **Glass blocks:** *Tür, Fenster → Glasbausteine* sets square blocks in mortar straight into a wall, without a frame and with nothing to open: a small one beside the cellar stair as well as a partition for the shower, up to the height of the
+  wall. An existing window becomes one under *Ausführung → Art* and keeps its place and size. Blocks of 19 × 19, 24 × 24 or 19 × 9.4 cm, clear, wavy or frosted, with any colour of glass and joints. How many there are follows from the opening. A size
+  that does not come out even stays as you typed it: the panel says how much more mortar there is at the edges, and offers the nearest sizes that do. Daylight comes through, and in the evening the light of the room. In the plan, the exports and
+  for the assistant they are there like every other window; those of a Sweet Home 3D file are recognised by their name.
+- **Televisions on and off:** a television is black glass as before, and *Bildschirm an* in its panel, *Einschalten* in its context menu or the assistant switches it on. It then shows a morning at a lake, or a picture of your own (JPEG, PNG, WebP),
+  chosen and cropped like those in frames, or simply dropped onto the television in 3D. **An animated GIF moves**, with its own times, up to 20 MB and 4 megapixels; a larger one shows its first picture. In a dark room the screen glows a little.
+  Monitor and laptop can do the same. A GIF costs next to nothing: only the screen is drawn anew, and only while one sees it. Is the device set to less motion, the picture stands still until *Trotzdem abspielen*.
+  3D files (feezal, GLB, Sweet Home 3D) get the first picture as a still one.
+- **Lowered walls leave nothing in the air:** what stands on a wall shelf, imported pictures and curtains go with the wall they hang on. A television with its soundbar and wall lamps stay, and so does a camera or a wall tablet whose cable is shown.
+- **Small models on your own machine** (the short set of tools, [docs/mcp.md](docs/mcp.md)) put things where there is room: a free place is no longer one inside another thing, and a table lamp "next to the desk" stands on it.
+- **The assistant's pictures** are no longer empty on a computer without a graphics card.
+- **Export for feezal:** rooms drawn by hand inside the house no longer count as outdoors, and a bin named "Papiertonne" or "Biotonne" is exported as one. Tilting parts of mirrored things turn the right way.
+- **Two new cameras** under *Licht & Technik*, *Schalter & Sensoren*. The *Außenkamera mit Licht* (*Runde Säule* or *Kantige Säule*) hangs on the wall and lights like a lamp; its light is switched and named by itself and goes to feezal as a lamp of its own.
+  The *Innenkamera* (*Schlank, drehbar* or *Kompakt*) stands on a shelf, and its head goes in when it shall not look.
+- **Hinged shutters** (*Sonnenschutz → Klappläden* at a window, a terrace door or a dormer's window): louvred with panels, louvred, of boards, or of boards with a heart cut out, painted or of wood. They stand open on the wall, closed, or anywhere between,
+  and go along with their window. In the file for feezal their leaves are parts that turn. *Sonnenschutz schließen* and *Sonnenschutz öffnen* work on all selected windows at once.
+- **A billiard table and table football** in the new group *Spiel & Hobby* under *Möbel*: the *Billardtisch* for pool (7, 8 and 9 ft) or carom (2.10 and 2.84 m), with or without *Kugeln und Queues*; *Platz zum Spielen im Plan zeigen* draws the room a cue needs.
+  The *Tischkicker* has two teams whose colours you choose.
+- **Clothes rails, coat racks and clothes** under *Garderobe & Flur*: *Kleiderstange für die Wand*, *von der Decke* and *freistehend*, *Garderobenhaken*, *Garderobenpaneel* and *Offene Garderobe*. Jackets, coats, shirts and dresses hang there on hooks and hangers, at the older coat
+  racks and in open wardrobes too; *Wie voll* and *Kleidung* say how much and what.
+- **A room to train in:** the new group *Fitness* under *Möbel* has treadmill, exercise bike, cross trainer, rowing machine, weight bench, power rack, dumbbell rack, wall bars, punch bag and mat, in real sizes. Treadmill and rowing machine can be stowed away, the barbell loaded, and
+  *Platz zum Trainieren im Plan zeigen* draws the room a person needs around a machine.
+- **Sliding doors to choose from** in the new group *Schiebetüren* of *Tür, Fenster*: barn door, covered rail, running into the wall, loft door, several leaves for a wide passage, or the front of a niche; plain, panelled, glass, glass with bars, or boards. When there is too little wall beside
+  the door, the panel says so with both measures. Doors you already have stay as they are.
+- **Rooms from photos come tidied up:** the assistant leaves out what lies or stands about, such as a box in the living room, bags or laundry; what has its sensible place stays. Ask for it, and it builds the rest too.
+- **For a garden party** under *Garten*: *Faltpavillon*, *Partyzelt*, *Gartenpavillon* and *Holzpavillon*, and the *Bierzeltgarnitur* with *Bierbank* and *Party-Stehtisch*. The tents take a wall on each side (*Geschlossen*, *Mit Fenster*, *Mit Eingang*) and say how high one can walk through.
+- **The lock has three steps:** *Aus*, *Gebäude* (as before: walls, doors, floors, stairs, roofs and garden stay put, furniture can be moved) and *Alles*, with which one only looks, in the plan and in 3D, and nothing is selected, moved or changed by mistake. On a phone *Alles* is the default until you
+  unlock it with the padlock beside the storeys.
+- **Musical instruments** in a group of their own, *Musikinstrumente*: *Schlagzeug* (*Standard* or *Kompakt*, left-handed too), *Kontrabass* and *Cello* (on the stand, leaning on the wall or on the side, in four sizes), *Trompete*, *Posaune* and *Didgeridoo* (standing, lying or on the wall), and a
+  *Notenständer*. Wood can be varnished now (*Glanz*).
+- **Roofs that fit their walls:** a roof that floats above its walls says so in its panel, and *Wände ans Dach anschließen* takes the walls up to it. A lean-to roof with a notch, a step or a bay on its low side is one plane now. The assistant is told about gaps, walls through the
+  tiles and blocked doors, can roof narrow strips, and hears the true reason when an outline cannot work.
+- Fixed: a room lost a corner when a partition ended exactly on the joint of two outer walls; a leaf of a sliding window hung in the air after the number of leaves was changed.
+- **Roof terraces:** *Dachterrasse anlegen* makes the roof of an annexe a terrace with floor and railing (bars, glass or parapet), or only a part of it that ends beside a door or a dormer; *Früheres Dach zurückholen* undoes it. A dormer can have a door that leads out, and *Dacheinschnitt* cuts a
+  loggia into a slope. The assistant does all of this in one call and replaces a roof that was pieced together.
+
 ## 1.0.0-beta.0 (2026-12-31)
 
 The first beta: walls, storeys, real roofs with sloped ceilings, stairs, furniture and the garden, exact enough for a plan to scale and quick enough to have a house standing in a minute.

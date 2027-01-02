@@ -41,7 +41,7 @@ export interface EntityBase {
     name?: string;
     locked?: boolean;
     /**
-     * Not built: not in 3D, not in any export. Furniture, areas and barriers are then "deactivated": the plan still draws them, in
+     * Not built: not in 3D, not in any export. Furniture, areas, barriers and lines are then "deactivated": the plan still draws them, in
      * a look of their own, and they can be taken there (commands/off.ts). Everything else that is hidden is not on the plan either.
      */
     hidden?: boolean;
@@ -96,7 +96,7 @@ export type OpeningKind = 'door' | 'window' | 'opening';
 export type OpeningType =
     | 'door' // hinged, one leaf
     | 'door-double'
-    | 'door-sliding' // in front of or inside the wall
+    | 'door-sliding' // on the wall, into it or on tracks in the opening: `slide`
     | 'door-front' // entrance door
     | 'door-glass'
     | 'door-garage'
@@ -105,16 +105,51 @@ export type OpeningType =
     | 'window' // hinged/tilt, `sashes` leaves
     | 'window-fixed'
     | 'window-round'
+    | 'window-blocks' // glass blocks set in mortar: no frame, nothing to open
     | 'passage'; // a hole without a leaf
 
+/** What a leaf of hinged shutters is like: slats above and panels below, slats all over, boards, boards with a heart cut out. */
+export type ShutterStyle = 'panel' | 'louvre' | 'boards' | 'heart';
 export interface Shutter {
-    kind: 'roller' | 'venetian' | 'awning';
-    color?: string;
+    /** `hinged`: wooden leaves that turn about the sides of the window and lie on the wall beside it when they are open */
+    kind: 'roller' | 'venetian' | 'awning' | 'hinged';
+    /** slats and cloth come in colours only; the wood of hinged ones may be any finish */
+    color?: Coat;
     /** 0 = open (up), 1 = closed; how it is shown in the editor */
     closed?: number;
+    /** hinged ones only, as all below; undefined = 'panel' */
+    style?: ShutterStyle;
+    /** how high the heart is, metres; undefined = 0.1. What a leaf has no room for is built smaller (geom/shutters.ts) */
+    heart?: number;
+    /** undefined = a pair; a single one hangs on the side `flipHinge` says */
+    leaves?: 1 | 2;
+}
+
+/** width × height of a glass block in centimetres */
+export type BlockSize = '19x19' | '24x24' | '19x9.4';
+/** What glass blocks are like. How many there are follows from the opening (geom/glass-blocks.ts). */
+export interface GlassBlocks {
+    /** undefined = 19 × 19 cm */
+    size?: BlockSize;
+    /** undefined = wavy */
+    pattern?: 'clear' | 'wavy' | 'frosted';
+    /** of the glass */
+    color?: string;
+    /** the colour of the mortar */
+    joints?: string;
 }
 
 /** A door, window or passage in a wall. */
+/** How an inner sliding door is built (geom/sliding.ts). `flipSide` is the side of the wall it is on, `flipHinge` the end it opens to. */
+export interface Slide {
+    /** on the wall: 'rail' (open, the default), 'barn' (flat iron and large wheels), 'covered'. 'pocket': into the wall. 'niche': on tracks in the opening */
+    run?: 'rail' | 'barn' | 'covered' | 'pocket' | 'niche';
+    /** default 'plain'. 'loft': slim steel with the bars of `panes` */
+    leaf?: 'plain' | 'panel' | 'glass' | 'loft' | 'boards';
+    /** 'covered' and 'pocket': two leaves go to one side, one behind the other, instead of apart. Three always do */
+    telescope?: boolean;
+}
+
 export interface Opening extends EntityBase {
     wallId: Id;
     kind: OpeningKind;
@@ -140,6 +175,10 @@ export interface Opening extends EntityBase {
     shutter?: Shutter;
     /** glazing bars: panes across and up in each leaf */
     panes?: [number, number];
+    /** only of 'window-blocks' */
+    blocks?: GlassBlocks;
+    /** only of 'door-sliding'; absent: a plain leaf on the wall, under an open rail */
+    slide?: Slide;
     /** inner window board and outer sill */
     boards?: boolean;
     /** false: no light shaft where the window reaches below the ground */
@@ -158,6 +197,28 @@ export interface Room extends EntityBase, OnLevel {
     openCeiling?: boolean;
     /** counts as living area; undefined = when it lies within the outer walls */
     livingArea?: boolean;
+    /** drawn by hand it lies on a roof, or it is the floor of a cut in one: outline, height and railing follow from there (geom/terraces.ts) */
+    terrace?: Terrace;
+}
+
+/** What a terrace holds on to: a flat roof, or a dormer of the kind 'cut'. One of the two. */
+export interface Terrace {
+    roofId?: Id;
+    dormerId?: Id;
+    /** it takes only a part of the roof: its outline was drawn, and goes along with the roof's edges it lies at */
+    part?: boolean;
+    /** from the top of the roof (of a cut: from the storey's floor) up to what one walks on; undefined = level with the storey one steps out of, where that can be */
+    buildUp?: number;
+    guard?: Guard;
+}
+/** What keeps one from falling, along the free edges. 'parapet': a low wall. */
+export interface Guard {
+    kind: 'railing' | 'glass' | 'parapet' | 'none';
+    /** above what one walks on; undefined = 1 m */
+    height?: number;
+    /** of a railing or glass, one of BARRIER_STYLES (build/barriers.ts) */
+    style?: string;
+    finish?: Finish;
 }
 
 /** One side of a roof, belonging to the footprint edge from point i to point i+1. */
@@ -171,6 +232,8 @@ export interface RoofEdge {
     pitch: number;
     /** 'halfhip': share of the gable's height that stays vertical, 0…1 (default 0.6) */
     hipStart?: number;
+    /** how far the roof sticks out over this edge, where that is not as over the others: beside a terrace it ends short */
+    overhang?: number;
 }
 
 /**
@@ -207,12 +270,22 @@ export interface Roof extends EntityBase, OnLevel {
     downpipes?: boolean;
     /** snow guards along the eaves, a little above them: a lattice, or two tubes on brackets; undefined = none */
     snowGuards?: 'lattice' | 'tubes';
+    /** what it was before it became a flat one under a terrace: to be had back (model/commands/terraces.ts) */
+    before?: RoofBefore;
+}
+/** The fields of a roof that make its form. */
+export interface RoofBefore extends Pick<Roof, 'edges' | 'eave' | 'kneeInside' | 'mansard' | 'foot' | 'flatTop' | 'thickness' | 'overhang' | 'overhangGable'> {
+    /** as far as it went, its corners in the order of `edges` */
+    footprint: Pt[];
+    /** the roofs that cover the rest of it, beside the terrace */
+    rest?: Id[];
 }
 
 /** Where a slope ends flatter than it is above: over `width` inwards from the footprint it bends down to `pitch` at the eave. */
 export interface RoofFoot { width: number; pitch: number }
 
-export type DormerKind = 'gable' | 'shed' | 'flat' | 'hip';
+/** 'cut': turned inwards, a rectangle cut out of the slope with a terrace in it (loggia); its windows and doors are in the wall at its back */
+export type DormerKind = 'gable' | 'shed' | 'flat' | 'hip' | 'cut';
 
 /** A window in the front of a dormer. Built as far as the front has room for it (geom/dormer-windows.ts); what was typed stays. */
 export interface DormerWindow {
@@ -222,8 +295,10 @@ export interface DormerWindow {
     at?: number;
     width: number;
     height: number;
-    /** its lower edge above the level's floor; undefined = it hangs right below the dormer's eave */
+    /** its lower edge above the level's floor; undefined = it hangs right below the dormer's eave, a door stands on the floor */
     sill?: number;
+    /** a glazed door to step out through: the front goes down to the floor, and the roof before it gives way */
+    door?: boolean;
     sashes: number;
     shutter?: Shutter;
     frameColor?: Coat;
@@ -239,8 +314,10 @@ export interface Dormer extends EntityBase {
     /** horizontal distance of the front wall from the footprint edge, inwards */
     setback: number;
     width: number;
-    /** the front wall's height above the level's floor at its eave */
+    /** the front wall's height above the level's floor at its eave; of a cut without meaning, as `pitch` */
     eave: number;
+    /** of a cut: how far it goes into the roof from `setback`, horizontally; undefined = 1.8 */
+    depth?: number;
     kind: DormerKind;
     pitch: number;
     window?: DormerWindow;
@@ -362,7 +439,7 @@ export interface Item extends EntityBase, OnLevel {
     params?: Record<string, number | string | boolean>;
     /** slot id → finish */
     finishes?: Record<string, Finish>;
-    /** lamps */
+    /** lamps, and screens that are on */
     light?: {on: boolean; color?: string; power?: number};
     /** what the lamp on it is called when it is only a part of the piece (the candles of a tree); undefined: "Licht" and the piece's name */
     lightName?: string;
@@ -421,6 +498,36 @@ export interface Barrier extends EntityBase, OnLevel {
     follows?: boolean;
 }
 
+/** What runs in a line. `garden`: water outside the drinking-water system: watering, pool, nutrient solution. */
+export type LineMedium = 'power' | 'water' | 'garden' | 'gas' | 'heat' | 'data' | 'air';
+/** How it is made, which decides its look and what it starts with. `radio`: no cable, a hop through the air between its two ends. */
+export type LineKind = 'pipe' | 'hose' | 'drip' | 'cable' | 'duct' | 'radio';
+/** A point of a route. `z`: the height of the line's middle above the storey's floor; negative: under it (in the ground, in the slab). */
+export interface LinePoint extends Pt { z: number }
+/** The thing a line ends at. `port`: one of its type's ports; without it the end keeps its place on the piece. */
+export interface LineEnd { item: Id; port?: string }
+/**
+ * A pipe, a hose, a cable: a route with a height at each point. Lengths are measured along the stored points; that a hose is drawn with
+ * round bends is the picture only (geom/lines.ts). Joints between lines are found (geom/installation.ts), never stored.
+ * A file may bring a medium or a kind this version does not know: it is kept, and drawn as the plainest line.
+ */
+export interface Line extends EntityBase, OnLevel {
+    medium: LineMedium;
+    kind: LineKind;
+    /** at least two; in their order the medium flows when a value is positive */
+    points: LinePoint[];
+    /** outside, metres; 0 for `radio` */
+    diameter: number;
+    from?: LineEnd;
+    to?: LineEnd;
+    /** '#rrggbb'; undefined: what such a line usually looks like */
+    color?: string;
+    /** drip lines: the distance between two emitters; undefined = 0.30 */
+    spacing?: number;
+    /** heating: the way to the radiators or back; undefined: no difference is made */
+    role?: 'flow' | 'return';
+}
+
 export interface Dimension extends EntityBase, OnLevel {
     a: Pt;
     b: Pt;
@@ -433,7 +540,7 @@ export interface Asset {
     id: Id;
     name: string;
     kind: 'model' | 'image';
-    /** how the bytes are encoded: 'obj-zip' (OBJ + MTL + textures), 'glb', 'png', 'jpg', 'webp' */
+    /** how the bytes are encoded: 'obj-zip' (OBJ + MTL + textures), 'glb', 'png', 'jpg', 'webp', 'gif' (an animated one, as it came) */
     format: string;
     /** natural size of a model in metres, w d h */
     size?: [number, number, number];
@@ -497,6 +604,7 @@ export interface HomeDoc {
     items: Record<Id, Item>;
     zones: Record<Id, Zone>;
     barriers: Record<Id, Barrier>;
+    lines: Record<Id, Line>;
     dimensions: Record<Id, Dimension>;
     underlays: Record<Id, Underlay>;
     assets: Record<Id, Asset>;
@@ -514,6 +622,7 @@ export interface EntityMap {
     item: Item;
     zone: Zone;
     barrier: Barrier;
+    line: Line;
     dimension: Dimension;
     underlay: Underlay;
 }

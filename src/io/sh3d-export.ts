@@ -11,6 +11,7 @@ import {itemType} from '../catalog/index.ts';
 import {isOwn, type ItemLight, type OwnPicture} from '../catalog/types.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
+import {floorOf} from '../geom/terraces.ts';
 import {isOpenAbove} from '../geom/rooms.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {stairHoleOf} from '../geom/stairs.ts';
@@ -21,7 +22,7 @@ import {isOff} from '../model/commands/index.ts';
 import {DEFAULTS, onLevel} from '../model/doc.ts';
 import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Level, Opening, Stair} from '../model/types.ts';
 import {contentId} from './content-id.ts';
-import {colorOf, floorKind, floorTexture, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName} from './entities.ts';
+import {colorOf, floorKind, floorTexture, isLampPart, itemName, lampId, lampsOf, lightName, lineName, nameOf, openingName} from './entities.ts';
 import {png, pngImage, type Encode} from './model-glb.ts';
 import {turnedBox, worldMesh} from './meshes.ts';
 import {ownKey, type OwnSource} from './own-export.ts';
@@ -229,11 +230,18 @@ export async function sh3dFile(doc: HomeDoc, model: HouseModel, encode: Encode =
         }
         for (const s of onLevel(doc.stairs, level.id)) if (!s.hidden) furniture.push(...(await stair(contents, doc, level, s, of('stair', s.id), doc.levels[index + 1])));
         for (const i of onLevel(doc.items, level.id)) furniture.push(...(await item(contents, doc, level, i, of('item', i.id))));
+        // a room there lies on the floor of its level: where a terrace is higher or lower it comes as a thing, else only what stands at its edges
+        for (const r of onLevel(doc.rooms, level.id)) if (r.terrace && !r.hidden) {
+            const off = Math.abs(floorOf(doc, r) - level.elevation) > 0.005, list = of('room', r.id).filter(p => off || p.ref.part === 'guard');
+            furniture.push(...(await contents.piece('pieceOfFurniture', level, {id: `${r.id}~guard`}, off ? r.name || t('io.guard') : t('io.guard'), 'barrier-railing', world(list), 0)));
+        }
         for (const [kind, rec] of [['zone', doc.zones], ['barrier', doc.barriers]] as const) {
             for (const e of onLevel<EntityBase & {levelId: Id; kind: string}>(rec, level.id)) {
                 furniture.push(...(await contents.piece('pieceOfFurniture', level, e, nameOf(kind, e), `${kind}-${e.kind}`, world(of(kind, e.id)), 0, shownAs(e))));
             }
         }
+        // pipes and cables; a hop through the air has nothing one could show there
+        for (const l of onLevel(doc.lines, level.id)) furniture.push(...(await contents.piece('pieceOfFurniture', level, l, lineName(l), `line-${l.medium}-${l.kind}`, world(of('line', l.id)), 0, shownAs(l))));
         for (const d of onLevel(doc.dimensions, level.id)) {
             if (!d.hidden) dimensions.push(el('dimensionLine', {id: d.id, level: level.id, xStart: cm(d.a.x), yStart: cm(d.a.y), xEnd: cm(d.b.x), yEnd: cm(d.b.y), offset: cm(-d.offset)}));
         }
@@ -256,8 +264,8 @@ const shownAs = (e: EntityBase): Attributes => (e.hidden ? {visible: false} : {}
 /** The house with everything that is deactivated in it; the same document when nothing is. */
 function withOff(doc: HomeDoc): HomeDoc {
     const shown = <T extends EntityBase>(rec: Record<Id, T>): Record<Id, T> => Object.fromEntries(Object.entries(rec).map(([id, e]) => [id, e.hidden ? {...e, hidden: false} : e]));
-    if (![doc.items, doc.zones, doc.barriers].some(rec => Object.values(rec).some(e => e.hidden))) return doc;
-    return {...doc, items: shown(doc.items), zones: shown(doc.zones), barriers: shown(doc.barriers)};
+    if (![doc.items, doc.zones, doc.barriers, doc.lines].some(rec => Object.values(rec).some(e => e.hidden))) return doc;
+    return {...doc, items: shown(doc.items), zones: shown(doc.zones), barriers: shown(doc.barriers), lines: shown(doc.lines)};
 }
 
 const leafOf = (p: Part): number => Number(/leaf(\d+)/.exec(p.key)?.[1] ?? 0);
@@ -304,12 +312,12 @@ async function opening(contents: Contents, doc: HomeDoc, level: Level, o: Openin
     });
     return [
         el('doorOrWindow', {
-            id: o.id, level: level.id, name: openingName(o), catalogId: `SourHouse3D#${o.kind === 'opening' ? 'passage-door' : o.kind}`,
+            id: o.id, level: level.id, name: openingName(o), catalogId: `SourHouse3D#${o.kind === 'opening' ? 'passage-door' : o.type === 'window-blocks' ? o.type : o.kind}`,
             model: await contents.model(pieces, centre, angle, boxOf([w, h, depth])), icon: contents.icon, x: cm(centre[0]), y: cm(centre[2]), elevation: cm(o.sill), angle: turn(angle),
             width: cm(w), depth: cm(depth), height: cm(h), movable: !o.locked, wallThickness: n(T / depth), wallDistance: n((-T / 2 - back) / depth), wallCutOutOnBothSides: true,
             cutOutShape: o.type === 'window-round' ? 'M0.5,0 a0.5,0.5 0 1,1 0,1 a0.5,0.5 0 1,1 0,-1 z' : 'M0,0 v1 h1 v-1 z',
         }, [...properties(o), ...sashes]),
-        ...(await contents.piece('pieceOfFurniture', level, {id: `${o.id}~trim`}, t(o.shutter ? 'io.trim.shutter' : 'io.trim'), 'sill', world(trim), angle)),
+        ...(await contents.piece('pieceOfFurniture', level, {id: `${o.id}~trim`}, t(o.shutter?.kind === 'hinged' ? 'io.trim.hinged' : o.shutter ? 'io.trim.shutter' : 'io.trim'), 'sill', world(trim), angle)),
     ];
 }
 

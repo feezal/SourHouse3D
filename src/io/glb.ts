@@ -13,6 +13,8 @@ export interface GlbMaterial {
     /** index into `images` */
     image?: number;
     emissive?: string;
+    /** its image shines by itself: a screen */
+    shines?: boolean;
 }
 export interface GlbPrimitive {
     mesh: MeshData;
@@ -167,8 +169,9 @@ export function writeGlb(root: GlbNode, materials: readonly GlbMaterial[], o: {i
             name: m.name,
             pbrMetallicRoughness: {
                 baseColorFactor: [...rgb(m.color ?? '#ffffff').map(linear), m.opacity ?? 1], metallicFactor: m.metalness ?? 0, roughnessFactor: m.roughness ?? 0.9,
-                ...(m.image === undefined ? {} : {baseColorTexture: {index: m.image}}),
+                ...(m.image === undefined || m.shines ? {} : {baseColorTexture: {index: m.image}}),
             },
+            ...(m.shines && m.image !== undefined ? {emissiveFactor: [1, 1, 1], emissiveTexture: {index: m.image}} : {}),
             ...(m.emissive ? {emissiveFactor: rgb(m.emissive).map(linear)} : {}),
             ...(m.doubleSided ? {doubleSided: true} : {}), ...((m.opacity ?? 1) < 0.99 ? {alphaMode: 'BLEND'} : {}),
         })),

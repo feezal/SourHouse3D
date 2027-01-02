@@ -1,5 +1,5 @@
 // The surfaces of the house as things that can be painted: what each one wears, and which ones are meant when several things are selected.
-import {RAMP_SIDES} from '../../geom/outside.ts';
+import {BARRIER_DEFAULTS, RAMP_SIDES} from '../../geom/outside.ts';
 import {itemType, slotsOf} from '../../catalog/index.ts';
 import {builtAs, windowPart} from '../../geom/dormer-windows.ts';
 import {HATCH_WHITE, hatchOf, isFolding} from '../../geom/folding-stair.ts';
@@ -11,10 +11,13 @@ import {overRoof} from '../../geom/roofline.ts';
 import {levelGraph} from '../../geom/walls.ts';
 import {finishLook, finishParams, materialDef} from '../../materials/index.ts';
 import type {MaterialUse} from '../../materials/types.ts';
-import {coatOf, dormerFrameCoat, fasciaCoat, openingCoats, openingSet, railingCoat, roofWindowCoat, shutterColor} from '../coats.ts';
+import {blockCoats, coatOf, dormerFrameCoat, fasciaCoat, openingCoats, openingSet, paintShutter, railingCoat, roofWindowCoat, shutterCoat} from '../coats.ts';
 import {DEFAULTS, onLevel} from '../doc.ts';
-import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Room, Wall} from '../types.ts';
+import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, Guard, HomeDoc, Id, Room, Wall} from '../types.ts';
 import {axisAt, axisLength, axisSegments, outerSide, plainWalls} from './lines.ts';
+
+/** What a railing at a terrace wears. */
+export const guardFinish = (g: Guard | undefined): Finish => g?.finish ?? (g?.kind === 'parapet' ? DEFAULTS.wallOutside : BARRIER_DEFAULTS[g?.kind === 'glass' ? 'glass' : 'railing'].finish);
 
 type Side = 'left' | 'right';
 const SIDES = ['left', 'right'] as const;
@@ -53,7 +56,8 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
             const room = w && (part === 'left' || part === 'right') ? (hangs(w) && overRoof(doc, w, part) ? -1 : levelRooms(doc, w.levelId).sides.get(r.id)?.[part]) : 0;
             return own ?? {...((room ?? 0) < 0 ? DEFAULTS.wallOutside : DEFAULTS.wallInside)};
         }
-        case 'room': return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
+        case 'room': if (part === 'guard' && doc.rooms[r.id]?.terrace) return guardFinish(doc.rooms[r.id]!.terrace!.guard);
+            return (part === 'ceiling' ? doc.rooms[r.id]?.ceiling : doc.rooms[r.id]?.floor) ?? null;
         case 'roof': if (part === 'fascia' && doc.roofs[r.id]) return fasciaCoat(doc.roofs[r.id]!);
             return (part === 'lining' ? doc.roofs[r.id]?.lining : doc.roofs[r.id]?.covering) ?? null;
         case 'zone': return (part === 'sides' && doc.zones[r.id]?.slope ? doc.zones[r.id]!.slope!.sides ?? RAMP_SIDES : doc.zones[r.id]?.finish) ?? null;
@@ -74,7 +78,7 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
         }
         case 'dormer': {
             const x = doc.dormers[r.id], win = x && windowsMeant(x, part)[0], what = windowPart(part).part;
-            if (win && what === 'shutter') return win.shutter ? {material: 'metal-painted', color: shutterColor(win.shutter)} : null;
+            if (win && what === 'shutter') return win.shutter ? shutterCoat(win.shutter) : null;
             if (win && WINDOW_PARTS.includes(what)) return dormerFrameCoat(win);
             if (x && EDGES.includes(part)) return fasciaCoat({...doc.roofs[x.roofId], ...(x.fasciaColor ? {fasciaColor: x.fasciaColor} : {})});
             return (part === 'cheeks' ? doc.dormers[r.id]?.cheeks : doc.dormers[r.id]?.covering) ?? null;
@@ -82,7 +86,8 @@ export function finishAt(doc: HomeDoc, ref: EntityRef): Finish | null {
         case 'opening': {
             const o = doc.openings[r.id];
             if (!o || o.type === 'passage') return null;
-            if (part === 'shutter') return o.shutter ? {material: 'metal-painted', color: shutterColor(o.shutter)} : null;
+            if (o.type === 'window-blocks') return part === 'frame' ? blockCoats(o).joints : part === 'glass' || part === '' ? blockCoats(o).glass : null;
+            if (part === 'shutter') return o.shutter ? shutterCoat(o.shutter) : null;
             const {frame, leaf, handle} = openingCoats(o);
             return part === 'handle' ? handle : part === 'leaf' || (part === '' && o.kind === 'door') ? leaf : frame;
         }
@@ -104,6 +109,11 @@ export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
         case 'room': {
             const x = d.rooms[r.id];
             if (!x) return false;
+            if (part === 'guard' && x.terrace) {
+                x.terrace.guard = {kind: 'railing', ...x.terrace.guard, finish: own()};
+                return true;
+            }
+            if (part === 'slab') return false;
             x[part === 'ceiling' ? 'ceiling' : 'floor'] = own();
             return true;
         }
@@ -146,7 +156,7 @@ export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
             const wins = windowsMeant(x, part), what = windowPart(part).part;
             if (what === 'shutter') {
                 const all = wins.flatMap(w => w.shutter ?? []);
-                for (const s of all) s.color = finishLook(f).color;
+                for (const s of all) paintShutter(s, f);
                 return all.length > 0;
             }
             if (WINDOW_PARTS.includes(what)) {
@@ -165,11 +175,17 @@ export function paintSurface(d: HomeDoc, ref: EntityRef, f: Finish): boolean {
         case 'opening': {
             const o = d.openings[r.id];
             if (!o) return false;
+            if (o.type === 'window-blocks') {
+                // mortar and glass have a colour and nothing else
+                if (part !== 'frame' && part !== 'glass' && part !== '') return false;
+                o.blocks = {...o.blocks, [part === 'frame' ? 'joints' : 'color']: finishLook(f).color};
+                return true;
+            }
             const set = openingSet(o.type);
             if (part === 'handle') o.handleColor = coatOf(f, 'handle');
             else if (part === 'shutter') {
                 if (!o.shutter) return false;
-                o.shutter.color = finishLook(f).color;
+                paintShutter(o.shutter, f);
             } else if (part === 'leaf' || (part === '' && o.kind === 'door')) o.leafColor = coatOf(f, set);
             else {
                 // sashes that look like their frame go on doing so: a window that was brought along has a colour for each

@@ -52,6 +52,16 @@ describe('reconcileRooms', () => {
         expect(area(r[0]!.polygon)).toBeCloseTo(7.6 * 3.6, 6);
     });
 
+    it('keeps all four corners where a thin wall ends on the joint of two pieces of an outer wall', () => {
+        // the outer wall above is divided at x = 4.0375, and the face of the partition at x = 4 lies exactly there, or a hair beside it
+        for (const at of [4.0374, 4.0375, 4.0376, 3.9625, 3.9624, 3.9626]) for (const turned of [false, true]) {
+            const outer = [wall(0.15, 0.15, at, 0.15, 0.3), wall(at, 0.15, 8, 0.15, 0.3), wall(8, 0.15, 8, 5, 0.3), wall(8, 5, 0.15, 5, 0.3), wall(0.15, 5, 0.15, 0.15, 0.3)];
+            const thin = turned ? wall(4, 5, 4, 0.15, 0.075) : wall(4, 0.15, 4, 5, 0.075), found = rooms(house([...outer, thin]).doc);
+            expect(found.map(r => r.polygon.length), `joint at ${at}`).toEqual([4, 4]);
+            expect(area(found[0]!.polygon) + area(found[1]!.polygon)).toBeCloseTo((7.85 - 0.3 - 0.075) * (4.85 - 0.3), 3);
+        }
+    });
+
     it('gives a split room\'s name to the larger part and its floor to both', () => {
         const s = house(loop([[0, 0], [6, 0], [6, 4], [0, 4]], 0.4));
         const id = rooms(s.doc)[0]!.id, level = s.doc.levels[0]!.id;

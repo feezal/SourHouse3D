@@ -1,7 +1,9 @@
 // Furniture and everything else from the catalogue: it hangs on the pointer as the real thing and turns its back to walls.
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {intoWater} from '../catalog/at-water.ts';
 import {underEave} from '../catalog/eaves.ts';
 import {intoRoof} from '../catalog/on-roofs.ts';
+import {sunkBy} from '../catalog/tech.ts';
 import type {ItemSize, ItemType} from '../catalog/types.ts';
 import {levelOf, newId, onLevel} from '../model/doc.ts';
 import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
@@ -53,7 +55,10 @@ export function carried(doc: HomeDoc, i: Item, to: Pt): number {
         // what hung from the ceiling does so under a lower one, too
         return Math.abs(i.elevation + i.h - was) < 0.01 ? Math.max(0, now - i.h) : i.elevation;
     }
-    if (type && (type.mount !== 'floor' || type.elevation !== undefined)) return i.elevation;
+    if (type && (type.mount !== 'floor' || (type.elevation !== undefined && !sunkBy(type)))) return i.elevation;
+    // out of the edge of a pool, or out of a tank: it stands as it would have been put down here
+    const wet = intoWater(doc, i);
+    if (wet && Math.abs(wet.elevation - i.elevation) < 0.01) return standingHeight(doc, i.levelId, to) - sunkBy(type);
     const from = standingHeight(doc, i.levelId, i), next = standingHeight(doc, i.levelId, to);
     if (from === next) return i.elevation;
     // outside at the height of the floor: put there before the ground was known
@@ -163,7 +168,7 @@ function among(
         const q = keepOn(on, {...i, rotation}, p), again = aimAt(doc, levelId, {...i, type: type!.id}, q, {...o, stay: true}) ?? aimed;
         return {p: q, rotation: again.rotation, snap: {p: q, words: ['aimed'], held: {}, guides: []}, back: false, backWallId: null};
     }
-    const on = !o.off && type?.mount === 'floor' && standsOnThings(i) && !isSeat(type) ? carrierAt(doc, levelId, p, o.skip, type.elevation === undefined ? Infinity : 1.3) : null;
+    const on = !o.off && type?.mount === 'floor' && standsOnThings(i) && !isSeat(type) && !sunkBy(type) ? carrierAt(doc, levelId, p, o.skip, type.elevation === undefined ? Infinity : 1.3) : null;
     const box = {...i, rotation: placed.rotation}, there = (q: Pt) => !on || dist(q, keepOn(on, box, q)) < 1e-3;
     if (!on || there(placed.p)) return placed;
     // walls and what stands beside it are out of reach up here: only its rim counts, and what stands on it already
@@ -296,6 +301,7 @@ export class ItemTool extends BaseTool {
         const elevation = mount === 'ceiling' ? ceiling === null ? standingHeight(doc, this.levelId, placed.p) : Math.max(0, ceiling - size.h)
             // what hangs from its top (a screen) stays under the ceiling
             : mount === 'wall' && type.hangs && level ? Math.max(0, Math.min(type.elevation ?? 0, level.height - size.h - 0.03))
+            : sunkBy(type) ? standingHeight(doc, this.levelId, placed.p) - sunkBy(type)
             : type.elevation !== undefined ? (small ? tableAt(doc, this.levelId, placed.p, skip) : null) ?? type.elevation
             : standsOnThings(size) && !isSeat(type) ? surfaceAt(doc, this.levelId, placed.p, skip) : standingHeight(doc, this.levelId, placed.p);
         const grown: Item['params'] = type.params?.some(p => p.id === 'seed') ? {seed: this.#seed} : {};
@@ -310,7 +316,9 @@ export class ItemTool extends BaseTool {
             // one that was taken in a size of its own keeps it
             const low = !o.size && underEave(doc, {...d.items[id]!});
             if (low) Object.assign(d.items[id]!, low);
+            const wet = this.free(e) ? null : intoWater(doc, d.items[id]!);
             if (lies) lay(d.items[id]!, lies);
+            else if (wet) Object.assign(d.items[id]!, wet);
             else if (through) Object.assign(d.items[id]!, through);
             else liftOnto(d, d.items[id]!);
         });

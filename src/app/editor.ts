@@ -1,17 +1,19 @@
 // The editor: the store, the settings, the tools and the actions. Views and panels get this one object.
-import {isShown} from '../catalog/fixed.ts';
+import {isLineShown, isShown} from '../catalog/fixed.ts';
+import {techCategory} from '../catalog/groups.ts';
 import {itemType} from '../catalog/index.ts';
+import {CATEGORIES, categoryOf, hiddenLines, type TechCategory} from '../catalog/tech.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {HouseBuilder} from '../build/house.ts';
 import type {HouseModel} from '../build/types.ts';
 import {pointInPolygon} from '../geom/vec.ts';
-import {t} from '../i18n/index.ts';
+import {t, tx} from '../i18n/index.ts';
 import {emptyHome} from '../model/doc.ts';
 import {levelIdOf} from '../model/commands/edit.ts';
-import {isBuilt} from '../model/lock.ts';
+import {LOCKS, type Lock, isBuilt} from '../model/lock.ts';
 import '../model/strings.ts';
 import {Store} from '../model/store.ts';
-import type {EntityRef, Id, Item, Pt} from '../model/types.ts';
+import type {EntityRef, HomeDoc, Id, Item, Line, Pt} from '../model/types.ts';
 import type {Hud, PlanPointer, Tool} from '../tools/types.ts';
 import type {Mouse3dSettings, Push} from './mouse3d.ts';
 
@@ -26,6 +28,12 @@ export interface Settings {
     showRoof: boolean | 'sheer';
     showCeilings: boolean;
     showFurniture: boolean;
+    /** the categories of building services whose pipes and cables are shown: nobody wants to see them all the time */
+    shownLines: readonly TechCategory[];
+    /** the categories whose devices are hidden */
+    hiddenTech: readonly TechCategory[];
+    /** the flow view: this category stands out and everything else pales */
+    flow: 'off' | TechCategory;
     showGrid: boolean;
     /** plan exports show the whole plot, not only the house */
     exportGarden: boolean;
@@ -43,18 +51,20 @@ export interface Settings {
     /** 3D camera */
     camera: 'orbit' | 'walk';
     quality: 'low' | 'medium' | 'high';
-    /** the building is out of the way of pointer and keys, only what stands in it can be taken (model/lock.ts) */
-    locked: boolean;
+    /** What pointer and keys leave alone (model/lock.ts). As long as nobody has chosen, it goes by the device (`followDevice`). What holds just now is `Editor.lock`. */
+    lock: Lock;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-    layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true,
-    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high', locked: false,
+    layout: 'split', theme: 'auto', levels: 'current', wallView: 'auto', showRoof: true, showCeilings: false, showFurniture: true, shownLines: [], hiddenTech: [], flow: 'off',
+    showGrid: true, exportGarden: true, exportPictures: true, showFloors: true, showDimensions: true, snap: true, gridSize: 0.05, time: 14, day: 172, camera: 'orbit', quality: 'high', lock: 'off',
 };
 
 /** what the 3D view changes by itself to show what one works on */
 const FOLLOWING = ['levels', 'showRoof'] as const;
-export type KeptSettings = Partial<Settings>;
+export type KeptSettings = Partial<Settings> & {/** how versions before the three steps kept the lock */ locked?: boolean};
+/** That everything is locked is explained to one who taps again and again, but not each time. Milliseconds. */
+const EXPLAIN = 30_000;
 
 /** Something the user can do: a toolbar button, a menu entry, a shortcut, a line in the command palette. */
 export interface Action {
@@ -67,6 +77,8 @@ export interface Action {
     /** i18n key of other words one would search for */
     words?: string;
     group: 'file' | 'edit' | 'view' | 'tool' | 'level' | 'object' | 'help';
+    /** Does it change the house? Where everything is locked it then says so instead. Left out: those of the groups 'edit' and 'object' do. */
+    changes?: boolean;
     enabled?(): boolean;
     checked?(): boolean;
     /** `at`: the place that was meant, when it is run from a menu opened there */
@@ -79,6 +91,12 @@ export type EditorEvent = 'settings' | 'tool' | 'overlay' | 'model' | 'actions' 
 
 export interface Toast { text: string; kind: 'info' | 'success' | 'error'; action?: Offer; /** a second way out */ other?: Offer }
 export interface Offer { label: string; run(): void }
+
+/** Is there nothing in it? */
+const isBare = (d: HomeDoc): boolean => {
+    for (const all of [d.walls, d.items, d.roofs, d.zones, d.stairs, d.barriers, d.lines, d.underlays]) for (const _ in all) return false;
+    return true;
+};
 
 export class Editor {
     readonly store: Store;
@@ -151,8 +169,14 @@ export class Editor {
     constructor(store: Store = new Store(emptyHome()), settings: Partial<Settings> = {}) {
         this.store = store;
         this.#settings = {...DEFAULT_SETTINGS, ...settings};
+        this.#bare = isBare(store.doc);
         store.subscribe(e => {
-            if (e === 'doc') this.emit('model');
+            if (e === 'doc') {
+                this.#lookForHouse();
+                this.emit('model');
+            }
+            // whatever selects something by itself: where everything is locked nothing is in hand
+            if (e === 'selection' && this.lock === 'all' && store.selection.length) return store.select([]);
             // picking a storey says that one wants to see it; storeys that come and go during a drag, or on another device, say nothing
             if (e === 'level' && !store.busy && !store.following) this.lookInto();
             if (e === 'selection' && !store.following) this.#follow(this.#shownBySelection());
@@ -176,7 +200,9 @@ export class Editor {
     /** Another house has been opened: it is seen from outside with its roof, however the last one, or this one last time, was looked at. An empty lawn shows the storey one will draw on. */
     arrive(): void {
         const {walls, items, roofs, zones} = this.store.doc;
+        if (this.#drawn) this.#relock(() => (this.#drawn = false));
         this.showWhole();
+        if (this.#settings.flow !== 'off') this.#apply({flow: 'off'});
         if ([walls, items, roofs, zones].every(x => !Object.keys(x).length)) this.#apply({levels: 'current'});
     }
     /** Lifts the storeys apart, or puts them together again as they were before. */
@@ -209,39 +235,142 @@ export class Editor {
         return roof && roof.levelId !== levelId ? 'house' : undefined;
     }
 
-    /** The selected pieces: they are seen whatever is switched off. */
+    /** The selected pieces and lines: they are seen whatever is switched off. */
     get inHand(): ReadonlySet<Id> {
-        return new Set(this.store.selection.flatMap(r => (r.kind === 'item' ? [r.id] : [])));
+        return new Set(this.store.selection.flatMap(r => (r.kind === 'item' || r.kind === 'line' ? [r.id] : [])));
     }
-    /** Is a piece there to be seen and taken, or is it switched off with the furniture? */
+    /** The categories whose devices are not to be seen just now: the hidden ones, but never the one whose flow is looked at. */
+    get techAway(): readonly TechCategory[] {
+        const {hiddenTech, flow} = this.#settings;
+        return hiddenTech.some(c => c === flow) ? hiddenTech.filter(c => c !== flow) : hiddenTech;
+    }
+    /** The same for pipes and cables. */
+    get linesAway(): readonly TechCategory[] {
+        return hiddenLines(this.#settings).filter(id => id !== this.#settings.flow);
+    }
+    /** A line of a category is about to be drawn or put down: all of them are shown, one draws and snaps to what one sees. null: a medium of a newer version, always shown. */
+    showTech(category: TechCategory | null): void {
+        const {shownLines} = this.#settings;
+        if (category && !shownLines.includes(category)) this.set({shownLines: [...shownLines, category]});
+    }
+    /** A device of a category is taken in hand. */
+    showDevices(category: TechCategory | null): void {
+        if (!category || !this.#settings.hiddenTech.includes(category)) return;
+        this.set({hiddenTech: this.#settings.hiddenTech.filter(c => c !== category)});
+        this.notify(t('model.tech.back', {name: tx(CATEGORIES.find(c => c.id === category)!.name)}));
+    }
+    showsLine(l: Pick<Line, 'id' | 'medium'>): boolean {
+        return isLineShown(l, this.linesAway, this.inHand);
+    }
+    /** Is a piece there to be seen and taken, or is it switched off with the furniture or with its category? */
     shows(i: Pick<Item, 'id' | 'type'>): boolean {
-        return this.#settings.showFurniture || isShown(i, false, this.inHand);
+        const {showFurniture} = this.#settings, away = this.techAway;
+        return (showFurniture && !away.length) || isShown(i, showFurniture, this.inHand, away);
     }
-    /** Pieces are taken in hand: nobody puts down what then vanishes. */
-    welcome(pieces: readonly Pick<Item, 'id' | 'type'>[]): void {
+    /** Pieces and lines are taken in hand: nobody puts down what then vanishes. */
+    welcome(pieces: readonly Pick<Item, 'id' | 'type'>[], lines: readonly Pick<Line, 'medium'>[] = []): void {
+        if (this.#settings.hiddenTech.length) for (const c of new Set(pieces.map(i => techCategory(i.type)))) this.showDevices(c);
+        for (const c of new Set(lines.map(l => categoryOf(l.medium)))) this.showTech(c);
         if (this.#settings.showFurniture || pieces.every(i => isShown(i, false))) return;
         this.set({showFurniture: true});
         this.notify(t('model.furniture.back'));
     }
 
+    #wallInHand: Id | null = null;
+    /** The wall a tool works on, which stays up in the 3D view however the others give way. */
+    get wallInHand(): Id | null {
+        return this.#wallInHand;
+    }
+    /** For a tool that lays something on a wall: that one stays up until another one, or null, is named. Another tool lets go of it. */
+    holdWall(id: Id | null): void {
+        if (id === this.#wallInHand) return;
+        this.#wallInHand = id;
+        this.emit('overlay');
+    }
+
+    /** nothing has been drawn or put there yet */
+    #bare: boolean;
+    /** The house was begun by hand on the empty lawn, and is still being drawn: nobody is shut out of it after the first wall. Ends with the next house, the next start, and when the lock is set. */
+    #drawn = false;
+    #lookForHouse(): void {
+        const bare = isBare(this.store.doc);
+        if (bare === this.#bare) return;
+        this.#relock(() => {
+            this.#bare = bare;
+            this.#drawn = !bare && !!this.#tool && !this.#tool.looks;
+        });
+    }
+    /** What is locked now. On an empty lawn there is nothing to lock. */
+    get lock(): Lock {
+        return this.#bare || this.#drawn ? 'off' : this.#settings.lock;
+    }
     get locked(): boolean {
-        return this.#settings.locked;
+        return this.lock !== 'off';
     }
-    /** The one question of the views and of whatever takes things by hand: does it belong to the locked building? Tools that draw, and the brush, are taken on purpose and meet everything. */
+    /** Is there anything to lock? */
+    get lockable(): boolean {
+        return !this.#bare;
+    }
+    /** The one question of the views and of whatever takes things by hand: is it locked? Tools that draw, and the brush, are taken on purpose and meet everything. */
     held(r: EntityRef | null | undefined): boolean {
-        return !!r && this.locked && (this.#tool?.id ?? 'select') === 'select' && isBuilt(this.store.doc, r);
+        const {lock} = this;
+        return !!r && lock !== 'off' && (this.#tool?.id ?? 'select') === 'select' && (lock === 'all' || isBuilt(this.store.doc, r));
     }
-    setLocked(on: boolean): void {
-        if (on === this.locked) return;
-        if (on) {
-            // no half-drawn wall stays in the hand, and nothing built is left lit or with handles
-            if (this.#tool?.builds || (this.#tool?.id === 'select' && this.store.busy)) this.setTool('select');
-            const {doc, selection} = this.store, free = selection.filter(r => !isBuilt(doc, r));
+    /** By the person: from now on it stays as it is on this device. */
+    setLock(to: Lock): void {
+        const was = this.lock;
+        this.#chosen.add('lock');
+        this.#relock(() => {
+            this.#drawn = false;
+            this.#settings = {...this.#settings, lock: to};
+        });
+        // what is kept may have changed although nothing is to be seen of it
+        if (this.lock === was) this.emit('settings');
+        else this.notify(t(to === 'off' ? `lock.undone.${was}` : `lock.done.${to}`));
+    }
+    /**
+     * A phone is for looking and is easily touched by mistake: as long as nobody has chosen, everything is locked there and nothing elsewhere.
+     * A window that becomes one while somebody works in it is left alone until the next start.
+     */
+    followDevice(phone: boolean): void {
+        const working = this.#followed && (this.store.canUndo || this.store.busy || this.store.selection.length > 0 || (!!this.#tool && !this.#tool.looks && !this.#bare));
+        this.#followed = true;
+        if (this.#chosen.has('lock') || (phone && working)) return;
+        this.#relock(() => (this.#settings = {...this.#settings, lock: phone ? 'all' : 'off'}));
+    }
+    /** the device has been looked at once; what can be undone then is from the last time */
+    #followed = false;
+    #relock(change: () => void): void {
+        const was = this.lock;
+        change();
+        const now = this.lock;
+        if (now === was) return;
+        if (now !== 'off') {
+            // no half-drawn wall stays in the hand, and nothing locked is left lit or with handles
+            if (now === 'all' ? !this.#tool?.looks || this.#tool.id === 'select' : this.#tool?.builds || (this.#tool?.id === 'select' && this.store.busy)) this.setTool('select');
+            const {doc, selection} = this.store, free = now === 'all' ? [] : selection.filter(r => !isBuilt(doc, r));
             if (free.length !== selection.length) this.store.select(free);
             this.store.setHover(null);
         }
-        this.#apply({locked: on});
-        this.notify(t(on ? 'lock.done' : 'lock.undone'));
+        this.emit('settings');
+    }
+    /** Where everything is locked: says so and offers to unlock; `then` is done when that is taken. */
+    refuse(then?: () => void): void {
+        this.#explained = Date.now();
+        this.notify(t('lock.refused.all'), 'info', {label: t('lock.open'), run: () => {
+            this.setLock('off');
+            then?.();
+        }});
+    }
+    #explained = -Infinity;
+    /** A click met nothing but what is locked: the lock shows that it is the reason, and in words now and then. */
+    knock(): void {
+        this.emit('held');
+        if (this.lock === 'all' && Date.now() - this.#explained > EXPLAIN) this.refuse();
+    }
+    /** Would this command be refused where everything is locked? */
+    changes(a: Pick<Action, 'group' | 'changes'>): boolean {
+        return a.changes ?? (a.group === 'edit' || a.group === 'object');
     }
 
     subscribe(fn: (e: EditorEvent) => void): () => void {
@@ -268,21 +397,36 @@ export class Editor {
     get keep(): KeptSettings {
         const kept: KeptSettings = {...this.#settings};
         for (const k of FOLLOWING) delete kept[k];
-        // nobody wakes up in a room
+        // what nobody has chosen may be different tomorrow, on a phone for one
+        if (!this.#chosen.has('lock')) delete kept.lock;
+        // nobody wakes up in a room, or in a house that is pale
         delete kept.camera;
+        delete kept.flow;
         return kept;
     }
     /** Takes `keep` back, from whichever version of the program. */
     restore(kept: KeptSettings): void {
-        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'camera' && !(FOLLOWING as readonly string[]).includes(k));
-        if (known.length) this.set(Object.fromEntries(known));
+        // older versions stored "not locked" for everybody: that was no choice
+        const lock = LOCKS.find(x => x === kept.lock) ?? (kept.locked === true ? 'building' : null);
+        if (lock) {
+            this.#chosen.add('lock');
+            this.#relock(() => (this.#settings = {...this.#settings, lock}));
+        }
+        const known = Object.entries(kept).filter(([k]) => k in DEFAULT_SETTINGS && k !== 'lock' && k !== 'camera' && k !== 'flow' && !(FOLLOWING as readonly string[]).includes(k));
+        if (!known.length) return;
+        const {hiddenTech, shownLines, ...rest} = Object.fromEntries(known) as Partial<Settings>;
+        const valid = (list: unknown): TechCategory[] => CATEGORIES.map(c => c.id).filter(id => Array.isArray(list) && list.includes(id));
+        this.set({...rest, hiddenTech: valid(hiddenTech), shownLines: valid(shownLines)});
     }
     /** By the user, or in the user's name. */
-    set(patch: Partial<Settings>): void {
+    set(patch: Partial<Omit<Settings, 'lock'>>): void {
         if ('quality' in patch) this.eased = false;
         if (patch.levels === 'exploded' && this.#settings.levels !== 'exploded') this.#together = {levels: this.#settings.levels, chosen: this.#chosen.has('levels')};
         for (const k of FOLLOWING) if (k in patch) this.#chosen.add(k);
+        const before = this.#settings.flow;
         this.#apply(patch);
+        // who looks at what flows clicks on taps, and does not want to build a wall there
+        if (before === 'off' && this.#settings.flow !== 'off' && this.#tool?.builds && this.#tool.id !== 'line') this.setTool('select');
     }
     #apply(patch: Partial<Settings>): void {
         this.#settings = {...this.#settings, ...patch};
@@ -298,10 +442,13 @@ export class Editor {
     setTool(id: string, options?: unknown): void {
         const next = this.tools.get(id);
         if (!next) return;
+        // on purpose or not, that is hard to tell where nothing is to be changed at all: it is asked
+        if (this.lock === 'all' && !next.looks) return this.refuse(() => this.setTool(id, options));
         // who takes a tool for walls wants to build: that is no slip
-        if (next.builds) this.setLocked(false);
+        if (next.builds && this.lock === 'building') this.setLock('off');
         this.#asked = null;
         this.#tool?.deactivate?.();
+        this.#wallInHand = null;
         this.#tool = next;
         // the light on what the last tool pointed at would stay on: most tools never touch it
         this.store.setHover(null);
@@ -338,7 +485,11 @@ export class Editor {
     /** Esc. */
     cancel(): void {
         if (this.#asked) this.#asked = null;
-        else if (!this.#tool?.cancel?.() && this.#tool?.id !== 'select') this.setTool('select');
+        else if (!this.#tool?.cancel?.()) {
+            if (this.#tool && this.#tool.id !== 'select') this.setTool('select');
+            // nothing was in the hand
+            else if (this.#settings.flow !== 'off') this.set({flow: 'off'});
+        }
         this.emit('overlay');
     }
 
@@ -348,7 +499,9 @@ export class Editor {
     }
     run(id: string, at?: PlanPointer): void {
         const a = this.actions.get(id);
-        if (a && (a.enabled?.() ?? true)) void a.run(at);
+        if (!a || !(a.enabled?.() ?? true)) return;
+        if (this.lock === 'all' && this.changes(a)) return this.refuse();
+        void a.run(at);
     }
 
     notify(text: string, kind: Toast['kind'] = 'info', action?: Offer, other?: Offer): void {

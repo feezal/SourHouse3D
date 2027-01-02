@@ -7,6 +7,7 @@ import type {Part} from '../src/build/types.ts';
 import {MOST_WINDOWS} from '../src/geom/dormer-windows.ts';
 import {onRoof} from '../src/geom/on-roof.ts';
 import {openingDefaults} from '../src/geom/openings.ts';
+import {SLIDE_LEAVES, SLIDE_RUNS} from '../src/geom/sliding.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS} from '../src/geom/outside.ts';
 import {dormerDefaults, roofPreset, roofWindowDefaults, type RoofKind} from '../src/geom/roof.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
@@ -17,7 +18,7 @@ import {readHome} from '../src/io/validate.ts';
 import {allMaterials} from '../src/materials/index.ts';
 import * as c from '../src/model/commands/index.ts';
 import {demoHome} from '../src/model/demo.ts';
-import {COLLECTION, dormerWindows, emptyHome, newId, windowRef} from '../src/model/doc.ts';
+import {idFor, COLLECTION, dormerWindows, emptyHome, newId, windowRef} from '../src/model/doc.ts';
 import {Store} from '../src/model/store.ts';
 import type {Barrier, Dormer, EntityKind, EntityRef, Finish, HomeDoc, Id, OpeningType, Pt, Roof, ZoneKind} from '../src/model/types.ts';
 import {rng, type Rng} from './rng.ts';
@@ -183,11 +184,12 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
     recipe('opening', (d, x) => {
         const w = pick(d, x, ['wall']);
         if (!w) return;
-        const type = x.one<OpeningType>(['door', 'door-double', 'door-sliding', 'door-front', 'door-glass', 'door-garage', 'terrace', 'terrace-sliding', 'window', 'window-fixed', 'window-round', 'passage']);
+        const type = x.one<OpeningType>(['door', 'door-double', 'door-sliding', 'door-front', 'door-glass', 'door-garage', 'terrace', 'terrace-sliding', 'window', 'window-fixed', 'window-round', 'window-blocks', 'passage']);
         const id = newId('opening'), L = c.axisLength(d.walls[w.id]!);
         d.openings[id] = {
             id, wallId: w.id, ...openingDefaults(type), pos: r4(x.r() * L), flipHinge: x.yes(), flipSide: x.yes(), open: r4(x.r()),
-            ...(x.yes(0.3) ? {shutter: {kind: x.one(['roller', 'venetian', 'awning'] as const), closed: r4(x.r())}} : {}), ...(x.yes(0.2) ? {panes: [1 + x.int(3), 1 + x.int(3)]} : {}),
+            ...(x.yes(0.3) ? {shutter: {kind: x.one(['roller', 'venetian', 'awning', 'hinged'] as const), closed: r4(x.r())}} : {}), ...(x.yes(0.2) ? {panes: [1 + x.int(3), 1 + x.int(3)]} : {}),
+            ...(type === 'door-sliding' && x.yes(0.7) ? {sashes: 1 + x.int(3), slide: {run: x.one(SLIDE_RUNS), leaf: x.one(SLIDE_LEAVES), telescope: x.yes()}} : {}),
         };
     }),
     recipe('stair', (d, x, l) => {
@@ -226,6 +228,11 @@ export const STEPS: ReadonlyMap<string, (s: Store, x: Dice) => void> = new Map([
     recipe('dimension', (d, x, l) => {
         const id = newId('dimension');
         d.dimensions[id] = {id, levelId: l, a: x.pt(), b: x.pt(), offset: x.num(-1, 1)};
+    }),
+    recipe('line', (d, x, l) => {
+        const id = idFor('line'), end = () => { const i = pick(d, x, ['item']); return i && x.yes() ? {item: i.id} : undefined; }, from = end(), to = end();
+        const [medium, kind] = x.one([['water', 'pipe'], ['garden', 'hose'], ['garden', 'drip'], ['data', 'radio'], ['power', 'cable']] as const);
+        d.lines[id] = {id, levelId: l, medium, kind, diameter: x.one([0, 0.01, 0.026]), points: Array.from({length: 2 + x.int(4)}, () => ({...x.pt(), z: x.num(-1, 3)})), ...(from ? {from} : {}), ...(to ? {to} : {})};
     }),
     recipe('paint', (d, x) => {
         const r = pick(d, x, ['wall', 'room', 'roof', 'stair', 'item', 'zone', 'barrier']);
@@ -287,7 +294,7 @@ export const STARTS: readonly Start[] = ['empty', 'demo', 'block', 'turned'];
 export function openStore(doc: HomeDoc): Store {
     const s = new Store(emptyHome());
     // as in app/boot.ts
-    for (const r of [reconcileRooms, c.holdKnees, followRoofs, c.followSlopes]) s.addReconciler(r);
+    for (const r of [reconcileRooms, c.holdKnees, followRoofs, c.followSlopes, c.followThings, c.followWalls]) s.addReconciler(r);
     s.load(doc);
     return s;
 }

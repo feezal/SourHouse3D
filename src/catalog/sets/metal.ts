@@ -239,7 +239,7 @@ export function metalTypes(more: readonly Look[] = []): ItemType[] {
     });
     const own = made(OWN)[0]!, usual = made(first)[0]!;
     const cabinet: ItemType = {
-        id: 'metal-modular', name: {de: 'Metallmöbel', en: 'Metal furniture'}, category: 'storage',
+        id: 'metal-modular', kinds: true, name: {de: 'Metallmöbel', en: 'Metal furniture'}, category: 'storage',
         keywords: ['metall', 'stahl', 'blech', 'metal', 'steel', 'sideboard', 'lowboard', 'highboard', 'regal', 'shelf', 'raumteiler', 'room divider', 'nachttisch', 'nachtkästchen', 'bedside', 'tv', 'bank', 'bench',
             'rollcontainer', 'container', 'schrank', 'kommode', 'cabinet', 'aktenschrank', 'stufen', 'steps', 'baukasten', 'modul'],
         size: own.size, ...(more.length ? {fresh: {size: usual.size, params: usual.params}} : {}), sizes: looks.flatMap(made),

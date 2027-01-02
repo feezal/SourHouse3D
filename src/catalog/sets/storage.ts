@@ -7,6 +7,8 @@ import {
     BLACK, BOOKS, DECO, GLASS, FRONT, FRONT_STYLES, OAK, WHITE, board, books, carcass, choice, doors, drawers, flag, front, handleParam, inset, random, shares, slots, split,
 } from '../kit/cabinet.ts';
 import type {FrontOpts, FrontStyle, HandleKind, Span} from '../kit/cabinet.ts';
+import {CLOTHES, HANGERS, WEAR, dressHooks, fillOn, hookSymbol} from '../kit/clothes.ts';
+import type {Choice, Fill, Wardrobe, Wear} from '../kit/clothes.ts';
 import {fabricBox} from './modular.ts';
 
 type Params = Record<string, number | string | boolean>;
@@ -241,7 +243,7 @@ const cellarRack: ItemType = {
 
 /* ---------- hall ---------- */
 
-const shoes = (m: Model, x: number, y: number, z: number, id: string, s = 1): void => {
+export const shoes = (m: Model, x: number, y: number, z: number, id: string, s = 1): void => {
     // a pair, toes to the front: a sole and an upper drawn in towards the ankle
     for (const q of [-0.052, 0.052]) {
         m.slot('sole').slab([x + q * s, y, z], [0.09 * s, 0.018, 0.27 * s], {corner: 0.04 * s, r: 0});
@@ -281,41 +283,45 @@ const shoeCabinet: ItemType = {
     },
     symbol: size => plan(size, size.w > 0.9 ? 2 : 1),
 };
-/** A coat on a hook: shoulders, a body hanging in folds. */
-function coat(m: Model, id: string, at: V3, w: number, l: number): void {
-    m.slot(id, {doubleSided: true}).surface(18, 8, (u, v) => {
-        const a = u * 2 * Math.PI, y = 1 - v, wide = w / 2 * (0.24 + 0.76 * Math.min(1, Math.pow(y * 4, 0.6))) * (1 + 0.1 * y), deep = 0.03 + 0.05 * Math.min(1, y * 3);
-        return [at[0] + wide * Math.cos(a), at[1] - l * y, at[2] + deep * Math.sin(a) + 0.012 * y * Math.sin(a * 5)];
-    });
-}
-const hooks = (m: Model, x: Span, y: number, z: number, n: number) => split(x, n).map(q => {
+/** Hooks along `x` on a panel whose face is at `z`; returns where things hang on them. */
+export const hooks = (m: Model, x: Span, y: number, z: number, n: number): V3[] => split(x, n).map(q => {
     const c = (q[0] + q[1]) / 2;
-    m.slot('metal').tube(roundPath([[c, y + 0.03, z], [c, y - 0.02, z + 0.012], [c, y - 0.03, z + 0.045], [c, y + 0.005, z + 0.055]], 0.015), 0.005);
-    return c;
+    // a long row has its bends in fewer steps: what hangs on it costs more than it did
+    m.slot('metal').tube(roundPath([[c, y + 0.03, z], [c, y - 0.02, z + 0.012], [c, y - 0.03, z + 0.045], [c, y + 0.005, z + 0.055]], 0.015, n > 8 ? 3 : 5), 0.005);
+    return [c, y - 0.024, z + 0.04];
 });
+/** how far behind such a hook its panel is, and how far from the panel a coat on it comes: no further than the coats before these did */
+const HOOKED = {back: 0.04, depth: 0.17};
+const WORN: Wardrobe = {hanger: 'hanger', wire: 'metal'};
+/** what hangs there, by the switch the piece always had and the choices beside it */
+const worn = (p: Params, seed: number, within?: Span): Choice => ({fill: p.coats ? p.fill as Fill : 'none', wear: p.wear as Wear, seed, ...(within ? {within} : {})});
+const bare = (p: Params): string[] => (p.coats ? [] : ['fill', 'wear']);
+const rackHooks = ({w}: ItemSize): number => Math.max(2, Math.round(w / 0.16));
 const coatRack: ItemType = {
     category: 'storage', mount: 'wall', snapBack: true, id: 'coat-rack', name: {de: 'Wandgarderobe', en: 'Wall coat rack'}, keywords: ['flur', 'diele', 'garderobe', 'haken', 'kleiderhaken', 'hooks'], size: {w: 0.9, d: 0.27, h: 0.3}, min: {w: 0.3, d: 0.1, h: 0.1}, max: {w: 2, d: 0.4, h: 1.6}, elevation: 1.6,
-    params: [flag('coats', 'Mit Jacken', 'With coats', true), flag('shelf', 'Hutablage', 'Hat shelf', true)], slots: slots('top', {metal: BLACK}, ...DECO),
-    build({w, d, h}, p) {
-        const m = new Model(), panel = 0.02, n = Math.max(2, Math.round(w / 0.16)), y = p.shelf ? h - 0.09 : h - 0.05;
+    params: [flag('coats', 'Mit Jacken', 'With coats', true), flag('shelf', 'Hutablage', 'Hat shelf', true), fillOn('full'), WEAR], silent: bare, slots: [...slots('top', {metal: BLACK}), HANGERS, ...CLOTHES],
+    build(size, p) {
+        const {w, d, h} = size, m = new Model(), panel = 0.02, y = p.shelf ? h - 0.09 : h - 0.05;
         for (const q of split([0, h], Math.max(1, Math.round(h / 0.1)), 0.004)) board(m.slot('top'), [-w / 2, w / 2], q, [-d / 2, -d / 2 + panel], 0.0015);
-        const cs = hooks(m, inset([-w / 2, w / 2], 0.05), y, -d / 2 + panel, n);
+        const at = hooks(m, inset([-w / 2, w / 2], 0.05), y, -d / 2 + panel, rackHooks(size));
         if (p.shelf) for (const q of split([-d / 2 + panel, d / 2], 4, 0.014)) board(m.slot('top'), [-w / 2, w / 2], [h - 0.02, h], q, 0.0015);
         else board(m.slot('metal'), [-0.03, 0.03], [h - 0.02, h - 0.012], [-d / 2 + panel, d / 2]);
         // coats hang down below the panel
-        if (p.coats) for (const [i, c] of cs.entries()) if (i % 3 !== 2 && i < 7) coat(m, DECO[i % 3]!, [c, y + 0.005, -d / 2 + panel + 0.08], 0.36, 0.7 + (i % 2) * 0.2);
+        dressHooks(m, WORN, at, {...worn(p, 3), ...HOOKED, drop: 1.16});
         return m.parts();
     },
-    symbol: ({w, d}) => {
-        const s = new Plan().body(rectPath(0, 0, w, d));
-        for (const q of split(inset([-w / 2, w / 2], 0.05), Math.max(2, Math.round(w / 0.16)))) s.line(linePath([(q[0] + q[1]) / 2, -d / 2], [(q[0] + q[1]) / 2, -d / 2 + 0.08]));
+    symbol: (size, p) => {
+        const {w, d} = size, s = new Plan().body(rectPath(0, 0, w, d)), xs = split(inset([-w / 2, w / 2], 0.05), rackHooks(size)).map(q => (q[0] + q[1]) / 2);
+        s.paths.push(...hookSymbol(xs, -d / 2 + 0.02, {...worn(p, 3), depth: HOOKED.depth}));
+        for (const x of xs) s.line(linePath([x, -d / 2], [x, -d / 2 + 0.08]));
         return s.paths;
     },
 };
 const coatStand: ItemType = {
-    ...floor, snapBack: false, id: 'coat-stand', name: {de: 'Garderobenständer', en: 'Coat stand'}, keywords: ['flur', 'diele', 'garderobe', 'kleiderständer', 'coat'], size: {w: 0.5, d: 0.5, h: 1.75}, min: {w: 0.3, d: 0.3, h: 1.3}, max: {w: 0.8, d: 0.8, h: 2}, params: [flag('coats', 'Mit Jacken', 'With coats')], slots: slots({top: wood('beech')}, ...DECO),
+    ...floor, snapBack: false, id: 'coat-stand', name: {de: 'Garderobenständer', en: 'Coat stand'}, keywords: ['flur', 'diele', 'garderobe', 'kleiderständer', 'coat'], size: {w: 0.5, d: 0.5, h: 1.75}, min: {w: 0.3, d: 0.3, h: 1.3}, max: {w: 0.8, d: 0.8, h: 2},
+    params: [flag('coats', 'Mit Jacken', 'With coats'), fillOn('few'), WEAR], silent: bare, slots: [...slots({top: wood('beech')}, {metal: BLACK}), HANGERS, ...CLOTHES],
     build({w, d, h}, p) {
-        const m = new Model(), s = m.slot('top');
+        const m = new Model(), s = m.slot('top'), r = Math.min(w, d) / 2;
         s.cylinder([0, 0.1, 0], 0.02, h - 0.1, {top: 0.016});
         for (let i = 0; i < 4; i++) {
             const a = i * Math.PI / 2, [c, q] = [Math.cos(a) * w / 2, Math.sin(a) * d / 2];
@@ -325,16 +331,19 @@ const coatStand: ItemType = {
                 s.tube([[0, y, 0], [e, y + 0.075, f]], 0.009).sphere([e, y + 0.065, f], 0.013, {seg: 10});
             }
         }
-        if (p.coats) for (const i of [0, 1]) coat(m, DECO[i]!, [(i ? -1 : 1) * w * 0.17, h - 0.1, 0], 0.34, 0.95);
+        // each on an arm of its own, its back to the post: two of them opposite each other, four all round
+        const arms = p.fill === 'full' ? [1, 0, 3, 2] : [1, 3], out = r * 0.4 - 0.012;
+        arms.forEach((arm, i) => m.group({turn: arm * 90 - 90}, () => dressHooks(m, WORN, [[0, h - 0.1, out]], {...worn(p, 5 + i), fill: p.coats ? 'full' : 'none', back: out - 0.024, depth: Math.min(0.17, r - 0.03), width: Math.min(0.4, r * 1.5), drop: h - 0.45})));
         return m.parts();
     },
     symbol: ({w, d}) => new Plan().body(ellipsePath(0, 0, w / 2, d / 2)).line(linePath([-w / 2, 0], [w / 2, 0]), linePath([0, -d / 2], [0, d / 2])).paths,
 };
+const unitHooks = ({w}: ItemSize): number => Math.max(3, Math.round(w / 0.18));
 const hallBench: ItemType = {
     ...floor, id: 'hall-unit', name: {de: 'Garderobe mit Sitzbank', en: 'Hall stand with bench'}, keywords: ['flur', 'diele', 'garderobe', 'bank', 'schuhe', 'hall'], size: {w: 1, d: 0.38, h: 1.95}, min: {w: 0.6, d: 0.3, h: 1.6}, max: {w: 1.8, d: 0.5, h: 2.3},
-    params: [flag('coats', 'Mit Jacken', 'With coats', true)], slots: [...slots({body: OAK}, {front: WHITE}, {metal: BLACK}), slot('cushion', 'Sitzpolster', 'Seat pad', {material: 'fabric', color: '#7b8a83'}), ...slots(...DECO)],
-    build({w, d, h}, p) {
-        const m = new Model(), seat = 0.45, x: Span = [-w / 2, w / 2], zb = -d / 2;
+    params: [flag('coats', 'Mit Jacken', 'With coats', true), fillOn('few'), WEAR], silent: bare, slots: [...slots({body: OAK}, {front: WHITE}, {metal: BLACK}), slot('cushion', 'Sitzpolster', 'Seat pad', {material: 'fabric', color: '#7b8a83'}), HANGERS, ...CLOTHES],
+    build(size, p) {
+        const {w, d, h} = size, m = new Model(), seat = 0.45, x: Span = [-w / 2, w / 2], zb = -d / 2;
         const inner = carcass(m, 'body', x, [0.04, seat], [zb, d / 2], {t: 0.022, r: 0.0015});
         board(m.slot('body'), inset(x, 0.03), [0, 0.04], [zb + 0.02, d / 2 - 0.05]);
         const cells = split(inner.x, w > 0.8 ? 2 : 1), parts = shares(inner.y, [2, 1]);
@@ -346,11 +355,14 @@ const hallBench: ItemType = {
         m.slot('cushion').cushion([0, seat, 0.012], [w - 0.02, 0.045, d - 0.05], {r: 0.015, crown: 0.008});
         for (const q of split([seat, h - 0.02], 11, 0.006)) board(m.slot('body'), x, q, [zb, zb + 0.018]);
         board(m.slot('body'), x, [h - 0.02, h], [zb, zb + Math.min(0.3, d * 0.75)], 0.002);
-        const cs = hooks(m, inset(x, 0.06), h - 0.22, zb + 0.018, Math.max(3, Math.round(w / 0.18)));
-        if (p.coats) for (const [i, c] of cs.entries()) if (i % 2 === 0 && i < 6 && Math.abs(c) + 0.19 < w / 2) coat(m, DECO[(i / 2) % 3]!, [c, h - 0.215, zb + 0.105], 0.34, 0.72 + (i % 4) * 0.08);
+        // they end above the seat
+        dressHooks(m, WORN, hooks(m, inset(x, 0.06), h - 0.22, zb + 0.018, unitHooks(size)), {...worn(p, 4, x), ...HOOKED, drop: h - 0.245 - seat - 0.07});
         return m.parts();
     },
-    symbol: size => plan(size, size.w > 0.8 ? 2 : 1, 0),
+    symbol: (size, p) => [
+        ...plan(size, size.w > 0.8 ? 2 : 1, 0),
+        ...hookSymbol(split(inset([-size.w / 2, size.w / 2], 0.06), unitHooks(size)).map(q => (q[0] + q[1]) / 2), -size.d / 2 + 0.018, {...worn(p, 4, [-size.w / 2, size.w / 2]), depth: HOOKED.depth}),
+    ],
 };
 
 /* ---------- office, boxes ---------- */

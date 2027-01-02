@@ -1,6 +1,6 @@
 // A door becomes a window and back: the place and the width stay, what the other kind does not have goes.
-import {openingDefaults, openingSpecs} from '../../geom/openings.ts';
-import type {HomeDoc, Id, OpeningType} from '../types.ts';
+import {openingDefaults, openingSpecs, sashRangeOf} from '../../geom/openings.ts';
+import type {HomeDoc, Id, Opening, OpeningType, Slide} from '../types.ts';
 
 export function setOpeningType(d: HomeDoc, id: Id, type: OpeningType): void {
     const o = d.openings[id];
@@ -18,11 +18,25 @@ export function setOpeningType(d: HomeDoc, id: Id, type: OpeningType): void {
         delete o.sashes;
         delete o.open;
     }
-    if (!to.boards) delete o.boards;
-    else if (!was.boards) o.boards = true;
+    if (!to.boards || to.bare) delete o.boards;
+    else if (!was.boards || was.bare) o.boards = true;
     if (!to.shutter) delete o.shutter;
-    if (to.kind !== 'window') {
-        delete o.panes;
-        delete o.shaft;
-    }
+    if (type !== 'window-blocks') delete o.blocks;
+    if (type !== 'door-sliding') delete o.slide;
+    if (to.kind !== 'window' || type === 'window-blocks') delete o.panes;
+    if (to.kind !== 'window') delete o.shaft;
+}
+
+/** Another build of a sliding door. What the new one does not have goes, and the number of leaves keeps within what it can have. */
+export function setSlide(o: Opening, more: Slide): void {
+    const {telescope, ...slide} = {...o.slide, ...more};
+    // what is there from the start is not written down
+    if (slide.run === 'rail') delete slide.run;
+    if (slide.leaf === 'plain') delete slide.leaf;
+    if (slide.leaf !== 'loft') delete o.panes;
+    const behind = telescope && (slide.run === 'covered' || slide.run === 'pocket');
+    if (behind || Object.keys(slide).length) o.slide = {...slide, ...(behind ? {telescope} : {})};
+    else delete o.slide;
+    const [lo, hi] = sashRangeOf(o);
+    if (o.sashes !== undefined || lo > 1) o.sashes = Math.min(hi, Math.max(lo, Math.round(o.sashes ?? 1)));
 }

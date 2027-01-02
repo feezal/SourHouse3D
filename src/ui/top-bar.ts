@@ -72,7 +72,8 @@ export class TopBar extends ShElement {
         /* the only place the lemon shows himself in the program: where it says who it is */
         .about .mascot { width: 32px; height: 32px; flex: none; margin-right: calc(-1 * var(--sh-space-1)); }
         @media (max-width: 720px) and (pointer: coarse) { .about { align-items: center; } .about a { display: inline-flex; min-width: var(--sh-control-lg); height: var(--sh-control-lg); align-items: center; } }
-        .menu.more { max-height: calc(100vh - 64px); }
+        /* what does not fit is scrolled in the menu; a menu that stuck out at the bottom pushed the whole page up */
+        .menu.more, .menu.view { max-height: calc(100vh - 64px); overflow-y: auto; }
         .part { font-weight: 600; }
         .within { padding-left: var(--sh-space-3); }
         @media (max-width: 1100px) { .search span, .search kbd { display: none; } .search { padding: 0; border: 0; color: var(--sh-text); } .search sh-icon { --s: 20px !important; }
@@ -215,7 +216,7 @@ export class TopBar extends ShElement {
             <div class="anchor">
                 <button class="btn text" id="view" aria-haspopup="true" aria-expanded=${this.menu === 'view'} @click=${() => this.#toggle('view')}>
                     <sh-icon name="eye"></sh-icon>${t('ui.view')}</button>
-                ${this.menu === 'view' ? html`<div class="menu" style="width: 312px; padding: 0"><sh-view-options .editor=${this.editor}></sh-view-options></div>` : nothing}
+                ${this.menu === 'view' ? html`<div class="menu view" style="width: 312px; padding: 0"><sh-view-options .editor=${this.editor}></sh-view-options></div>` : nothing}
             </div>
             ${files.length ? html`<div class="anchor">
                 <button class="btn" id="share" data-tip=${t('ui.share')} aria-expanded=${this.menu === 'share'} aria-label=${t('ui.share')} aria-haspopup="true" @click=${() => this.#toggle('share')}>

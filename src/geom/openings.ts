@@ -7,6 +7,9 @@
 // there; shutters and outer sills are on the other side.
 import type {Opening, OpeningKind, OpeningType, Pt, Wall} from '../model/types.ts';
 import type {Text} from '../catalog/types.ts';
+import {BLOCK_DEPTH, blockGrid, blockSpans} from './glass-blocks.ts';
+import {LAP, LINING, LOFT_PANES, SLIDE_SIZE, pocketDepth, slideFrame, slideOf, slideRange, slideTrack, slideTracks} from './sliding.ts';
+import {hingedShutters, leafAt} from './shutters.ts';
 import {add, dist, leftOf, lerp, mul, norm, sub} from './vec.ts';
 
 export interface OpeningSpec {
@@ -27,6 +30,8 @@ export interface OpeningSpec {
     /** does flipping do anything? */
     flips: boolean;
     boards: boolean;
+    /** boards are possible, but not there unless asked for */
+    bare?: boolean;
     /** may it have a shutter? */
     shutter: boolean;
     frameColor: string;
@@ -44,7 +49,7 @@ const spec = (type: OpeningType, kind: OpeningKind, de: string, en: string, size
 export const openingSpecs: Record<OpeningType, OpeningSpec> = {
     'door': spec('door', 'door', 'Tür', 'Door', [0.885, 2.01, 0], 1, {sizes: [[0.76, 2.01], [0.885, 2.01], [1.01, 2.01], [0.885, 2.135]]}),
     'door-double': spec('door-double', 'door', 'Doppeltür', 'Double door', [1.51, 2.01, 0], 2, {widthRange: [1, 2.6], sizes: [[1.26, 2.01], [1.51, 2.01], [1.76, 2.01]]}),
-    'door-sliding': spec('door-sliding', 'door', 'Schiebetür', 'Sliding door', [0.885, 2.01, 0], 1, {sashRange: [1, 2], widthRange: [0.6, 3], sizes: [[0.885, 2.01], [1.01, 2.01], [1.76, 2.01]]}),
+    'door-sliding': spec('door-sliding', 'door', 'Schiebetür', 'Sliding door', [0.885, 2.01, 0], 1, {sashRange: [1, 2], widthRange: [0.6, 5], sizes: [[0.885, 2.01], [1.01, 2.01], [1.26, 2.01], [1.76, 2.01], [2.01, 2.01], [2.51, 2.135]]}),
     'door-front': spec('door-front', 'door', 'Haustür', 'Front door', [1.135, 2.135, 0], 1, {sashRange: [1, 2], widthRange: [0.9, 2.4], sizes: [[1.01, 2.135], [1.135, 2.135], [1.26, 2.26]], frameColor: '#3f4448', leafColor: '#3f4448'}),
     'door-glass': spec('door-glass', 'door', 'Glastür', 'Glass door', [0.885, 2.01, 0], 1, {sashRange: [1, 2], widthRange: [0.5, 2.2], sizes: [[0.76, 2.01], [0.885, 2.01], [1.01, 2.01]]}),
     'door-garage': spec('door-garage', 'door', 'Garagentor', 'Garage door', [2.5, 2.125, 0], 1, {widthRange: [2, 6], heightRange: [1.8, 3.5], sizes: [[2.375, 2], [2.5, 2.125], [3, 2.125], [5, 2.125]]}),
@@ -53,6 +58,8 @@ export const openingSpecs: Record<OpeningType, OpeningSpec> = {
     'window': spec('window', 'window', 'Fenster', 'Window', [1.26, 1.3, 0.9], 2, {sashRange: [1, 6], widthRange: [0.3, 5], heightRange: [0.3, 2.5], sillRange: [0, 2.2], boards: true, sizes: [[0.76, 1.3], [1.01, 1.3], [1.26, 1.3], [1.51, 1.3], [1.76, 1.3], [0.635, 0.76]]}),
     'window-fixed': spec('window-fixed', 'window', 'Festverglasung', 'Fixed window', [1.51, 1.3, 0.9], 1, {sashRange: [1, 6], widthRange: [0.3, 6], heightRange: [0.3, 3], sillRange: [0, 2.5], boards: true, flips: true, sizes: [[1.01, 1.3], [1.51, 1.3], [2.01, 1.3], [1.01, 2.2]]}),
     'window-round': spec('window-round', 'window', 'Rundfenster', 'Round window', [0.8, 0.8, 1.3], 1, {widthRange: [0.3, 2], heightRange: [0.3, 2], sillRange: [0, 4], sizes: [[0.6, 0.6], [0.8, 0.8], [1, 1]], shutter: false}),
+    'window-blocks': spec('window-blocks', 'window', 'Glasbausteine', 'Glass blocks', [1.01, 0.61, 1.2], 0, {widthRange: [0.2, 6], heightRange: [0.2, 3], sillRange: [0, 2.5], boards: true, bare: true, flips: true, shutter: false,
+        sizes: [[0.41, 0.41], [0.81, 0.61], [1.01, 0.61], [1.01, 1.01], [1.01, 2.01], [1.61, 2.01]]}),
     'passage': spec('passage', 'opening', 'Durchgang', 'Passage', [1.01, 2.135, 0], 0, {widthRange: [0.5, 6], heightRange: [0.3, 4], sillRange: [0, 2], sizes: [[0.885, 2.01], [1.01, 2.135], [1.51, 2.135], [2.01, 2.26]], shutter: false}),
 };
 
@@ -61,12 +68,14 @@ export function openingDefaults(type: OpeningType): Omit<Opening, 'id' | 'wallId
     const s = openingSpecs[type];
     return {
         kind: s.kind, type, width: s.width, height: s.height, sill: s.sill,
-        ...(s.sashes > 0 ? {sashes: s.sashes} : {}), ...(s.boards ? {boards: true} : {}),
+        ...(s.sashes > 0 ? {sashes: s.sashes} : {}), ...(s.boards && !s.bare ? {boards: true} : {}),
     };
 }
+/** How many leaves it may have; of a sliding door that depends on how it is built. */
+export const sashRangeOf = (o: Opening): [number, number] => (o.type === 'door-sliding' ? slideRange(slideOf(o).run) : openingSpecs[o.type].sashRange);
 /** How many leaves it has now. */
 export function sashesOf(o: Opening): number {
-    const [lo, hi] = openingSpecs[o.type].sashRange;
+    const [lo, hi] = sashRangeOf(o);
     return Math.min(hi, Math.max(lo, Math.round(o.sashes ?? openingSpecs[o.type].sashes)));
 }
 
@@ -152,7 +161,7 @@ export interface Leaf {
     hinge: number;
     /** slide: how far along u when fully open */
     by: number;
-    /** slide: 0 = the inner track, 1 = the outer one */
+    /** slide: 0 = the inner track, 1 = the one behind it, and so on */
     track: number;
 }
 /** The leaves inside a frame that is `frame` wide, over a straight width (default: the opening's). */
@@ -171,7 +180,13 @@ export function openingLeaves(o: Opening, frame = 0, width = o.width): Leaf[] {
         const half = i < n / 2 ? -1 : 1;
         if (o.type === 'door-garage') out.push(leaf(i, {move: 'lift'}));
         else if (o.type === 'window-fixed' || o.type === 'window-round') out.push(leaf(i, {}));
-        else if (o.type === 'door-sliding') out.push(leaf(i, {move: 'slide', by: (n === 1 ? side : half) * w}));
+        else if (o.type === 'door-sliding') {
+            // `far`: how many leaves away from the one that is there first
+            const far = side > 0 ? n - 1 - i : i, {run, telescope} = slideOf(o);
+            if (run === 'niche') out.push(leaf(i, far === 0 ? {track: n - 1} : {move: 'slide', by: side * far * w, track: n - 1 - far}));
+            else if (telescope) out.push(leaf(i, {move: 'slide', by: side * (far + 1) * w, track: n - 1 - far}));
+            else out.push(leaf(i, {move: 'slide', by: (n === 1 ? side : half) * w}));
+        }
         else if (o.type === 'terrace-sliding') {
             if (n === 4) out.push(leaf(i, i === 0 || i === 3 ? {track: 1} : {move: 'slide', by: half * w}));
             else {
@@ -192,6 +207,52 @@ export function openingLeaves(o: Opening, frame = 0, width = o.width): Leaf[] {
     return out;
 }
 
+export interface SlidingLeaf extends Leaf {
+    /** its edges with what it covers beside itself, closed */
+    a: number;
+    b: number;
+    /** its middle across the wall, from the axis to the inner side */
+    out: number;
+}
+/** The leaves of a sliding door as they are made, over the straight width of its opening. */
+export function slidingLeaves(o: Opening, width: number, thickness: number): SlidingLeaf[] {
+    const {run, telescope} = slideOf(o), leaves = openingLeaves(o, slideFrame(run, width), width), n = leaves.length, edge = width / 2 - slideFrame(run, width);
+    return leaves.map(l => {
+        const e = [l.u0, l.u1].map((u, i): number => {
+            const s = i ? 1 : -1;
+            // where two meet in the middle, and where one lies over the next
+            // (one behind the other the one in front is longer, so that all are gone at the same place)
+            if (Math.abs(u) < edge - 1e-6) return u + s * (telescope ? (Math.sign(l.by) === s ? LAP : 0) : run === 'niche' ? LAP / 2 : 0);
+            // at the far side it ends at the lining; into the wall it stays in its slot by a finger
+            if (run === 'pocket') return u + s * (Math.sign(l.by) === s ? 0.012 : -0.002);
+            return u + s * (run === 'niche' ? -0.002 : LAP);
+        });
+        return {...l, a: e[0]!, b: e[1]!, out: slideTrack(run, slideTracks(o, n), l.track, thickness)};
+    });
+}
+export interface SlideWay {
+    /** to b or to a */
+    side: 1 | -1;
+    /** what it takes of the wall beside the opening */
+    need: number;
+    /** across the wall, from the axis to the inner side */
+    out: [number, number];
+}
+/** Where beside the opening the leaves go; nowhere with those that stay in it. */
+export function slideWays(o: Opening, width: number, thickness: number): SlideWay[] {
+    const {run} = slideOf(o), all = slidingLeaves(o, width, thickness), {thick} = SLIDE_SIZE[run];
+    if (run === 'niche') return [];
+    return ([1, -1] as const).flatMap(side => {
+        const own = all.filter(l => l.by * side > 0);
+        if (!own.length) return [];
+        // the end of the rail, or of the box in the wall
+        const need = Math.max(...own.map(l => (side > 0 ? l.b : -l.a) + Math.abs(l.by))) - width / 2 + (run === 'pocket' ? 0.03 : 0.01);
+        return [{side, need, out: [Math.min(...own.map(l => l.out)) - thick / 2, Math.max(...own.map(l => l.out)) + thick / 2]}];
+    });
+}
+/** Panes across and up in each leaf; only the loft look has bars by itself. */
+export const slidePanes = (o: Opening): [number, number] => (slideOf(o).leaf === 'loft' ? o.panes ?? LOFT_PANES : [1, 1]);
+
 /** Where things lie across the wall, as distances v (positive = the wall's left). */
 export interface OpeningDepths {
     /** the faces of the wall on the inner and the outer side */
@@ -208,7 +269,7 @@ export function openingDepths(o: Opening, thickness: number): OpeningDepths {
         return {inside, outside, frame: 0, frameDepth: thickness};
     }
     if (o.type === 'door-garage') return {inside, outside, frame: s * (half - Math.min(0.05, half)), frameDepth: Math.min(0.1, thickness)};
-    const depth = Math.min(thickness, o.type === 'terrace-sliding' ? 0.16 : 0.075);
+    const depth = Math.min(thickness, o.type === 'terrace-sliding' ? 0.16 : o.type === 'window-blocks' ? BLOCK_DEPTH : 0.075);
     // a window sits back from the outer face, so that the shutter's guides find room in the reveal
     const back = Math.min(0.12, (thickness - depth) * 0.42);
     return {inside, outside, frame: outside + s * (back + depth / 2), frameDepth: depth};
@@ -227,7 +288,10 @@ export function thresholdLine(o: Opening, thickness: number): number | null {
     if (o.sill > 0.005 || o.type === 'window-round') return null;
     const s = o.flipSide ? -1 : 1, d = openingDepths(o, thickness);
     if (o.type === 'passage') return 0;
-    if (o.type === 'door-sliding') return d.inside;
+    if (o.type === 'door-sliding') {
+        const {run} = slideOf(o);
+        return run === 'pocket' ? 0 : run === 'niche' ? d.inside - s * Math.min(0.06, thickness / 2) : d.inside;
+    }
     if (o.type === 'door' || o.type === 'door-double' || o.type === 'door-glass') return d.inside - s * Math.min(0.006, thickness / 2);
     return d.frame;
 }
@@ -264,6 +328,12 @@ export function openingSymbol(o: Opening, wall: Wall): OpeningLine[] {
         const {over, reach} = awningSize(o), v = d.outside;
         line('dash', [-pl.width / 2 - over, v], [-pl.width / 2 - over, v - s * reach], [pl.width / 2 + over, v - s * reach], [pl.width / 2 + over, v]);
     }
+    // open leaves of hinged shutters lie on the wall beside it
+    const hinged = hingedShutters(o, wall);
+    for (const l of hinged?.leaves ?? []) out.push({style: 'swing', closed: true, points: ([[l.dx0, l.dz0], [l.dx1, l.dz0], [l.dx1, l.dz1], [l.dx0, l.dz1]] as const).map(([x, z]) => {
+        const q = leafAt(l, l.turn, x, z);
+        return pl.at(q.u, -s * q.out);
+    })});
     out.push({style: 'hole', closed: true, points: [...along(t2), ...along(-t2).toReversed()]});
     const w2 = pl.width / 2;
     if (o.type === 'passage') {
@@ -282,9 +352,36 @@ export function openingSymbol(o: Opening, wall: Wall): OpeningLine[] {
         // u → left is counter-clockwise on the plan
         out.push({style: 'swing', points: pts, arc: {c: pl.at(...c), r, sweep: away * s > 0 ? 0 : 1}});
     };
+    const arrow = (m: number, len: number, v: number) => {
+        const e = Math.sign(len);
+        line('swing', [m - len / 2, v], [m + len / 2, v]);
+        line('swing', [m + len / 2 - e * 0.07, v + 0.04], [m + len / 2, v], [m + len / 2 - e * 0.07, v - 0.04]);
+    };
+    const slidingSymbol = (): void => {
+        const {run} = slideOf(o), {thick} = SLIDE_SIZE[run], leaves = slidingLeaves(o, pl.width, wall.thickness);
+        const leaf = (l: SlidingLeaf, by: number) => box('leaf', l.a + by, l.b + by, s * (l.out - thick / 2), s * (l.out + thick / 2));
+        if (run === 'pocket') {
+            // the pocket is a hole in the wall, and the leaves are drawn halfway in it
+            const deep = pocketDepth(slideTracks(o, leaves.length)) / 2;
+            for (const {side, need} of slideWays(o, pl.width, wall.thickness)) box('hole', side * (w2 - LINING), side * (w2 + need), -deep, deep);
+            for (const l of leaves) leaf(l, l.by / 2);
+        } else for (const l of leaves) {
+            leaf(l, 0);
+            if (run === 'niche') {
+                if (l.by) arrow((l.a + l.b) / 2, Math.sign(l.by) * Math.min(0.5, (l.b - l.a) * 0.6), s * (wall.thickness / 2 + 0.08));
+            } else {
+                const [v0, v1] = [s * (l.out - thick / 2), s * (l.out + thick / 2)], [a, b] = [l.a + l.by, l.b + l.by];
+                line('dash', [a, v0], [b, v0], [b, v1], [a, v1], [a, v0]);
+            }
+        }
+    };
     if (o.kind === 'door' && o.type !== 'door-front' && o.type !== 'door-garage') {
         const fr = Math.min(0.04, w2 / 4);
         for (const e of [-1, 1]) box('frame', e * w2, e * (w2 - fr), t2, -t2);
+        if (o.slide && o.type === 'door-sliding') {
+            slidingSymbol();
+            return out;
+        }
         for (const l of openingLeaves(o, fr, pl.width)) {
             if (l.move === 'hinge') swing(l, d.inside, 0.04);
             else {
@@ -304,6 +401,13 @@ export function openingSymbol(o: Opening, wall: Wall): OpeningLine[] {
     }
     // everything glazed, and the front door
     out.push({style: 'edge', points: along(d.outside)}, {style: 'edge', points: along(d.inside)});
+    if (o.type === 'window-blocks') {
+        // the mortar, and the blocks in it
+        const v = d.frameDepth / 2;
+        box('frame', -w2, w2, d.frame - v, d.frame + v);
+        for (const [a, b] of blockSpans(blockGrid(o, pl.width).across)) box('glass', a - w2, b - w2, d.frame - v, d.frame + v);
+        return out;
+    }
     const fr = Math.min(0.06, w2 / 4), v0 = d.frame - d.frameDepth / 2, v1 = d.frame + d.frameDepth / 2;
     for (const e of [-1, 1]) box('frame', e * w2, e * (w2 - fr), v0, v1);
     const leaves = openingLeaves(o, fr, pl.width);
@@ -318,9 +422,7 @@ export function openingSymbol(o: Opening, wall: Wall): OpeningLine[] {
         }
         for (const l of leaves.filter(q => q.move === 'slide')) {
             // the arrow says which leaf moves, and where to
-            const v = d.frame + s * 0.13, m = (l.u0 + l.u1) / 2, len = Math.min(0.5, (l.u1 - l.u0) * 0.6), e = Math.sign(l.by);
-            line('swing', [m - (e * len) / 2, v], [m + (e * len) / 2, v]);
-            line('swing', [m + e * (len / 2 - 0.07), v + 0.04], [m + (e * len) / 2, v], [m + e * (len / 2 - 0.07), v - 0.04]);
+            arrow((l.u0 + l.u1) / 2, Math.sign(l.by) * Math.min(0.5, (l.u1 - l.u0) * 0.6), d.frame + s * 0.13);
         }
         return out;
     }

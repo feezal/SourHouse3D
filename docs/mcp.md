@@ -40,16 +40,17 @@ house afterwards. What came out:
 
 | Size of the model | Memory of the graphics card | What to expect |
 |---|---|---|
-| about 2 billion parameters | 2 GB | Answers questions, renames, paints, moves a thing. Of our jobs about two in three were right. Tends to say "done" when it is not. |
-| 4 to 8 billion | 4 to 8 GB | Also doors and windows with measures, furnishing a room, dividing one. About three in four of the jobs it had not been prepared for. |
-| about 12 billion | 8 GB | The same, more dependable: about nine in ten. |
+| about 2 billion parameters | 2 GB | Answers questions, paints, renames, places a thing. About seven in ten of the jobs were right. Tends to say "done" when it is not. |
+| 4 to 8 billion | 4 to 8 GB | Also doors and windows with measures, furnishing a room, dividing one. Eight to nine in ten. |
+| about 12 billion | 8 GB | The same, more dependable: nearly all of these jobs were right. The best choice if the card has the room. |
+| 30 billion and more | 23 GB | No better at these simple jobs. |
 
 - **One thing at a time, with measures:** "Make the door between the living room and the study 1 m wide" works better than "make the ground floor nicer". What you say in numbers can be done exactly.
 - **Look at the result.** A small model misreads things ("5 cm wide" as "5 cm wider") and is sure of itself all the same. Every step is one undo.
 - **A whole new house in one sentence** is where the small ones fail most. Build it yourself, or step by step: the outline, then room by room.
-- **What the short set cannot do:** dormers, roof windows, stairs, gardens, pictures. A program with a large model behind it, and the full set, can.
+- **What the short set cannot do:** dormers, roof windows, stairs, gardens, pictures, and pipes or cables along a way you choose (it does connect two things that are there). A program with a large model behind it, and the full set, can.
 - **Give it room:** the program that runs the model needs a context of 16,000 tokens for the short set, 40,000 for the full one. Many start with less, and then the model forgets the house in the middle of the work.
-- With the full set the small models got only about one job in three right or less. Leave the short one on for them.
+- With the full set the models of 2 and 4 billion got one job in three right, or fewer. Leave the short one on for them.
 
 These are measurements with few repetitions, no promise: other models, other programs and longer conversations will do better or worse.
 

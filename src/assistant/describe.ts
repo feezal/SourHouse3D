@@ -1,29 +1,36 @@
 // The house in words and numbers, for a model that cannot see it.
 import {outOfRoof} from '../geom/wall-tops.ts';
 import {footOf, hangs} from '../geom/hanging.ts';
-import {allItemTypes, itemType} from '../catalog/index.ts';
+import {allItemTypes, itemType, resolveParams} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {readGrid, sizesText, writeGrid} from '../catalog/grid.ts';
 import {plugsOf} from '../catalog/charging.ts';
+import {MEDIA, portOpen, portsOf} from '../catalog/tech.ts';
 import {stemOf} from '../catalog/on-roofs.ts';
 import {standsInRoof} from '../geom/on-roof.ts';
 import {LOOK} from '../catalog/types.ts';
 import {seenSurfaces, type SurfaceFact} from '../catalog/surfaces.ts';
 import type {ItemType, ParamSpec} from '../catalog/types.ts';
 import {lampsOf, lightName} from '../io/entities.ts';
+import {CUT_DEPTH} from '../geom/roof.ts';
+import {doorText, terraceText} from './terraces.ts';
 import {dormerPlaces} from '../geom/dormer-windows.ts';
 import {hatchOf, hatchPlace, isFoldedOut, isFolding} from '../geom/folding-stair.ts';
 import {windowStorey} from '../geom/roof-storeys.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
+import {blockSizeOf} from '../geom/glass-blocks.ts';
+import {installationOf} from '../geom/installation.ts';
+import {lineLength, pieceLengths} from '../geom/lines.ts';
 import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {ZONE_DEFAULTS} from '../geom/outside.ts';
+import {HEART} from '../geom/shutters.ts';
 import {isSloped, riseOf} from '../geom/slope.ts';
 import {add, area, boundsOf, dist, leftOf, mul, norm, rad, signedArea, sub} from '../geom/vec.ts';
 import {isOpenAbove, roomFacts} from '../geom/rooms.ts';
 import {stairLayoutOf, stairStrip} from '../geom/stairs.ts';
 import {isModelStair, outerSide, plainWalls, ridgeOf, roofKindOf} from '../model/commands/index.ts';
 import {onLevel, windowInDormer} from '../model/doc.ts';
-import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Note, Id, Pt, Roof, RoofFoot, RoofWindow, Room, Stair, Zone, ZoneSlope} from '../model/types.ts';
+import type {Coat, EntityKind, EntityRef, HomeDoc, Item, Line, Note, Id, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, Stair, Zone, ZoneSlope} from '../model/types.ts';
 import type {Refs} from './refs.ts';
 
 /** switched off: the model must not look for it in a picture */
@@ -89,16 +96,87 @@ function roofText(doc: HomeDoc, r: Roof, refs: Refs): string {
 }
 
 const footText = ({foot}: {foot?: RoofFoot}): string => (foot ? `, flared foot ${n(foot.width)} wide, ${n(foot.pitch)}° at the eave` : '');
+/** What hangs before a window, in the words of the operations. */
+const shutterText = (s: Shutter): string => `shutter ${id(s.kind)}${s.kind === 'hinged' ? ` ${id(s.style ?? 'panel')}${s.style === 'heart' ? ` ${n(s.heart ?? HEART)}` : ''}${s.leaves === 1 ? ', one leaf' : ''}` : ''}${s.color ? ` ${finishText(s.color)}` : ''} closed ${n(s.closed ?? 0)}`;
 /** The windows of a dormer in their order, which is how set_dormer knows them; what is built otherwise than asked for says so. */
 export function dormerWindowsText(doc: HomeDoc, dormerId: Id): string {
     const all = dormerPlaces(doc, dormerId);
     if (!all.length) return doc.dormers[dormerId]?.window ? '' : ', no window';
     return `; ${all.length === 1 ? 'window' : `${all.length} windows`} (at: from the middle of the front to the right, seen from outside): ${all.map(({window: w, wish, built, limited}, i) =>
-        `${all.length === 1 ? '' : `${i + 1}. `}at ${n(wish.at)} ${n(w.width)}×${n(w.height)} sill ${n(wish.sill)}, ${w.sashes} ${w.sashes === 1 ? 'sash' : 'sashes'}${w.panes ? `, panes ${w.panes.join('×')}` : ''}${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}`
-        + `${w.shutter ? `, shutter ${id(w.shutter.kind)}${w.shutter.color ? ` ${id(w.shutter.color)}` : ''} closed ${n(w.shutter.closed ?? 0)}` : ''}${limited ? (built ? ` [does not fit, built as ${n(built.width)}×${n(built.height)} at ${n(built.at)} sill ${n(built.sill)}]` : ' [no room, not built]') : ''}`).join('; ')}`;
+        `${all.length === 1 ? '' : `${i + 1}. `}at ${n(wish.at)} ${n(w.width)}×${n(w.height)} sill ${n(wish.sill)}${w.door ? ' door' : ''}, ${w.sashes} ${w.sashes === 1 ? 'sash' : 'sashes'}${w.panes ? `, panes ${w.panes.join('×')}` : ''}${w.frameColor ? `, frame ${finishText(w.frameColor)}` : ''}`
+        + `${w.shutter ? `, ${shutterText(w.shutter)}` : ''}${limited ? (built ? ` [does not fit, built as ${n(built.width)}×${n(built.height)} at ${n(built.at)} sill ${n(built.sill)}]` : ' [no room, not built]') : ''}`).join('; ')}${doorText(doc, dormerId) && `; ${doorText(doc, dormerId)}`}`;
 }
 
-function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
+/** out1, out2, out3 as one word. */
+export function runs(ids: readonly string[]): string {
+    const out: {stem: string; from: number; to: number; text: string}[] = [];
+    for (const text of ids) {
+        const m = /^(.*?)(\d+)$/.exec(text), stem = m?.[1] ?? text, nr = m ? Number(m[2]) : NaN, last = out.at(-1);
+        if (last && last.stem === stem && last.to + 1 === nr) last.to = nr;
+        else out.push({stem, from: nr, to: nr, text});
+    }
+    return out.map(r => (r.to > r.from ? `${r.text}…${r.stem}${r.to}` : r.text)).join(', ');
+}
+/** What one parameter opens and shuts at once: one side of a changeover switch is always shut, and which one is not in the parameter's name. */
+function sides(i: Item): {port: string; open: boolean; by: string}[] {
+    const all = portsOf(i), type = itemType(i.type), turns = new Set(all.map(p => p.unless).filter(u => u !== undefined));
+    if (!type || !turns.size) return [];
+    const now = resolveParams(type, i.params);
+    return all.flatMap(p => { const by = p.unless ?? p.gate; return by !== undefined && turns.has(by) ? [{port: p.id, open: portOpen(p, now), by}] : []; });
+}
+/** The port of a thing that is shut because the thing stands on its other side. */
+export const shutSide = (i: Item, port: string): boolean => sides(i).some(s => s.port === port && !s.open);
+/** Where lines go in and out of a thing, by medium. '' for what has no ports. */
+export function portsText(i: Item): string {
+    const all = portsOf(i).map(p => ({medium: p.medium, id: `${id(p.id)}${shutSide(i, p.id) ? ' (shut now)' : ''}`}));
+    return [...new Set(all.map(p => p.medium))].map(m => `${id(m)}: ${runs(all.filter(p => p.medium === m).map(p => p.id))}`).join('; ');
+}
+/** What lets through or runs, as it is now: the parameters that say so. `also`: only those of them. */
+export function gatesOf(i: Item, only?: readonly string[]): [string, boolean][] {
+    const type = itemType(i.type), names = [...new Set([type?.tech?.gate, ...portsOf(i).flatMap(p => [p.gate, p.unless])])].filter(g => g !== undefined).filter(g => !only || only.includes(g));
+    const now = type && names.length ? resolveParams(type, i.params) : {};
+    return names.map(g => [g, now[g] === true]);
+}
+/** How the gates of a thing stand that were set just now. */
+export function gatesText(i: Item, params: unknown): string {
+    const both = sides(i), set = gatesOf(i, Object.keys((params ?? {}) as object));
+    return set.map(([g, on]) => {
+        const turned = both.filter(s => s.by === g);
+        if (turned.length) return `; ${turned.map(s => `${s.port} is now ${s.open ? 'open' : 'shut'}`).join(', ')}`;
+        return `; ${g === 'open' || g === 'on' ? 'it' : g} is now ${/^on\d*$/.test(g) ? (on ? 'on' : 'off') : on ? 'open' : 'closed'}`;
+    }).join('');
+}
+function techText(i: Item): string {
+    const ports = portsText(i), gates = gatesOf(i).filter(([g]) => i.params?.[g] === undefined).map(([g, on]) => `${id(g)}=${on}`);
+    return `${gates.length ? `, ${gates.join(' ')}` : ''}${ports ? `, ports ${ports}` : ''}`;
+}
+
+/** So many points of a line are told; a longer one says how many there are. */
+const ROUTE = 16;
+const sortText = (l: Line): string => `${id(l.medium)} ${id(l.kind)}`;
+/** A pipe, a hose, a cable: what runs in it, how long it is, what it ends at, its points with their heights. */
+export function lineText(doc: HomeDoc, l: Line, refs: Refs): string {
+    const ends = installationOf(doc).ends.get(l.id), pieces = pieceLengths(l.points), runsAt = new Map<string, number>();
+    const end = (k: 0 | 1): string => {
+        const at = ends?.[k], own = k ? l.to : l.from;
+        return own && doc.items[own.item] ? `${refs.name('item', own.item)}${own.port === undefined ? '' : `/${id(own.port)}`}` : at && 'line' in at ? refs.name('line', at.line) : 'nothing';
+    };
+    l.points.slice(1).forEach((p, i) => { const q = l.points[i]!; if (Math.abs(p.z - q.z) < 1e-4) runsAt.set(n(p.z), (runsAt.get(n(p.z)) ?? 0) + pieces[i]!); });
+    const level = [...runsAt].toSorted((a, b) => b[1] - a[1]).filter(([, long], i) => !i || long > 0.2).slice(0, 3).map(([z]) => z), route = l.points.slice(0, ROUTE).map(p => `(${n(p.x)},${n(p.y)},${n(p.z)})`).join(' ');
+    return `${refs.name('line', l.id)} ${sortText(l)}${l.role ? ` ${id(l.role)}` : ''}${l.name ? ` ${said(l.name)}` : ''}, ${n(Math.round(lineLength(l) * 100) / 100)} long${l.diameter ? `, diameter ${n(l.diameter)}` : ''}${l.color ? ` ${id(l.color)}` : ''}${l.spacing ? `, emitters every ${n(l.spacing)}` : ''}`
+        + `, from ${end(0)} to ${end(1)}${l.kind === 'radio' ? '' : `${level.length ? `, runs at height ${level.join(' and ')}` : ''}: ${route}${l.points.length > ROUTE ? ` … ${l.points.length} points` : ''}`}${off(l)}`;
+}
+/** How many lines there are and how long, by medium: '' without any. */
+export function linesText(lines: readonly Line[]): string {
+    const media = [...new Set([...MEDIA, ...lines.map(l => l.medium)])].flatMap(m => { const all = lines.filter(l => l.medium === m); return all.length ? [`${id(m)} ${all.length}, ${n(Math.round(all.reduce((s, l) => s + lineLength(l), 0) * 10) / 10)} m`] : []; });
+    return media.length ? `pipes, hoses and cables: ${media.join('; ')}` : '';
+}
+const LINES = 'Lines: pipes, hoses, cables (ends as thing/port, points with their height):';
+
+/** So many lines are told one by one where nobody has asked for them. */
+const FEW = 12;
+/** `brief`: of many lines only how many there are. */
+function levelText(doc: HomeDoc, levelId: Id, refs: Refs, brief = false): string[] {
     const out: string[] = [], walls = plainWalls(doc, levelId);
     if (walls.length) out.push('Walls (axis from → to, thickness):');
     for (const w of walls) {
@@ -107,14 +185,14 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         out.push(`- ${refs.name('wall', w.id)} ${at(w.a)}→${at(w.b)} t ${n(w.thickness)}${outer ? `, outer wall, outside on its ${outer}` : ''}${raw.height ? `, height ${n(raw.height)}` : ''}${outOfRoof(doc, raw) ? ', stands out of the roof' : ''}${hangs(raw) ? `, hangs, lower edge ${n(footOf(raw)[0])}${raw.baseB === undefined ? '' : `→${n(raw.baseB)}`}` : ''}${raw.sagitta ? `, curved ${n(raw.sagitta)}` : ''}${finishes ? `, ${finishes}` : ''}`);
         for (const o of Object.values(doc.openings)) {
             if (o.wallId !== w.id) continue;
-            const s = sashesOf(o);
-            out.push(`  - ${refs.name('opening', o.id)} ${id(o.type)} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${o.frameColor ? `, frame ${finishText(o.frameColor)}` : ''}${o.leafColor ? `, leaf ${finishText(o.leafColor)}` : ''}${o.handleColor ? `, handle ${finishText(o.handleColor)}` : ''}${o.shutter ? `, shutter ${o.shutter.kind}${o.shutter.color ? ` ${id(o.shutter.color)}` : ''}` : ''}`);
+            const s = sashesOf(o), blocks = o.type === 'window-blocks' ? `${blockSizeOf(o)} cm ${o.blocks?.pattern ?? 'wavy'}${o.blocks?.color ? ` ${id(o.blocks.color)}` : ''}${o.blocks?.joints ? `, joints ${id(o.blocks.joints)}` : ''}` : '';
+            out.push(`  - ${refs.name('opening', o.id)} ${id(o.type)} at ${at(openingPlace(o, raw).p)} ${n(o.width)}×${n(o.height)} sill ${n(o.sill)}${s > 1 ? `, ${s} sashes` : ''}${o.slide ? `, slide ${Object.values({...o.slide, telescope: o.slide.telescope && 'telescope'}).filter(Boolean).join(' ')}` : ''}${o.panes ? `, bars ${o.panes.join('×')} panes per sash` : ''}${blocks ? `, ${blocks}` : ''}${o.frameColor && !blocks ? `, frame ${finishText(o.frameColor)}` : ''}${o.leafColor && !blocks ? `, leaf ${finishText(o.leafColor)}` : ''}${o.handleColor && !blocks ? `, handle ${finishText(o.handleColor)}` : ''}${o.shutter ? `, ${shutterText(o.shutter)}` : ''}`);
         }
     }
     const rooms = onLevel(doc.rooms, levelId);
     if (rooms.length) out.push('Rooms (clear inner outline):');
     for (const r of rooms) {
-        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${areaText(doc, r)} ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${isOpenAbove(doc, r) ? ', open to the roof' : ''}${r.auto ? '' : '; drawn by hand'}`);
+        out.push(`- ${refs.name('room', r.id)} ${said(r.name)} ${areaText(doc, r)} ${r.polygon.map(at).join(' ')}; floor ${finishText(r.floor)}; ceiling ${finishText(r.ceiling)}${isOpenAbove(doc, r) ? ', open to the roof' : ''}${r.auto ? '' : r.terrace ? terraceText(doc, r, refs) : '; drawn by hand'}`);
     }
     const stairs = onLevel(doc.stairs, levelId);
     if (stairs.length) out.push('Stairs:');
@@ -135,12 +213,12 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
         const par = [...params(kind ? Object.fromEntries(Object.entries(i.params ?? {}).filter(([k]) => k !== kind.param)) : i.params), ...(made ? [`${kind.param}="${writeGrid(made)}"`] : [])].join(' ');
         const plugs = plugsText(doc, i.id, refs);
         const own = Object.entries(i.pictures ?? {}).flatMap(([k, p]) => (doc.assets[p.asset] ? [`${itemType(i.type)?.onlyMotif?.includes('motif') ? '' : `frame ${Number(k) + 1}: `}${said(doc.assets[p.asset]!.name)}`] : [])).join(', ');
-        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${aboveRoof(doc, i)}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its candles are a lamp called ${said(lightName(i))}` : ''}${plugs ? `, ${plugs}` : ''}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
+        out.push(`- ${refs.name('item', i.id)} ${typeName(i.type)}${i.name ? ` ${said(i.name)}` : ''} ${at(i)} ${n(i.w)}×${n(i.d)}×${n(i.h)} faces ${facing(i.rotation)}${i.elevation ? `, at height ${n(i.elevation)}` : ''}${aboveRoof(doc, i)}${par ? `, ${par}` : ''}${itemType(i.type)?.lamp && lampsOf(i).length ? `, its ${itemType(i.type)!.lamp!.id === 'light' ? 'light is' : 'candles are'} a lamp called ${said(lightName(i))}` : ''}${itemType(i.type)?.display && i.light?.on ? ', switched on' : ''}${plugs ? `, ${plugs}` : ''}${techText(i)}${fin ? `, ${fin}` : ''}${own ? `, shows the person's own picture instead of the motif (left blank in what you are shown): ${own}` : ''}${isModelStair(i) ? ', an imported stair that is still furniture (stair_from_model makes a real one of it)' : ''}${off(i)}`);
     }
     for (const r of onLevel(doc.roofs, levelId)) {
         out.push(roofText(doc, r, refs));
         for (const x of Object.values(doc.dormers)) if (x.roofId === r.id) {
-            out.push(`  - ${refs.name('dormer', x.id)} dormer ${id(x.kind)} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall and ${n(x.eave)} high, pitch ${n(x.pitch)}°${x.covering ? `, covering ${finishText(x.covering)}` : ''}${x.cheeks ? `, cheeks ${finishText(x.cheeks)}` : ''}${x.fasciaColor ? `, trim ${finishText(x.fasciaColor)}` : ''}${x.overhang === undefined ? '' : `, overhang ${n(x.overhang)}`}${x.overhangGable === undefined ? '' : `, overhang_front ${n(x.overhangGable)}`}${footText(x)}${dormerWindowsText(doc, x.id)}`);
+            out.push(`  - ${refs.name('dormer', x.id)} ${x.kind === 'cut' ? 'cut in the slope (dormer kind cut)' : `dormer ${id(x.kind)}`} at ${at(onSlope(r, x.edge, x.along, x.setback))}, ${n(x.width)} wide, front ${n(x.setback)} behind the outer wall${x.kind === 'cut' ? `, ${n(x.depth ?? CUT_DEPTH)} deep` : ` and ${n(x.eave)} high, pitch ${n(x.pitch)}°`}${x.covering ? `, covering ${finishText(x.covering)}` : ''}${x.cheeks ? `, cheeks ${finishText(x.cheeks)}` : ''}${x.fasciaColor ? `, trim ${finishText(x.fasciaColor)}` : ''}${x.overhang === undefined ? '' : `, overhang ${n(x.overhang)}`}${x.overhangGable === undefined ? '' : `, overhang_front ${n(x.overhangGable)}`}${footText(x)}${dormerWindowsText(doc, x.id)}`);
         }
         for (const x of Object.values(doc.roofWindows)) if (x.roofId === r.id) {
             out.push(`  - ${refs.name('roofWindow', x.id)} ${roofWindowText(doc, x, refs)}`);
@@ -150,6 +228,9 @@ function levelText(doc: HomeDoc, levelId: Id, refs: Refs): string[] {
     if (lights.length) out.push('Windows in the roof over this storey, which belongs to one below:', ...lights.map(x => `- ${refs.name('roofWindow', x.id)} ${roofWindowText(doc, x, refs)}`));
     for (const z of onLevel(doc.zones, levelId)) out.push(`Ground ${refs.name('zone', z.id)} ${id(z.kind)} ${z.polygon.map(at).join(' ')} ${isSloped(z) ? slopeText(z) : Math.abs(z.height - (ZONE_DEFAULTS[z.kind]?.height ?? 0)) > 0.005 ? ` height ${n(z.height)}` : ''} ${finishText(z.finish)}${off(z)}`);
     for (const b of onLevel(doc.barriers, levelId)) out.push(`${b.kind} ${refs.name('barrier', b.id)} ${b.points.map(at).join(' ')} height ${n(b.height)}${b.style ? ` ${id(b.style)}` : ''}${b.barGap ? ` bar_gap ${n(b.barGap)}` : ''}${off(b)}`);
+    const lines = onLevel(doc.lines, levelId);
+    if (lines.length > FEW && brief) out.push(`There are ${linesText(lines)}. read_house with \`level\` lists them.`);
+    else if (lines.length) out.push(LINES, ...lines.map(l => `- ${lineText(doc, l, refs)}`));
     return out.length ? out : ['Nothing on this storey yet.'];
 }
 
@@ -196,12 +277,12 @@ export const plugsText = (doc: HomeDoc, box: Id, refs: Refs): string => (plugsOf
 }).join('; ');
 
 /** `current`: the storey on the screen, undefined for a house that is not open. */
-export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id): string {
+export function describe(doc: HomeDoc, refs: Refs, current?: Id, only?: Id, brief = false): string {
     const out = [houseHead(doc)];
     for (const l of doc.levels) {
         const head = storeyHead(doc, l, refs, current);
-        if (only && l.id !== only) out.push(`${head} — ${plainWalls(doc, l.id).length} walls, ${onLevel(doc.items, l.id).length} things, not listed`);
-        else out.push(head, ...levelText(doc, l.id, refs));
+        if (only && l.id !== only) out.push(`${head} — ${plainWalls(doc, l.id).length} walls, ${onLevel(doc.items, l.id).length} things${onLevel(doc.lines, l.id).length ? `, ${linesText(onLevel(doc.lines, l.id))}` : ''}, not listed`);
+        else out.push(head, ...levelText(doc, l.id, refs, brief));
     }
     if (current !== undefined && !only) out.push(...supplies(doc));
     return out.join('\n');
@@ -230,7 +311,9 @@ const SMALL = 8000;
 /** The open house for a first look: everything of a small one; of a larger one the storey on the screen, and the others in a few lines. */
 export function overview(doc: HomeDoc, refs: Refs, current: Id): string {
     const all = describe(doc, refs, current);
-    if (all.length <= SMALL || doc.levels.length < 2) return all;
+    if (all.length <= SMALL) return all;
+    // each line of a whole installation would be told before anybody asked about it
+    if (doc.levels.length < 2) return describe(doc, refs, current, undefined, true);
     return [outline(doc, refs, current), ...supplies(doc), 'Of the other storeys this is the outline. Read one in full with read_house and `level` before you change something there.'].join('\n');
 }
 
@@ -274,7 +357,7 @@ export function outline(doc: HomeDoc, refs: Refs, full?: Id): string {
     const out = [houseHead(doc)];
     for (const l of doc.levels) {
         if (l.id === full) {
-            out.push(storeyHead(doc, l, refs, full), ...levelText(doc, l.id, refs));
+            out.push(storeyHead(doc, l, refs, full), ...levelText(doc, l.id, refs, true));
             continue;
         }
         const walls = plainWalls(doc, l.id), rooms = onLevel(doc.rooms, l.id), b = boundsOf(walls.flatMap(w => [w.a, w.b]));
@@ -285,6 +368,7 @@ export function outline(doc: HomeDoc, refs: Refs, full?: Id): string {
             ...count(openings, 'door or window', 'doors and windows'),
             ...(rooms.length ? [`rooms ${rooms.slice(0, 40).map(r => `${said(r.name)} ${areaText(doc, r)}`).join(', ')}`] : []),
             ...count(onLevel(doc.stairs, l.id), 'stair', 'stairs'), ...count(onLevel(doc.items, l.id), 'thing', 'things'), ...count(onLevel(doc.zones, l.id), 'ground area', 'ground areas'), ...count(onLevel(doc.barriers, l.id), 'fence or railing', 'fences and railings'),
+            ...[linesText(onLevel(doc.lines, l.id))].filter(Boolean),
         ].join('; '));
         for (const r of onLevel(doc.roofs, l.id)) out.push(roofText(doc, r, refs));
     }
@@ -297,8 +381,8 @@ export function selectionText(doc: HomeDoc, refs: Refs, sel: readonly EntityRef[
         const win = kind === 'dormerWindow' ? windowInDormer(doc, id) : null;
         if (win) return `${refs.name('dormer', win.dormer.id)} (its window ${win.index + 1})`;
         const r = {kind: kind as EntityKind, id};
-        const i = r.kind === 'item' ? doc.items[r.id] : undefined, w = r.kind === 'wall' ? doc.walls[r.id] : undefined, room = r.kind === 'room' ? doc.rooms[r.id] : undefined;
-        const more = i ? ` (${typeName(i.type)} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
+        const i = r.kind === 'item' ? doc.items[r.id] : undefined, w = r.kind === 'wall' ? doc.walls[r.id] : undefined, room = r.kind === 'room' ? doc.rooms[r.id] : undefined, l = r.kind === 'line' ? doc.lines[r.id] : undefined;
+        const more = l ? ` (${sortText(l)})` : i ? ` (${typeName(i.type)} at ${at(i)}${off(i)})` : w ? ` (wall ${at(w.a)}→${at(w.b)}, ${n(dist(w.a, w.b))} long)` : room ? ` (room ${said(room.name)})` : ` (${r.kind})`;
         return refs.name(r.kind, r.id) + more;
     }).join(', ');
 }

@@ -1,21 +1,39 @@
 // What the exports need to know about the things of the house besides their meshes: names, kinds, rooms.
 import {itemType, lightsOf, resolveParams} from '../catalog/index.ts';
+import {lineKindName} from '../catalog/tech.ts';
 import {tx} from '../i18n/index.ts';
+import type {Text} from '../catalog/types.ts';
 import {finishLook, finishParams, materialDef} from '../materials/index.ts';
 import {openingSpecs} from '../geom/openings.ts';
 import {pointInPolygon} from '../geom/vec.ts';
-import type {EntityKind, Finish, HomeDoc, Id, Item, Opening, Pt, Room} from '../model/types.ts';
+import type {EntityKind, Finish, HomeDoc, Id, Item, Line, Opening, Pt, Room} from '../model/types.ts';
 import {t} from '../i18n/index.ts';
 import './strings.ts';
 
 export const openingName = (o: Opening): string => o.name || tx(openingSpecs[o.type].name);
 export const itemName = (i: Item): string => i.name || tx(itemType(i.type)?.name ?? {de: i.type, en: i.type});
+/** A hose is a hose, and not only "a line". */
+export const lineName = (l: Line): string => l.name || tx(lineKindName(l));
 export const nameOf = (kind: EntityKind, e: {name?: string}): string => e.name || t(`io.kind.${kind}`);
+/** What the program itself writes into a drawing as a name: an area chosen as a terrace. */
+const GIVEN: readonly Text[] = [{de: 'Terrasse', en: 'Terrace'}];
+/**
+ * `named`: the name is the person's own, not one the program made. `says`: what the program calls such a thing. Imported and copied things may
+ * have that as their name, in either language, and nobody has typed it then.
+ */
+export function ownName(name: string | undefined, ...says: readonly (Text | string)[]): {named?: true} {
+    const made = [...says, ...GIVEN].flatMap(x => (typeof x === 'string' ? [x] : [x.de, x.en]));
+    return name && !made.includes(name) ? {named: true} : {};
+}
+export const itemNamed = (i: Item): {named?: true} => ownName(i.name, itemType(i.type)?.name ?? i.type);
+export const kindNamed = (kind: EntityKind, e: {name?: string}): {named?: true} => ownName(e.name, t(`io.kind.${kind}`));
+export const openingNamed = (o: Opening): {named?: true} => ownName(o.name, openingSpecs[o.type].name);
 
-/** The room a place is in, terraces included. */
-export function roomAt(doc: HomeDoc, levelId: Id, p: Pt): Room | null {
+/** The room a place is in, terraces included. `inner`: the rooms in the house; where a garden is drawn through under them, they come first. */
+export function roomAt(doc: HomeDoc, levelId: Id, p: Pt, inner?: ReadonlySet<Id>): Room | null {
     const all = Object.values(doc.rooms).filter(r => r.levelId === levelId && pointInPolygon(p, r.polygon) && !(r.holes ?? []).some(h => pointInPolygon(p, h)));
-    return all.find(r => r.auto) ?? all[0] ?? null;
+    // a loggia is cut out of the room around it
+    return all.find(r => r.terrace?.dormerId) ?? all.find(r => r.auto) ?? all.find(r => inner?.has(r.id)) ?? all[0] ?? null;
 }
 /** A point inside the room, far from its walls: the middle where that is inside, else the best of a grid. */
 export function innerPoint(r: {polygon: readonly Pt[]; holes?: readonly (readonly Pt[])[] | undefined}): Pt {

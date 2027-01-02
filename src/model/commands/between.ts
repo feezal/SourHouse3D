@@ -5,10 +5,10 @@ import type {Asset, EntityKind, EntityRef, HomeDoc, Id, Pt, Room} from '../types
 import {clipIds, copyEntities, pasteEntities, remove} from './edit.ts';
 
 /** What of a storey can be taken over by itself. Doors and windows come with their walls, dormers and roof windows with their roof. */
-export const PARTS = ['walls', 'roof', 'stairs', 'things', 'ground', 'fences'] as const;
+export const PARTS = ['walls', 'roof', 'stairs', 'things', 'ground', 'fences', 'lines'] as const;
 export type Part = (typeof PARTS)[number];
-const KINDS: Record<Part, readonly EntityKind[]> = {walls: ['wall', 'room'], roof: ['roof'], stairs: ['stair'], things: ['item'], ground: ['zone'], fences: ['barrier']};
-const COLLECTIONS = {wall: 'walls', room: 'rooms', roof: 'roofs', stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers'} as const;
+const KINDS: Record<Part, readonly EntityKind[]> = {walls: ['wall', 'room'], roof: ['roof'], stairs: ['stair'], things: ['item'], ground: ['zone'], fences: ['barrier'], lines: ['line']};
+const COLLECTIONS = {wall: 'walls', room: 'rooms', roof: 'roofs', stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', line: 'lines'} as const;
 
 export const partsOn = (doc: HomeDoc, levelId: Id, parts: readonly Part[]): EntityRef[] => parts.flatMap(p => KINDS[p]).flatMap(kind =>
     onLevel(doc[COLLECTIONS[kind as keyof typeof COLLECTIONS]] as Record<Id, {id: Id; levelId: Id}>, levelId).map(({id}) => ({kind, id})));
@@ -42,7 +42,7 @@ export function takeOver(draft: HomeDoc, source: HomeDoc, refs: readonly EntityR
         draft.rooms[id] = {...clone(room), id, levelId, polygon: moved(room.polygon), ...(room.holes ? {holes: room.holes.map(moved)} : {})} as Room;
         ids.set(r.id, id);
     }
-    const there = (id: Id): boolean => [draft.walls, draft.openings, draft.rooms, draft.roofs, draft.dormers, draft.roofWindows, draft.stairs, draft.items, draft.zones, draft.barriers, draft.dimensions, draft.underlays].some(rec => id in rec);
+    const there = (id: Id): boolean => [draft.walls, draft.openings, draft.rooms, draft.roofs, draft.dormers, draft.roofWindows, draft.stairs, draft.items, draft.zones, draft.barriers, draft.lines, draft.dimensions, draft.underlays].some(rec => id in rec);
     return new Map([...ids].filter(([, now]) => there(now)));
 }
 

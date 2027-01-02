@@ -6,9 +6,13 @@ import {
 } from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import type {Finish} from '../../model/types.ts';
-import type {ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
+import {leant, shining} from '../hang.ts';
+import {port} from '../kit/services.ts';
+import type {Frame, Hung, ItemPart, ItemSize, ItemType, ParamSpec, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
+/** It takes data at one place (local). */
+const takes = (equipment: string, at: (s: ItemSize) => V3): Pick<ItemType, 'tech'> => ({tech: {role: 'sink', media: ['data'], equipment, ports: s => [port('lan', 'data', at(s), 'LAN', 'LAN')]}});
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
 const flag = (id: string, de: string, en: string, on: boolean): ParamSpec => ({id, label: {de, en}, type: 'boolean', default: on});
 const SCREEN = slot('screen', 'Bildschirm', 'Screen', plain('screen', '#0f1114'));
@@ -21,23 +25,43 @@ const box = ({w, d}: ItemSize) => new Plan().body(rectPath(0, 0, w, d, Math.min(
 const tvSize = (inch: number): {w: number; h: number} => ({w: Math.round((inch * 0.0254 * 0.8716 + 0.012) * 1000) / 1000, h: Math.round((inch * 0.0254 * 0.4903 + 0.018) * 1000) / 1000});
 const INCHES = [32, 43, 50, 55, 65, 75, 85, 98];
 
+/** A flat screen: its glass (the middle of the lower edge of its front) and how far it leans back. */
+interface Glass { at: V3; w: number; h: number; tilt?: number }
+type Hangs = readonly (Hung | undefined)[] | undefined;
+/** Switched off the glass is all there is. The picture of one that is on lies this far before it, so the glass steps back by as much. */
+const BEFORE = 0.0005;
+const glass = (m: Model, {at: [x, y, z], w, h}: Glass, on: Hangs, thick = 0.0012): void => void m.slot('screen').box([x, y, z - thick / 2 - (on ? BEFORE : 0)], [w, h, thick], {r: 0});
+const shown = (g: Glass, on: Hangs): ItemPart[] => (!on?.[0] ? [] : g.tilt ? [leant(shining('screen', [0, 0, 0], g, on[0]), g.at, g.tilt)] : [shining('screen', g.at, g, on[0])]);
+/**
+ * What makes a piece with one screen something that can be switched on. It lights its surroundings a little, a large one more; from
+ * well before it, or the wall behind it would be the brightest of all, with its own shadow as a dark frame.
+ */
+const screen = (of: (s: ItemSize) => Glass): Pick<ItemType, 'display' | 'device' | 'frames' | 'light'> => ({
+    display: true, device: true,
+    frames: s => { const {at, w, h, tilt = 0} = of(s), a = tilt * Math.PI / 180; return [{x: at[0], y: at[1], z: at[2] - Math.sin(a) * h / 2, w, h: h * Math.cos(a), field: {w, h}}] satisfies Frame[]; },
+    light: s => { const {at, w, h} = of(s); return [{position: [at[0], at[1] + h / 2, at[2] + 0.35 + 0.7 * h], kind: 'point', power: Math.round(25 * Math.sqrt(w * h)) / 100, color: '#b9cdf5', diameter: h}]; },
+});
+
 /** The panel with its back at z = `back`, standing on `y`. */
-function panel(m: Model, w: number, h: number, y: number, back: number, deep: number): void {
+const glassOf = (w: number, h: number, y: number, back: number, deep: number): Glass => ({at: [0, y + 0.013, back + deep + 0.0008], w: w - 0.01, h: h - 0.018});
+function panel(m: Model, w: number, h: number, y: number, back: number, deep: number, on: Hangs): void {
     const c = m.slot('case'), thin = 0.012, z = back + deep;
     c.box([0, y, z - thin / 2], [w, h, thin], {r: 0.003});
     c.box([0, y + h * 0.1, back + (deep - thin) / 2 + 0.001], [w * 0.62, h * 0.55, deep - thin + 0.002], {r: Math.min(0.012, (deep - thin) / 2.2)});
-    m.slot('screen', {glow: true}).box([0, y + 0.013, z + 0.0002], [w - 0.01, h - 0.018, 0.0012], {r: 0});
+    glass(m, glassOf(w, h, y, back, deep), on);
 }
-const tvWall = ({w, d, h}: ItemSize): Model => {
+const wallGlass = ({w, d, h}: ItemSize): Glass => glassOf(w, h, 0, -d / 2 + 0.012, d - 0.0128);
+const tvWall = ({w, d, h}: ItemSize, on: Hangs): Model => {
     const m = new Model();
-    panel(m, w, h, 0, -d / 2 + 0.012, d - 0.0128);
+    panel(m, w, h, 0, -d / 2 + 0.012, d - 0.0128, on);
     m.slot('case').box([0, h * 0.3, -d / 2 + 0.008], [Math.min(0.4, w * 0.5), h * 0.35, 0.016], {r: 0.002});
     return m;
 };
 const FEET = 0.065;
-const tvStand = ({w, d, h}: ItemSize): Model => {
+const standGlass = ({w, h}: ItemSize): Glass => glassOf(w, h - FEET, FEET, -0.035, 0.05);
+const tvStand = ({w, d, h}: ItemSize, on: Hangs): Model => {
     const m = new Model(), c = m.slot('case');
-    panel(m, w, h - FEET, FEET, -0.035, 0.05);
+    panel(m, w, h - FEET, FEET, -0.035, 0.05, on);
     for (const s of [-1, 1]) {
         const x = s * w * 0.36;
         for (const k of [-1, 1]) c.bar(roundPath([[x, FEET + 0.03, 0], [x, FEET - 0.01, k * 0.01], [x + s * 0.02, 0.005, k * (d / 2 - 0.004)]], 0.02, 3), 0.022, 0.008, {r: 0.002});
@@ -115,14 +139,26 @@ function speaker({w, d, h}: ItemSize, tower: boolean): Model {
 
 // ---- computers ----
 
-function monitor({w, d, h}: ItemSize): Model {
+const monitorGlass = ({w, d, h}: ItemSize): Glass => { const ph = Math.min(h * 0.8, w * 0.6); return {at: [0, h - ph + 0.014, d * 0.08 + 0.0073], w: w - 0.012, h: ph - 0.02}; };
+function monitor({w, d, h}: ItemSize, on: Hangs): Model {
     const m = new Model(), c = m.slot('case'), ph = Math.min(h * 0.8, w * 0.6), y = h - ph, z = d * 0.08;
     c.box([0, y, z], [w, ph, 0.014], {r: 0.004}).box([0, y + ph * 0.2, z - 0.02], [w * 0.5, ph * 0.55, 0.03], {r: 0.012});
-    m.slot('screen', {glow: true}).box([0, y + 0.014, z + 0.0068], [w - 0.012, ph - 0.02, 0.001], {r: 0});
+    glass(m, monitorGlass({w, d, h}), on, 0.001);
     c.slab([0, 0, 0], [Math.min(0.25, w * 0.5), 0.01, d], {corner: 0.02, r: 0.003});
     c.box([0, 0.006, -d * 0.24], [0.05, y + ph * 0.55, 0.018], {r: 0.006}).box([0, y + ph * 0.4, (z - d * 0.24) / 2], [0.05, 0.05, z + d * 0.24], {r: 0.005});
     return m;
 }
+
+/** how far a laptop's lid leans back (degrees) */
+const OPEN = 17;
+const laptopOf = ({d, h}: ItemSize): {deep: number; z: number; len: number; foot: V3} => {
+    const deep = d - 0.065, z = d / 2 - deep / 2;
+    return {deep, z, len: h / Math.cos(OPEN * Math.PI / 180) - 0.012, foot: [0, 0.009, z - deep / 2 + 0.002]};
+};
+const laptopGlass = (s: ItemSize): Glass => {
+    const {len, foot} = laptopOf(s), a = OPEN * Math.PI / 180, [up, out] = [0.012, 0.0036];
+    return {at: [0, foot[1] + up * Math.cos(a) + out * Math.sin(a), foot[2] + out * Math.cos(a) - up * Math.sin(a)], w: s.w - 0.012, h: len - 0.018, tilt: OPEN};
+};
 
 function piano({w, d, h}: ItemSize, p: Params): Model {
     const m = new Model(), c = m.slot('case'), back = -d / 2, t = 0.035, deep = d * 0.58, key = 0.72;
@@ -153,17 +189,19 @@ const [t55, t32, t98] = [tvSize(55), tvSize(32), tvSize(98)];
 
 export const media: ItemType[] = [
     media_({
-        id: 'tv-wall', name: {de: 'Fernseher an der Wand', en: 'TV, wall-mounted'}, keywords: [...TV_WORDS, 'wandhalterung'], mount: 'wall', snapBack: true, elevation: 0.95,
+        id: 'tv-wall', name: {de: 'Fernseher an der Wand', en: 'TV, wall-mounted'}, keywords: [...TV_WORDS, 'wandhalterung'], mount: 'wall', staysUp: true, snapBack: true, elevation: 0.95,
         size: {...t55, d: 0.07}, sizes: INCHES.map(i => ({label: `${i}″`, size: {...tvSize(i), d: 0.07}})), min: {...t32, d: 0.05}, max: {...t98, d: 0.12},
-        slots: [SCREEN, slot('case', 'Gehäuse', 'Case', CASE)], build: s => tvWall(s).parts(),
+        slots: [SCREEN, slot('case', 'Gehäuse', 'Case', CASE)], build: (s, _, on) => [...tvWall(s, on).parts(), ...shown(wallGlass(s), on)], ...screen(wallGlass),
         symbol: s => box(s).line(linePath([-s.w / 2 + 0.03, s.d / 2 - 0.014], [s.w / 2 - 0.03, s.d / 2 - 0.014])).paths,
+        ...takes('television', s => [s.w * 0.12, s.h * 0.34, -s.d / 2 + 0.012]),
     }),
     media_({
         id: 'tv-stand', name: {de: 'Fernseher mit Standfuß', en: 'TV on its stand'}, keywords: [...TV_WORDS, 'standfuß'], snapBack: true,
         size: {w: t55.w, h: t55.h + FEET, d: 0.26}, sizes: INCHES.map(i => ({label: `${i}″`, size: {w: tvSize(i).w, h: tvSize(i).h + FEET, d: 0.26}})),
         min: {w: t32.w, h: t32.h + FEET, d: 0.18}, max: {w: t98.w, h: t98.h + FEET, d: 0.4},
-        slots: [SCREEN, slot('case', 'Gehäuse', 'Case', CASE)], build: s => tvStand(s).parts(),
+        slots: [SCREEN, slot('case', 'Gehäuse', 'Case', CASE)], build: (s, _, on) => [...tvStand(s, on).parts(), ...shown(standGlass(s), on)], ...screen(standGlass),
         symbol: ({w, d}) => new Plan().line(linePath([-w * 0.36, -d / 2], [-w * 0.36, d / 2]), linePath([w * 0.36, -d / 2], [w * 0.36, d / 2])).body(rectPath(0, -0.01, w, 0.05, 0.01)).paths,
+        ...takes('television', s => [s.w * 0.12, FEET + (s.h - FEET) * 0.24, -0.035]),
     }),
     media_({
         id: 'projection-screen', name: {de: 'Leinwand, motorisiert', en: 'Projection screen, motorised'}, keywords: ['leinwand', 'beamer', 'projektion', 'heimkino', 'motorleinwand', 'projector screen'],
@@ -285,9 +323,10 @@ export const media: ItemType[] = [
             return m.parts();
         },
         symbol: s => box(s).paths,
+        ...takes('av-receiver', s => [s.w * 0.3, s.h * 0.45, -s.d / 2 + 0.002]),
     }),
     media_({
-        id: 'game-console', name: {de: 'Spielkonsole', en: 'Game console'}, keywords: ['konsole', 'spielkonsole', 'gaming', 'playstation', 'xbox'], elevation: 0.45, size: {w: 0.11, d: 0.27, h: 0.4}, min: {w: 0.06, d: 0.15, h: 0.2}, max: {w: 0.2, d: 0.35, h: 0.45},
+        id: 'game-console', name: {de: 'Spielkonsole', en: 'Game console'}, keywords: ['konsole', 'spielkonsole', 'gaming'], elevation: 0.45, size: {w: 0.11, d: 0.27, h: 0.4}, min: {w: 0.06, d: 0.15, h: 0.2}, max: {w: 0.2, d: 0.35, h: 0.45},
         slots: [slot('case', 'Schale', 'Shell', plastic('#eceae5')), slot('dark', 'Kern', 'Core', plastic('#1b1c1e', 'high')), slot('glow', 'Licht', 'Light', plain('plastic', '#6fb4f2'))],
         build: ({w, d, h}) => {
             const m = new Model();
@@ -302,12 +341,13 @@ export const media: ItemType[] = [
             return m.parts();
         },
         symbol: s => box(s).paths,
+        ...takes('game-console', s => [0, 0.05, -s.d / 2 + 0.01]),
     }),
     media_({
         id: 'monitor', category: 'office', name: {de: 'Monitor', en: 'Monitor'}, keywords: ['bildschirm', 'monitor', 'computer', 'büro', 'display'], elevation: 0.75, size: {w: 0.61, d: 0.2, h: 0.5},
         sizes: [{label: '24″', size: {w: 0.54, d: 0.2, h: 0.46}}, {label: '27″', size: {w: 0.61, d: 0.2, h: 0.5}}, {label: '32″', size: {w: 0.72, d: 0.22, h: 0.55}}, {label: '34″ Ultrawide', size: {w: 0.82, d: 0.24, h: 0.46}}, {label: '49″ Ultrawide', size: {w: 1.2, d: 0.3, h: 0.48}}],
         min: {w: 0.4, d: 0.15, h: 0.36}, max: {w: 1.3, d: 0.35, h: 0.75}, slots: [SCREEN, slot('case', 'Gehäuse', 'Case', plastic('#2a2b2e', 'matt'))],
-        build: s => monitor(s).parts(),
+        build: (s, _, on) => [...monitor(s, on).parts(), ...shown(monitorGlass(s), on)], ...screen(monitorGlass),
         symbol: ({w, d}) => new Plan().soft(rectPath(0, 0, Math.min(0.25, w * 0.5), d, 0.02)).body(rectPath(0, d * 0.06, w, 0.03, 0.005)).paths,
     }),
     media_({
@@ -329,20 +369,22 @@ export const media: ItemType[] = [
             return m.parts();
         },
         symbol: s => box(s).paths,
+        ...takes('computer', s => [0, s.h * 0.62, -s.d / 2 + 0.005]),
     }),
     media_({
         id: 'laptop', category: 'office', name: {de: 'Laptop', en: 'Laptop'}, keywords: ['laptop', 'notebook', 'computer'], elevation: 0.75, size: {w: 0.32, d: 0.29, h: 0.21}, min: {w: 0.25, d: 0.24, h: 0.17}, max: {w: 0.4, d: 0.36, h: 0.27},
         slots: [SCREEN, slot('case', 'Gehäuse', 'Case', metal('aluminium')), slot('keys', 'Tasten', 'Keys', plastic('#232427', 'matt'))],
-        build: ({w, d, h}) => {
-            const m = new Model(), c = m.slot('case'), tilt = 17, deep = d - 0.065, z = d / 2 - deep / 2, len = h / Math.cos(tilt * Math.PI / 180) - 0.012;
+        ...screen(laptopGlass),
+        build: ({w, d, h}, _, on) => {
+            const m = new Model(), c = m.slot('case'), {deep, z, len, foot} = laptopOf({w, d, h});
             c.slab([0, 0, z], [w, 0.014, deep], {corner: 0.014, r: 0.004});
             for (let r = 0; r < 5; r++) m.slot('keys').slats([0, 0.0138, z - deep * 0.32 + r * deep * 0.105], [w * 0.82, 0.0018, deep * 0.085], r === 4 ? 7 : 13, 'x', {gap: 0.003, r: 0});
             c.box([0, 0.0136, z + deep * 0.33], [w * 0.34, 0.001, deep * 0.24], {r: 0});
-            m.group({at: [0, 0.009, z - deep / 2 + 0.002], tilt}, () => {
+            m.group({at: foot, tilt: OPEN}, () => {
                 c.extrude([0, len / 2, 0], rectOutline(w, len, 0.012), 0.006, {axis: 'z', r: 0.002});
-                m.slot('screen', {glow: true}).box([0, 0.012, 0.0032], [w - 0.012, len - 0.018, 0.0008], {r: 0});
+                glass(m, {at: [0, 0.012, 0.0036], w: w - 0.012, h: len - 0.018}, on, 0.0008);
             });
-            return m.parts();
+            return [...m.parts(), ...shown(laptopGlass({w, d, h}), on)];
         },
         symbol: ({w, d}) => new Plan().body(rectPath(0, 0.03, w, d - 0.065, 0.012)).line(rectPath(0, 0, w * 0.82, d * 0.32), linePath([-w / 2, -d / 2 + 0.02], [w / 2, -d / 2 + 0.02])).paths,
     }),

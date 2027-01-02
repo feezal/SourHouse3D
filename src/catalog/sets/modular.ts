@@ -3,8 +3,9 @@
 import type {ItemSize, ItemType, PlanPath} from '../types.ts';
 import {Model, Plan, linePath, polyPath, rectPath, roundPath} from '../kit/index.ts';
 import {
-    BLACK, BOOKS, DECO, OAK, PINE, STEEL, WHITE, board, books, carcass, choice, doors, drawers, flag, front, handleParam, inset, joint, rail, slots, split,
+    BLACK, BOOKS, DECO, OAK, PINE, STEEL, WHITE, board, books, carcass, choice, doors, drawers, flag, front, handleParam, inset, joint, slots, split,
 } from '../kit/cabinet.ts';
+import {rail} from '../kit/clothes.ts';
 import type {FrontOpts, FrontStyle, HandleKind, Span} from '../kit/cabinet.ts';
 
 type Params = Record<string, number | string | boolean>;

@@ -4,7 +4,7 @@ import {Bench, carryOut, OPERATIONS, operationSchema} from '../src/assistant/ope
 import {Refs} from '../src/assistant/refs.ts';
 import {followRoofs} from '../src/catalog/on-roofs.ts';
 import {HouseBuilder} from '../src/build/house.ts';
-import {roofCover} from '../src/geom/roof.ts';
+import {dormerFrame, planeAt, roofCover, roofFaces} from '../src/geom/roof.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {holdKnees} from '../src/model/commands/index.ts';
 import {stairStrip} from '../src/geom/stairs.ts';
@@ -105,6 +105,21 @@ describe('the operations of the assistant', () => {
         store.undo();
         expect(store.doc).toEqual(was);
         expect(store.canUndo).toBe(false);
+    });
+    it('does not take what lies on the roof for something in the walls below it', () => {
+        const {go} = bench();
+        go(HOUSE, {op: 'walls', points: [[5, 0.3], [5, 7.7]], thickness: 0.1});
+        expect(go({op: 'item', type: 'solar-panels', at: [5, 6.5]}).lines[0]).not.toContain('in the wall');
+    });
+    it('says when nobody gets through a door any more, whichever of the two came last, and is quiet when there is room', () => {
+        const {go} = bench(), shelf = {op: 'item', type: 'block', w: 1, d: 0.3, h: 2};
+        go(HOUSE, {op: 'walls', points: [[5, 0.3], [5, 7.7]], thickness: 0.1}, {op: 'opening', type: 'door', at: [5, 3], width: 0.9, as: 'd'});
+        expect(go({...shelf, at: [5.25, 3], facing: 'right'}).lines[0]).toMatch(/in front of the door \w+, nobody gets through there any more \(0 free, 0\.4 needed\)/);
+        const fresh = bench();
+        fresh.go(HOUSE, {op: 'walls', points: [[5, 0.3], [5, 7.7]], thickness: 0.1}, {...shelf, at: [5.25, 3.45], facing: 'right'});
+        expect(fresh.go({op: 'opening', type: 'door', at: [5, 2.9], width: 0.9, as: 'late'}).lines[0]).toMatch(/NOTE: i1 .*before it: only 0\.5 is left to walk through/);
+        expect(fresh.go({op: 'set_opening', opening: 'late', at: [5, 2.3]}).lines[0]).not.toContain('NOTE');
+        expect(fresh.go({...shelf, h: 0.05, at: [4.75, 2.3], facing: 'right'}).lines[0]).not.toContain('walk');
     });
     it('says what one would see at once: things in each other, in front of doors', () => {
         const {go} = bench();
@@ -234,11 +249,44 @@ describe('the operations of the assistant', () => {
         expect(go({op: 'remove', targets: [right]}).lines[0]).toMatch(/NOTE: the room r\d+ "Flur" is not closed any more: its floor, ceiling and name are gone$/);
         const again = go({op: 'walls', points: [[8.85, 0.15], [8.85, 7.85]], thickness: 0.3}).lines[0]!;
         expect(again.match(/around/g)).toHaveLength(1);
+        // the same room again: it has its name back, and so has the other one when the wall between them stands again
+        expect(again).toMatch(/; closed again, with name, floor and ceiling as before: r\d+ "Flur"$/);
+        expect(go({op: 'walls', points: [[4, 0.2], [4, 7.8]]}).lines[0]).toMatch(/; closed again, with name, floor and ceiling as before: r\d+ "Bad"$/);
+        expect(Object.values(b.doc.rooms).map(r => r.name).toSorted()).toEqual(['Bad', 'Flur']);
         // a wall that comes to stand in a room by another way than `walls`
         expect(go({op: 'room', x: 0.3, y: 0.3, width: 2, depth: 2}).lines[0]).toMatch(/new room|r\d+ /);
         // a storey takes its rooms along: nothing to say
         go({op: 'storey', where: 'above', as: 'og'});
         expect(go({op: 'remove', targets: ['og']}).lines[0]).toBe('1 remove: 1 removed');
+    });
+    it('roofs a narrow strip, and says what is wrong with an outline that cannot be roofed', () => {
+        const {b, go} = bench(), strip = (w: number, d: number) => [[0, 0], [w, 0], [w, d], [0, d]];
+        expect(go({op: 'roof', kind: 'shed', points: strip(0.3, 1.2), low_side: 'left', pitch: 20}).lines[0]).toMatch(/^1 roof: roof1 shed/);
+        const r = Object.values(b.doc.roofs)[0]!, faces = roofFaces(r, 0);
+        expect(faces).toHaveLength(1);
+        expect(area(faces[0]!.polygon)).toBeCloseTo(0.36, 6);
+        for (const kind of ['gable', 'hip', 'flat', 'pyramid', 'halfhip', 'mansard']) expect(go({op: 'roof', kind, points: strip(0.3, 1.2)}).failed, kind).toBe(0);
+        const why = (...points: number[][]) => go({op: 'roof', kind: 'shed', points}).lines[0]!.replace('1 roof: NOT DONE — ', '');
+        expect(why(...strip(0.1, 0.1))).toBe('points: they enclose 0.01 m², 0.1 m wide; a roof needs at least 0.03 m² and a width of 0.05 m');
+        expect(why(...strip(0.02, 3))).toBe('points: they enclose 0.06 m², 0.02 m wide; a roof needs at least 0.03 m² and a width of 0.05 m');
+        expect(why([0, 0], [1, 0], [1, 0])).toMatch(/^points: they are fewer than three different places/);
+        expect(why([0, 0], [4, 3], [4, 0], [0, 3])).toBe('points: the line (0,0)–(4,3) crosses (4,0)–(0,3); give them in the order around the outline');
+        expect(go({op: 'roof', kind: 'shed'}).lines[0]).toBe('1 roof: NOT DONE — there are no closed outer walls on L1; give points');
+        expect(go({op: 'walls', points: [[3, 3], [3, 3]]}).lines[0]).toContain('these points lie too near to each other');
+        go({op: 'walls', points: [[3, 3], [6, 3]], as: 'there'});
+        expect(go({op: 'walls', points: [[3, 3], [6, 3]]}).lines[0]).toMatch(/there are walls at all those places already: w\d+$/);
+    });
+    it('makes a lean-to roof over an outline with a notch one plane, whichever way it is asked for', () => {
+        const points = [[0, 0], [1, 0], [1, 0.5], [5, 0.5], [5, 0], [6, 0], [6, 4], [0, 4]], {b, go} = bench();
+        const r = go({op: 'roof', kind: 'shed', points, low_side: 'top', pitch: 35, eave: 2.5, as: 'a'}, {op: 'roof', kind: 'flat', points, as: 'b'}, {op: 'set_roof', roof: 'b', kind: 'shed', low_side: 'top', pitch: 35, eave: 2.5}, {op: 'roof', kind: 'shed', points, pitch: 35, eave: 2.5});
+        expect(r.failed).toBe(0);
+        const roofs = Object.values(b.doc.roofs);
+        expect(roofs).toHaveLength(3);
+        for (const f of roofs.slice(0, 2).flatMap(x => roofFaces(x, 0))) for (const p of f.polygon) expect(planeAt(f.plane, p)).toBeCloseTo(2.5 + p.y * Math.tan((35 * Math.PI) / 180), 6);
+        expect(new Set(roofFaces(roofs[2]!, 0).map(f => JSON.stringify(f.plane))).size).toBe(1);
+        expect(go({op: 'dormer', at: [3, 1.2], roof: 'a', kind: 'shed', width: 2}).failed).toBe(0);
+        const d = dormerFrame(Object.values(b.doc.dormers)[0]!, roofs[0]!, 0)!;
+        expect((d.f0.x + d.f1.x) / 2).toBeCloseTo(3, 3);
     });
     it('lets walls be named in the same step, in the order of the points', () => {
         for (const points of [[[0, 0], [9, 0], [9, 8], [0, 8]], [[0, 0], [0, 8], [9, 8], [9, 0]]]) {

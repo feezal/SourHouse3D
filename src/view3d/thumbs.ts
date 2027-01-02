@@ -2,14 +2,14 @@
 import {
     Box3, DataTexture, DirectionalLight, Group, LinearFilter, Mesh, MeshBasicMaterial, NeutralToneMapping, PerspectiveCamera, PlaneGeometry, Scene, Vector3, WebGLRenderer,
 } from 'three';
-import {catalogVersion, freshOf, itemType, resolveParams, slotsOf} from '../catalog/index.ts';
+import {catalogVersion, freshOf, itemType, reshaped, resolveParams, slotsOf} from '../catalog/index.ts';
 import type {Finish} from '../model/types.ts';
 import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
 import {MaterialLibrary} from './materials.ts';
 import {geometryOf} from './crowd.ts';
 import {SkyLight} from './sky.ts';
-import {WEAK} from './weak.ts';
+import {WEAK} from '../app/weak.ts';
 
 export interface ThumbnailOptions {
     /** width, depth, height; default: the type's own */
@@ -118,7 +118,9 @@ async function draw(typeId: string, pixels: number, o: ThumbnailOptions): Promis
     // let the page breathe between two pictures
     await new Promise(go => setTimeout(go, 0));
     const {renderer, scene, camera, lamps, ground, materials, idle} = (studio ??= open());
-    const fresh = freshOf(type), size = o.size ?? fresh.size, params = resolveParams(type, o.params ?? fresh.params), slots = slotsOf(type, params), group = new Group();
+    const fresh = freshOf(type), usual = resolveParams(type, fresh.params), params = resolveParams(type, o.params ?? {...fresh.params, ...type.shown});
+    // what it is shown with may be another shape: on a wall what usually hangs from the ceiling
+    const size = o.size ?? (o.params || !type.shown ? fresh.size : reshaped(type, fresh.size, usual, params).size), slots = slotsOf(type, params), group = new Group();
     materials.begin();
     for (const part of type.build(size, params)) {
         const finish = o.finishes?.[part.slot] ?? slots.find(s => s.id === part.slot)?.finish ?? part.finish ?? {material: 'paint'};

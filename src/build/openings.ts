@@ -5,16 +5,22 @@
 // their node stands on the hinge.
 import type {Finish, Id, Level, Opening, Pt, Shutter, Wall} from '../model/types.ts';
 import type {BuildContext} from './house.ts';
-import type {Motion, Part, PartRole} from './types.ts';
+import type {Behind, BlockFace, Motion, Part, PartRole} from './types.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
 import {MeshBuilder} from '../geom/mesh.ts';
+import {BLOCK_SIZES, JOINT, blockGrid, blockSizeOf, blockSpans} from '../geom/glass-blocks.ts';
 import type {Leaf} from '../geom/openings.ts';
-import {awningSize, openingDepths, openingLeaves, openingPlace, openingSpecs, wallArc} from '../geom/openings.ts';
+import {levelRooms} from '../geom/rooms.ts';
+import {type SlidingLeaf, awningSize, openingDepths, openingLeaves, openingPlace, openingSpecs, slidePanes, slideWays, slidingLeaves, wallArc} from '../geom/openings.ts';
+import {LINING, SLIDE_SIZE, pocketDepth, slideOf, slideTracks} from '../geom/sliding.ts';
 import {Model, ellipseOutline, rectOutline, roundedBox} from '../catalog/kit/index.ts';
 import {alongGrain} from '../catalog/kit/shapes.ts';
 import type {P2, Shaper} from '../catalog/kit/index.ts';
-import {coatColor, openingCoats, shutterColor} from '../model/coats.ts';
+import {hingedShutters} from '../geom/shutters.ts';
+import {blockCoats, coatColor, openingCoats, shutterCoat, shutterColor} from '../model/coats.ts';
 import {levelOf} from '../model/doc.ts';
+import {IRON, type LeafSeat, shutterFittings, shutterLeaf, shutterStraps} from './shutter-leaf.ts';
+import {type LeafBox, gripAt, leafPane, slidingLeaf} from './sliding-leaf.ts';
 import {materialDef} from '../materials/index.ts';
 
 export function buildOpenings({doc, cache, parts, fitted}: BuildContext): void {
@@ -22,6 +28,11 @@ export function buildOpenings({doc, cache, parts, fitted}: BuildContext): void {
         const wall = doc.walls[o.wallId], level = wall && levelOf(doc, wall.levelId);
         if (!wall || !level || o.hidden) continue;
         const fit = fitted.get(o.id);
+        if (o.type === 'window-blocks') {
+            const at = levelRooms(doc, level.id).sides.get(wall.id), left = (at?.left ?? -1) >= 0, right = (at?.right ?? -1) >= 0;
+            if (fit !== null) parts.push(...cache.get(`opening:${o.id}`, [o, wall, level, fit?.height, left, right], () => openingParts(fit ?? o, wall, level, undefined, {left, right})));
+            continue;
+        }
         if (fit !== null) parts.push(...cache.get(`opening:${o.id}`, [o, wall, level, fit?.height], () => openingParts(fit ?? o, wall, level)));
     }
 }
@@ -44,9 +55,12 @@ function modelled(key: string, make: () => MeshData | undefined): MeshData | und
 
 interface Node { at: V3; motion?: Motion; state?: number }
 
+/** On which sides of the wall there is a room; only glass blocks look different for it. */
+interface Rooms { left: boolean; right: boolean }
+
 /** The parts of one opening. Also for the windows of dormers: give a wall that stands where their front is. */
-export function openingParts(o: Opening, wall: Wall, level: Pick<Level, 'id' | 'elevation'>, ref: Part['ref'] = {kind: 'opening', id: o.id}): Part[] {
-    return new OpeningModel(o, wall, level, ref).parts;
+export function openingParts(o: Opening, wall: Wall, level: Pick<Level, 'id' | 'elevation'>, ref: Part['ref'] = {kind: 'opening', id: o.id}, rooms?: Rooms): Part[] {
+    return new OpeningModel(o, wall, level, ref, rooms).parts;
 }
 
 class OpeningModel {
@@ -69,14 +83,16 @@ class OpeningModel {
     #turn: (n: V3) => V3;
     #rotationY: number;
     #curved: boolean;
+    readonly #wall: Wall;
     /** x of the model against u of the wall */
     #flip: number;
     /** everything the models depend on: not where the opening is, so that a wall being dragged takes it along ready made */
     #shape: string;
 
-    constructor(o: Opening, wall: Wall, level: Pick<Level, 'id' | 'elevation'>, ref: Part['ref']) {
+    constructor(o: Opening, wall: Wall, level: Pick<Level, 'id' | 'elevation'>, ref: Part['ref'], rooms: Rooms = {left: true, right: false}) {
         const pl = openingPlace(o, wall), d = openingDepths(o, wall.thickness), s = pl.inner, spec = openingSpecs[o.type];
         this.o = o;
+        this.#wall = wall;
         this.ref = ref;
         this.levelId = level.id;
         this.w = pl.width;
@@ -95,20 +111,23 @@ class OpeningModel {
         this.#bent = p => put(pl.bend((-s * p[0] * o.width) / pl.width, s * p[2]), p[1]);
         this.#turn = n => [n[0] * dx.x - n[2] * dx.y, n[1], n[0] * dx.y + n[2] * dx.x];
         this.#rotationY = -Math.atan2(dx.y, dx.x);
-        this.#curved = Boolean(wallArc(wall));
-        const {id: _, wallId: __, pos: ___, name: ____, open: _____, ...looks} = o;
-        this.#shape = JSON.stringify([looks, this.w, wall.thickness, this.#curved]);
+        const curve = wallArc(wall);
+        this.#curved = curve !== null;
+        // nor how far something is open: that only turns or pulls it
+        const {id: _, wallId: __, pos: ___, name: ____, open: _____, shutter, ...looks} = o;
+        this.#shape = JSON.stringify([looks, shutter && {...shutter, closed: 0, color: ''}, this.w, wall.thickness, curve && [curve.r, curve.sense]]);
 
         if (o.type === 'passage') return;
         if (o.type === 'door-garage') this.garage();
-        else if (o.type === 'door-sliding') this.slidingDoor();
+        else if (o.type === 'window-blocks') this.blocks(s > 0 ? rooms.left : rooms.right, s > 0 ? rooms.right : rooms.left);
+        else if (o.type === 'door-sliding') this.sliding();
         else if (o.type === 'door' || o.type === 'door-double' || o.type === 'door-glass') this.innerDoor();
         else this.outer();
         if (o.shutter && spec.shutter) this.shutter(o.shutter);
     }
 
     /** One part from what `make` models. `node`: it moves; `bend`: it follows a curved wall. */
-    part(name: string, role: PartRole, finish: Finish, make: (s: Shaper) => void, more: {node?: Node; bend?: boolean; part?: string} = {}): void {
+    part(name: string, role: PartRole, finish: Finish, make: (s: Shaper) => void, more: {node?: Node; bend?: boolean; part?: string; blocks?: BlockFace} = {}): void {
         const {node} = more, mesh = modelled(`${name}|${this.#shape}`, () => {
             const m = new Model();
             make(m.slot('x'));
@@ -121,6 +140,7 @@ class OpeningModel {
             mesh: node ? mesh
                 : moved(mesh, more.bend && this.#curved ? this.#bent : this.#world, this.#turn),
         };
+        if (more.blocks) out.blocks = more.blocks;
         if (node) {
             out.node = {position: this.#world(node.at), rotationY: this.#rotationY};
             if (node.motion) out.motion = node.motion;
@@ -195,6 +215,134 @@ class OpeningModel {
             s.tube([[x, y, zf], [x, y, zf + f * 0.05]], 0.0095, {sides: 12});
             s.tube([[x - dir * 0.006, y, zf + f * 0.05], [x + dir * 0.12, y, zf + f * 0.05]], 0.0095, {sides: 12});
         }
+    }
+
+    sliding(): void {
+        const {o, h, t} = this, {run, leaf: style} = slideOf(o);
+        // as it has been from the start
+        if (run === 'rail' && style === 'plain') return this.slidingDoor();
+        const leaves = slidingLeaves(o, this.w, 2 * t), tracks = slideTracks(o, leaves.length), {thick} = SLIDE_SIZE[run];
+        const head = {rail: h + 0.03, barn: h + 0.05, covered: h + 0.045, pocket: h - 0.008, niche: h - LINING - 0.012}[run], y: [number, number] = [run === 'niche' ? 0.016 : 0.008, head];
+        if (run === 'pocket') this.pocket(tracks);
+        else if (run === 'niche') this.niche(tracks);
+        else {
+            this.casing(Math.min(0.02, this.w / 8), false);
+            const ways = slideWays(o, this.w, 2 * t).map(w => ({...w, side: w.side * this.#flip})), edge = this.w / 2;
+            const end = (side: number): number => side * (edge + (ways.find(w => w.side === side)?.need ?? 0.04));
+            if (run === 'covered') this.pelmet(end(-1), end(1), ways[0]!.out[1]);
+            else this.rail(run, end(-1), end(1), y[1]);
+        }
+        for (const l of leaves) this.slidingLeaf(l, {x: [l.a * this.#flip, l.b * this.#flip].toSorted((a, b) => a - b) as [number, number], y, z: [l.out - thick / 2, l.out + thick / 2]});
+    }
+    /** A leaf with its grips, its glass and what it hangs on. */
+    slidingLeaf(l: SlidingLeaf, b: LeafBox): void {
+        const {run, leaf: style} = slideOf(this.o), {x, y, z} = b, by = l.by * this.#flip, name = `leaf${l.index}`, w = x[1] - x[0], flat = run === 'pocket' || run === 'niche';
+        const node: Node | undefined = by ? {at: [(x[0] + x[1]) / 2, 0, l.out], motion: {type: 'slide', by: [by, 0, 0]}} : undefined, opts = node ? {node} : {};
+        this.part(name, 'leaf', this.leafFinish, s => slidingLeaf(s, style, b, {panes: slidePanes(this.o), flat, seed: l.index * 40, lean: by > 0 ? -1 : 1}), opts);
+        const pane = leafPane(b, style);
+        if (pane) this.part(`${name}-glass`, 'glass', GLASS, s => s.box([(x[0] + x[1]) / 2, pane.y[0] - 0.008, l.out], [pane.x[1] - pane.x[0] + 0.016, pane.y[1] - pane.y[0] + 0.016, 0.008], {r: 0}), {...opts, part: 'glass'});
+        // with several behind each other one takes the one in front; the others come along
+        const grips = run === 'niche' || l.track === 0;
+        if (!grips && run !== 'rail' && run !== 'barn') return;
+        this.part(`${name}-handle`, 'leaf', this.handleFinish, s => {
+            if (run === 'niche') {
+                // a grip runs up both edges
+                for (const e of x) s.box([e === x[0] ? e + 0.011 : e - 0.011, y[0], l.out + 0.0015], [0.022, y[1] - y[0], z[1] - z[0] + 0.005], {r: 0.002, seg: 1});
+                return;
+            }
+            const closing = by > 0 ? x[0] : x[1], g = gripAt(style, w), hx = closing + Math.sign(by) * g, at = Math.min(1.04, y[0] + (y[1] - y[0]) / 2), plate = Math.min(0.045, g * 1.3);
+            const low = at - 0.14, bar = !flat && (run === 'barn' || style === 'loft');
+            for (const f of bar ? [-1] : [1, -1]) {
+                const face = f > 0 ? z[1] : z[0];
+                s.box([hx, low, face], [plate, 0.28, 0.003], {r: 0.001, seg: 1});
+                s.box([hx, low + 0.03, face + f * 0.0016], [plate * 0.55, 0.22, 0.0012], {r: 0});
+            }
+            if (bar) s.handle([hx, at, z[1]], 'bar', run === 'barn' ? 0.34 : 0.4, {vertical: true, out: 0.042, r: run === 'barn' ? 0.0105 : 0.007});
+            const hang = [x[0] + Math.min(0.14, w / 5), x[1] - Math.min(0.14, w / 5)];
+            if (run === 'rail') for (const q of hang) {
+                s.box([q, y[1] - 0.09, z[1] + 0.003], [0.03, 0.16, 0.006], {r: 0.001, seg: 1});
+                s.cylinder([q, y[1] + 0.068, this.t + 0.006], 0.03, 0.022, {tilt: -90, seg: 20});
+            }
+            if (run === 'barn') for (const q of hang) {
+                const axle = y[1] + 0.065 + WHEEL;
+                // flat iron from the leaf up to the axle
+                s.extrude([q, 0, z[1] + 0.003], [[-0.021, y[1] - 0.24], [0.021, y[1] - 0.24], [0.021, axle], [0.015, axle + 0.015], [0, axle + 0.021], [-0.015, axle + 0.015], [-0.021, axle]], 0.006, {axis: 'z', r: 0.001, seg: 1});
+                for (const v of [y[1] - 0.2, y[1] - 0.1]) s.cylinder([q, v, z[1] + 0.005], 0.0095, 0.007, {tilt: -90, seg: 6, edge: 0.001});
+                wheel(s, [q, axle, l.out]);
+                s.cylinder([q, axle, z[1] + 0.005], 0.013, 0.01, {tilt: -90, seg: 12, edge: 0.001});
+                s.cylinder([q, axle, l.out], 0.008, z[1] - l.out + 0.004, {tilt: -90, seg: 10});
+            }
+        }, {...opts, part: 'handle'});
+    }
+    /** An open rail on distance pieces: a flat bar, or the flat iron of a barn door with its stops. */
+    rail(run: 'rail' | 'barn', r0: number, r1: number, top: number): void {
+        const {t} = this, barn = run === 'barn', z = barn ? t + SLIDE_SIZE.barn.gap + SLIDE_SIZE.barn.thick / 2 : t + 0.012;
+        this.part('rail', 'frame', this.handleFinish, s => {
+            if (!barn) {
+                s.box([(r0 + r1) / 2, top + 0.025, z], [r1 - r0, 0.04, 0.008], {r: 0.001, seg: 1});
+                for (const x of [r0 + 0.15, (r0 + r1) / 2, r1 - 0.15]) s.cylinder([x, top + 0.045, t], 0.011, 0.012, {tilt: -90, seg: 12});
+                return;
+            }
+            s.box([(r0 + r1) / 2, top + 0.015, z], [r1 - r0, 0.05, 0.008], {r: 0.0015, seg: 1});
+            const n = Math.max(2, Math.ceil((r1 - r0 - 0.16) / 0.45) + 1);
+            for (let i = 0; i < n; i++) {
+                const x = r0 + 0.08 + ((r1 - r0 - 0.16) * i) / (n - 1);
+                s.cylinder([x, top + 0.04, t], 0.0125, z - t, {tilt: -90, seg: 10, edge: 0});
+                s.cylinder([x, top + 0.04, z + 0.004], 0.011, 0.007, {tilt: -90, seg: 6, edge: 0.001});
+            }
+            // the wheels end at these
+            for (const [x, e] of [[r0, 1], [r1, -1]] as const) {
+                s.box([x + e * 0.02, top + 0.01, z + 0.002], [0.032, 0.125, 0.022], {r: 0.002, seg: 1});
+                s.cylinder([x + e * 0.036, top + 0.115, z], 0.011, 0.014, {roll: e * 90, seg: 14, edge: 0.003});
+            }
+        }, {part: 'frame'});
+    }
+    /** The box over a covered rail: one sees its front and, from below, the track in it. */
+    pelmet(r0: number, r1: number, out: number): void {
+        const {h, t} = this, x = (r0 + r1) / 2, w = r1 - r0, front = out + 0.012, y0 = h + 0.008, tall = SLIDE_SIZE.covered.over - 0.01;
+        this.part('rail', 'frame', this.frameFinish, s => {
+            s.box([x, y0, front + 0.008], [w, tall, 0.016], {r: 0.002, seg: 1});
+            s.box([x, y0 + tall - 0.014, (t + front) / 2], [w, 0.014, front - t], {r: 0});
+            for (const [e, f] of [[r0, 1], [r1, -1]] as const) s.box([e + f * 0.007, y0, (t + front) / 2], [0.014, tall - 0.014, front - t], {r: 0});
+        }, {part: 'frame'});
+        this.part('track', 'frame', coated(ALU), s => s.box([x, h + 0.052, (t + front) / 2], [w - 0.03, tall - 0.06, front - t - 0.006], {r: 0}), {part: 'frame'});
+    }
+    /** The lining of a pocket: it is open where the leaves go in, and above them; architraves on both sides of the wall. */
+    pocket(tracks: number): void {
+        const {w, h, t} = this, fr = Math.min(LINING, w / 8), slot = pocketDepth(tracks) / 2, cheek = Math.max(0.004, t - slot), lap = 0.045, thick = 0.014;
+        const sides = slideWays(this.o, w, 2 * t).map(x => x.side * this.#flip);
+        this.part('frame', 'frame', this.frameFinish, s => {
+            for (const e of [-1, 1]) {
+                const x = e * (w / 2 - fr / 2);
+                if (sides.includes(e)) for (const f of [-1, 1]) s.box([x, 0, f * (slot + cheek / 2)], [fr, h, cheek], {r: 0.0015, seg: 1});
+                else s.box([x, 0, 0], [fr, h, 2 * t], {r: 0});
+            }
+            for (const f of [-1, 1]) {
+                s.box([0, h - fr, f * (slot + cheek / 2)], [w - 2 * fr, fr, cheek], {r: 0.0015, seg: 1});
+                const z = f * (t + thick / 2);
+                for (const e of [-1, 1]) s.box([e * (w / 2 + (lap - fr) / 2), 0, z], [lap + fr, h - fr, thick], {r: 0.003, seg: 1});
+                s.box([0, h - fr, z], [w + 2 * lap, fr + lap, thick], {r: 0.003, seg: 1});
+            }
+        });
+        // one looks into the dark there
+        this.part('slot', 'frame', coated('#232426'), s => {
+            for (const e of sides) s.box([e * (w / 2 - 0.001), 0, 0], [0.002, h - 0.002, 2 * slot], {r: 0});
+            s.box([0, h - 0.002, 0], [w - 2 * fr, 0.002, 2 * slot], {r: 0});
+        }, {part: 'frame'});
+    }
+    /** A front in an opening: lined all round, a track above behind a narrow board and one on the floor. Where the wall is too thin the tracks reach back into the niche. */
+    niche(tracks: number): void {
+        const {w, h, t} = this, fr = Math.min(LINING, w / 8), {gap, thick, pitch} = SLIDE_SIZE.niche, back = Math.min(-t, t - 2 * gap - thick - (tracks - 1) * pitch), deep = t - back, z = (t + back) / 2;
+        const inner = gap + thick + (tracks - 1) * pitch + 0.006;
+        this.part('frame', 'frame', this.frameFinish, s => {
+            for (const e of [-1, 1]) s.box([e * (w / 2 - fr / 2), 0, z], [fr, h, deep], {r: 0.001, seg: 1});
+            s.box([0, h - fr, z], [w - 2 * fr, fr, deep], {r: 0.001, seg: 1});
+            s.box([0, h - fr - 0.04, t - 0.005], [w - 2 * fr, 0.04, 0.01], {r: 0.001, seg: 1});
+        });
+        this.part('track', 'frame', coated(ALU), s => {
+            s.box([0, 0, t - inner / 2], [w - 2 * fr, 0.006, inner], {r: 0.001, seg: 1});
+            for (let i = 0; i < tracks; i++) s.box([0, 0.006, t - gap - thick / 2 - i * pitch], [w - 2 * fr, 0.006, 0.004], {r: 0});
+        }, {part: 'frame'});
     }
 
     slidingDoor(): void {
@@ -301,6 +449,31 @@ class OpeningModel {
         if (o.boards && !round && !threshold) this.boards();
     }
 
+    /** Glass blocks: bars of mortar through the whole depth, and the two faces of each block. `inside`, `outside`: is there a room on that side? */
+    blocks(inside: boolean, outside: boolean): void {
+        const {o, w, h, fz, fd} = this, {across, up} = blockGrid(o, w), {glass, joints} = blockCoats(o), look = o.blocks?.pattern ?? 'wavy';
+        const xs = blockSpans(across).map(([a, b]): [number, number] => [a - w / 2, b - w / 2]), ys = blockSpans(up);
+        // struck a little below the glass
+        const deep = 2 * Math.max(0.002, fd - 0.003);
+        this.part('joints', 'frame', joints, s => {
+            const between = (spans: [number, number][], from: number, to: number): [number, number][] => [from, ...spans.map(x => x[1])].map((a, i) => [a, spans[i]?.[0] ?? to]);
+            for (const [a, b] of between(ys, 0, h)) {
+                // in pieces, so that they follow a curved wall
+                const cuts = this.#curved ? [-w / 2, ...xs.flat(), w / 2] : [-w / 2, w / 2];
+                s.extrude([0, a, fz], [...cuts.map((x): P2 => [x, -deep / 2]), ...cuts.toReversed().map((x): P2 => [x, deep / 2])], b - a, {r: 0});
+            }
+            for (const [a, b] of between(xs, -w / 2, w / 2)) for (const [c, d] of ys) s.box([(a + b) / 2, c, fz], [b - a, d - c, deep], {r: 0});
+        }, {bend: true});
+        const [bw, bh] = BLOCK_SIZES[blockSizeOf(o)], size = [across.fit === 'small' ? across.size : bw, up.fit === 'small' ? up.size : bh] as const;
+        // the rounded rim is not worth its triangles where there are hundreds of them
+        const rim = xs.length * ys.length <= 240 ? Math.min(0.005, JOINT / 2) : 0;
+        for (const [name, f, here, there] of [['blocks-in', 1, inside, outside], ['blocks-out', -1, outside, inside]] as const) {
+            const behind: Behind = !there ? 'sky' : here ? 'next' : 'room';
+            this.part(name, 'glass', glass, s => s.add(blockFaces(xs, ys, fz + f * fd, f, rim)), {bend: true, blocks: {pattern: look, size, behind}});
+        }
+        if (o.boards) this.boards();
+    }
+
     /** Glazing bars on both faces of the glass. */
     bars(x0: number, x1: number, y0: number, y1: number, z: number, name: string, node?: Node): void {
         const [nx, ny] = this.o.panes ?? [1, 1];
@@ -365,13 +538,14 @@ class OpeningModel {
     shutter(sh: Shutter): void {
         const {w, h, t, fz, fd} = this, closed = Math.min(1, Math.max(0, sh.closed ?? 0)), state = 1 - closed;
         const front = fz - fd, room = front + t; // of the reveal in front of the frame
+        if (sh.kind === 'hinged') return this.hinged(sh, state);
         if (sh.kind === 'awning') return this.awning(sh, state);
         const inside = room >= 0.07;
         // in the reveal, or, in a thin wall, on the facade and over the opening
         const z = inside ? front - Math.min(room / 2, 0.06) : -t - 0.05, wide = inside ? w : w + 0.1;
         const box = Math.min(0.15, h * 0.2), y1 = inside ? h - box : h, depth = inside ? Math.max(0.09, room - 0.002) : 0.11;
         const zb = inside ? front - 0.001 - depth / 2 : -t - depth / 2, color = shutterColor(sh);
-        this.part('shutter-box', 'frame', coated(this.o.frameColor ? coatColor(this.o.frameColor) : sh.color || '#d9dad8'), s => {
+        this.part('shutter-box', 'frame', coated(this.o.frameColor ? coatColor(this.o.frameColor) : sh.color ? color : '#d9dad8'), s => {
             s.box([0, y1, zb], [wide, box, depth], {r: 0.006, seg: 2});
             for (const e of [-1, 1]) {
                 const x = e * (wide / 2 - 0.0175);
@@ -403,6 +577,20 @@ class OpeningModel {
         }, {node});
     }
 
+    /** Leaves that turn about the sides of the window. In the model they are closed, like everything that moves. */
+    hinged(sh: Shutter, state: number): void {
+        const h = hingedShutters(this.o, this.#wall)!, finish = shutterCoat(sh), f = this.#flip;
+        for (const l of h.leaves) {
+            const side = l.side * f, at: V3 = [l.hinge.u * f, 0, -l.hinge.out], node: Node = {at, motion: {type: 'hinge', turn: side < 0 ? l.turn : -l.turn}, state};
+            const seat: LeafSeat = {x: at[0], z: at[2], to: side < 0 ? 1 : -1};
+            this.part(`shutter${l.index}`, 'shutter', finish, s => shutterLeaf(s, h, l, seat, sh.heart), {node, part: 'shutter'});
+            this.part(`shutter${l.index}-hinges`, 'shutter', IRON, s => shutterStraps(s, h, l, seat), {node, part: 'shutter'});
+        }
+        this.part('shutter-fittings', 'frame', IRON, s => {
+            for (const l of h.leaves) shutterFittings(s, h, l, f);
+        }, {part: 'shutter'});
+    }
+
     awning(sh: Shutter, state: number): void {
         const {w, h, t} = this, terrace = this.o.type.startsWith('terrace');
         const {over, reach, fall} = awningSize(this.o), wide = w + 2 * over, y = h + 0.1;
@@ -431,10 +619,41 @@ class OpeningModel {
         }, {node, part: 'shutter'});
     }
 }
+/** of a barn door, radius */
+const WHEEL = 0.052;
+/** It runs on the rail in a groove, and has five holes, which is what such wheels are known by. */
+function wheel(s: Shaper, [x, y, z]: V3): void {
+    const round = (r: number, at: P2 = [0, 0], n = 28): P2[] => ellipseOutline(r, r, n).map(([a, b]): P2 => [a + at[0], b + at[1]]);
+    const holes = Array.from({length: 5}, (_, i) => round(0.0095, [0.029 * Math.sin((i * 2 * Math.PI) / 5), 0.029 * Math.cos((i * 2 * Math.PI) / 5)], 8));
+    for (const f of [-1, 1]) s.extrude([x, y, z + f * 0.0085], round(WHEEL + 0.006), 0.006, {axis: 'z', holes});
+    s.extrude([x, y, z], round(WHEEL), 0.012, {axis: 'z', holes});
+}
 const rect = (x0: number, y0: number, x1: number, y1: number): P2[] => {
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     return rectOutline(x1 - x0, y1 - y0, 0).map(([x, y]) => [x + cx, y + cy]);
 };
+/** The faces of glass blocks at z, looking to ±z. U counts the blocks to the right as one looks at them, v upwards. */
+function blockFaces(xs: readonly [number, number][], ys: readonly [number, number][], z: number, f: 1 | -1, rim: number): MeshData {
+    const b = new MeshBuilder(), k = Math.SQRT1_2;
+    const face = (p: number[], out: boolean): void => {
+        const [i, j, m, n] = p as [number, number, number, number];
+        // counter-clockwise from outside
+        if (out) { b.triangle(i, j, m); b.triangle(i, m, n); } else { b.triangle(i, m, j); b.triangle(i, n, m); }
+    };
+    xs.forEach(([x0, x1], i) => ys.forEach(([y0, y1], j) => {
+        const at = (x: number, y: number, back: number, n: V3): number => {
+            const u = (x - x0) / (x1 - x0);
+            return b.vertex([x, y, z - f * back], n, f > 0 ? i + u : xs.length - i - u, j + (y - y0) / (y1 - y0));
+        };
+        const flat: V3 = [0, 0, f], ring = (r: number): [number, number, number, number][] => [[x0 + r, y0 + r, -1, -1], [x1 - r, y0 + r, 1, -1], [x1 - r, y1 - r, 1, 1], [x0 + r, y1 - r, -1, 1]];
+        const inner = ring(rim).map(([x, y]) => at(x, y, 0, flat));
+        face(inner, f > 0);
+        if (!rim) return;
+        const outer = ring(0).map(([x, y, sx, sy]) => at(x, y, 0.0035, [sx * 0.5, sy * 0.5, f * k]));
+        for (let q = 0; q < 4; q++) face([outer[q]!, outer[(q + 1) % 4]!, inner[(q + 1) % 4]!, inner[q]!], f > 0);
+    }));
+    return b.build();
+}
 /** A flat frame facing ±z with softened edges. */
 function ring(outer: P2[], inner: P2[] | null, depth: number, r: number): MeshData {
     return new Model().slot('x').extrude([0, 0, 0], outer, depth, {axis: 'z', r, seg: 1, ...(inner ? {holes: [inner]} : {})}).mesh.build();

@@ -18,6 +18,8 @@ export interface Command {
     shortcut?: string | undefined;
     /** the tool a kind belongs to */
     of?: string;
+    /** it changes the house, or is there for that */
+    changes: boolean;
     enabled(): boolean;
     checked?: (() => boolean) | undefined;
     run(at?: PlanPointer): void;
@@ -29,13 +31,13 @@ export function commands(editor: Editor): Command[] {
     const out: Command[] = [];
     for (const entry of RAIL) {
         const name = t(entry.label), kinds = entry.groups?.flatMap(g => g.kinds) ?? [], action = editor.actions.get(entry.action);
-        out.push({id: entry.action, way: kinds.length || entry.panel ? 'rail' : 'palette', group: 'ui.search.tools', label: name, hay: name, icon: entry.icon, shortcut: action?.shortcut,
+        out.push({id: entry.action, way: kinds.length || entry.panel ? 'rail' : 'palette', group: 'ui.search.tools', label: name, hay: name, icon: entry.icon, shortcut: action?.shortcut, changes: entry.action !== 'tool.select',
             enabled: () => true, run: () => editor.run(entry.action)});
         for (const kind of kinds) {
             // not a tool of its own but a shelf of the catalogue: only the rail can open that
             if (kind.category) continue;
             const label = t(kind.label);
-            out.push({id: `kind.${kind.id}`, way: 'palette', group: 'ui.search.tools', label, hay: `${label} ${name} ${kind.id}`, icon: kind.icon, of: name,
+            out.push({id: `kind.${kind.id}`, way: 'palette', group: 'ui.search.tools', label, hay: `${label} ${name} ${kind.id} ${kind.words ? t(kind.words) : ''}`, icon: kind.icon, of: name, changes: true,
                 enabled: () => true, run: () => editor.setTool(kind.tool, optionsOf(kind))});
         }
     }
@@ -43,7 +45,7 @@ export function commands(editor: Editor): Command[] {
         // tools are there with their kinds
         if (a.group === 'tool' || a.id === 'view.palette') continue;
         const label = t(a.label);
-        out.push({id: a.id, way: 'palette', group: 'ui.search.commands', label, hay: `${label} ${a.id} ${a.words ? t(a.words) : ''}`, icon: a.icon ?? 'chevron-right', shortcut: a.shortcut,
+        out.push({id: a.id, way: 'palette', group: 'ui.search.commands', label, hay: `${label} ${a.id} ${a.words ? t(a.words) : ''}`, icon: a.icon ?? 'chevron-right', shortcut: a.shortcut, changes: editor.changes(a),
             enabled: () => a.enabled?.() ?? true, checked: a.checked && (() => a.checked!()), run: at => editor.run(a.id, at), show: a.show});
     }
     return out;

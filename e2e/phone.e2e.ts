@@ -202,6 +202,11 @@ test('everything is made for thumbs: the tabs, the menu, the houses', async ({pa
     await themes(page, 'thumbs-3d');
     expect.soft(await small(page), '3d').toEqual([]);
     await page.locator('[data-tab="2d"]').tap();
+    // what was built is there to be looked at; whoever wants to change it unlocks it
+    await expect(page.locator('#hint')).toContainText('Alles gesperrt');
+    await expect(page.locator('#hint')).not.toContainText(/Klick|Rad/);
+    expect.soft(await small(page), 'locked plan').toEqual([]);
+    await page.locator('sh-level-bar .lock').tap();
     await expect(page.locator('#hint')).toContainText('Tippen');
     await page.waitForTimeout(300);
     await themes(page, 'thumbs-plan');

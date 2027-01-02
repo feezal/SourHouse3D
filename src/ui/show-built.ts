@@ -32,7 +32,7 @@ function isOutside(doc: HomeDoc, wallId: Id): boolean {
 /** The 3D view is on the screen already. `steps`: how many steps to undo were made, 0 = they are not the last ones any more. */
 export function showBuilt(editor: Editor, steps: number): void {
     const {store} = editor, before = steps ? store.steps(steps)[0]?.doc ?? null : null, view = viewOf(store.doc, before);
-    if (before) editor.welcome(Object.values(store.doc.items).filter(i => !before.items[i.id]));
+    if (before) editor.welcome(Object.values(store.doc.items).filter(i => !before.items[i.id]), Object.values(store.doc.lines).filter(l => !before.lines[l.id]));
     if (view.whole) return showWholeHouse(editor);
     if (view.levelId && view.levelId !== store.levelId) goToStorey(store, view.levelId);
     editor.lookInto();

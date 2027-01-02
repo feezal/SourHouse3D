@@ -3,7 +3,7 @@ import type {HomeDoc} from '../model/types.ts';
 
 /** How much is in a document, roughly. */
 export const size = (d: HomeDoc): number => [
-    d.walls, d.openings, d.rooms, d.roofs, d.dormers, d.roofWindows, d.stairs, d.items, d.zones, d.barriers, d.dimensions,
+    d.walls, d.openings, d.rooms, d.roofs, d.dormers, d.roofWindows, d.stairs, d.items, d.zones, d.barriers, d.lines, d.dimensions,
 ].reduce((n, r) => n + Object.keys(r ?? {}).length, d.levels.length);
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;

@@ -49,6 +49,7 @@ export const symbolCss = css`
     .sym svg .soft { fill: var(--sh-hover); stroke-width: 0.8; }
     .sym svg .line { stroke-width: 0.8; }
     .sym svg .dash { stroke-width: 0.8; stroke-dasharray: 3 2.5; stroke: var(--sh-text-muted); }
+    .sym svg .wet { stroke-width: 0.9; stroke-dasharray: 3 2.5; stroke: var(--sh-medium-garden); }
 `;
 
 const pictures = new Map<string, string | null>();
@@ -402,7 +403,7 @@ export class CatalogPanel extends ShElement {
         return html`<button class="tile" style=${swaps ? 'cursor: pointer' : ''} draggable=${swaps ? 'false' : 'true'} data-item=${x.id} aria-pressed=${!swaps && active === x.id} title=${tx(x.name)}
             @click=${() => this.#take(x, asked)} @contextmenu=${(e: MouseEvent) => (swaps ? undefined : rowMenu(this.editor, () => menuOfPiece(this.editor, x), e))}
             @dragstart=${(e: DragEvent) => (swaps ? e.preventDefault() : this.#drag(e, x))}>
-            ${sizes.length > 1 && !asked ? html`<span class="tag">${t('ui.catalog.sizes', {n: sizes.length})}</span>` : nothing}
+            ${sizes.length > 1 && !asked ? html`<span class="tag">${t(x.kinds ? 'ui.catalog.kinds' : 'ui.catalog.sizes', {n: sizes.length})}</span>` : nothing}
             ${x.id.startsWith('asset:') ? html`<span class="tag own">${t('ui.catalog.own')}</span>` : nothing}
             <sh-thumb .type=${x}></sh-thumb>
             <div class="name" lang=${language()}>${tx(x.name)}</div>
@@ -436,7 +437,7 @@ export class CatalogPanel extends ShElement {
             <nav aria-label=${t('ui.catalog.overview')}>
                 ${AREAS.map(a => html`<div class="area">
                     <button class="t" data-area=${a.id} @click=${() => this.#open(a.id)}><sh-icon name=${a.icon}></sh-icon>${tx(a.name)}<span class="n num">${count(a)}<sh-icon name="chevron-right" size="16"></sh-icon></span></button>
-                    <div class="g">${a.groups.map(x => html`<button data-group=${x.id} @click=${() => this.#open(x.id)}>${tx(x.name)}</button>`)}</div>
+                    <div class="g">${a.groups.filter(x => this.#of(x, all).length).map(x => html`<button data-group=${x.id} @click=${() => this.#open(x.id)}>${tx(x.name)}</button>`)}</div>
                 </div>`)}
                 <div class="area marks">
                     <div class="g" style="padding-top: var(--sh-space-1)">${MARKS.map(k => html`<button data-mark=${k} title=${t(`ui.catalog.${k}.hint`)} @click=${() => this.#open(k)}>${t(`ui.catalog.${k}`)}</button>`)}</div>

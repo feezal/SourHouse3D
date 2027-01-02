@@ -27,6 +27,8 @@ export interface PlanPointer {
     alt: boolean;
     ctrl: boolean;
     button: number;
+    /** a finger: nothing follows it between two taps */
+    touch?: boolean;
 }
 
 /** What a view asks the shell for with the event 'sh-menu': the menu of what is there. */
@@ -41,7 +43,7 @@ export type OverlayStyle = 'preview' | 'accent' | 'guide' | 'muted' | 'danger' |
 export type OverlayShape = (
     | {type: 'line'; points: Pt[]; closed?: boolean; dash?: boolean; width?: number; /** of each point above `elevation`; the plan does not care */ heights?: number[]}
     | {type: 'area'; points: Pt[]; holes?: Pt[][]; heights?: number[]}
-    | {type: 'point'; p: Pt; mark?: 'dot' | 'cross' | 'square' | 'triangle'}
+    | {type: 'point'; p: Pt; mark?: 'dot' | 'cross' | 'square' | 'triangle' | /** open: something can be put on here */ 'ring'}
     | {type: 'label'; p: Pt; text: string}
     /**
      * `editable`: the label is a button (pointer cursor, tints on hover, at least 24 px high to hit). A press on it reaches the tool as
@@ -54,7 +56,7 @@ export type OverlayShape = (
      */
     | {type: 'dimension'; a: Pt; b: Pt; offset?: number; text?: string; id?: string; editable?: boolean; elevationB?: number;
         rank?: 0 | 1 | 2; lit?: boolean; pair?: {id: string; text: string}; other?: {a: Pt; b: Pt; offset: number}}
-    | {type: 'handle'; id: string; p: Pt; shape: 'corner' | 'edge' | 'rotate' | 'height' | 'move' | /** pressed, not pulled */ 'plug'; angle?: number; title?: string}
+    | {type: 'handle'; id: string; p: Pt; shape: 'corner' | 'edge' | 'rotate' | 'height' | 'move' | /** these are pressed, not pulled */ 'plug' | 'gate'; angle?: number; /** of a switch: open, or running */ on?: boolean; title?: string}
 ) & {style: OverlayStyle; /** above the level's floor; default 0 */ elevation?: number; /** only there, e.g. heights in 3D; default both */ view?: '2d' | '3d'};
 
 export interface HudField {
@@ -76,6 +78,8 @@ export interface Hud {
     edit?: string;
     /** where it stands, client pixels; default: beside the pointer */
     at?: {x: number; y: number};
+    /** the field Tab opens when none is open; a digit goes into the first one without it */
+    tab?: string;
     /** a field was typed and Enter/Tab pressed. 'offered': it cannot be had, and what can be was said */
     set(id: string, value: number): 'offered' | void;
     /** Enter with everything set */
@@ -97,6 +101,8 @@ export interface Tool {
     readonly shows?: 'house' | 'storey' | undefined;
     /** it draws a part of the building: taking it unlocks that */
     readonly builds?: boolean;
+    /** it changes nothing in the house by itself: it can be taken where everything is locked */
+    readonly looks?: boolean;
     /** it works on the faces of roofs and dormers: over one of them the 3D view goes by where that is drawn when the storeys are lifted apart */
     readonly onRoofs?: boolean;
     activate?(editor: Editor, options?: unknown): void;

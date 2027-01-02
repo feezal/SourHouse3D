@@ -11,6 +11,7 @@ import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
 import {type RoofBody, planeAt, roofBodies, roofCover, solveRoof} from '../geom/roof.ts';
 import {drawnRooms, isIndoors, levelRooms} from '../geom/rooms.ts';
 import {lightShafts} from '../geom/shafts.ts';
+import {hingedShutters, shutterReach} from '../geom/shutters.ts';
 import {add, dot, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 
 /** radii of the gutter and the pipe */
@@ -70,7 +71,10 @@ export function pipeStands(doc: HomeDoc): (e: EavePoint) => PipePoint[] | null {
         const wall = doc.walls[o.wallId], level = wall && doc.levels.find(l => l.id === wall.levelId);
         if (!wall || !level || o.hidden) return [];
         const pl = openingPlace(o, wall), over = o.shutter?.kind === 'awning' ? awningSize(o).over : 0;
-        return [{...pl, half: pl.width / 2 + over + 0.15, z0: level.elevation + o.sill, z1: level.elevation + o.sill + o.height}];
+        const own = {...pl, half: pl.width / 2 + over + 0.15, z0: level.elevation + o.sill, z1: level.elevation + o.sill + o.height};
+        // and clear of where the leaves of hinged shutters lie
+        const hinged = hingedShutters(o, wall), [u0, u1] = hinged ? shutterReach(hinged) : [0, 0];
+        return hinged ? [own, {...own, p: pl.at((u0 + u1) / 2, 0), half: (u1 - u0) / 2 + 0.07}] : [own];
     });
     const roofs = roofBodies(doc).map(body => ({body, faces: solveRoof(body.roof, body.level.elevation, 'top').faces}));
     const shafts = lightShafts(doc);

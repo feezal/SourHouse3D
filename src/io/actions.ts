@@ -1,26 +1,28 @@
 // What the file menu can do.
 import {hasOwnPictures} from '../catalog/hang.ts';
 import {loadShapes} from '../catalog/index.ts';
+import {hiddenLines} from '../catalog/tech.ts';
 import type {Action, Editor} from '../app/editor.ts';
 import {t} from '../i18n/index.ts';
 import {download, fileName, whyNot, type Files} from './files.ts';
-import {ownSource} from './pictures.ts';
+import {ownSource, plainSource} from './pictures.ts';
 import {pngOf} from './plan-picture.ts';
 import type {Session} from './session.ts';
 import type {Sync} from './sync.ts';
 import {planSvg} from '../plan2d/export.ts';
+import {hasMaterial, materialCsv} from './material.ts';
 
 export function fileActions(editor: Editor, session: Session, files: Files, sync: Sync): Action[] {
     const {store} = editor;
     const drawn = (): boolean => {
         const d = store.doc;
-        return [d.walls, d.items, d.roofs, d.stairs, d.zones, d.barriers, d.rooms].some(r => Object.keys(r).length > 0);
+        return [d.walls, d.items, d.roofs, d.stairs, d.zones, d.barriers, d.lines, d.rooms].some(r => Object.keys(r).length > 0);
     };
     const act = (id: string, icon: string, run: Action['run'], more: Partial<Action> = {}): Action => ({id, label: id, icon, group: 'file', run, ...more});
     /** An export: made after the "running" note is on the screen, saved as a download. `slow`: one in 3D. */
-    const save = (id: string, icon: string, extension: string, type: string, make: () => Promise<BlobPart>, slow = false): Action =>
+    const save = (id: string, icon: string, extension: string | (() => string), type: string, make: () => Promise<BlobPart>, slow = false): Action =>
         act(id, icon, async () => {
-            const name = fileName(store.doc, extension);
+            const name = fileName(store.doc, typeof extension === 'string' ? extension : extension());
             try {
                 if (slow) {
                     editor.notify(t('io.exporting'));
@@ -34,9 +36,9 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
                 editor.notify(t('io.export.failed', {why: whyNot(e)}), 'error');
             }
         }, {enabled: drawn});
-    const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden});
+    const plan = () => planSvg(store.doc, store.levelId, {floors: editor.settings.showFloors, furniture: editor.settings.showFurniture, hiddenTech: editor.settings.hiddenTech, hiddenLines: hiddenLines(editor.settings), dimensions: editor.settings.showDimensions, garden: editor.settings.exportGarden});
 
-    const own = () => (editor.settings.exportPictures ? {own: ownSource} : {});
+    const own = () => ({own: editor.settings.exportPictures ? ownSource : plainSource});
     // a car that nobody has looked at yet is a block until its shape is fetched
     const shapes = async (): Promise<void> => {
         if (await loadShapes(Object.values(store.doc.items).map(i => i.type))) editor.rebuild();
@@ -69,5 +71,6 @@ export function fileActions(editor: Editor, session: Session, files: Files, sync
         save('file.export.svg', 'plan', '.svg', 'image/svg+xml', async () => (await shapes(), plan())),
         // 1 : 100 at 300 dpi
         save('file.export.png', 'plan', '.png', 'image/png', async () => (await shapes(), pngOf(plan(), undefined, 300 / 25.4))),
+        {...save('file.export.material', 'pipes', () => ` ${t('material.file')}.csv`, 'text/csv;charset=utf-8', async () => materialCsv(store.doc)), words: 'file.export.material.words', enabled: () => hasMaterial(store.doc)},
     ];
 }

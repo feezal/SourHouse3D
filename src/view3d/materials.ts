@@ -8,7 +8,9 @@ import {rad} from '../geom/vec.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Finish} from '../model/types.ts';
 import {isOwn, type Gleam, type OwnPicture, type Picture} from '../catalog/types.ts';
+import type {BlockFace} from '../build/types.ts';
 import type {V3} from '../geom/mesh.ts';
+import {glassBlocks} from './glass-blocks.ts';
 import {lawnShader} from './lawn.ts';
 import {gleaming, shineThrough} from './shade.ts';
 import type {Maps} from './maps.ts';
@@ -26,8 +28,12 @@ export interface Look {
     gleam?: Gleam & {color: string; power: number};
     /** the picture of an imported model or of the person's own, instead of the painted material */
     picture?: Picture | OwnPicture;
+    /** a screen that is on: the picture shines */
+    screen?: boolean;
     /** what this side of a room gets of its light, against a wall: the eye tells ceiling, slope and wall apart by it */
     tone?: number;
+    /** a face of glass blocks */
+    blocks?: BlockFace;
 }
 
 interface Painted { color: DataTexture; normal?: DataTexture; roughness?: DataTexture; metres: [number, number]; /** names of what it shares with other colours */ shares: string[] }
@@ -87,7 +93,7 @@ export class MaterialLibrary {
     }
 
     get(finish: Finish, look: Look = {}): MeshStandardMaterial {
-        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}${look.gleam ? `~${look.gleam.color}${look.gleam.power}/${look.gleam.reach}/${look.gleam.at}` : ''}|${look.picture?.id ?? ''}|${look.tone ?? ''}`;
+        const key = `${paintKey(finish)}|${finish.rotation ?? 0}|${look.glass ? 'g' : ''}${look.doubleSided ? 'd' : ''}|${look.glow ? look.glow.color + look.glow.power + (look.bulbs ?? '') : ''}${look.gleam ? `~${look.gleam.color}${look.gleam.power}/${look.gleam.reach}/${look.gleam.at}` : ''}|${look.picture?.id ?? ''}${look.screen ? '*' : ''}|${look.tone ?? ''}${look.blocks ? `|${look.blocks.pattern}${look.blocks.size}${look.blocks.behind}` : ''}`;
         const known = this.#entries.get(key);
         if (known) {
             known.used = this.#run;
@@ -127,13 +133,20 @@ export class MaterialLibrary {
             m.emissiveIntensity = look.glow.power;
             if (look.bulbs?.length) shineThrough(m, look.bulbs, color);
         }
+        if (look.blocks) glassBlocks(m, look.blocks, color);
         if (look.gleam?.at.length) gleaming(m, look.gleam);
         const entry: Entry = {material: m, used: this.#run, copies: []};
         this.#entries.set(key, entry);
         if (isOwn(look.picture)) {
             entry.own = true;
             this.own.anisotropy = this.anisotropy;
-            this.own.wear(m, look.picture);
+            if (look.screen) {
+                // nothing but its own light, or the lamps would lie on it like a veil
+                m.color.set('#000000');
+                m.roughness = 1;
+                m.envMapIntensity = 0;
+            }
+            this.own.wear(m, look.picture, look.screen);
         } else if (look.picture) this.#hang(entry, look.picture);
         else if (def.paint && !look.glass) this.#paint(finish, entry);
         return m;

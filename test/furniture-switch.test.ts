@@ -2,6 +2,7 @@
 import {describe, expect, it} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {isFixed, isShown} from '../src/catalog/fixed.ts';
+import {techCategory} from '../src/catalog/groups.ts';
 import {builtInTypes, itemType} from '../src/catalog/index.ts';
 import {demoHome} from '../src/model/demo.ts';
 import {Store} from '../src/model/store.ts';
@@ -12,9 +13,10 @@ import {washPaper} from '../src/plan2d/palette.ts';
 import {planScene} from '../src/plan2d/scene.ts';
 
 describe('what belongs to the building', () => {
-    it('is this, and nothing else', () => {
-        expect(builtInTypes().filter(isFixed).map(t => t.id).toSorted()).toEqual([
-            'awning', 'block', 'chimney', 'cylinder', 'doorbell', 'garden-gate', 'heat-pump', 'mailbox', 'porch', 'satellite-dish', 'solar-panels', 'terrace-roof', 'tv-aerial',
+    it('is this and the building services, and nothing else', () => {
+        expect(builtInTypes().filter(t => techCategory(t.id)).every(isFixed)).toBe(true);
+        expect(builtInTypes().filter(t => isFixed(t) && !techCategory(t.id)).map(t => t.id).toSorted()).toEqual([
+            'awning', 'block', 'chimney', 'cylinder', 'doorbell', 'garden-gate', 'heat-pump', 'mailbox', 'porch', 'satellite-dish', 'solar-panels', 'solar-thermal', 'terrace-roof', 'tv-aerial',
             'wallbox', 'wallbox-post', 'weather-station',
         ]);
     });

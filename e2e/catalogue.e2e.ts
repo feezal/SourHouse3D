@@ -21,8 +21,8 @@ test('every area and group is in sight at once, and a group opens its area where
     await page.locator('sh-tool-rail').getByRole('button', {name: 'Katalog'}).click();
     const panel = page.locator('sh-catalog-panel');
     await expect(panel.locator('h2')).toHaveText('Katalog');
-    await expect(panel.locator('nav [data-area]')).toHaveCount(7);
-    await expect(panel.locator('nav .area:not(.marks) [data-group]')).toHaveCount(36);
+    await expect(panel.locator('nav [data-area]')).toHaveCount(8);
+    await expect(panel.locator('nav .area:not(.marks) [data-group]')).toHaveCount(46);
     // nothing of it lies beyond the sides of the panel
     const inside = await panel.evaluate(p => { const r = p.getBoundingClientRect(); return [...p.shadowRoot!.querySelectorAll('nav button')].every(b => { const x = b.getBoundingClientRect(); return x.left >= r.left && x.right <= r.right; }); });
     expect(inside).toBe(true);
@@ -182,7 +182,7 @@ test('what fits the selected room or piece is suggested above the contents, and 
     await expect(fits.locator('h4')).toContainText('Passt zu „Wohnen, Essen, Kochen“');
     await expect(fits.locator('[data-item=sofa-2]')).toHaveCount(1);
     // the contents are still there, below it
-    await expect(panel.locator('nav [data-area]')).toHaveCount(7);
+    await expect(panel.locator('nav [data-area]')).toHaveCount(8);
     await fits.locator('[data-act=fits]').click();
     await expect(panel.locator('.crumb b')).toHaveText('Passt zu „Wohnen, Essen, Kochen“');
     await expect(panel.locator('[data-item=kitchen-base]')).toHaveCount(1);
@@ -210,7 +210,7 @@ test('what fits the selected room or piece is suggested above the contents, and 
     await page.evaluate(() => { const {store} = window.sourhouse.editor, r = Object.values(store.doc.rooms).find(x => x.name.includes('Wohnen'))!; store.update('name', d => { d.rooms[r.id] = {...r, name: 'Zimmer 3'}; }); });
     await pick('Zimmer 3');
     await expect(fits).toHaveCount(0);
-    await expect(panel.locator('nav [data-area]')).toHaveCount(7);
+    await expect(panel.locator('nav [data-area]')).toHaveCount(8);
     expect(errors).toEqual([]);
 });
 
@@ -219,9 +219,11 @@ test.describe('on a phone', () => {
     test('areas are keys for a finger, and after a piece is placed the catalogue opens where it was', async ({page}) => {
         const errors = await start(page);
         await page.locator('nav button', {hasText: 'Plan'}).click();
+        // on a phone everything is locked until somebody wants to change something
+        await page.evaluate(() => window.sourhouse.editor.setLock('off'));
         await page.locator('sh-tool-rail [data-tool=item]').tap();
         const panel = page.locator('sh-catalog-panel');
-        await expect(panel.locator('nav [data-area]')).toHaveCount(7);
+        await expect(panel.locator('nav [data-area]')).toHaveCount(8);
         for (const b of await panel.locator('nav [data-area]').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await panel.locator('nav [data-area=kitchen-bath]').tap();
         for (const b of await panel.locator('.chip, .crumb .back').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(36);

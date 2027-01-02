@@ -2,7 +2,9 @@
 import {beforeEach, describe, expect, it} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {fault} from '../src/assistant/schema.ts';
-import {boundsOf} from '../src/geom/vec.ts';
+import {intersectConvex} from '../src/geom/clip.ts';
+import {area, boundsOf} from '../src/geom/vec.ts';
+import {followThings, itemCorners} from '../src/model/commands/index.ts';
 import {itemType} from '../src/catalog/index.ts';
 import {openingPlace} from '../src/geom/openings.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
@@ -154,9 +156,22 @@ describe('the short set', () => {
         const lamp = await use('add_thing', {type: 'lamp-table-cone', room: 'Wohnen', x: 1, y: 1, on: 'i1'}), [table, light] = items();
         expect(lamp.bad, lamp.text).toBe(false);
         expect(light!.elevation).toBeCloseTo(table!.h, 2);
+        await use('add_thing', {type: 'lamp-table', room: 'Wohnen', next_to: 'i1'});
+        expect(items().at(-1)!.elevation).toBeCloseTo(table!.h, 2);
         // an exact place stays, also when a side is named that is far away
         await use('add_thing', {type: 'chair-wood', room: 'Wohnen', x: 1.5, y: 6, side: 'right'});
         expect(items().at(-1)).toMatchObject({x: 1.5, y: 6});
+    });
+    it('takes no place for free where another thing stands, not for a plant either', async () => {
+        await home();
+        await use('add_thing', {type: 'desk', room: 'Schlafen', side: 'bottom'});
+        for (const side of ['bottom', 'bottom', 'right']) await use('add_thing', {type: 'pot-ficus', room: 'Schlafen', side});
+        const all = items();
+        expect(all.length).toBeGreaterThan(2);
+        for (const a of all) for (const b of all) if (a.id < b.id) {
+            const both = intersectConvex(itemCorners(a), itemCorners(b));
+            expect(both ? area(both) : 0, `${a.type} ${b.type}`).toBeLessThan(0.1);
+        }
     });
     it('is one step to undo for each call, in the words of the person', async () => {
         await home();
@@ -174,5 +189,38 @@ describe('the short set', () => {
         await use('add_thing', {type: 'chair-wood', room: 'Wohnen', x: 3, y: 3});
         store.update('von Hand', d => { Object.values(d.items)[0]!.x = 3.5; });
         expect((await use('add_thing', {type: 'chair-wood', room: 'Wohnen', x: 5, y: 3})).text).toMatch(/has changed this:[^]*i1 chair-wood \(3\.5,3\)/);
+    });
+});
+
+describe('connect', () => {
+    it('joins two things with what both of them take, and says what is missing otherwise', async () => {
+        store.addReconciler(followThings);
+        await home();
+        await use('add_thing', {type: 'water-meter', room: 'Bad', side: 'right'});
+        await use('add_thing', {type: 'valve', room: 'Bad', side: 'right'});
+        await use('add_thing', {type: 'socket', room: 'Wohnen', side: 'left'});
+        const [meter, valve, socket] = ['water-meter', 'valve', 'socket'].map(t => store.doc.items[items().find(i => i.type === t)!.id]!), house = (await use('read_house')).text;
+        const name = (type: string): string => new RegExp(`(i\\d+) ${type}`).exec(house)![1]!;
+        const r = await use('connect', {from: name('water-meter'), to: name('valve')}), l = Object.values(store.doc.lines)[0]!;
+        expect(r.text).toMatch(/^Done: ln1 water pipe, .* from i\d+\/out to i\d+\/in/);
+        expect([l.from, l.to]).toEqual([{item: meter!.id, port: 'out'}, {item: valve!.id, port: 'in'}]);
+        expect(told.at(-1)).toMatch(/LM Studio: \+ (Trinkwasser|Drinking water)/);
+        const bad = await use('connect', {from: name('water-meter'), to: name('socket')});
+        expect([bad.bad, bad.text]).toEqual([true, expect.stringContaining('takes water')]);
+        expect(socket).toBeDefined();
+        // it has a name to be taken away by
+        expect((await use('read_house')).text).toMatch(/pipes and cables: ln1 water pipe from i\d+ to i\d+/);
+        expect((await use('remove', {names: ['ln1']})).text).toContain('1 removed');
+    });
+    it('reaches what stands outside the rooms', async () => {
+        await home();
+        store.update('x', d => {
+            const at = {levelId: d.levels[0]!.id, rotation: 0};
+            d.items['tap'] = {id: 'tap', ...at, type: 'outdoor-tap', x: 2, y: 8.065, elevation: 0.5, w: 0.07, d: 0.13, h: 0.11};
+            d.items['rain'] = {id: 'rain', ...at, type: 'sprinkler-impact', x: 4, y: 14, elevation: -0.27, w: 0.2, d: 0.2, h: 0.3};
+        });
+        const [, tap, rain] = /outside the rooms: (i\d+) outdoor-tap, (i\d+) sprinkler-impact/.exec((await use('read_house')).text)!;
+        expect((await use('connect', {from: tap, to: rain})).text).toContain('garden hose');
+        expect(Object.values(store.doc.lines)).toHaveLength(1);
     });
 });

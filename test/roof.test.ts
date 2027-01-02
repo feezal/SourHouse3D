@@ -2,7 +2,8 @@ import {describe, expect, test} from 'vitest';
 import type {HomeDoc, Pt, Roof} from '../src/model/types.ts';
 import {emptyHome, newLevel} from '../src/model/doc.ts';
 import {area, centroid, pointInPolygon, signedArea} from '../src/geom/vec.ts';
-import {type RoofKind, planeAt, roofCover, roofFaces, roofPreset} from '../src/geom/roof.ts';
+import {type RoofKind, planeAt, roofCover, roofFaces, roofPreset, solveRoof} from '../src/geom/roof.ts';
+import {roofKindOf} from '../src/model/commands/index.ts';
 import {dissolve} from '../src/geom/clip.ts';
 
 const T = (deg: number): number => Math.tan((deg * Math.PI) / 180);
@@ -98,13 +99,56 @@ describe('one roof', () => {
         expectPartition(r);
     });
     test('Pultdach over an L is one plane', () => {
-        // (an eave at one of the two inner edges cannot cover what lies behind it)
-        for (const e of [0, 1, 4, 5]) {
+        for (const e of [0, 1, 2, 3, 4, 5]) {
             const r = roof(L, 'shed', {}, {eaveEdge: e});
             const faces = roofFaces(r, 0);
             expect(faces.length, `eave ${e}`).toBe(1);
             expect(area(faces[0]!.polygon)).toBeCloseTo(area(L), 6);
         }
+    });
+    describe('Pultdach: one plane, cut by its outline', () => {
+        const P = (...v: [number, number][]): Pt[] => v.map(([x, y]) => ({x, y}));
+        const NOTCH = P([0, 0], [1, 0], [1, 0.5], [5, 0.5], [5, 0], [6, 0], [6, 4], [0, 4]), HIGH = P([0, 0], [6, 0], [6, 4], [5, 4], [5, 3], [1, 3], [1, 4], [0, 4]);
+        const STEPS = P([0, 0], [3, 0], [3, 1], [6, 1], [6, 2], [9, 2], [9, 8], [0, 8]), BAY = P([0, 0], [4, 0], [4, -0.5], [6, -0.5], [6, 0], [10, 0], [10, 8], [0, 8]);
+        /** all faces in the plane that rises from y = low, and nothing higher than the ridge of the whole rectangle */
+        function expectOne(r: Roof, low: number, high: number, pitch = 35): void {
+            for (const variant of ['faces', 'under', 'top'] as const) {
+                const s = solveRoof(r, 0, variant), thick = variant === 'top' ? r.thickness * Math.hypot(1, T(pitch)) : 0;
+                expect(s.faces.reduce((a, f) => a + f.regions.reduce((b, q) => b + area(q.outer) - q.holes.reduce((c, h) => c + area(h), 0), 0), 0)).toBeCloseTo(area(s.outline), 6);
+                for (const f of s.faces) for (const q of f.regions) for (const p of q.outer) {
+                    expect(f.edge).toBeGreaterThanOrEqual(0);
+                    expect(planeAt(f.plane, p)).toBeCloseTo(r.eave + thick + (p.y - low) * T(pitch), 6);
+                    if (variant === 'faces') expect(planeAt(f.plane, p)).toBeLessThan(r.eave + (high - low) * T(pitch) + 1e-6);
+                }
+            }
+            expect(roofKindOf(r)).toBe('shed');
+        }
+        test('a notch in the low side, whichever edge of that side is named', () => {
+            for (const e of [0, 2, 4]) for (const fp of [NOTCH, NOTCH.toReversed()]) {
+                const r = roof(fp, 'shed', {}, {pitch: 35, eaveEdge: fp === NOTCH ? e : 6 - e});
+                expectOne(r, 0, 4);
+                // both strips beside it have the eave, with its overhang and gutter; the notch is a cut
+                expect(r.edges.filter(x => x.type === 'slope')).toHaveLength(2);
+            }
+        });
+        test('a notch in the high side, a side in steps, a bay and an L', () => {
+            expectOne(roof(HIGH, 'shed', {}, {pitch: 35, eaveEdge: 0}), 0, 4);
+            expectOne(roof(STEPS, 'shed', {}, {pitch: 35, eaveEdge: 4}), 0, 8);
+            expectOne(roof(BAY, 'shed', {}, {pitch: 35, eaveEdge: 0}), -0.5, 8);
+            expectOne(roof(P([0, 0], [2, 0], [2, 3], [8, 3], [8, 8], [0, 8]), 'shed', {}, {pitch: 35, eaveEdge: 2}), 0, 8);
+        });
+        test('a flared foot goes on through the notch', () => {
+            const r = roof(NOTCH, 'shed', {foot: {width: 1, pitch: 15}}, {pitch: 35, eaveEdge: 2}), whole = roof(rect(6, 4), 'shed', {foot: {width: 1, pitch: 15}}, {pitch: 35, eaveEdge: 0});
+            const at = (x: Roof, p: Pt): number => planeAt(roofFaces(x, 0).find(f => pointInPolygon(p, f.polygon))!.plane, p);
+            for (const p of [{x: 0.5, y: 0.2}, {x: 3, y: 0.7}, {x: 5.5, y: 0.9}, {x: 3, y: 2}]) expect(at(r, p)).toBeCloseTo(at(whole, p), 9);
+        });
+        test('one that was stored with its eave in the notch keeps what was right of it, and the rest joins in', () => {
+            const r = roof(NOTCH, 'shed', {edges: NOTCH.map((_, i) => ({type: i === 2 ? 'slope' : 'gable', pitch: 35}))});
+            expectOne(r, 0.5, 4);
+        });
+        test('a roof that came out right is solved as ever', () => {
+            for (const r of [roof(rect(10, 8), 'shed'), roof(HIGH, 'shed', {}, {eaveEdge: 0}), roof(L, 'shed', {}, {eaveEdge: 0}), roof(L, 'gable')]) expect(solveRoof(r, 0).sheet).toBeUndefined();
+        });
     });
     test('Flachdach', () => {
         const r = roof(L, 'flat');

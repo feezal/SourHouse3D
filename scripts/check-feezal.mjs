@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reads our exports with feezal's own code, from a checkout of feezal that is NOT a dependency of this project:
-//   node scripts/check-feezal.mjs [house.sourhouse|house.sh3d] [--demo] [--all] [--out folder] [--feezal ~/repos/feezal]
+//   node scripts/check-feezal.mjs [house.sourhouse|house.sh3d] [--demo] [--all] [--installations] [--out folder] [--feezal ~/repos/feezal]
 // It prints what feezal understands and fails when something is missing.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -13,11 +13,13 @@ import {importHome} from '../src/io/sh3d-import/import.ts';
 import {itemTypeOf} from '../src/io/sh3d-import/item-type.ts';
 import {itemType, registerItemType} from '../src/catalog/index.ts';
 import {unpackProject} from '../src/io/project-file.ts';
+import {setLanguage} from '../src/i18n/index.ts';
+import {installationsHouse} from '../dev/installations-house.ts';
 import {demoHome} from '../src/model/demo.ts';
 import {exportHouse} from '../test/io-house.ts';
 import {hangTen, paintedSource} from '../test/picture-wall.ts';
 
-const {values, positionals} = parseArgs({allowPositionals: true, options: {out: {type: 'string'}, feezal: {type: 'string', default: `${homedir()}/repos/feezal`}, all: {type: 'boolean'}, demo: {type: 'boolean'}}});
+const {values, positionals} = parseArgs({allowPositionals: true, options: {out: {type: 'string'}, feezal: {type: 'string', default: `${homedir()}/repos/feezal`}, all: {type: 'boolean'}, demo: {type: 'boolean'}, installations: {type: 'boolean'}}});
 const www = `${values.feezal}/www`, element = `${www}/packages/@feezal/feezal-element-basic-house-3d`;
 const {readPlan} = await import(`${element}/runtime/plan.js`);
 const {HouseView} = await import(`${element}/runtime/house-view.js`);
@@ -49,8 +51,10 @@ async function imported(bytes) {
     return doc;
 }
 const file0 = positionals[0], given = file0 && new Uint8Array(readFileSync(file0));
-const made = !given, drawn = given ? (file0.endsWith('.sh3d') ? await imported(given) : unpackProject(given).doc) 
-    : values.demo ? demoHome() : exportHouse({everyItem: values.all});
+// the house with pipes and cables goes to others as an example: in English and without our pictures
+if (values.installations) setLanguage('en');
+const made = !given && !values.installations, drawn = given ? (file0.endsWith('.sh3d') ? await imported(given) : unpackProject(given).doc) 
+    : values.installations ? installationsHouse(true) : values.demo ? demoHome() : exportHouse({everyItem: values.all});
 const doc = made ? structuredClone(drawn) : drawn;
 // ten pictures of the person's own; those of a given file are not looked at
 if (made) hangTen(doc);
@@ -106,6 +110,43 @@ if (made) {
     check('they are in their pieces', sheets.length === 4 && sheets.every(p => p.ranges.textured.every(([, first, n]) => first >= p.ranges.opaque[0] && first + n <= p.ranges.opaque[0] + p.ranges.opaque[1])), `own-wall ${opaque}`);
 }
 const layer = new StateLayer({info: view.info, root: scene});
+// pipes, hoses, cables: everything an end names is in the file, and feezal's own index knows it
+const house = scene.children.map(o => o.userData).concat(scene.userData).find(x => x.kind === 'house'), lines = house?.installation?.lines ?? [];
+const drawnLines = Object.values(doc.lines).filter(l => shown(l) && l.points.length > 1);
+check('lines', lines.length === drawnLines.length, `${lines.length}, ${[...new Set(lines.map(l => l.medium))].join(' ')}`);
+if (lines.length) {
+    const nameOf = id => pieces.find(p => p.id === id)?.name ?? '?', end = e => (!e ? 'open' : e.piece ? `${nameOf(e.piece)}${e.port ? `.${e.port}` : ''}` : `on ${e.line} at ${e.at} m`);
+    for (const l of lines) console.log('      ', `${l.id} (${l.medium} ${l.kind}, ${l.length} m, ${l.color ?? 'unseen'}): ${end(l.from)} → ${end(l.to)}`);
+    const known = e => e === null || (e.piece ? layer.index.piece(e.piece) && (!e.port || pieces.find(p => p.id === e.piece).tech.ports.some(p => p.id === e.port)) : lines.some(l => l.id === e.line));
+    const lost = lines.filter(l => !known(l.from) || !known(l.to));
+    check('their ends are in the file', lost.length === 0, lost.map(l => l.id).join(', '));
+    const levels = new Set(plan.levels.map(l => l.id));
+    check('their storeys too', lines.every(l => levels.has(l.level)));
+    check('their ways have two points or more, and numbers', lines.every(l => l.path.length > 1 && l.path.flat().every(Number.isFinite)));
+}
+// what belongs to a piece and moves, turns or shines: today's layer knows what has a `motion`, and leaves the rest as it stands
+const loose = [];
+scene.traverse(o => o.userData.kind === 'moving' && loose.push(o.userData));
+const techs = pieces.filter(p => p.tech);
+if (techs.length) {
+    const say = f => techs.filter(f).map(p => p.name).join(', ') || 'none';
+    console.log('      ', `${techs.length} things of the building services; sprays: ${say(p => p.spray)}; tanks: ${say(p => p.tank)}; gates: ${say(p => 'gate' in p.tech || p.tech.ports.some(q => 'open' in q))}`);
+    const own = loose.filter(x => techs.some(p => p.id === x.piece)), count = f => own.filter(f).length;
+    console.log('      ', `their parts: ${count(x => x.motion)} with a motion, ${count(x => x.work?.spin)} that turn, ${count(x => x.part === 'led')} lights, ${count(x => x.part === 'flame')} flames`);
+    check('what moves is known to the layer', own.filter(x => x.motion).every(x => layer.movers.get(x.piece)?.some(n => n.userData === x)));
+}
+// the leaves of hinged shutters: named by their window, and neither a contact nor an older layer moves them
+const swings = loose.filter(x => x.part === 'shutter');
+if (swings.length) {
+    const own = pieces.filter(p => p.shutter?.kind === 'hinged');
+    check(`${swings.length} leaves of hinged shutters`, swings.every(x => x.swing?.type === 'hinge' && !x.motion && own.some(p => p.id === x.piece)) && own.every(p => p.shutter.leaves.length === swings.filter(x => x.piece === p.id).length));
+    check('a contact at the window leaves them alone', own.every(p => !layer.movers.has(p.id) && !p.leaves?.some(n => p.shutter.leaves.includes(n))));
+}
+check('every moving part has its piece', loose.every(x => layer.index.piece(x.piece)));
+check('indoors and outdoors', pieces.filter(p => ['furniture', 'outdoor'].includes(p.group) && p.room && !p.zone).every(p => {
+    const r = plan.index.rooms.find(x => x.id === p.room);
+    return !r || p.staircase || (p.group === 'outdoor') === (r.outdoor === true);
+}), plan.index.rooms.map(r => `${r.name || r.id} ${r.outdoor ? 'out' : 'in'}`).join(', '));
 if (made) {
     const wall = layer.pieceMeshes('own-wall').filter(m => m.userData.originalMaterial.map), others = papers.filter(m => m.mesh.geometry.index.count > 0);
     check('a frame that is cut out takes its pictures along, and only these', wall.length === 6 && others.length === 2, `${wall.length}, ${others.length} left`);

@@ -6,7 +6,7 @@ import {levelOf} from '../model/doc.ts';
 import {assetsOf, plainWalls} from '../model/commands/index.ts';
 import type {HomeDoc, Id, Pt} from '../model/types.ts';
 import {planSvg} from '../plan2d/export.ts';
-import {GROUPS, AREAS, PLACE_WORDS, groupNamed, type AreaId, type Place} from '../catalog/groups.ts';
+import {GROUPS, AREAS, PLACE_WORDS, groupNamed, techCategory, type AreaId, type Place} from '../catalog/groups.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {findItems, type Query} from '../catalog/search.ts';
 import {describe, facts, outline, overview, said as quoted} from './describe.ts';
@@ -249,6 +249,9 @@ async function change(at: Workplace, summary: string, operations: unknown[]): Pr
     store.adopt([at.by, summary.trim()].filter(Boolean).join(': ').slice(0, 80) || 'Assistant', bench.doc);
     const [only] = bench.touched;
     if (bench.touched.size === 1 && only !== store.levelId && levelOf(store.doc, only!)) store.setLevel(only!);
+    // pipes and cables are hidden until somebody wants to see them: who has asked for one does
+    const now = store.doc, built = Object.values(now.items).filter(i => !before.items[i.id] && techCategory(i.type));
+    editor.welcome(built, Object.values(now.lines).filter(l => bench.laid.has(l.id) || !before.lines[l.id]));
     if (empty) editor.lookAt({to: 'fit'});
     return {content: said(r.lines.join('\n')), failed: false, partly: r.failed + r.cut > 0, made: store.doc, from: before, names: touched(before, store.doc, at.refs), ...about};
 }

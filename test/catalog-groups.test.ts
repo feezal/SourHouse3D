@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {builtInTypes, itemType} from '../src/catalog/index.ts';
-import {AREAS, GROUPS, givenHome, groupOf, groupsOf, isOutdoor, placesNamed, placesOf} from '../src/catalog/groups.ts';
+import {AREAS, GROUPS, givenHome, groupOf, groupsOf, isOutdoor, placesNamed, placesOf, techCategory} from '../src/catalog/groups.ts';
 
 describe('where the things of the catalogue are found', () => {
     it('gives every built-in type exactly one home', () => {
@@ -18,7 +18,7 @@ describe('where the things of the catalogue are found', () => {
     it('has groups with distinct ids, a name in both languages and words to be found by', () => {
         expect(new Set(GROUPS.map(g => g.id)).size).toBe(GROUPS.length);
         for (const g of GROUPS) expect(g.name.de && g.name.en && g.words && g.places.length, g.id).toBeTruthy();
-        expect(AREAS.length).toBe(7);
+        expect(AREAS.length).toBe(8);
     });
     it('keeps every car with the cars, also one that comes later', () => {
         expect(groupOf(itemType('car-compact')!).id).toBe('cars');
@@ -47,9 +47,18 @@ describe('where the things of the catalogue are found', () => {
         expect(placesNamed('Studio')).toEqual([]);
     });
     it('knows second homes, places and what belongs outside', () => {
-        expect(groupsOf(itemType('wallbox')!).map(g => g.id)).toEqual(['parking', 'heating']);
+        expect(groupsOf(itemType('wallbox')!).map(g => g.id)).toEqual(['parking', 'heating', 'tech-power']);
         expect(placesOf(itemType('bench')!)).toEqual(['dining', 'hall']);
         expect(isOutdoor(itemType('bin')!)).toBe(true);
         expect(isOutdoor(itemType('sofa-3')!)).toBe(false);
+    });
+    it('knows what belongs to the building services, and to which category', () => {
+        expect(['meter-cabinet', 'inverter', 'battery', 'heat-pump-indoor', 'router'].map(techCategory)).toEqual(['power', 'power', 'power', 'heating', 'data']);
+        expect(['service-head', 'valve', 'gas-boiler', 'ventilation-unit'].map(techCategory)).toEqual(['power', 'water', 'heating', 'air']);
+        // they are still found where they were
+        expect(groupsOf(itemType('battery')!).map(g => g.id)).toEqual(['tech-power', 'heating']);
+        expect(groupsOf(itemType('router')!).map(g => g.id)).toEqual(['tech-network', 'media']);
+        // what belongs to its room is no part of them
+        expect(['socket', 'radiator', 'solar-panels', 'solar-thermal', 'heat-pump', 'sofa-3', 'asset:1'].map(techCategory)).toEqual([null, null, null, null, null, null, null]);
     });
 });

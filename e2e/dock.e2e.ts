@@ -199,6 +199,9 @@ test('without dragging: the menu on the handle, with the keyboard, and the way b
     await view.locator('[data-key="view.inspector"]').click();
     await expect(page.locator(PROPS)).toBeVisible();
     await shot(page, 'dock-view-menu-dark');
+    // a menu with a lot in it stays within the window
+    const menu = await view.locator('xpath=..').evaluate(e => ({bottom: e.getBoundingClientRect().bottom, window: innerHeight}));
+    expect(menu.bottom).toBeLessThanOrEqual(menu.window);
     await view.locator('[data-key="view.panels.reset"]').click();
     expect([await box(page, CHAT), await box(page, PROPS), await box(page, STAGE)]).toEqual(usual);
     await expect(view.locator('[data-key="view.panels.reset"]')).toHaveCount(0);

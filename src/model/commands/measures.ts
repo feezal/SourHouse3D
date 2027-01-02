@@ -1,27 +1,33 @@
 // The measures of a thing: what stands at it as a number, can be clicked and typed. The plan and the 3D view draw the same list.
+import {current, isDraft} from 'immer';
 import {footOf, hangs} from '../../geom/hanging.ts';
 import {baseOnRoof} from '../../geom/roofline.ts';
-import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
-import {asTheRoof, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
-import {footPlanes, planeAt, roofCover, roofFaces, roofWindowFrame} from '../../geom/roof.ts';
+import {add, boundsOf, centroid, cross, deg, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, r4, rad, rotate, roundPt, same, signedArea, sub} from '../../geom/vec.ts';
+import {besideOnFace, faceOf} from '../../geom/line-faces.ts';
+import {asTheRoof, ceilingAt, faceBelow, faceFrame, leaning, lieOn, rimDistance, sizeAt} from '../../geom/on-roof.ts';
+import {levelRooms} from '../../geom/rooms.ts';
+import {CUT_DEPTH, dormerFrame, footPlanes, planeAt, roofCover, roofFaces, roofWindowFrame, slopeSpan} from '../../geom/roof.ts';
 import {angleOfReach, atHatch, clearOf, fitReach, hatchPlace, isFolding, reachFor, resizeHatch, type HatchPlace} from '../../geom/folding-stair.ts';
 import {resizeStrip, stairLayoutOf, stairStrip, stripStair} from '../../geom/stairs.ts';
 import {itemType} from '../../catalog/index.ts';
 import type {Axis} from '../../catalog/grid.ts';
 import {beamOf} from '../../catalog/projection.ts';
+import {isUpright, pieceLengths} from '../../geom/lines.ts';
 import {isSloped, putHeights, riseOf, slopeEnds, slopeFrame} from '../../geom/slope.ts';
 import {setSlopeLength, setSlopeRise, zoneBase} from './slopes.ts';
 import {DEFAULTS, floorToFloor, levelOf, windowInDormer} from '../doc.ts';
 import {dormerFace} from '../../geom/dormer-windows.ts';
 import {windowStorey} from '../../geom/roof-storeys.ts';
 import {changeWindow, placeWindow} from './dormers.ts';
-import type {DormerWindow, EntityRef, HomeDoc, Id, Item, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
+import type {DormerWindow, EntityRef, HomeDoc, Id, Item, Line, Opening, Pt, Roof, Stair, Wall} from '../types.ts';
 import {
     axisAt, axisLength, axisPoints, clipToStrip, dirOf, extentOf, inBody, isStraight, LINE_TOL, openingsOf, otherEnd, outerSide, parallel,
     plainWall, plainWalls, type End,
 } from './lines.ts';
 import {itemCorners, moveEdges, moveWallLine, setEnds, setFootprint, type MoveResult, type Scope} from './reshape.ts';
 import {sizeItemTo} from './edit.ts';
+import {atThing, canStretch, setPieceLength, setPointHeight, stackOf} from './line-points.ts';
+import {sprayMeasures} from './spray.ts';
 import '../strings.ts';
 
 export interface Measure {
@@ -350,6 +356,16 @@ export function setRoomSize(draft: HomeDoc, roomId: Id, which: 'w' | 'd', value:
     return {...r, delta: r.delta * k * (useLo ? -1 : 1)};
 }
 
+/** The same for a terrace: the side moves that is not at the house; where the former roof goes on beside it, that one. */
+export function setTerraceSize(draft: HomeDoc, roomId: Id, which: 'w' | 'd', value: number): void {
+    const doc = isDraft(draft) ? current(draft) : draft, room = doc.rooms[roomId], ax = room && roomAxis(room.polygon, which), roof = doc.roofs[room?.terrace?.roofId ?? ''];
+    if (!room || !ax || !roof) return;
+    const beyond = (p: Pt, k: number): Pt => add(p, mul(ax.dir, k * 0.1)), house = doc.levels.flatMap(l => (l.id === roof.levelId ? [] : levelRooms(doc, l.id).exteriors));
+    const rest = (roof.before?.rest ?? []).flatMap(id => doc.roofs[id] ?? []), is = (p: Pt, rings: readonly (readonly Pt[])[]): boolean => rings.some(r => pointInPolygon(p, r));
+    const lo = beyond(ax.a, -1), hi = beyond(ax.b, 1), to = rest.map(r => r.footprint);
+    setRoomSize(draft, roomId, which, value, {side: is(hi, house) || (is(lo, to) && !is(hi, to)) ? 'lo' : 'hi'});
+}
+
 // ---------------------------------------------------------------- roofs
 
 /** The thickness of the outer wall below a footprint edge. */
@@ -464,6 +480,7 @@ function measures(doc: HomeDoc, ref: EntityRef, own: boolean): Measure[] {
         case 'stair': return stairMeasures(doc, ref.id);
         case 'zone': return zoneMeasures(doc, ref.id);
         case 'barrier': return barrierMeasures(doc, ref.id);
+        case 'line': return lineMeasures(doc, ref.id);
         case 'dimension': return [];
         case 'underlay': {
             const u = doc.underlays[ref.id];
@@ -615,6 +632,7 @@ function itemMeasures(doc: HomeDoc, id: Id, own: boolean): Measure[] {
         level('width', 'measure.width', bl, br, -0.2, (d, v) => void sizeItemTo(d.items[id]!, 'w', size(v)), {value: i.w, elevation: i.elevation, ...near('w')}),
         level('depth', 'measure.depth', br, tr, -0.2, (d, v) => void sizeItemTo(d.items[id]!, 'd', size(v)), {value: i.d, elevation: i.elevation, ...near('d')}),
     ];
+    out.push(...sprayMeasures(doc, id));
     // what counts in front of a projector is the way from its lens to the screen
     const beam = own ? null : beamOf(doc, i);
     if (beam?.screen) out.push(level('dist-screen', 'measure.distance.screen', beam.hit, beam.lens, 0, (d, v) => {
@@ -672,12 +690,13 @@ function roofItemMeasures(doc: HomeDoc, i: Item): Measure[] | null {
 
 function roomMeasures(doc: HomeDoc, id: Id): Measure[] {
     const r = doc.rooms[id];
-    if (!r || r.polygon.length < 3) return [];
+    // the floor of a cut is as big as the cut
+    if (!r || r.polygon.length < 3 || r.terrace?.dormerId) return [];
     const out: Measure[] = [];
     for (const which of ['w', 'd'] as const) {
         const ax = roomAxis(r.polygon, which);
         if (ax) out.push(level(which === 'w' ? 'width' : 'depth', which === 'w' ? 'measure.width' : 'measure.depth', ax.a, ax.b, 0,
-            (d, v) => void setRoomSize(d, id, which, v)));
+            (d, v) => void (r.terrace ? setTerraceSize(d, id, which, v) : setRoomSize(d, id, which, v))));
     }
     return out;
 }
@@ -734,11 +753,11 @@ function setRoofEdge(draft: HomeDoc, id: Id, i: number, value: number): void {
     }
 }
 
-function alongRoof(doc: HomeDoc, roofId: Id, edge: number): {a: Pt; d: Pt; n: Pt; L: number; roof: Roof} | null {
+function alongRoof(doc: HomeDoc, roofId: Id, edge: number): {a: Pt; d: Pt; n: Pt; /** where the slope over it begins and ends */ from: number; to: number; roof: Roof} | null {
     const roof = doc.roofs[roofId], a = roof?.footprint[edge], b = roof?.footprint[(edge + 1) % roof.footprint.length];
     if (!roof || !a || !b) return null;
     const d = norm(sub(b, a));
-    return {a, d, n: mul(leftOf(d), signedArea(roof.footprint) > 0 ? -1 : 1), L: dist(a, b), roof};
+    return {a, d, n: mul(leftOf(d), signedArea(roof.footprint) > 0 ? -1 : 1), ...slopeSpan(roof, edge), roof};
 }
 /** Width and the distances to the ends of the eaves, for dormers and roof windows. */
 function onSlope(e: {along: number; width: number}, r: NonNullable<ReturnType<typeof alongRoof>>, into: number, elevation: number,
@@ -746,22 +765,31 @@ function onSlope(e: {along: number; width: number}, r: NonNullable<ReturnType<ty
     const at = (s: number) => add(add(r.a, mul(r.d, s)), mul(r.n, into));
     const put = (d: HomeDoc, along: number) => {
         const x = get(d);
-        x.along = r4(Math.max(x.width / 2, Math.min(r.L - x.width / 2, along)));
+        x.along = r4(Math.max(r.from + x.width / 2, Math.min(r.to - x.width / 2, along)));
     };
     const from = e.along - e.width / 2, to = e.along + e.width / 2;
     return [
         level('width', 'measure.width', at(from), at(to), 0.2, (d, v) => {
-            get(d).width = Math.min(size(v, 0.1), r4(r.L));
+            get(d).width = Math.min(size(v, 0.1), r4(r.to - r.from));
             put(d, get(d).along);
         }, {value: e.width, elevation}),
-        level('dist-a', 'measure.distance', at(0), at(from), 0.2, (d, v) => put(d, v + get(d).width / 2), {value: from, elevation, distance: true, away: mul(r.d, -1)}),
-        level('dist-b', 'measure.distance', at(to), at(r.L), 0.2, (d, v) => put(d, r.L - v - get(d).width / 2), {value: r.L - to, elevation, distance: true, away: r.d}),
+        level('dist-a', 'measure.distance', at(r.from), at(from), 0.2, (d, v) => put(d, r.from + v + get(d).width / 2), {value: from - r.from, elevation, distance: true, away: mul(r.d, -1)}),
+        level('dist-b', 'measure.distance', at(to), at(r.to), 0.2, (d, v) => put(d, r.to - v - get(d).width / 2), {value: r.to - to, elevation, distance: true, away: r.d}),
     ];
 }
 function dormerMeasures(doc: HomeDoc, id: Id): Measure[] {
     const e = doc.dormers[id], r = e && alongRoof(doc, e.roofId, e.edge);
     if (!e || !r) return [];
     const p = add(add(r.a, mul(r.d, e.along)), mul(r.n, e.setback)), foot = add(r.a, mul(r.d, e.along));
+    const fr = e.kind === 'cut' ? dormerFrame(e, r.roof, 0) : null;
+    if (fr?.cut) {
+        const {x0, x1} = fr.cut, into = (x: number): Pt => add(foot, mul(r.n, x)), {eave} = r.roof;
+        return [
+            ...onSlope(e, r, x0, eave, d => d.dormers[id]!),
+            level('setback', 'measure.cut.front', foot, into(x0), 0, (d, v) => void (d.dormers[id]!.setback = r4(Math.max(0, v))), {elevation: eave}),
+            level('depth', 'measure.depth', into(x0), into(x1), 0, (d, v) => void (d.dormers[id]!.depth = size(v, 0.6)), {elevation: eave, value: e.depth ?? CUT_DEPTH}),
+        ];
+    }
     const out = onSlope(e, r, e.setback, e.eave, d => d.dormers[id]!);
     out.push(
         upright('eave', 'measure.dormer.eave', p, 0, e.eave, (d, v) => void (d.dormers[id]!.eave = size(v))),
@@ -933,6 +961,38 @@ function barrierMeasures(doc: HomeDoc, id: Id): Measure[] {
         }));
     }
     out.push(upright('height', 'measure.height', b.points[0]!, b.elevation, b.elevation + b.height, (d, v) => void (d.barriers[id]!.height = size(v)), b.height));
+    return out;
+}
+
+/** Every piece by its length, every point by its height above the floor (below it: negative). What a thing holds in place is no number to type. */
+/** The wall a point of a line is on or in. */
+const spotOf = (doc: HomeDoc, l: Line, i: number) => faceOf(doc, l.levelId, l.points[i]!, l.diameter);
+function lineMeasures(doc: HomeDoc, id: Id): Measure[] {
+    const l = doc.lines[id];
+    // a hop through the air is as long as its two things are apart
+    if (!l || l.kind === 'radio' || l.points.length < 2) return [];
+    const {points} = l, stretch = canStretch(l), out: Measure[] = [];
+    pieceLengths(points).forEach((length, i) => {
+        const a = points[i]!, b = points[i + 1]!, set: Measure['set'] = (d, v) => setPieceLength(d, id, i, size(v));
+        if (!stretch || length < 1e-3) return;
+        if (isUpright(a, b)) out.push(upright(`edge-${i}`, 'measure.length.upright', a, Math.min(a.z, b.z), Math.max(a.z, b.z), set, length));
+        else out.push(level(`edge-${i}`, 'measure.length', a, b, 0.3, set, {value: length, elevation: a.z, ...(Math.abs(a.z - b.z) > 1e-4 ? {elevationB: b.z} : {})}));
+    });
+    points.forEach((p, i) => {
+        if (atThing(l, i)) return;
+        out.push(upright(`z-${i}`, 'measure.height.over', p, Math.min(0, p.z), Math.max(0, p.z), (d, v) => setPointHeight(d, id, i, v), p.z));
+        // on a wall also what a plumber measures: from the corner or the edge of an opening, and from the ceiling
+        // at both ends of it: between them the pieces say it
+        const [lo, hi] = stackOf(points, i), at = (lo === 0 && i === 0) || (hi === points.length - 1 && i === hi) ? spotOf(doc, l, i) : null;
+        if (!at) return;
+        const beside = besideOnFace(doc, l.levelId, at, p, p.z), near = beside.back.d <= beside.on.d ? beside.back : beside.on, way = near === beside.back ? 1 : -1, high = ceilingAt(doc, l.levelId, p);
+        if (near.d > 0.03 && (i < hi || lo > 0 || lo === hi)) out.push(level(`side-${i}`, near.what === 'corner' ? 'measure.line.corner' : 'measure.line.opening', near.p, p, 0, (d, v) => {
+            const x = d.lines[id]!, shift = mul(at.dir, way * (v - near.d));
+            // the end at a thing stays where the thing is
+            if (!atThing(x, lo) && !atThing(x, hi)) x.points = x.points.map((q, k) => (k >= lo && k <= hi ? {...roundPt(add(q, shift)), z: q.z} : q));
+        }, {value: near.d, elevation: p.z, distance: true}));
+        if (high !== null && high - p.z > 0.03) out.push(upright(`under-${i}`, 'measure.line.ceiling', p, p.z, high, (d, v) => setPointHeight(d, id, i, high - v), high - p.z));
+    });
     return out;
 }
 

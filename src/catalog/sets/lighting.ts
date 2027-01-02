@@ -19,7 +19,7 @@ const point = (x: number, y: number, z: number, power = 1, color = WARM): Light[
 const spot = (x: number, y: number, z: number, power = 0.5, color = NEUTRAL): Light[number] => ({position: [x, y, z], kind: 'spot', power, color});
 const base = {category: 'lighting'} as const;
 const ceiling = {...base, mount: 'ceiling'} as const;
-const onWall = {...base, mount: 'wall', snapBack: true} as const;
+const onWall = {...base, mount: 'wall', snapBack: true, staysUp: true} as const;
 const standing = {...base, mount: 'floor'} as const;
 /** the usual sign: a circle with a cross */
 const lampSymbol = ({w, d}: ItemSize, dash = false) => {

@@ -148,7 +148,9 @@ export function fitPos(pos: number, width: number, length: number, others: reado
 }
 
 /** The kinds one runs through with D. */
-const KINDS: readonly OpeningType[] = ['door', 'door-front', 'window', 'terrace', 'passage', 'door-double', 'door-sliding', 'door-glass', 'terrace-sliding', 'window-fixed', 'window-round', 'door-garage'];
+const KINDS: readonly OpeningType[] = ['door', 'door-front', 'window', 'terrace', 'passage', 'door-double', 'door-sliding', 'door-glass', 'terrace-sliding', 'window-fixed', 'window-round', 'window-blocks', 'door-garage'];
+/** What the front of a dormer takes. */
+const inDormers = (type: OpeningType): boolean => openingSpecs[type].kind === 'window' && type !== 'window-round' && type !== 'window-blocks';
 
 /** What one most likely wants in this wall: a door between rooms; outside the front door first, then windows. */
 export function likelyKind(doc: HomeDoc, wall: Wall, at?: {pos: number; d: Pt}): OpeningType {
@@ -203,8 +205,9 @@ export class OpeningTool extends BaseTool {
 
     /** Down in the ground a window is low and sits right under the ceiling, or its light shaft would be a pit. */
     #cellar(): Partial<Size> {
-        const {doc, levelId} = this.editor.store, level = doc.levels.find(l => l.id === levelId);
-        return this.#type === 'window' && level && isCellar(doc, level) ? {width: 1, height: 0.6, sill: Math.max(0.9, Math.round((level.height - 0.8) * 100) / 100)} : {};
+        const {doc, levelId} = this.editor.store, level = doc.levels.find(l => l.id === levelId), blocks = this.#type === 'window-blocks';
+        if (!level || !(blocks || this.#type === 'window') || !isCellar(doc, level)) return {};
+        return blocks ? {sill: Math.max(0.9, Math.round((level.height - 0.2 - openingSpecs['window-blocks'].height) * 100) / 100)} : {width: 1, height: 0.6, sill: Math.max(0.9, Math.round((level.height - 0.8) * 100) / 100)};
     }
 
     protected override start(): void {
@@ -286,7 +289,10 @@ export class OpeningTool extends BaseTool {
         // the hinge is at the nearer corner; the leaf opens to the side the pointer is on
         const nearA = fit - s0 <= s1 - fit;
         const flipSide = inwards(this.editor.store.doc, at.wall, at.side < 0) !== this.#flip.side;
-        const flipHinge = nearA !== this.#flip.hinge;
+        const slides = this.#type === 'door-sliding';
+        // a leaf that slides wants the longer piece of free wall
+        const taken = others.map(o => [o.pos - o.width / 2, o.pos + o.width / 2] as const), left = fit - Math.max(s0, ...taken.filter(x => x[1] <= fit).map(x => x[1])), right = Math.min(s1, ...taken.filter(x => x[0] >= fit).map(x => x[0])) - fit;
+        const flipHinge = (slides ? left > right + 1e-6 : nearA) !== this.#flip.hinge;
         const id = this.#newId;
         if (!this.live.on) this.live.begin(t('tool.opening.step'));
         this.live.preview(d => {
@@ -301,7 +307,7 @@ export class OpeningTool extends BaseTool {
     #inFront(face: DormerFace, pointer: number, base: HomeDoc, e: PlanPointer, typed: boolean): void {
         this.#at = null;
         if (!typed) this.#likely = 'window';
-        const size = this.#size, h = face.dormer.width / 2, full = face.places.length >= MOST_WINDOWS || openingSpecs[this.#type].kind !== 'window' || this.#type === 'window-round';
+        const size = this.#size, h = face.dormer.width / 2, full = face.places.length >= MOST_WINDOWS || !inDormers(this.#type);
         // like the ones beside it, but for what was chosen or typed
         const chosen = this.options as OpeningOptions | undefined, last = dormerWindows(base.dormers[face.dormer.id]!).findLast(w => w.sill === undefined || w.sill + w.height <= face.under + 1e-6);
         const want = {width: this.#width ?? chosen?.width ?? last?.width ?? size.width, height: chosen?.height ?? last?.height ?? size.height, typed: this.#width !== undefined};
@@ -381,7 +387,7 @@ export class OpeningTool extends BaseTool {
             const made = this.live.on && this.#made ? windowInDormer(this.editor.store.doc, this.#made.id)?.window : undefined, wide = made?.width ?? f.spot?.width ?? this.#size.width;
             return {
                 fields: [...(f.spot ? frontFields(f.face, f.at, wide, this.last, this.#typed) : []), {id: 'width', label: t('hud.width'), value: wide, unit: 'm', fixed: this.#width !== undefined}],
-                note: notes(tx(openingSpecs[this.#type].name), f.share ? t('tool.opening.share') : f.spot ? say(this.#word) : t(openingSpecs[this.#type].kind === 'window' && this.#type !== 'window-round' ? 'tool.opening.full' : 'tool.opening.dormer')),
+                note: notes(tx(openingSpecs[this.#type].name), f.share ? t('tool.opening.share') : f.spot ? say(this.#word) : t(inDormers(this.#type) ? 'tool.opening.full' : 'tool.opening.dormer')),
                 set: this.#set, done: () => this.#place(false),
             };
         }

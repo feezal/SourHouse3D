@@ -213,7 +213,7 @@ export const beds: ItemType[] = [
         build: (s, p) => boxSpring(s, p).parts(), symbol: bedSymbol(0.11, 0.015),
     }),
     bedOf({
-        id: 'bed-bunk', name: {de: 'Etagenbett', en: 'Bunk bed'}, category: 'kids', keywords: ['etagenbett', 'stockbett', 'hochbett', 'kinderzimmer', 'bunk', 'loft'], size: {w: 1.02, d: 2.1, h: 1.65},
+        id: 'bed-bunk', kinds: true, name: {de: 'Etagenbett', en: 'Bunk bed'}, category: 'kids', keywords: ['etagenbett', 'stockbett', 'hochbett', 'kinderzimmer', 'bunk', 'loft'], size: {w: 1.02, d: 2.1, h: 1.65},
         sizes: [
             {label: 'Etagenbett 90 × 200', size: {w: 1.02, d: 2.1, h: 1.65}, params: {lower: true}}, {label: 'Halbhoch 90 × 200', size: {w: 1.02, d: 2.1, h: 1.3}, params: {lower: false}},
             {label: 'Hochbett 90 × 200', size: {w: 1.02, d: 2.1, h: 2.05}, params: {lower: false}}, {label: 'Hochbett 140 × 200', size: {w: 1.52, d: 2.1, h: 2.05}, params: {lower: false}},

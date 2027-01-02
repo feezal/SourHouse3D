@@ -144,12 +144,88 @@ test('it survives a reload, and a tool for walls ends it', async ({page}) => {
     await expect(page.locator('sh-toasts')).toContainText('Gebäude entsperrt');
 });
 
+test('everything locked on a desktop: one looks around, and a tool asks first', async ({page}) => {
+    const errors = await start(page);
+    const label = () => lock(page).getAttribute('data-lock');
+    expect(await label()).toBe('off');
+    await ed(page, "const i = Object.values(store.doc.items).find(i => i.levelId === store.levelId); store.select([{kind: 'item', id: i.id}])");
+    await lock(page).click();
+    expect(await label()).toBe('building');
+    await lock(page).click();
+    expect(await label()).toBe('all');
+    expect(await chosen(page)).toEqual([]);
+    await page.mouse.move(700, 20);
+    await shot(page, 'desktop-all');
+    const was = await ed(page, 'return JSON.stringify(store.doc)');
+    for (const view of ['sh-plan', 'sh-view3d'] as const) {
+        const any = await spot(page, view, "!q.handle && !q.hit && q.held?.kind === 'item' ? q.held.id : null"), seen = () => page.evaluate(WHERE, view), from = await seen();
+        await page.mouse.click(any.x, any.y);
+        expect(await chosen(page)).toEqual([]);
+        await page.mouse.move(any.x, any.y);
+        await page.mouse.down();
+        await page.mouse.move(any.x + 60, any.y + 30, {steps: 5});
+        await page.mouse.up();
+        // the drag was for the view
+        expect(await seen(), view).not.toBe(from);
+        await page.mouse.click(any.x, any.y, {button: 'right'});
+        await expect(page.locator('[role=menu]').getByText('Alles entsperren')).toBeVisible();
+        await expect(page.locator('[role=menu]').getByText('Löschen')).toHaveCount(0);
+        await page.keyboard.press('Escape');
+    }
+    for (const key of ['Delete', 'ArrowLeft', 'Control+a', 'Control+v', 'r']) await page.keyboard.press(key);
+    expect(await ed(page, 'return JSON.stringify(store.doc)')).toBe(was);
+    await expect(page.locator('sh-inspector #unlock')).toBeVisible();
+
+    await page.locator('sh-tool-rail [data-tool=wall]').click();
+    expect(await ed(page, 'return [editor.lock, editor.tool.id]')).toEqual(['all', 'select']);
+    await page.keyboard.press('Escape');
+    await page.locator('sh-toasts').getByRole('button', {name: 'Entsperren'}).first().click();
+    expect(await ed(page, 'return [editor.lock, editor.tool.id]')).toEqual(['off', 'wall']);
+    await page.keyboard.press('Escape');
+
+    // the same three in the view menu
+    await page.locator('sh-top-bar #view').click();
+    const steps = page.locator('sh-view-options [data-key=lock] button');
+    await expect(steps).toHaveText(['Aus', 'Gebäude', 'Alles']);
+    await shot(page, 'view-menu');
+    await steps.nth(1).click();
+    expect(await label()).toBe('building');
+    expect(errors).toEqual([]);
+});
+
+test('a desktop window that gets narrow in the middle of work stays as it is', async ({page}) => {
+    await start(page);
+    const id = await ed<string>(page, "const i = Object.values(store.doc.items).find(i => i.levelId === store.levelId); store.select([{kind: 'item', id: i.id}]); return i.id");
+    await page.setViewportSize({width: 600, height: 900});
+    await page.waitForTimeout(300);
+    expect(await chosen(page)).toEqual([id]);
+    expect(await ed(page, 'return editor.lock')).toBe('off');
+});
+
+/** Where a view looks from, to tell whether it has moved. */
+const WHERE = (view: string): string => {
+    const el = document.querySelector('sh-app')!.shadowRoot!.querySelector(view)! as never as {viewport?: unknown; rig?: {position: {x: number; y: number; z: number}; yaw: number; pitch: number}};
+    return JSON.stringify(el.rig ? [el.rig.position, el.rig.yaw, el.rig.pitch] : el.viewport);
+};
+/** Fingers on the glass, as the browser tells of them. */
+async function fingers(page: Page, ways: {from: [number, number]; to: [number, number]}[], steps = 8): Promise<void> {
+    const cdp = await page.context().newCDPSession(page), at = (k: number) => ways.map((w, id) => ({x: w.from[0] + (w.to[0] - w.from[0]) * k, y: w.from[1] + (w.to[1] - w.from[1]) * k, id}));
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+    for (let i = 1; i <= steps; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i / steps)});
+        await page.waitForTimeout(16);
+    }
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    await cdp.detach();
+    await page.waitForTimeout(500);
+}
+
 test.describe('on a phone', () => {
     test.use({viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
     test('the lock is at the storeys, and a tap on a wall takes nothing', async ({page}) => {
         const errors = await start(page);
-        await lock(page).tap();
-        await expect(lock(page)).toHaveAttribute('aria-pressed', 'true');
+        await ed(page, "editor.setLock('building')");
+        await expect(lock(page)).toHaveAttribute('data-lock', 'building');
         const size = (await lock(page).boundingBox())!;
         expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(39);
         await page.waitForTimeout(500);
@@ -162,9 +238,83 @@ test.describe('on a phone', () => {
         await page.waitForTimeout(400);
         expect(await chosen(page)).toEqual([]);
         await lock(page).tap();
+        await lock(page).tap();
+        await expect(lock(page)).toHaveAttribute('data-lock', 'off');
         await page.waitForTimeout(400);
         await page.touchscreen.tap(wall.x, wall.y);
         await expect.poll(() => chosen(page)).toEqual([wall.id]);
         expect(errors).toEqual([]);
+    });
+    for (const [view, tab] of [['sh-view3d', '3d'], ['sh-plan', '2d']] as const) {
+        test(`${view}: everything is locked from the start; fingers move the view and nothing else, until it is unlocked`, async ({page}) => {
+            const errors = await start(page);
+            await page.locator(`nav [data-tab="${tab}"]`).tap();
+            await page.waitForTimeout(1200);
+            await expect(lock(page)).toHaveAttribute('data-lock', 'all');
+            await expect(page.locator('sh-tool-rail')).toHaveCount(0);
+            await expect(page.locator('sh-toasts .toast')).toHaveCount(0);
+            await shot(page, `${view}-phone-all`);
+            const doc = () => ed<string>(page, 'return JSON.stringify(store.doc)'), was = await doc(), seen = () => page.evaluate(WHERE, view);
+            const piece = await spot(page, view, "!q.handle && !q.hit && q.held?.kind === 'item' ? q.held.id : null");
+
+            // turning the view says nothing about the lock
+            let from = await seen();
+            await fingers(page, [{from: [piece.x, piece.y], to: [piece.x + 70, piece.y + 50]}]);
+            expect(await seen()).not.toBe(from);
+            await expect(page.locator('sh-toasts .toast')).toHaveCount(0);
+            from = await seen();
+            await fingers(page, [{from: [170, 400], to: [130, 360]}, {from: [230, 460], to: [290, 520]}]);
+            expect(await seen()).not.toBe(from);
+            await expect(page.locator('sh-toasts .toast')).toHaveCount(0);
+
+            // a tap does, once
+            const tap = await spot(page, view, "!q.handle && !q.hit && q.held ? q.held.id : null");
+            await page.touchscreen.tap(tap.x, tap.y);
+            await expect(page.locator('sh-toasts')).toContainText('Alles ist gesperrt.');
+            await shot(page, `${view}-phone-tapped`);
+            await page.touchscreen.tap(tap.x, tap.y);
+            await page.waitForTimeout(300);
+            await expect(page.locator('sh-toasts .toast')).toHaveCount(1);
+            expect([await chosen(page), await doc()]).toEqual([[], was]);
+
+            await page.locator('sh-toasts').getByRole('button', {name: 'Entsperren'}).tap();
+            await expect(lock(page)).toHaveAttribute('data-lock', 'off');
+            await expect(page.locator('sh-tool-rail')).toBeVisible();
+            await ed(page, "editor.lookAt({to: 'fit'})");
+            await page.waitForTimeout(1200);
+            const seat = await spot(page, view, SEAT, 2);
+            await page.touchscreen.tap(seat.x, seat.y);
+            await expect.poll(() => chosen(page)).toEqual([seat.id]);
+            // its panel has come up from below
+            await page.waitForTimeout(900);
+            const grip = await spot(page, view, `!q.handle && q.hit?.id === '${seat.id}' ? q.hit.id : null`, 1);
+            await fingers(page, [{from: [grip.x, grip.y], to: [grip.x + 34, grip.y + 26]}]);
+            expect(await doc()).not.toBe(was);
+
+            await page.waitForTimeout(1500);
+            await page.reload();
+            await expect.poll(() => ed<string>(page, 'return editor.lock')).toBe('off');
+            expect(errors).toEqual([]);
+        });
+    }
+    test('lying on its side it is still locked', async ({page}) => {
+        await start(page);
+        await page.locator('nav [data-tab="3d"]').tap();
+        await page.setViewportSize({width: 844, height: 390});
+        await page.waitForTimeout(1200);
+        await expect(lock(page)).toHaveAttribute('data-lock', 'all');
+        await expect(lock(page)).toBeInViewport({ratio: 1});
+        await expect(page.locator('sh-tool-rail')).toHaveCount(0);
+        // the house has the whole width
+        expect(Math.round((await page.locator('sh-view3d').boundingBox())!.x)).toBe(0);
+        await shot(page, 'phone-across');
+        await ed(page, "editor.set({theme: 'dark'})");
+        await shot(page, 'phone-across-dark');
+        await page.setViewportSize({width: 390, height: 844});
+        await page.waitForTimeout(1200);
+        const at = await spot(page, 'sh-view3d', '!q.handle && !q.hit && q.held ? q.held.id : null');
+        await page.touchscreen.tap(at.x, at.y);
+        await expect(page.locator('sh-toasts')).toContainText('Alles ist gesperrt.');
+        await shot(page, 'phone-dark');
     });
 });

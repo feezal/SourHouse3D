@@ -361,6 +361,8 @@ test('on another device, a phone, and back', async ({browser, baseURL}) => {
         await b.locator('[data-tab="3d"]').tap();
         await b.evaluate(() => window.sourhouse.editor.set({layout: '3d', wallView: 'full', showRoof: false}));
         await stand(b, 1.2, 1.45, 2);
+        // on a phone everything is locked until somebody wants to change something
+        await b.evaluate(() => window.sourhouse.editor.setLock('off'));
         await select(b, 'one');
         await expect(panel(b).locator('#own-shoot')).toHaveText('Fotografieren');
         await b.waitForTimeout(600);

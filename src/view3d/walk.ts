@@ -12,7 +12,7 @@ import type {Id, Pt, Room, Zone} from '../model/types.ts';
 import {isIndoors} from '../geom/rooms.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {t} from '../i18n/index.ts';
-import {arrivalIn, arrivalOn, eyeAt, isDoor} from './arrive.ts';
+import {arrivalIn, arrivalOn, doorIn, eyeAt} from './arrive.ts';
 import type {CameraRig, Pose} from './camera.ts';
 import {Flight} from './climb.ts';
 import {STEP, type Footing} from './ground.ts';
@@ -209,7 +209,7 @@ export class Walker {
             return;
         }
         const from = this.#here(), hit = {x: p.x, y: p.z}, up = p.y - this.#base;
-        if (part?.ref.kind === 'opening' && this.#through(part.ref.id)) return;
+        if (part && this.#through(part)) return;
         if (floor || up > 3.5 || up < -0.5) {
             // under what is high up one stands on the floor
             this.goTo(floor || up < 0 ? p : p.clone().setY(this.#base));
@@ -251,9 +251,10 @@ export class Walker {
         return !g.nearStair(x, z) || [[0.07, 0], [-0.07, 0], [0, 0.07], [0, -0.07]].every(([a, b]) => g.at(x + a!, z + b!, f.y)) ? f.y : null;
     };
     /** A click on a door leads through it. */
-    #through(id: Id): boolean {
-        const {doc} = this.#editor.store, o = doc.openings[id], w = o && doc.walls[o.wallId], floor = doc.levels.find(l => l.id === w?.levelId)?.elevation;
-        if (!o || !w || floor === undefined || !isDoor(o)) return false;
+    #through(part: Part): boolean {
+        const door = doorIn(this.#editor.store.doc, part);
+        if (!door) return false;
+        const {opening: o, wall: w, floor} = door;
         const q = openingPlace(o, w), from = this.#here(), side = (from.x - q.p.x) * q.left.x + (from.y - q.p.y) * q.left.y > 0 ? -1 : 1, g = this.#house.ground();
         for (const d of [0.9, 0.6, 0.4]) {
             // behind it the ground may lie lower, or a stair may begin
@@ -610,9 +611,9 @@ export class Walker {
     }
     /** Knee and chest; a threshold or a stair step is below the knee. */
     #passes(d: Vector3): boolean {
-        const l = d.length(), dir = d.clone().divideScalar(l), {openings} = this.#editor.store.doc;
+        const l = d.length(), dir = d.clone().divideScalar(l), {doc} = this.#editor.store;
         // a leaf that moves gives way: doors open for whoever comes (HouseScene.openDoors); a fixed pane does not
-        const solid = (p: Part) => SOLID.has(p.role) && p.ref.kind !== 'item' && !(p.node && p.ref.kind === 'opening' && isDoor(openings[p.ref.id]));
+        const solid = (p: Part) => SOLID.has(p.role) && p.ref.kind !== 'item' && !(p.node && doorIn(doc, p));
         return ![STEP + 0.05, 1.3].some(h => this.#house.pick(new Ray(this.#feet.clone().setY(this.#feet.y + h), dir), BODY + l, solid));
     }
     /** The storey whose floor one stands on. On stairs the one that is under one's feet, outside the one whose garden it is. */

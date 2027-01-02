@@ -51,5 +51,5 @@ export {
 } from './shapes.ts';
 export type {CushionOpts, ExtrudeOpts, P2, SurfaceOpts, SweepOpts, WrapOpts} from './shapes.ts';
 export {Plan, arcPath, ellipsePath, linePath, polyPath, rectPath} from './symbols.ts';
-// cabinet.ts (imported on its own) has carcasses, fronts with their joints, drawers, rails with clothes, rows of books.
+// cabinet.ts (imported on its own) has carcasses, fronts with their joints, drawers, rows of books; clothes.ts what hangs on hooks and rails.
 export {fabric, lacquer, leather, metal, painted, plain, plastic, wood} from './finishes.ts';

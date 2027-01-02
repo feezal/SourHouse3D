@@ -17,7 +17,7 @@ const {createConnection} = require('node:net');
 const ask = path => new Promise(resolve => {
     const socket = createConnection({path});
     const end = result => { clearTimeout(timer); socket.destroy(); resolve(result); };
-    const timer = setTimeout(() => end(false), 700);
+    const timer = setTimeout(() => end(false), 5000);
     socket.on('error', () => end(false));
     socket.on('data', () => end(true));
     // X11's connection setup: little endian, version 11.0, no authorization
@@ -35,13 +35,15 @@ const ask = path => new Promise(resolve => {
 function livingDisplay() {
     const own = /^:(\d+)/.exec(process.env.DISPLAY ?? '')?.[1];
     const numbers = [...new Set([own, '17'].filter(Boolean))];
-    return spawnSync(process.execPath, ['-e', PROBE, ...numbers], {timeout: 4000, encoding: 'utf8'}).stdout || null;
+    return spawnSync(process.execPath, ['-e', PROBE, ...numbers], {timeout: 20_000, encoding: 'utf8'}).stdout || null;
 }
 
 /** Options for chromium.launch() (also Playwright's `launchOptions`). */
 export function launchOptions() {
     const executablePath = process.env.SH_CHROMIUM || (existsSync(known) ? known : undefined);
-    const display = process.env.SH_GL === 'software' ? null : livingDisplay();
+    // Asked once for a whole test run: Playwright reads its config again in every worker, and on a busy machine one of them may
+    // get no answer in time. That one would paint in software, ten times slower, and its tests would seem to hang.
+    const display = process.env.SH_GL === 'software' ? null : (process.env.SH_DISPLAY ??= livingDisplay() ?? '') || null;
     const gpu = display !== null || process.env.SH_GL === 'gpu';
     const env = {...process.env};
     if (gpu) {

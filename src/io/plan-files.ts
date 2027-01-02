@@ -75,6 +75,7 @@ async function readPdf(file: File): Promise<{picture: PlanPicture; page: number;
 
 /** Puts the file under the current storey and goes on to the scale. */
 export async function layUnder(editor: Editor, file: File): Promise<void> {
+    if (editor.lock === 'all') return editor.refuse();
     const {store} = editor, levelId = store.levelId;
     const pdf = /\.pdf$/i.test(file.name);
     if (pdf) editor.notify(t('underlay.reading'));
@@ -110,7 +111,7 @@ export function registerPlanFiles(editor: Editor): void {
     });
     editor.registerAction(
         {
-            id: 'file.underlay', label: 'file.underlay', icon: 'plan', group: 'file',
+            id: 'file.underlay', label: 'file.underlay', icon: 'plan', group: 'file', changes: true,
             run: async () => {
                 const file = await pickFile(EXTENSIONS.map(x => `.${x}`).join(','));
                 if (!file) return;

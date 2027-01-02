@@ -4,9 +4,10 @@ import {Editor} from '../src/app/editor.ts';
 import {Bench, carryOut} from '../src/assistant/operations.ts';
 import {Refs} from '../src/assistant/refs.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
-import {setLanguage} from '../src/i18n/index.ts';
+import {setLanguage, t} from '../src/i18n/index.ts';
 import {registerModelActions} from '../src/model/actions.ts';
 import {holdKnees, remove} from '../src/model/commands/index.ts';
+import {emptyHome} from '../src/model/doc.ts';
 import {isBuilt} from '../src/model/lock.ts';
 import type {EntityRef, HomeDoc, RefKind} from '../src/model/types.ts';
 import {registerTools} from '../src/tools/index.ts';
@@ -25,7 +26,7 @@ const start = (locked = true): Editor => {
     registerTools(e);
     e.store.load(structuredClone(exportHouse()));
     e.setTool('select');
-    if (locked) e.setLocked(true);
+    if (locked) e.setLock('building');
     return e;
 };
 const KINDS = {wall: 'walls', opening: 'openings', room: 'rooms', roof: 'roofs', dormer: 'dormers', roofWindow: 'roofWindows', stair: 'stairs', zone: 'zones', barrier: 'barriers', item: 'items'} as const;
@@ -47,7 +48,7 @@ describe('what is held', () => {
         expect(e.held(one(doc, 'wall'))).toBe(false);
         expect(e.locked).toBe(true);
         e.setTool('select');
-        e.setLocked(false);
+        e.setLock('off');
         expect(e.held(one(doc, 'wall'))).toBe(false);
     });
     it('is a setting of the device, kept for the next start, and not in the house', () => {
@@ -58,12 +59,15 @@ describe('what is held', () => {
         const next = new Editor();
         expect(next.locked).toBe(false);
         next.restore(JSON.parse(JSON.stringify(e.keep)));
+        // on an empty lawn there is nothing to lock
+        expect(next.locked).toBe(false);
+        next.store.load(structuredClone(exportHouse()));
         expect(next.locked).toBe(true);
     });
     it('undo, panels and the assistant change the building as ever', () => {
         const e = start(false), {store} = e, wall = one(store.doc, 'wall');
         store.update('x', d => void remove(d, [wall]));
-        e.setLocked(true);
+        e.setLock('building');
         store.undo();
         expect(store.doc.walls[wall.id]).toBeDefined();
         store.redo();
@@ -79,11 +83,11 @@ describe('locking and unlocking', () => {
     it('lets go of what is built, and of the tool that builds', () => {
         const e = start(false);
         e.setTool('wall');
-        e.setLocked(true);
+        e.setLock('building');
         expect(e.tool?.id).toBe('select');
-        e.setLocked(false);
+        e.setLock('off');
         e.store.select([one(e.store.doc, 'wall'), one(e.store.doc, 'item')]);
-        e.setLocked(true);
+        e.setLock('building');
         expect(e.store.selection.map(r => r.kind)).toEqual(['item']);
     });
     it('a tool that builds unlocks and says so; the others leave the lock alone', () => {
@@ -94,7 +98,7 @@ describe('locking and unlocking', () => {
             expect(e.locked, id).toBe(true);
         }
         for (const id of ['house', 'wall', 'room', 'opening', 'stair', 'roof', 'dormer', 'roofwindow', 'zone', 'ramp', 'barrier', 'split']) {
-            e.setLocked(true);
+            e.setLock('building');
             e.setTool(id);
             expect(e.tool?.id, id).toBe(id);
             expect(e.locked, id).toBe(false);
@@ -153,5 +157,149 @@ describe('the select tool', () => {
     });
     it('the menu of the empty ground has the way out', () => {
         expect(menuOf(start()).groups.flatMap(g => g.entries.map(x => x.id))).toContain('building.lock');
+    });
+});
+
+/** The same on another day: only what is kept comes along. */
+const nextStart = (e: Editor, phone: boolean, kept: object = JSON.parse(JSON.stringify(e.keep)) as object): Editor => {
+    const n = start(false);
+    n.restore(kept);
+    n.followDevice(phone);
+    return n;
+};
+
+describe('the three steps', () => {
+    it('go round with the switch and its key, and each has a command of its own', () => {
+        const e = start(false), steps: string[] = [], names: string[] = [];
+        for (let i = 0; i < 3; i++) {
+            names.push(t(e.actions.get('building.lock')!.label));
+            e.run('building.lock');
+            steps.push(e.lock);
+        }
+        expect(steps).toEqual(['building', 'all', 'off']);
+        expect(names).toEqual(['Gebäude sperren', 'Alles sperren', 'Alles entsperren']);
+        for (const x of ['all', 'building', 'off']) {
+            e.run(`building.lock.${x}`);
+            expect(e.lock).toBe(x);
+            expect(e.actions.get(`building.lock.${x}`)!.checked!()).toBe(true);
+        }
+    });
+    it('are taken over from the two there were: on becomes the building, off was no choice', () => {
+        expect(nextStart(start(false), false, {locked: true, showGrid: false}).lock).toBe('building');
+        expect(nextStart(start(false), true, {locked: true}).lock).toBe('building');
+        expect(nextStart(start(false), false, {locked: false}).lock).toBe('off');
+        expect(nextStart(start(false), true, {locked: false}).lock).toBe('all');
+        expect(nextStart(start(false), false, {lock: 'nonsense'}).lock).toBe('off');
+    });
+});
+
+describe('on a phone', () => {
+    it('everything is locked until somebody chooses, and that stays', () => {
+        const e = nextStart(start(false), true);
+        expect(e.lock).toBe('all');
+        expect(e.toast).toBeNull();
+        expect('lock' in e.keep).toBe(false);
+        e.setLock('off');
+        expect(nextStart(e, true).lock).toBe('off');
+        e.setLock('all');
+        expect(nextStart(e, false).lock).toBe('all');
+    });
+    it('a window that becomes one in the middle of work is left alone, one nobody works in follows', () => {
+        const idle = nextStart(start(false), false);
+        idle.followDevice(true);
+        expect(idle.lock).toBe('all');
+        idle.followDevice(false);
+        expect(idle.lock).toBe('off');
+        const busy = nextStart(start(false), false), item = one(busy.store.doc, 'item');
+        busy.store.select([item]);
+        busy.followDevice(true);
+        expect([busy.lock, busy.store.selection.length]).toEqual(['off', 1]);
+        busy.store.select([]);
+        busy.store.update('x', d => void (d.items[item.id]!.x += 1));
+        busy.followDevice(true);
+        expect(busy.lock).toBe('off');
+    });
+    it('a house that is begun by hand can be finished; the next one that is opened is locked', () => {
+        const e = nextStart(start(false), true), house = structuredClone(exportHouse());
+        e.store.load(emptyHome());
+        expect(e.lock).toBe('off');
+        e.setTool('house');
+        expect(e.tool?.id).toBe('house');
+        e.store.update('draw', d => void Object.assign(d, {walls: structuredClone(house.walls), levels: structuredClone(house.levels)}));
+        e.setTool('select');
+        expect(e.lock).toBe('off');
+        e.store.load(house);
+        e.arrive();
+        expect(e.lock).toBe('all');
+        // what the assistant builds on the lawn is locked like any other house
+        e.store.load(emptyHome());
+        e.setTool('select');
+        e.store.update('build', d => void Object.assign(d, {walls: structuredClone(house.walls), levels: structuredClone(house.levels)}));
+        expect(e.lock).toBe('all');
+    });
+});
+
+describe('everything locked', () => {
+    const shut = (): Editor => { const e = start(false); e.store.select([one(e.store.doc, 'item')]); e.setLock('all'); return e; };
+    it('nothing is or comes in hand, whoever selects it', () => {
+        const e = shut(), {store} = e;
+        expect(store.selection).toEqual([]);
+        for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
+            const r = one(store.doc, kind);
+            if (!r.id) continue;
+            expect(e.held(r), kind).toBe(true);
+            store.select([r]);
+            expect(store.selection, kind).toEqual([]);
+        }
+        expect(e.held({kind: 'dimension', id: 'x'})).toBe(true);
+        expect(e.tool!.overlay!()).toEqual([]);
+    });
+    it('no key, no command and no frame changes the house', () => {
+        const e = shut(), {store} = e, was = store.doc, tool = e.tool as SelectTool;
+        for (const key of ['ArrowLeft', 'r', 'f']) expect(tool.key!({key} as KeyboardEvent), key).toBe(false);
+        for (const a of e.actions.values()) if (a.id.startsWith('edit.') || a.id.startsWith('level.')) e.run(a.id);
+        tool.down(point({p: {x: -50, y: -50}, clientX: 0, clientY: 0}));
+        tool.move(point({p: {x: 50, y: 50}, clientX: 900, clientY: 900}));
+        tool.up(point({p: {x: 50, y: 50}, clientX: 900, clientY: 900}));
+        expect(store.doc).toBe(was);
+        expect(store.selection).toEqual([]);
+        expect(e.lock).toBe('all');
+    });
+    it('a tool is not taken, but offered with the way to unlock', () => {
+        const e = shut();
+        for (const id of ['item', 'wall', 'paint', 'measure', 'house']) {
+            e.setTool(id);
+            expect(e.tool?.id, id).toBe('select');
+            expect(e.toast?.text, id).toBe('Alles ist gesperrt.');
+        }
+        e.setTool('wall');
+        e.toast!.action!.run();
+        expect([e.lock, e.tool?.id]).toEqual(['off', 'wall']);
+        e.setLock('all');
+        expect(e.tool?.id).toBe('select');
+    });
+    it('a tap is explained once, not each time', () => {
+        const e = shut(), held = one(e.store.doc, 'item');
+        let nudged = 0, said = 0;
+        e.subscribe(x => { if (x === 'held') nudged++; if (x === 'toast') said++; });
+        for (let i = 0; i < 4; i++) click(e, {held});
+        expect([nudged, said]).toEqual([4, 1]);
+        click(e, {});
+        expect(nudged).toBe(4);
+    });
+    it('undo takes back, also what the assistant did, and leaves it locked', () => {
+        const e = shut(), {store} = e, id = one(store.doc, 'item').id;
+        store.update('x', d => void delete d.items[id]);
+        e.run('edit.undo');
+        expect(store.doc.items[id]).toBeDefined();
+        e.run('edit.redo');
+        expect(store.doc.items[id]).toBeUndefined();
+        expect(e.lock).toBe('all');
+    });
+    it('the menu has only what looks, and the way out', () => {
+        const ids = menuOf(shut()).groups.flatMap(g => g.entries.map(x => x.id));
+        expect(ids).toContain('building.lock');
+        expect(ids.filter(id => /^(edit|tool|kind)\.|catalog|materials/.test(id))).toEqual([]);
+        expect(menuOf(shut(), undefined, 'storey').groups.flatMap(g => g.entries.map(x => x.id)).filter(id => id.startsWith('level.'))).toEqual([]);
     });
 });

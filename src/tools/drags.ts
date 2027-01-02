@@ -1,21 +1,25 @@
 // What happens when something selected is pulled: one small object per kind of pull. The select tool runs them (preview, commit,
 // typing); each knows the document as it was at the beginning and answers every pointer position with a change to THAT.
 import type {Editor} from '../app/editor.ts';
+import {intoWater} from '../catalog/at-water.ts';
 import {itemType, resolveParams} from '../catalog/index.ts';
 import {gridOf, gridSteps, type Shaped} from '../catalog/grid.ts';
+import {sunkBy} from '../catalog/tech.ts';
 import {heightOn, isSloped, slopePlane} from '../geom/slope.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
+import {evenWidths} from '../geom/glass-blocks.ts';
 import {openingSpecs} from '../geom/openings.ts';
-import {add, boundsOf, cross, dist, dot, leftOf, lerp, mul, nearestOnSegment, norm, r4, rotate, roundPt, same, sub} from '../geom/vec.ts';
+import {add, boundsOf, cross, dist, dot, leftOf, lerp, mul, nearestOnSegment, norm, r4, rotate, roundPt, same, signedArea, sub} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {COLLECTION, levelOf, onLevel, wallsOf} from '../model/doc.ts';
 import {entityOf, type Recipe} from '../model/store.ts';
 import type {ItemSize} from '../catalog/types.ts';
 import type {EntityKind, EntityRef, HomeDoc, Id, Item, Pt, Wall} from '../model/types.ts';
 import {aim, alongRay, atHeight, endNames, notes, onPlane, say} from './base.ts';
-import {itemCorners, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
+import {itemCorners, leanOn, measuresOf, moveCorner, moveWallLine, pictureCorners, ridersOf, sizeItemTo, translate, zoneBase, type Scope} from './commands.ts';
 import {liftWindows} from '../model/commands/dormers.ts';
-import {dormerLimit} from '../geom/roof.ts';
+import {rehang} from '../model/commands/edit.ts';
+import {dormerLimit, lowEdges, slopeSpan, hasDoor} from '../geom/roof.ts';
 import {windowStorey} from '../geom/roof-storeys.ts';
 import {type OnRoof, gripPlane, onRoof, roofUnderRay} from '../geom/on-roof.ts';
 import {carried, carriedOnRoof, coversNote, freeSpace, lay, liftOnto, placeAmong, placeItem, roofAt, roofScene, standsOnThings, surfaceAt, tableAt} from './item.ts';
@@ -226,7 +230,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
     const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false, boxes: true, skip: copy ? new Set() : moving, ...(refs.every(r => gardenThing(ctx.doc, r)) ? {outside: true} : {})});
     const single = refs.length === 1 ? main : undefined;
     let delta: Pt = {x: 0, y: 0}, rotation: number | undefined, held: Held | undefined, guides: OverlayShape[] = [], words: Word[] = [], elevation: number | undefined;
-    let back: Id | null = null, lastAngle: number | undefined;
+    let free = false, back: Id | null = null, lastAngle: number | undefined;
     // what stands with its back at a wall may slide along it, but turns only when another wall comes near
     const type = main ? itemType(main.type) : undefined;
     // a chair that was turned away from its table by hand stays so there
@@ -242,6 +246,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
             const raw = way(e);
             // Alt held at the press means a copy, not "without snapping"
             const o = ctx.options(copy ? {...e, alt: false} : e, held);
+            free = o.off;
             // Shift: straight across or straight down
             if (e.shift) raw[Math.abs(raw.x) >= Math.abs(raw.y) ? 'y' : 'x'] = 0;
             if (single) {
@@ -268,7 +273,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
                 held = s.snap.held;
                 guides = s.snap.guides;
                 words = s.snap.words;
-                if (type && type.mount === 'floor' && standsOnThings(single) && !isSeat(type)) elevation = type.elevation === undefined ? surfaceAt(ctx.doc, ctx.levelId, s.p, moving) : tableAt(ctx.doc, ctx.levelId, s.p, moving) ?? single.elevation;
+                if (type && type.mount === 'floor' && standsOnThings(single) && !isSeat(type) && !sunkBy(type)) elevation = type.elevation === undefined ? surfaceAt(ctx.doc, ctx.levelId, s.p, moving) : tableAt(ctx.doc, ctx.levelId, s.p, moving) ?? single.elevation;
                 return;
             }
             if (!box) return;
@@ -288,6 +293,7 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
                     if (!src) continue;
                     id = copy(r);
                     (d[COLLECTION[r.kind as EntityKind]] as Record<Id, unknown>)[id] = {...structuredClone(entityOf(ctx.doc, r)!), id};
+                    if (r.kind === 'line') rehang(d.lines[id]!, was => refs.some(x => x.id === was) ? copy({kind: 'item', id: was}) : undefined);
                 }
                 done.push({kind: r.kind, id});
             }
@@ -300,6 +306,8 @@ export function dragThings(ctx: Context, start: PlanPointer, refs: readonly Enti
                 if (roof) lay(i, roof);
                 else if (elevation !== undefined) i.elevation = r4(elevation);
                 if (!roof) liftOnto(d, i, moving);
+                const wet = free ? null : intoWater(ctx.doc, {...i});
+                if (wet) Object.assign(i, wet);
                 for (const r of riders) {
                     const x = d.items[r.id];
                     if (x) x.elevation = r4(ctx.doc.items[r.id]!.elevation + i.elevation - single.elevation);
@@ -361,6 +369,7 @@ export function outlineOf(doc: HomeDoc, r: EntityRef): Pt[] {
         case 'zone': return doc.zones[r.id]?.polygon ?? [];
         case 'roof': return doc.roofs[r.id]?.footprint ?? [];
         case 'barrier': return doc.barriers[r.id]?.points ?? [];
+        case 'line': return doc.lines[r.id]?.points ?? [];
         case 'dimension': {
             const x = doc.dimensions[r.id];
             return x ? [x.a, x.b] : [];
@@ -438,7 +447,7 @@ export function sizeOpening(ctx: Context, start: PlanPointer, id: Id, side: 1 | 
     const o = ctx.doc.openings[id]!, wall = ctx.doc.walls[o.wallId]!, scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', below: false});
     const fixed = o.pos - side * o.width / 2, length = scene.outlines.get(wall.id)?.length ?? dist(wall.a, wall.b);
     const others = Object.values(ctx.doc.openings).filter(x => x.wallId === wall.id && x.id !== id);
-    const sizes: Mark[] = [...new Set([...openingSpecs[o.type].sizes.map(s => s[0]), ...others.map(x => x.width)])].map(at => ({at, word: 'equal', rank: 1}));
+    const sizes: Mark[] = [...new Set([...(o.type === 'window-blocks' ? evenWidths(o) : openingSpecs[o.type].sizes.map(s => s[0])), ...others.map(x => x.width)])].map(at => ({at, word: 'equal', rank: 1}));
     let width = o.width, held: string | null = null, word: Word | null = null, typed = false;
     const limit = side > 0
         ? Math.min(length, ...others.filter(x => x.pos > o.pos).map(x => x.pos - x.width / 2)) - fixed
@@ -616,6 +625,7 @@ export function sizeItem(ctx: Context, start: PlanPointer, id: Id, axis: 'w' | '
 }
 
 type Outlined = 'zone' | 'room' | 'roof' | 'barrier';
+const onARoof = (doc: HomeDoc, r: {kind: Outlined; id: Id}): boolean => r.kind === 'room' && doc.rooms[r.id]?.terrace !== undefined;
 /** how high above everything's zero an outline is grabbed: a roof at its eaves, all else on the floor */
 const heightOf = (ctx: Context, r: {kind: Outlined; id: Id}, p?: Pt): number => {
     const zone = r.kind === 'zone' ? ctx.doc.zones[r.id] : undefined;
@@ -626,13 +636,14 @@ const heightOf = (ctx: Context, r: {kind: Outlined; id: Id}, p?: Pt): number => 
 const pointsKey = {zone: 'polygon', room: 'polygon', roof: 'footprint', barrier: 'points'} as const;
 export const pointsOf = (doc: HomeDoc, r: {kind: Outlined; id: Id}): Pt[] => (entityOf(doc, r) as unknown as Record<string, Pt[]>)[pointsKey[r.kind]] ?? [];
 const write = (d: HomeDoc, r: {kind: Outlined; id: Id}, points: Pt[]): void => {
-    const e = entityOf(d, r) as unknown as Record<string, Pt[]> | undefined;
+    const e = entityOf(d, r) as unknown as Record<string, Pt[]> | undefined, roof = r.kind === 'roof' ? d.roofs[r.id] : undefined, low = roof ? lowEdges(roof) : [], before = roof ? roof.footprint.map(p => ({x: p.x, y: p.y})) : [];
     if (e) e[pointsKey[r.kind]] = points;
+    if (roof) leanOn(d, roof, low, before);
 };
 
 /** A corner of an outline. */
 export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: number): Drag {
-    const pts = pointsOf(ctx.doc, ref), scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {})}), height = heightOf(ctx, ref, pts[index]);
+    const pts = pointsOf(ctx.doc, ref), scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {}), ...(onARoof(ctx.doc, ref) ? {fronts: true} : {})}), height = heightOf(ctx, ref, pts[index]);
     const n = pts.length, closed = ref.kind !== 'barrier' || (ctx.doc.barriers[ref.id]?.closed ?? false);
     const before = pts[index - 1] ?? (closed ? pts[n - 1] : undefined), after = pts[index + 1] ?? (closed ? pts[0] : undefined);
     const extra = pts.flatMap((p, i) => i === index ? [] : [{p, word: 'point' as const, key: `v${i}`}]);
@@ -662,7 +673,7 @@ export function dragVertex(ctx: Context, ref: {kind: Outlined; id: Id}, index: n
 export function dragEdge(ctx: Context, start: PlanPointer, ref: {kind: Outlined; id: Id}, index: number): Drag {
     const pts = pointsOf(ctx.doc, ref), a = pts[index]!, b = pts[(index + 1) % pts.length]!;
     const n = leftOf(norm(sub(b, a))), mid = lerp(a, b, 0.5), way = travel(start, heightOf(ctx, ref, mid));
-    const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {})});
+    const scene = buildScene(ctx.doc, ctx.levelId, {walls: 'faces', skip: new Set([ref.id]), ...(gardenThing(ctx.doc, ref) ? {outside: true} : {}), ...(onARoof(ctx.doc, ref) ? {fronts: true} : {})});
     const marks: Mark[] = [];
     for (const s of scene.segments) {
         if (Math.abs(cross(norm(sub(s.b, s.a)), norm(sub(b, a)))) < 1e-3) marks.push({at: dot(sub(s.a, a), n), word: s.word, from: nearestOnSegment(mid, s.a, s.b).p});
@@ -698,10 +709,10 @@ export function dragEdge(ctx: Context, start: PlanPointer, ref: {kind: Outlined;
 /** Along the eaves and up the slope. */
 export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer' | 'roofWindow'; id: Id}): Drag {
     const x = entityOf(ctx.doc, ref)!, roof = ctx.doc.roofs[x.roofId]!, a = roof.footprint[x.edge]!, b = roof.footprint[(x.edge + 1) % roof.footprint.length]!;
-    const d = norm(sub(b, a)), l = dist(a, b), way = travel(start), inward = mul(leftOf(d), dot(leftOf(d), sub(start.p, a)) >= 0 ? 1 : -1);
+    const d = norm(sub(b, a)), {from, to: end} = slopeSpan(roof, x.edge), way = travel(start), inward = mul(leftOf(d), signedArea(roof.footprint) > 0 ? -1 : 1);
     const pitch = roof.edges[x.edge]?.pitch ?? 38, top = 'setback' in x ? Math.max(x.setback, dormerLimit(x, roof)) : Infinity;
     const peers = [...Object.values(ctx.doc.dormers), ...Object.values(ctx.doc.roofWindows)].filter(p => p.roofId === roof.id && p.edge === x.edge && p.id !== x.id);
-    const marks: Mark[] = [{at: l / 2, word: 'middle', rank: 1}, ...peers.map(p => ({at: p.along, word: 'level' as const, rank: 1})), ...peers.map(p => ({at: l - p.along, word: 'gap' as const, rank: 1}))];
+    const marks: Mark[] = [{at: (from + end) / 2, word: 'middle', rank: 1}, ...peers.map(p => ({at: p.along, word: 'level' as const, rank: 1})), ...peers.map(p => ({at: from + end - p.along, word: 'gap' as const, rank: 1}))];
     for (const p of otherStoreysOpenings(ctx, ctx.levelId)) if (Math.abs(cross(d, sub(p, a))) < 0.8) marks.push({at: dot(sub(p, a), d), word: 'window', rank: 1});
     // one in the attic stays above the floor there
     const least = 'sill' in x ? Math.min(x.sill, windowStorey(ctx.doc, x)?.up ?? 0) : 0;
@@ -710,7 +721,7 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
         label: t('drag.move'),
         move(e) {
             const v = way(e), s = snapValue(x.along + dot(v, d), marks, {...ctx.options(e), held});
-            along = Math.min(l - x.width / 2, Math.max(x.width / 2, s.v));
+            along = Math.min(end - x.width / 2, Math.max(from + x.width / 2, s.v));
             held = s.key;
             word = s.word;
             up = snapValue(dot(v, inward), [], {...ctx.options(e), held: null}).v;
@@ -719,7 +730,8 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
             const y = entityOf(doc, ref);
             if (!y) return;
             y.along = r4(along);
-            if ('setback' in y) {
+            if ('setback' in y && (y.kind === 'cut' || hasDoor(y))) y.setback = r4(Math.min(top, Math.max(0, y.setback + up)));
+            else if ('setback' in y) {
                 // a dormer keeps its height above the tiles when it goes up the slope
                 const to = r4(Math.min(top, Math.max(0, y.setback + up)));
                 const by = (to - y.setback) * Math.tan(pitch * Math.PI / 180);
@@ -728,8 +740,8 @@ export function dragOnRoof(ctx: Context, start: PlanPointer, ref: {kind: 'dormer
                 y.setback = to;
             } else y.sill = r4(Math.max(least, y.sill + up * Math.tan(pitch * Math.PI / 180)));
         },
-        fields: () => [{id: 'along', label: t('hud.along'), value: along - x.width / 2, unit: 'm'}],
-        set: (_id, v) => { along = v + x.width / 2; },
+        fields: () => [{id: 'along', label: t('hud.along'), value: along - from - x.width / 2, unit: 'm'}],
+        set: (_id, v) => { along = from + v + x.width / 2; },
         note: () => say(word),
     };
 }

@@ -158,6 +158,11 @@ export class SkyLight {
         return n;
     }
 
+    /** The sky and the ground as they light things, without the sun. */
+    get tones(): {zenith: Color; horizon: Color; ground: Color} {
+        const u = this.#envDome.material.uniforms;
+        return {zenith: u.zenith!.value as Color, horizon: u.horizon!.value as Color, ground: u.ground!.value as Color};
+    }
     /** The light from all around. `sky`: how much of the sky's part is in it; what comes back from the ground always is. */
     environment(renderer: WebGLRenderer, sky = 1): Texture {
         this.#pmrem ??= new PMREMGenerator(renderer);

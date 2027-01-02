@@ -1,6 +1,8 @@
 // Where a room's name stands: in the middle, or beside the furniture when that leaves a better place.
 import {boundsOf, dist, lerp, nearestOnSegment, pointInPolygon, type Bounds} from '../geom/vec.ts';
 import {hatchCorners, hatchPlace, isFolding} from '../geom/folding-stair.ts';
+import {dormerDoors} from '../geom/dormer-doors.ts';
+import {openingPlace, sashesOf} from '../geom/openings.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
 import {levelBelow, onLevel} from '../model/doc.ts';
 import type {HomeDoc, Id, Item, Pt, Room} from '../model/types.ts';
@@ -37,6 +39,12 @@ export function placeLabels(texts: PlanText[], doc: HomeDoc, levelId: Id, there:
     // rugs and the like are written on; what hangs is drawn dashed and is in the way all the same
     for (const i of onLevel(doc.items, levelId)) if (there(i) && (off || !i.hidden) && i.h > 0.05) things.push(boundsOf(itemRect(i))!);
     for (const s of onLevel(doc.stairs, levelId)) { const b = !s.hidden && boundsOf(stairLayoutOf(doc, s).outline); if (b) things.push(b); }
+    // a loggia in the middle of an attic, and the leaves of its door
+    for (const r of onLevel(doc.rooms, levelId)) if (r.terrace?.dormerId) things.push(boundsOf(r.polygon)!);
+    for (const {wall, opening: o, levelId: at} of dormerDoors(doc).values()) if (at === levelId) {
+        const q = openingPlace(o, wall), deep = o.width / sashesOf(o);
+        things.push(boundsOf([q.at(-q.width / 2, 0), q.at(q.width / 2, 0), q.at(q.width / 2, deep), q.at(-q.width / 2, deep)])!);
+    }
     // the opening of an attic stair is small enough to vanish under a name
     const down = levelBelow(doc, levelId);
     if (down) for (const s of onLevel(doc.stairs, down.id)) if (isFolding(s) && !s.hidden && s.cutsFloor !== false) things.push(boundsOf(hatchCorners(hatchPlace(s)))!);

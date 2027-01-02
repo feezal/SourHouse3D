@@ -1,6 +1,6 @@
 // The house as a whole: blocks with storeys and a roof, adding and removing storeys, their heights.
 import {cross, dist, dot, leftOf, mul, add, norm, r4, rad, roundPt, signedArea, sub} from '../../geom/vec.ts';
-import {roofPreset, type RoofKind, type RoofPresetOptions} from '../../geom/roof.ts';
+import {lowEdges, roofPreset, type RoofKind, type RoofPresetOptions} from '../../geom/roof.ts';
 import {t} from '../../i18n/index.ts';
 import {DEFAULTS, floorToFloor, newId, newLevel} from '../doc.ts';
 import type {HomeDoc, Id, Level, Pt, Roof, Wall} from '../types.ts';
@@ -115,7 +115,7 @@ export function roofKindOf(roof: Roof): RoofKind | null {
     if (roof.mansard) return 'mansard';
     const n = (type: Roof['edges'][number]['type']) => roof.edges.filter(e => e.type === type).length;
     if (n('halfhip')) return n('gable') ? null : 'halfhip';
-    if (n('slope') === 1 && roof.edges.length > 2) return 'shed';
+    if ((n('slope') === 1 && roof.edges.length > 2) || lowEdges(roof).length) return 'shed';
     if (n('gable')) return 'gable';
     const now = JSON.stringify(roof.edges.map(e => e.pitch.toFixed(3)));
     const tent = roofPreset('pyramid', roof.footprint, {pitch: Math.max(...roof.edges.map(e => e.pitch))}).edges;
@@ -234,7 +234,7 @@ export function removeLevel(draft: HomeDoc, levelId: Id): boolean {
         delete draft.walls[id];
     }
     for (const [id, r] of Object.entries(draft.roofs)) if (r.levelId === levelId) dropRoof(draft, id);
-    for (const rec of [draft.rooms, draft.stairs, draft.items, draft.zones, draft.barriers, draft.dimensions, draft.underlays]) {
+    for (const rec of [draft.rooms, draft.stairs, draft.items, draft.zones, draft.barriers, draft.lines, draft.dimensions, draft.underlays]) {
         for (const [id, e] of Object.entries(rec)) if (e.levelId === levelId) delete rec[id];
     }
     draft.levels.splice(i, 1);
@@ -251,7 +251,7 @@ export function contentsOf(doc: HomeDoc, levelId: Id): number {
     const roofs = new Set(Object.values(doc.roofs).filter(r => r.levelId === levelId).map(r => r.id));
     return walls.filter(w => !outer.has(w.id)).length
         + Object.values(doc.openings).filter(o => ids.has(o.wallId)).length
-        + [doc.items, doc.stairs, doc.zones, doc.barriers].reduce((n, rec) => n + Object.values(rec).filter(e => e.levelId === levelId).length, 0)
+        + [doc.items, doc.stairs, doc.zones, doc.barriers, doc.lines].reduce((n, rec) => n + Object.values(rec).filter(e => e.levelId === levelId).length, 0)
         + [doc.dormers, doc.roofWindows].reduce((n, rec) => n + Object.values(rec).filter(e => roofs.has(e.roofId)).length, 0);
 }
 

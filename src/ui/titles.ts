@@ -1,5 +1,6 @@
 // What a thing is called, wherever it is named: at the head of the inspector and of its menu.
 import {groupOf} from '../catalog/groups.ts';
+import {lineKindName} from '../catalog/tech.ts';
 import {isFolding} from '../geom/folding-stair.ts';
 import {isSloped} from '../geom/slope.ts';
 import {itemType} from '../catalog/index.ts';
@@ -22,6 +23,7 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
         }
         case 'zone': { const ramp = isSloped(doc.zones[ref.id]!); return {icon: ramp ? 'ramp' : 'outside', kind: t(ramp ? 'ui.insp.kind.ramp' : 'ui.insp.kind.zone'), name: e.name ?? t(`ui.kind.${doc.zones[ref.id]!.kind}`)}; }
         case 'barrier': return {icon: 'fence', kind: t('ui.insp.kind.barrier'), name: e.name ?? t(`ui.kind.${doc.barriers[ref.id]!.kind}`)};
+        case 'line': { const l = doc.lines[ref.id]!; return {icon: 'pipes', kind: t('ui.insp.kind.line'), name: e.name ?? tx(lineKindName(l))}; }
         case 'wall': {
             const w = doc.walls[ref.id]!, walls = plainWalls(doc, w.levelId);
             const outer = outerSide(walls, walls.find(x => x.id === w.id) ?? w);
@@ -41,7 +43,10 @@ export function titleOf(doc: HomeDoc, ref: EntityRef): {icon: string; kind: stri
             const x = windowInDormer(doc, ref.id);
             return {icon: 'window', kind: t('ui.insp.kind.dormerWindow'), name: x && dormerWindows(x.dormer).length > 1 ? t('ui.insp.dormer.window', {n: x.index + 1}) : t('ui.insp.kind.window')};
         }
+        case 'room': if (doc.rooms[ref.id]?.terrace) return {icon: 'roof-terrace', kind: t(doc.rooms[ref.id]!.terrace!.dormerId ? 'ui.insp.terrace.loggia' : 'ui.insp.terrace'), name: e.name ?? ''};
+        // falls through
         default: {
+            if (ref.kind === 'dormer' && doc.dormers[ref.id]?.kind === 'cut') return {icon: 'roof-cut', kind: t('ui.insp.dormer.cut'), name: e.name ?? t('ui.insp.dormer.cut')};
             const icon = {wall: 'wall', room: 'room', roof: 'roof', dormer: 'dormer', dimension: 'measure', underlay: 'plan'}[ref.kind];
             return {icon, kind: t(`ui.insp.kind.${ref.kind}`), name: e.name ?? t(`ui.insp.kind.${ref.kind}`)};
         }

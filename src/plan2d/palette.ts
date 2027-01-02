@@ -1,5 +1,5 @@
 // The drawing's inks and line weights. On screen they follow the tokens (light and dark), on paper they are fixed.
-import type {ZoneKind} from '../model/types.ts';
+import type {LineMedium, ZoneKind} from '../model/types.ts';
 
 export interface Palette {
     paper: string;
@@ -25,6 +25,8 @@ export interface Palette {
     symbol: string;
     /** deactivated things */
     off: string;
+    /** pipes and cables, by what runs in them */
+    medium: Record<LineMedium, string>;
 }
 
 export const FONT = "system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif";
@@ -37,11 +39,13 @@ export const SCREEN: Palette = {
     paper: S, ink: mix(T, 88, S), soft: mix(T, 52, S), faint: mix(T, 20, S), wall: mix(T, 80, S), floor: S,
     item: mix(T, 2, S), cushion: mix(T, 6, S), glass: 'var(--sh-primary)', roof: mix('#b4573a', 80, T), text: T, muted: 'var(--sh-text-muted)',
     planting: mix('#4f8a4a', 40, C), joint: mix(T, 18, 'transparent'), slab: mix(T, 17, 'transparent'), symbol: mix(T, 30, 'transparent'), off: 'var(--sh-off)',
+    medium: {power: 'var(--sh-medium-power)', water: 'var(--sh-medium-water)', garden: 'var(--sh-medium-garden)', gas: 'var(--sh-medium-gas)', heat: 'var(--sh-medium-heat)', data: 'var(--sh-medium-data)', air: 'var(--sh-medium-air)'},
 };
 export const PAPER: Palette = {
     paper: '#ffffff', ink: '#1c1c1e', soft: '#77777a', faint: '#d2d2d4', wall: '#2c2c2e', floor: '#ffffff', item: '#fcfcfc', cushion: '#f3f3f2',
     glass: '#2f7fa8', roof: '#a04a30', text: '#1c1c1e', muted: '#6a6a6e',
     planting: '#c3d9b8', joint: '#cfcbc6', slab: '#c4c2bc', symbol: '#a3a39c', off: '#7c3aed',
+    medium: {power: '#c2570c', water: '#1d6fd1', garden: '#2e7d32', gas: '#927300', heat: '#d12c2c', data: '#8e3bd0', air: '#587590'},
 };
 
 /** The colours of the garden on a plan. A material seen from far above is grey-brown whatever it is; these are told apart. */
@@ -87,6 +91,8 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .item .soft{fill:${c.cushion};stroke:${c.soft};${w(0.8)}}
 .p .item .line{stroke:${c.soft};${w(0.8)}}
 .p .item .dash{stroke:${c.soft};${w(0.9)};${dash(4, 3)}}
+.p .item .wet{stroke:${c.medium.garden};${w(1.2)};${dash(5, 4)}}
+.p .item .wet.on{fill:${c.medium.water};fill-opacity:.16;stroke:${c.medium.water};stroke-opacity:.55;${w(1.2)};stroke-dasharray:none}
 .p .cable{fill:none;stroke:${c.soft};${w(1.6)};stroke-linejoin:round;stroke-linecap:round}
 .p .item.over .body,.p .item.over .soft{fill:none;${dash(4, 3)}}
 .p .stair .outline{fill:${c.paper};stroke:${c.ink};${w(1.1)}}
@@ -103,6 +109,17 @@ export function planCss(c: Palette, unit: number, screen: boolean): string {
 .p .barrier{stroke:${c.ink};${w(1.4)}}
 .p .hedge-core{stroke:${c.planting};stroke-width:.42;vector-effect:none}
 .p .hedge{fill:${c.planting};stroke:${c.soft};${w(0.8)}}
+.p .line{stroke:${c.soft};${w(1.5)}}
+.p .line-rim{stroke:${c.paper};stroke-opacity:.8;${w(4)}}
+.p .off .line-rim{stroke:none}
+.p .line-body{stroke:${c.soft};vector-effect:none}
+.p .line.drip{${w(2.6)};${dash(0.01, 5)}}
+.p .line-body.drip{stroke-opacity:.3}
+.p .line.radio{${dash(6, 4)}}
+.p .line-up{fill:${c.paper};stroke:${c.soft};${w(1.5)}}
+${Object.entries(c.medium).map(([id, color]) => `.p .m-${id}{stroke:${color}}`).join('\n')}
+.p .flow-edge{fill:none;${w(2)}}
+.p .sends{fill:none;${w(1.3)};${dash(6, 5)}}
 .p .roof-edge{stroke:${c.roof};${w(1.6)};${dash(9, 3, 2, 3)}}
 .p .roof-line{stroke:${c.roof};${w(1.1)}}
 .p .roof-ridge{stroke:${c.roof};${w(1.8)}}

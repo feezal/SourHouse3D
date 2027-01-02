@@ -42,7 +42,7 @@ const PAUSE = 1200, RETRY = [3000, 10_000, 30_000, 60_000], GONE = 'sh.gone', SA
 /** the start waits so long for the server, then it begins with what is here */
 const START = 2500;
 
-const drawn = (d: HomeDoc): boolean => [d.walls, d.items, d.roofs, d.zones, d.stairs, d.barriers, d.underlays, d.rooms].some(x => Object.keys(x ?? {}).length > 0);
+const drawn = (d: HomeDoc): boolean => [d.walls, d.items, d.roofs, d.zones, d.stairs, d.barriers, d.lines, d.underlays, d.rooms].some(x => Object.keys(x ?? {}).length > 0);
 const within = <T>(work: Promise<T>, ms: number): Promise<T | null> => Promise.race([work, new Promise<null>(go => setTimeout(() => go(null), ms))]);
 
 export class Sync {

@@ -2,12 +2,15 @@ import {describe, expect, it} from 'vitest';
 import {Editor} from '../src/app/editor.ts';
 import {anthropic} from '../src/assistant/anthropic.ts';
 import {Chat, type Answer} from '../src/assistant/chat.ts';
-import {catalogueIndex, catalogueText, detailsText, materialIndex, materialText, systemText} from '../src/assistant/knowledge.ts';
+import {catalogueIndex, catalogueText, detailsText, materialIndex, materialText, operationText, sharedText, systemText} from '../src/assistant/knowledge.ts';
+import {runs} from '../src/assistant/describe.ts';
+import {OPERATIONS} from '../src/assistant/operations.ts';
+import {guide} from '../src/mcp/guide.ts';
 import type {Call, Content, Hearing, Provider, Result, Turn} from '../src/assistant/provider.ts';
 import {tokensOf} from '../src/assistant/recap.ts';
 import {TOOLS} from '../src/assistant/tools.ts';
 import {allItemTypes, builtInTypes, itemType, registerItemType, unregisterItemType} from '../src/catalog/index.ts';
-import {GROUPS} from '../src/catalog/groups.ts';
+import {GROUPS, givenHome} from '../src/catalog/groups.ts';
 import {reconcileRooms} from '../src/geom/rooms.ts';
 import {allMaterials} from '../src/materials/index.ts';
 import {emptyHome} from '../src/model/doc.ts';
@@ -48,7 +51,7 @@ describe('what the assistant knows of the catalogue', () => {
         expect(text).toContain('refuse: bin (Wheelie bin) 0.58×0.73×1.07 [litres,waste,open]');
         expect(text).toContain('satellite-dish^ ');
         expect(text).toContain('lamp-ceiling* ');
-        for (const g of GROUPS) expect(text).toContain(`\n${g.id}: `);
+        for (const g of GROUPS) expect(text.includes(`\n${g.id}: `), g.id).toBe(builtInTypes().some(t => givenHome(t) === g));
         // what a model needs only while it colours or sets one is not there any more
         expect(text).not.toContain('frame,head,mattress,duvet,pillow');
         expect(text).not.toContain('head=slats/board/soft');
@@ -70,8 +73,10 @@ describe('what the assistant knows of the catalogue', () => {
     });
     it('needs a third less than with every line in it', () => {
         const now = tokensOf(systemText().length + JSON.stringify(TOOLS).length);
-        // with the catalogue and the materials in full it was 40,400 for 332 types; the operations grow with what can be built
-        expect(now).toBeLessThan(31_000);
+        // with the catalogue and the materials in full it was 40,400 for 332 types; the operations grow with what can be built, the index with
+        // each type (about 21 a line). 419 types stood at 33,800; saying once what was said every time (fields the operations share, params like
+        // the entry before, names the id says) brought them to 32,200
+        expect(now).toBeLessThan(34_000);
         expect(tokensOf(catalogueIndex().length)).toBeLessThan(tokensOf(catalogueText().length) / 2);
         expect(tokensOf(materialIndex().length)).toBeLessThan(tokensOf(materialText().length) / 5);
     });
@@ -84,6 +89,64 @@ describe('what the assistant knows of the catalogue', () => {
         expect(text).toMatch(/pillar: there is no such type, material or group; similar types: [^\n]*block/);
         // every line of the full catalogue can be had
         for (const t of builtInTypes().slice(0, 40)) expect(detailsText([t.id], allItemTypes())).toContain(`${t.id}|${t.name.en}`);
+    });
+});
+
+describe('what is said once instead of every time', () => {
+    it('still has the params of every type: [=] stands for those of the entry before it', () => {
+        const told = new Map<string, string>();
+        for (const line of catalogueIndex().split('\n').filter(l => !l.startsWith('## '))) {
+            let before = '';
+            for (const e of line.slice(line.indexOf(': ') + 2).split('; ')) {
+                const own = /\[([^\]]*)\]/.exec(e)?.[1] ?? '';
+                // it never stands first in a line, so a single group can be handed out
+                if (own === '=') expect(before, e).not.toBe('');
+                told.set(e.split(' ')[0]!.replace(/[\^*]$/, ''), before = own === '=' ? before : own);
+            }
+        }
+        for (const t of builtInTypes()) {
+            const ids = (t.params ?? []).filter(p => p.id !== 'seed' && !(p.type === 'select' && p.options.length < 2)).map(p => p.id);
+            expect(told.get(t.id), t.id).toBe(runs(ids).replaceAll(', ', ','));
+        }
+        expect(catalogueIndex()).toContain('car-saloon-mid (Mid-size saloon) 2.05×4.76×1.43 [=]');
+    });
+    it('leaves a name out only where id, group and area say it', () => {
+        const index = catalogueIndex();
+        expect(index).toContain('kitchen-wall^ 0.6×0.37×0.72');
+        expect(index).toContain('lamp-ceiling* 0.4×0.4×0.08');
+        expect(index).toContain('wallbox^ (EV charger)');
+        expect(index).toContain('sofa-2 (Sofa, two-seater)');
+        expect(index).toContain('armchair-shell (Tub chair)');
+    });
+    it('explains every field of every operation: in the operation, or once before them all, in the same words', () => {
+        const shared = new Map(sharedText().slice(sharedText().indexOf(': ') + 2).split(/; (?=\w+\??: )/).map(f => [f.slice(0, f.indexOf(':')), f] as const));
+        const sections = new Map(operationText().split(/^### /m).filter(Boolean).map(x => [x.slice(0, x.indexOf('\n')), x.split('\n')[2]!] as const));
+        const full = new Map<string, Set<string>>();
+        let short = 0;
+        for (const [op, o] of Object.entries(OPERATIONS)) {
+            const fields = sections.get(op)!.split(/; (?=\w+\??(?:: |;|$))/);
+            for (const [k, v] of Object.entries(o.fields)) {
+                if (o.like && OPERATIONS[o.like]!.fields[k] === v) continue;
+                const name = `${k}${o.need.includes(k) ? '' : '?'}`, said = fields.find(f => f === name || f.startsWith(`${name}: `) || f.startsWith(`${name}; and the fields`));
+                expect(said, `${op}.${k}`).toBeDefined();
+                if (said!.startsWith(`${name}: `)) continue;
+                // named only: the explanation is there, and it is that of the very same field everywhere
+                short++;
+                expect(shared.has(name), `${op}.${k}`).toBe(true);
+                full.set(name, (full.get(name) ?? new Set()).add(JSON.stringify(v)));
+            }
+        }
+        expect(short).toBeGreaterThan(30);
+        for (const [name, kinds] of full) expect(kinds.size, name).toBe(1);
+        expect(systemText()).toContain(`${sharedText()}\n### house\n`);
+        expect(shared.get('back_to?')).toContain('push its back against the wall on that side of the room');
+    });
+    it('brings along what a few operations need when a program asks for those only', () => {
+        const some = guide('operations', ['item']);
+        expect(some).toContain('back_to?: top|right|bottom|left|nearest (');
+        expect(some).toContain('at?: Point; back_to?; facing?;');
+        expect(some).not.toContain('foot_width');
+        expect(guide('catalogue', ['cars'])).toContain('= the same as the one before');
     });
 });
 
@@ -138,5 +201,62 @@ describe('the assistant at work with the catalogue', () => {
         expect(head.system).toBe(old.system);
         expect(head.tools.map(t => t.name)).not.toContain('details');
         expect(session.mark()).toBe(1);
+    });
+});
+
+describe('the assistant furnishes a room to train in', () => {
+    it('finds the machines by the room, and sets them up in the size their parameters give them', async () => {
+        const s = setup(
+            () => turn('tools', {id: 'a', name: 'find_items', input: {text: 'fitnessraum'}}, {id: 'b', name: 'details', input: {ids: ['fitness']}}),
+            () => turn('tools', {id: 'c', name: 'change_house', input: {summary: 'Fitnessraum', operations: [
+                {op: 'house', x: 0, y: 0, width: 9, depth: 7}, {op: 'item', type: 'treadmill', at: [2, 2], facing: 'top', params: {folded: true}, as: 'mill'},
+                {op: 'item', type: 'weight-bench', at: [5, 6], back_to: 'bottom', params: {rack: true, plates: 3, back: 30}, as: 'bench'}, {op: 'item', type: 'punch-bag', at: [7, 2], as: 'bag'},
+                {op: 'item', type: 'wall-bars', at: [0.5, 4], back_to: 'left', as: 'bars'}, {op: 'set_item', item: 'mill', params: {folded: false, room: true}},
+            ]}}),
+            () => turn('done'));
+        await s.chat.send('Richte einen Fitnessraum ein');
+        const [found, details, built] = s.answers();
+        for (const id of ['treadmill', 'exercise-bike', 'cross-trainer', 'rowing-machine', 'weight-bench', 'power-rack', 'dumbbell-rack', 'wall-bars^', 'punch-bag*', 'exercise-mat']) expect(s.text(found!), id).toContain(`${id} "`);
+        expect(s.text(found!)).toContain('furniture/fitness');
+        expect(s.text(details!)).toContain('weight-bench|Weight bench|0.6×1.3×0.45|frame,pad,steel,plates|back=0..85(0) rack=false/true plates=0..4(2) room=false/true');
+        expect(s.text(details!)).toContain('power-rack|Power rack|2.2×1.35×2.2|frame,steel,plates,grips|form=rack/stand bar=true/false plates=0..4(2) room=false/true');
+        expect(detailsText(['power-rack'], allItemTypes())).toContain('ready-made sizes: Power rack = 2.2×1.35×2.2; Squat stand = 2.2×1.2×1.8');
+        expect(s.text(built!)).not.toMatch(/NOT DONE|LEFT OUT/);
+        const by = (type: string) => Object.values(s.editor.store.doc.items).find(i => i.type === type)!;
+        // folded and unfolded again it is what it was; the bench is as wide as its barbell and as high as its rack
+        expect([by('treadmill').w, by('treadmill').d, by('treadmill').h]).toEqual([0.86, 1.85, 1.42]);
+        expect(by('treadmill').params).toMatchObject({folded: false, room: true});
+        expect([by('weight-bench').w, by('weight-bench').h]).toEqual([2.2, 1.19]);
+        // the bag hangs from the ceiling, the bars stand on the floor at the wall
+        expect(by('punch-bag').elevation + by('punch-bag').h).toBeCloseTo(2.5, 3);
+        expect(by('wall-bars').elevation).toBe(0);
+        expect(by('wall-bars').x).toBeCloseTo(0.365 + 0.08, 3);
+    });
+});
+
+describe('the assistant sets up a garden party', () => {
+    it('finds tent and tables by the occasion, puts up walls side by side, and is told nothing of tables that stand under a roof of cloth', async () => {
+        const s = setup(
+            () => turn('tools', {id: 'a', name: 'find_items', input: {text: 'gartenparty'}}, {id: 'b', name: 'details', input: {ids: ['party-tent', 'beer-set']}}),
+            () => turn('tools', {id: 'c', name: 'change_house', input: {summary: 'Gartenparty', operations: [
+                {op: 'item', type: 'party-tent', at: [20, 20], params: {left: 'closed', front: 'none', anchor: 'ropes'}, as: 'tent'},
+                {op: 'item', type: 'beer-set', at: [20, 18.5], as: 'one'}, {op: 'item', type: 'beer-set', at: [20, 21], params: {benches: 'one', back: true}, as: 'two'},
+                {op: 'item', type: 'pavilion-folding', at: [26, 20], w: 4.5, params: {back: 'closed'}, as: 'bar'}, {op: 'item', type: 'party-table', at: [26, 20], params: {cover: true}},
+                {op: 'set_item', item: 'one', params: {folded: true}},
+            ]}}),
+            () => turn('done'));
+        await s.chat.send('Baue eine Gartenparty auf');
+        const [found, details, built] = s.answers();
+        for (const id of ['pavilion-folding', 'pavilion-garden', 'pavilion-wood', 'party-tent', 'beer-set', 'beer-bench', 'party-table']) expect(s.text(found!), id).toContain(`${id} "`);
+        expect(s.text(found!)).toContain('garden/garden-buildings');
+        expect(s.text(details!)).toContain('party-tent|Party tent|4×8×2.85|roof,walls,window,frame|back=closed/none/window/door left=window/none/closed/door right=window/none/closed/door front=door/none/closed/window anchor=none/weights/ropes');
+        expect(s.text(details!)).toContain('beer-set|Beer table set|2.2×1.26×0.77|wood,frame|benches=two/one/none back=false/true folded=false/true');
+        expect(detailsText(['beer-set'], allItemTypes())).toContain('Table 70 cm, two benches = 2.2×1.46×0.77');
+        expect(s.text(built!)).not.toMatch(/NOT DONE|LEFT OUT|stands in/);
+        const by = (type: string) => Object.values(s.editor.store.doc.items).filter(i => i.type === type);
+        expect(by('party-tent')[0]!.params).toMatchObject({left: 'closed', front: 'none', anchor: 'ropes'});
+        // a bench less makes the set less deep, folded up it is a stack as wide as its table
+        expect(by('beer-set').map(i => [i.w, i.d, i.h]).toSorted()).toEqual([[2.2, 0.5, 0.15], [2.2, 0.98, 0.77]]);
+        expect([by('pavilion-folding')[0]!.w, by('pavilion-folding')[0]!.d]).toEqual([4.5, 3]);
     });
 });

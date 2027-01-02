@@ -128,20 +128,6 @@ export function drawers(m: Model, x: Span, y: Span, z: number, parts: readonly n
     for (const q of shares(y, [...parts].reverse())) front(m, x, q, z, {pull: 'middle', ...o});
 }
 
-/** The clothes rail with hangers and clothes on it, so an open wardrobe reads as one. */
-export function rail(m: Model, slot: string, x: Span, y: number, z: number, clothes?: {slots: string[]; length: number; depth: number; seed: number}): void {
-    m.slot(slot).tube([[x[0], y, z], [x[1], y, z]], 0.0125, {sides: 8});
-    if (!clothes) return;
-    const rnd = random(clothes.seed), end = x[1] - (x[1] - x[0]) * 0.22;
-    for (let at = x[0] + 0.05; at < end; at += 0.045 + rnd() * 0.03) {
-        const l = clothes.length * (0.7 + rnd() * 0.3), d = clothes.depth * (0.86 + rnd() * 0.14), t = 0.018 + rnd() * 0.014;
-        const s = m.slot(clothes.slots[Math.floor(rnd() * clothes.slots.length)]!), top = y - 0.05;
-        // shoulders: a flat piece that slopes to both sides
-        s.extrude([at, 0, z], [[-d / 2, top - l], [d / 2, top - l], [d / 2 * 0.94, top - 0.06], [0.05, top], [-0.05, top], [-d / 2 * 0.94, top - 0.06]], t, {axis: 'x'});
-        m.slot(slot).tube([[at, top, z], [at, y + 0.012, z]], 0.0015, {sides: 4});
-    }
-}
-
 /** Small and repeatable: the same seed gives the same shelf every time. */
 export function random(seed: number): () => number {
     let a = (seed * 2654435761) >>> 0;

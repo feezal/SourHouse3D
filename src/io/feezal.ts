@@ -6,20 +6,24 @@ import {cablesOf} from '../build/cables.ts';
 import {chargerOf, plugsOf} from '../catalog/charging.ts';
 import {stateOf} from '../catalog/sets/charger.ts';
 import {beamOf, beamsOn, throwOf, whiteOf} from '../catalog/projection.ts';
+import type {Waste} from '../catalog/types.ts';
 import type {HouseModel, Motion, Part} from '../build/types.ts';
+import {shutterColor} from '../model/coats.ts';
 import {openingPlace} from '../geom/openings.ts';
-import {isOpenAbove} from '../geom/rooms.ts';
+import {isInHouse, isOpenAbove} from '../geom/rooms.ts';
 import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {runsOf, surfaceOf, zoneHeight, zoneSettings} from '../geom/outside.ts';
+import {floorOf as terraceFloor} from '../geom/terraces.ts';
 import {dormerWindows, windowPart} from '../geom/dormer-windows.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {restsOnRoof} from '../geom/on-roof.ts';
 import {add, area, dot, leftOf, mul, rad, rotate, sub} from '../geom/vec.ts';
 import {finishLook} from '../materials/index.ts';
 import type {Barrier, EntityKind, Finish, HomeDoc, Id, Item, Pt, Room, Shutter} from '../model/types.ts';
-import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, lampId, lampsOf, lightName, nameOf, openingName, roomAt} from './entities.ts';
+import {colorOf, floorKind, floorLaid, floorTexture, innerPoint, isLampPart, itemName, itemNamed, kindNamed, lampId, lampsOf, lightName, nameOf, openingName, openingNamed, ownName, roomAt} from './entities.ts';
 import {writeGlb, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
-import {append, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
+import {flameOf, installation, partNames, spinOf, techOf} from './feezal-tech.ts';
+import {append, mm, mm3, placed, rgb, turnedBox, worldMesh} from './meshes.ts';
 import {prints, type OwnSource} from './own-export.ts';
 import {scatter, simplifier} from './simplify.ts';
 
@@ -32,8 +36,6 @@ const MATERIALS: GlbMaterial[] = [
 ];
 const M = {wall: 0, floor: 1, slab: 2, ceiling: 3, colors: 4, glass: 5};
 
-const mm = (v: number): number => Math.round(v * 1000) / 1000 + 0;
-const mm3 = (p: V3): V3 => [mm(p[0]), mm(p[1]), mm(p[2])];
 const ring = (r: readonly Pt[]): [number, number][] => r.map(p => [mm(p.x), mm(p.y)]);
 
 /** One primitive that grows, with a colour per vertex. */
@@ -130,6 +132,14 @@ function projection(doc: HomeDoc, it: Item, floor: number): object {
     return {screen: {position: mm3([w.c.x, floor + w.y, w.c.y]), size: [mm(w.w), mm(w.h)], projectors: beamsOn(doc, it).map(x => x.projector.id)}};
 }
 
+/** A television, a monitor: where its glass is, and whether it is on. What a reader shows there is its own business; the file has a still picture. */
+function display(it: Item, floor: number): object {
+    const type = itemType(it.type), f = type?.display ? type.frames!(it, resolveParams(type, it.params))[0] : undefined;
+    if (!f) return {};
+    const p = rotate({x: f.x * (it.mirrored ? -1 : 1), y: f.z ?? 0}, it.rotation);
+    return {display: {on: it.light?.on ?? false, position: mm3([it.x + p.x, floor + it.elevation + f.y + f.h / 2, it.y + p.y]), size: [mm(f.w), mm(f.h)], angle: mm(rad(it.rotation))}};
+}
+
 /** Where a piece blows its air: for a reader that wants to show a breeze there. */
 function airflow(it: Item, floor: number): object {
     const type = itemType(it.type), a = type?.airflow?.(it, resolveParams(type, it.params));
@@ -138,12 +148,22 @@ function airflow(it: Item, floor: number): object {
     return {airflow: {position: mm3([it.x + p.x, floor + it.elevation + a.at[1], it.y + p.y]), ring: a.ring.map(mm), height: mm(a.height)}};
 }
 
+/** What names say of a bin. Nothing for the colours: a blue one is for paper in one town and for packaging in the next. */
+const SAYS: readonly [Waste['kind'], RegExp][] = [
+    ['residual', /\brest|residual|general waste/i], ['paper', /papier(?!korb)|pappe|karton|paper(?! ?basket)|cardboard/i], ['organic', /\bbio(?=$|[^a-zäöüß]|tonne|müll|muell|abf|eimer|gut)|kompost|organic|food waste/i],
+    ['packaging', /gelbe[rn]? (tonne|sack)|wertstoff|verpackung|packaging/i], ['glass', /altglas|glas(tonne|container|müll|$)|\bglass\b/i],
+];
+/** What a bin is for when nobody chose it: as drawn that is residual waste, but one that is called "Papiertonne" is none for that. */
+export function wasteKind(drawn: Waste['kind'], name = ''): Waste['kind'] {
+    const says = SAYS.filter(([, word]) => word.test(name));
+    return drawn === 'residual' && says.length === 1 ? says[0]![0] : drawn;
+}
 /** A refuse bin: what goes in, how much, the box of its body (which can be shown filling up) and the middle of its lid's upper side. */
 function wasteOf(it: Item, floor: number): object {
     const type = itemType(it.type), w = type?.waste?.(it, resolveParams(type, it.params));
     if (!w) return {};
     const at = (v: V3): V3 => { const p = rotate({x: v[0] * (it.mirrored ? -1 : 1), y: v[2]}, it.rotation); return mm3([it.x + p.x, floor + it.elevation + v[1], it.y + p.y]); };
-    return {waste: {kind: w.kind, litres: w.litres, level: {position: at(w.body.at), size: mm3(w.body.size)}, top: at(w.top), ...(w.bag ? {bag: true} : {})}};
+    return {waste: {kind: wasteKind(w.kind, it.name), litres: w.litres, level: {position: at(w.body.at), size: mm3(w.body.size)}, top: at(w.top), ...(w.bag ? {bag: true} : {})}};
 }
 
 /** A folding-arm awning: how far it is out, the way of its bar, and what a reader needs to stand its arms anew. */
@@ -202,7 +222,7 @@ function charging(doc: HomeDoc, it: Item, list: readonly Part[]): GlbNode[] {
  * The room a railing or a fence belongs to: the one most of it runs through or along. Its middle says nothing: that of a hedge
  * around the garden is in the living room.
  */
-function roomAlong(doc: HomeDoc, b: Barrier): Room | null {
+function roomAlong(b: Barrier, at: (p: Pt) => Room | null): Room | null {
     const seen = new Map<Room, number>();
     let all = 0;
     for (const r of runsOf(b)) {
@@ -211,7 +231,7 @@ function roomAlong(doc: HomeDoc, b: Barrier): Room | null {
             const p = add(r.a, mul(r.u, (r.length * (i + 0.5)) / n)), side = mul(leftOf(r.u), 0.05);
             all++;
             // it may stand right on the edge of its room
-            for (const room of new Set([add(p, side), sub(p, side)].map(q => roomAt(doc, b.levelId, q)))) if (room) seen.set(room, (seen.get(room) ?? 0) + 1);
+            for (const room of new Set([add(p, side), sub(p, side)].map(at))) if (room) seen.set(room, (seen.get(room) ?? 0) + 1);
         }
     }
     const [room, share] = [...seen].toSorted((x, y) => y[1] - x[1])[0] ?? [null, 0];
@@ -224,7 +244,8 @@ function motionOf(part: Part): object {
     const flip = part.node?.mirrored ? -1 : 1;
     if (m.type === 'hinge') return {type: 'hinge', axis: [0, 1, 0], turn: mm(m.turn)};
     if (m.type === 'slide') return {type: 'slide', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
-    if (m.type === 'tilt') return {type: 'tilt', axis: dir(m.axis ? [m.axis[0] * flip, m.axis[1], m.axis[2]] : [flip, 0, 0]), turn: mm(m.turn)};
+    // mirrored, a turn about an upright or across it goes the other way, one about the line from side to side does not
+    if (m.type === 'tilt') return {type: 'tilt', axis: dir(m.axis ? [m.axis[0] * flip, m.axis[1] * flip, m.axis[2] * flip] : [flip, 0, 0]), turn: mm(m.turn)};
     if (m.type === 'roll') return {type: 'roll', by: dir([m.by[0] * flip, m.by[1], m.by[2]])};
     if (m.type === 'gather') return {type: 'gather', axis: dir([1, 0, 0]), to: mm(m.to)};
     // an attic stair goes there as it is, folded out or up: its parts are no piece of their own
@@ -247,8 +268,7 @@ function moving(parts: readonly Part[]): Part[][] {
     return out;
 }
 /** A node at the hinge; `bend`: what a node cannot do (rolling up, gathering) goes into a morph target. */
-function movingNode(name: string, extras: object, parts: Part[], bend = false): GlbNode {
-    const at = parts[0]!.node?.position ?? [0, 0, 0];
+function movingNode(name: string, extras: object, parts: Part[], bend = false, at: V3 = parts[0]!.node?.position ?? [0, 0, 0]): GlbNode {
     const prims = ([[false, M.colors], [true, M.glass]] as const).flatMap(([glass, material]): GlbPrimitive[] => {
         const mine = parts.filter(p => isGlass(p) === glass);
         if (mine.length === 0) return [];
@@ -284,11 +304,14 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         (byLevel.get(p.levelId) ?? byLevel.set(p.levelId, []).get(p.levelId)!).push(p);
     }
     const {images, print} = await prints(model.parts.filter(p => !doc.levels.find(l => l.id === p.levelId)?.hidden), o.own);
+    /** the pieces of furniture that are in the file: lines may name these */
+    const written = new Set<Id>();
     const isShaft = (p: Part): boolean => p.ref.part === 'shaft';
     const of = (kind: EntityKind, id: Id): Part[] => parts.get(`${kind}:${id}`) ?? [];
 
     const children = doc.levels.filter(l => !l.hidden).flatMap((level, elevationIndex): GlbNode[] => {
-        const own = byLevel.get(level.id) ?? [];
+        const own = byLevel.get(level.id) ?? [], inner = new Set(Object.values(doc.rooms).filter(r => r.levelId === level.id && isInHouse(doc, r)).map(r => r.id));
+        const inside = (r: Room | null): boolean => r !== null && inner.has(r.id), at = (p: Pt): Room | null => roomAt(doc, level.id, p, inner);
         const merged = (kind: string, material: number, list: Part[], extras: object = {}): GlbNode[] => {
             if (list.length === 0) return [];
             const m = new Merged();
@@ -307,9 +330,12 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             const still = list.filter(p => p.role !== 'shutter' && !p.motion), leaves = moving(list.filter(p => p.role !== 'shutter' && p.motion));
             const place = {position: mm3(box.position), size: mm3(box.size), angle: mm(box.angle)};
             // feezal lowers a pane of its own; the extra tells it where the curtain hangs
-            const curtain = shutter && {
-                kind: shutter.kind, closed: shutter.closed ?? 0, outside: true, ...hanging(list), ...(shutter.color ? {color: shutter.color} : {}),
-            };
+            const hung = shutter?.kind === 'hinged' ? hungLeaves(id, name, list) : [];
+            mobile.push(...hung);
+            const curtain = shutter && (shutter.kind === 'hinged'
+                // without a place and a size: a reader that knows no hinged shutters would lower a pane there
+                ? {kind: shutter.kind, style: shutter.style ?? 'panel', closed: shutter.closed ?? 0, outside: true, color: shutterColor(shutter), leaves: hung.map(n => n.name)}
+                : {kind: shutter.kind, closed: shutter.closed ?? 0, outside: true, ...hanging(list), ...(shutter.color ? {color: shutterColor(shutter)} : {})});
             const names: string[] = [], nodesOf = leaves.map((g, i): GlbNode => {
                 const m = g[0]!.motion!, index = Number(/leaf(\d+)/.exec(g[0]!.key)?.[1] ?? i + 1), hinge = m.type === 'hinge';
                 names.push(`leaf:${hinge ? 'hinge' : 'rail'}_${index}`);
@@ -330,13 +356,13 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             // the front is the side it opens to
             opening(op.kind, op.id, openingName(op), op.type, of('opening', op.id).filter(p => !isShaft(p)), {
                 position: [pl.p.x, level.elevation + op.sill, pl.p.y], size: [pl.width, op.height, wall.thickness], angle: Math.atan2(s * pl.dir.y, s * pl.dir.x),
-            }, {openingType: op.type, ...props(op)}, op.shutter);
+            }, {...openingNamed(op), openingType: op.type, ...props(op)}, op.shutter);
             // the pit in front of a cellar window belongs to the garden, not to the window that opens
             const pit = world(of('opening', op.id).filter(isShaft)), box = turnedBox(pit.map(m => m.mesh), 0);
             if (box) outdoor.piece(piece('furniture', `${op.id}~shaft`, t('io.shaft'), 'light-shaft', {position: mm3(box.centre), size: mm3(box.size), angle: 0}), pit);
         }
         const loose = (kind: 'dormer' | 'roofWindow', e: {id: Id; name?: string; props?: Record<string, string>; hidden?: boolean}, list: Part[], more: object, shutter?: Shutter, which = '') => {
-            const frame = list.filter(p => p.role === 'frame' || p.role === 'glass');
+            const frame = list.filter(p => (p.role === 'frame' && !p.key.endsWith(':shutter-fittings')) || p.role === 'glass');
             if (e.hidden || frame.length === 0) return;
             const fp = doc.roofs[(e as {roofId?: Id}).roofId ?? ''], edge = (e as {edge?: number}).edge ?? 0;
             const a = fp?.footprint[edge], b = fp?.footprint[(edge + 1) % (fp?.footprint.length ?? 1)];
@@ -347,7 +373,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
                 const mid = {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
                 if ((box.centre[0] - mid.x) * -Math.sin(angle) + (box.centre[2] - mid.y) * Math.cos(angle) < 0) angle += Math.PI;
             }
-            opening('window', which ? `${e.id}~${which}` : e.id, which ? `${nameOf(kind, e)} ${/^w\d+$/.test(which) ? which.slice(1) : which}` : nameOf(kind, e), kind, list, {position: box.centre, size: box.size, angle}, {...more, ...props(e)}, shutter);
+            opening('window', which ? `${e.id}~${which}` : e.id, which ? `${nameOf(kind, e)} ${/^w\d+$/.test(which) ? which.slice(1) : which}` : nameOf(kind, e), kind, list, {position: box.centre, size: box.size, angle}, {...(which ? {} : kindNamed(kind, e)), ...more, ...props(e)}, shutter);
         };
         for (const d of Object.values(doc.dormers)) {
             if (doc.roofs[d.roofId]?.levelId !== level.id) continue;
@@ -363,20 +389,20 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         // ---- roofs: one piece each, whatever belongs to it
         const drives = groundRoofs(doc), roofs = Object.values(doc.roofs).filter(r => r.levelId === level.id && !r.hidden);
         for (const r of roofs) {
-            const with_ = [...of('roof', r.id), ...Object.values(doc.dormers).filter(d => d.roofId === r.id).flatMap(d => of('dormer', d.id).filter(p => p.role.startsWith('roof') || p.role === 'wall')),
+            const with_ = [...of('roof', r.id), ...Object.values(doc.dormers).filter(d => d.roofId === r.id).flatMap(d => of('dormer', d.id).filter(p => p.role.startsWith('roof') || p.role === 'wall' || p.ref.part === 'way')),
                 ...Object.values(doc.roofWindows).filter(w => w.roofId === r.id).flatMap(w => of('roofWindow', w.id).filter(p => p.role === 'roof-lining'))];
             const meshes = world(with_), box = turnedBox(meshes.map(m => m.mesh), 0);
             if (!box) continue;
             // a drive or ramp drawn as a roof is a surface of the garden, and says so in the words feezal knows
             if (drives.has(r.id)) {
-                outdoor.piece(piece('furniture', r.id, nameOf('zone', r), 'zone-paving', {zone: 'paving', position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(r)}), meshes);
+                outdoor.piece(piece('furniture', r.id, nameOf('zone', r), 'zone-paving', {...kindNamed('zone', r), zone: 'paving', position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(r)}), meshes);
                 continue;
             }
             // Looking into a storey, feezal cuts all its roofs a little above the lowest of these heights: a knee wall's roof keeps
             // its rim, but one that lies over the rooms (a flat roof, a porch) would stay as a lid on them.
             const foot = level.elevation + (r.eave > 1.6 ? 0 : r.eave);
             furniture.piece(piece('furniture', r.id, nameOf('roof', r), 'roof', {
-                roof: true, position: mm3([box.centre[0], foot, box.centre[2]]), size: mm3(box.size), angle: 0,
+                ...kindNamed('roof', r), roof: true, position: mm3([box.centre[0], foot, box.centre[2]]), size: mm3(box.size), angle: 0,
                 eave: mm(level.elevation + r.eave), color: colorOf(r.covering), ...props(r),
             }), meshes);
         }
@@ -386,14 +412,14 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             if (st.levelId !== level.id || st.hidden) continue;
             const meshes = world(of('stair', st.id)), angle = rad(st.rotation), box = turnedBox(meshes.map(m => m.mesh), angle);
             // its first step may lie in a doorway
-            const room = roomAt(doc, level.id, {x: st.x, y: st.y}) ?? (box && roomAt(doc, level.id, {x: box.centre[0], y: box.centre[2]}));
-            if (box) (room ? furniture : outdoor).piece(piece('furniture', st.id, nameOf('stair', st), 'stairs', {staircase: true, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(angle), ...props(st)}), meshes);
+            const room = at({x: st.x, y: st.y}) ?? (box && at({x: box.centre[0], y: box.centre[2]}));
+            if (box) (room ? furniture : outdoor).piece(piece('furniture', st.id, nameOf('stair', st), 'stairs', {...kindNamed('stair', st), staircase: true, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(angle), ...props(st)}), meshes);
         }
         for (const it of Object.values(doc.items)) {
             if (it.levelId !== level.id || it.hidden) continue;
             const type = itemType(it.type), list = of('item', it.id).filter(p => !p.making);
             if (!type || list.length === 0) continue;
-            const room = roomAt(doc, level.id, {x: it.x, y: it.y}), lamps = model.lights.filter(l => l.ref.id === it.id);
+            const room = at({x: it.x, y: it.y}), lamps = model.lights.filter(l => l.ref.id === it.id);
             // the candles of a tree are a lamp of their own: what one switches is they, and only they glow
             const apart = lamps.length > 0 && Boolean(type.lamp);
             // a switch bound to a printer is not the switch of a lamp, whatever shines in it
@@ -404,23 +430,27 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             };
             // a bin is a node of its own: whoever shows when it is collected takes hold of it alone, whatever was merged around it
             const alone = type.waste && !whole ? new Group(print) : null;
-            const to = alone ?? (whole ? lights : room?.auto ? furniture : outdoor);
+            const to = alone ?? (whole ? lights : inside(room) ? furniture : outdoor);
             const extras = piece(whole ? 'light' : 'furniture', it.id, itemName(it), it.type, {
-                room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
-                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...charger(doc, it), ...wasteOf(it, level.elevation), ...awningOf(it, level.elevation), ...props(it),
-                ...(whole ? shining : inner ? {lightSources: shining.lightSources} : {}),
+                ...itemNamed(it), room: room?.id ?? null, position: mm3([it.x, level.elevation + it.elevation, it.y]), size: mm3([it.w, it.h, it.d]), angle: mm(rad(it.rotation)),
+                ...(type.category === 'plants' ? {vegetation: true} : {}), ...(type.roof ? {roof: true} : {}), ...(type.onRoof && restsOnRoof(doc, it) ? {onRoof: true} : {}), ...(type.hole ? {staircase: true} : {}), ...projection(doc, it, level.elevation), ...display(it, level.elevation), ...airflow(it, level.elevation), ...working(it, level.elevation), ...charger(doc, it), ...wasteOf(it, level.elevation), ...awningOf(it, level.elevation), ...techOf(it, level, doc), ...props(it),
+                ...(whole ? shining : inner && !type.display ? {lightSources: shining.lightSources} : {}),
             });
+            written.add(it.id);
             if (type.charger) mobile.push(...charging(doc, it, list));
+            // the lights and the flame of building services are parts of their own; those of a wall box come with its cables
+            const shines = (p: Part): boolean => type.tech !== undefined && !type.charger && (p.ref.part === 'led' || p.ref.part === 'flame');
             const rolls = (p: Part): boolean => Boolean(alone && type.wheels?.includes(p.ref.part ?? ''));
-            to.piece(extras, world(list.filter(p => !p.motion && !rolls(p) && !p.work && !p.limb && p.cable === undefined && !(type.charger && isLed(p)) && !(apart && isLampPart(it, p.ref.part)))));
-            if (alone) (room?.auto ? single : singleOutside).push(...alone.node(room?.auto ? 'furniture' : 'outdoor').map(n => ({...n, name: `bin:${itemName(it)}`})));
+            to.piece(extras, world(list.filter(p => !p.motion && !rolls(p) && !p.work && !p.limb && p.cable === undefined && !(type.charger && isLed(p)) && !shines(p) && !(apart && isLampPart(it, p.ref.part)))));
+            if (alone) (inside(room) ? single : singleOutside).push(...alone.node(inside(room) ? 'furniture' : 'outdoor').map(n => ({...n, name: `bin:${itemName(it)}`})));
             if (apart) {
                 const own = world(list.filter(p => isLampPart(it, p.ref.part))), box = turnedBox(own.map(m => m.mesh), rad(it.rotation));
-                if (box) lights.piece(piece('light', lampId(it), lightName(it), `${it.type}-${type.lamp!.id}`, {room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(rad(it.rotation)), ...props(it), ...shining}), own);
+                if (box) lights.piece(piece('light', lampId(it), lightName(it), `${it.type}-${type.lamp!.id}`, {...ownName(it.lightName), room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: mm(rad(it.rotation)), ...props(it), ...shining}), own);
             }
+            const called = partNames(it, level);
             for (const [i, g] of moving(list.filter(p => p.motion && !p.work)).entries()) {
                 const bend = bends(g[0]!.motion!);
-                const n = movingNode(`moving:${itemName(it)}:${i + 1}`, {kind: 'moving', piece: it.id, part: g[0]!.ref.part, motion: motionOf(g[0]!), state: g[0]!.state ?? 0, ...(bend ? {morph: true} : {})}, g, bend);
+                const n = movingNode(`moving:${itemName(it)}:${i + 1}`, {kind: 'moving', piece: it.id, ...called(g), motion: motionOf(g[0]!), state: g[0]!.state ?? 0, ...(bend ? {morph: true} : {})}, g, bend);
                 mobile.push(bend ? n : posed(n, g));
             }
             // its wheels do not fill: apart from the body, and without `motion`, as nothing moves them
@@ -431,16 +461,30 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             for (const g of list.filter(p => p.limb)) mobile.push(movingNode(`arm:${itemName(it)}:${g.limb!.arm + 1}.${g.limb!.half + 1}`, {kind: 'moving', piece: it.id, part: 'arm', arm: g.limb!.arm, half: g.limb!.half}, [g]));
             for (const part of new Set(list.flatMap(p => p.work?.part ?? []))) {
                 const g = list.filter(p => p.work?.part === part);
-                mobile.push(movingNode(`work:${itemName(it)}:${part}`, {kind: 'moving', piece: it.id, part, work: workOf(g[0]!)}, g));
+                // one with ways goes to and fro; one without turns, about a line through its node
+                const {a, b, progress} = g[0]!.work!, turns = a || b || progress ? null : spinOf(it, level, part, model.parts.filter(p => p.ref.kind === 'item' && p.ref.id === it.id && p.work?.part === part));
+                mobile.push(movingNode(`work:${itemName(it)}:${part}`, {kind: 'moving', piece: it.id, part, work: turns?.work ?? workOf(g[0]!)}, g, false, turns?.at));
             }
+            if (type.tech && !type.charger) {
+                const led = list.filter(p => p.ref.part === 'led'), flame = flameOf(it, level, list), middle = (l: readonly Part[]): V3 | undefined => turnedBox(l.map(p => worldMesh(p)), 0)?.centre;
+                if (led.length) mobile.push(movingNode(`led:${itemName(it)}`, {kind: 'moving', piece: it.id, part: 'led'}, led, false, middle(led)));
+                if (flame) mobile.push({...movingNode(`flame:${itemName(it)}`, {kind: 'moving', piece: it.id, part: 'flame'}, flame.parts, false, middle(flame.parts)), ...(flame.burns ? {} : {away: true})});
+            }
+        }
+        // what stands along the edges of a terrace is no thing of its own in the document; here it is one, as any railing outside
+        for (const r of Object.values(doc.rooms)) {
+            const list = r.terrace && r.levelId === level.id && !r.hidden ? world(of('room', r.id).filter(p => p.ref.part === 'guard')) : [], box = turnedBox(list.map(m => m.mesh), 0);
+            if (!box) continue;
+            const kind = r.terrace!.guard?.kind === 'glass' ? 'glass' : 'railing';
+            outdoor.piece(piece('furniture', `${r.id}~guard`, t('io.guard'), `barrier-${kind}`, {barrier: kind, room: r.id, position: mm3(box.centre), size: mm3(box.size), angle: 0}), list);
         }
         for (const [kind, rec] of [['zone', doc.zones], ['barrier', doc.barriers]] as const) {
             for (const e of Object.values(rec)) {
                 if (e.levelId !== level.id || e.hidden) continue;
                 const meshes = world(of(kind, e.id)), box = turnedBox(meshes.map(m => m.mesh), 0);
                 // the railing of a gallery belongs to its room
-                const room = 'points' in e ? roomAlong(doc, e) : null;
-                if (box) (room?.auto ? furniture : outdoor).piece(piece('furniture', e.id, nameOf(kind, e), `${kind}-${e.kind}`, {[kind]: e.kind, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(e)}), meshes);
+                const room = 'points' in e ? roomAlong(e, at) : null;
+                if (box) (inside(room) ? furniture : outdoor).piece(piece('furniture', e.id, nameOf(kind, e), `${kind}-${e.kind}`, {...kindNamed(kind, e), [kind]: e.kind, room: room?.id ?? null, position: mm3(box.centre), size: mm3(box.size), angle: 0, ...props(e)}), meshes);
             }
         }
 
@@ -455,7 +499,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
         };
         for (const r of Object.values(doc.rooms)) {
             if (r.levelId !== level.id || r.hidden) continue;
-            nodes.push(room(r.id, r.name, r, level.elevation, r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !isOpenAbove(doc, r), outdoor: !r.auto, ...props(r)}));
+            nodes.push(room(r.id, r.name, r, terraceFloor(doc, r), r.floor, {ceilingHeight: level.height, ceilingVisible: r.auto && !isOpenAbove(doc, r), outdoor: !inside(r), ...props(r)}));
         }
         const lie = zoneSettings(doc, level.id);
         for (const z of Object.values(doc.zones)) {
@@ -496,6 +540,7 @@ export async function feezalGlb(doc: HomeDoc, model: HouseModel, o: FeezalOption
             source: {app: 'SourHouse3D', format: doc.format, id: doc.id},
             compass: {northDirection: rad(site.north), latitude: rad(site.latitude), longitude: rad(site.longitude)},
             storedCameras: [], ground: {elevation: site.groundElevation, color: colorOf(site.ground), kind: floorKind(site.ground)},
+            ...installation(doc, new Set(doc.levels.filter(l => !l.hidden).map(l => l.id)), written),
         },
         children,
     };
@@ -519,6 +564,19 @@ function posed(n: GlbNode, g: Part[]): GlbNode {
         return {...n, translation: [t[0] + b[0] - a[0], t[1] + b[1] - a[1], t[2] + b[2] - a[2]]};
     }
     return n;
+}
+
+/**
+ * The leaves of hinged shutters, each about its own pin. What turns them is called `swing` and not `motion`: a contact at the window drives
+ * everything that has a `motion`, and the shutters stay where they are when somebody airs the room.
+ */
+function hungLeaves(id: string, name: string, list: readonly Part[]): GlbNode[] {
+    return moving(list.filter(p => p.role === 'shutter' && p.motion)).map((g, i) => {
+        const m = g[0]!.motion!, state = mm(g[0]!.state ?? 0), index = Number(/shutter(\d+)/.exec(g[0]!.key)?.[1] ?? i + 1);
+        // just short of half a turn: a reader that takes the shortest way between two poses must not go through the house
+        const turn = m.type === 'hinge' ? Math.max(-3.14, Math.min(3.14, mm(m.turn))) : 0;
+        return {...movingNode(`shutter:${name}:${index}`, {kind: 'moving', piece: id, part: 'shutter', index, swing: {type: 'hinge', axis: [0, 1, 0], turn}, state}, g), ...(state ? {rotationY: turn * state} : {})};
+    });
 }
 
 /** The shutter's curtain as it hangs when it is closed. */

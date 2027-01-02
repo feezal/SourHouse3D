@@ -4,14 +4,17 @@
 import {itemType} from '../catalog/index.ts';
 import {offeredTypes} from '../catalog/installed.ts';
 import {findItems} from '../catalog/search.ts';
+import {intersectConvex} from '../geom/clip.ts';
+import {MEDIA, MEDIUM_NAMES, lineKindName} from '../catalog/tech.ts';
 import {openingPlace, openingSpecs} from '../geom/openings.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {add, area, boundsOf, centroid, dist, dot, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
 import {allMaterials} from '../materials/index.ts';
 import {itemCorners} from '../model/commands/index.ts';
 import {COLLECTION, onLevel} from '../model/doc.ts';
-import type {HomeDoc, Id, Item, Opening, OpeningType, Pt, Room, Wall} from '../model/types.ts';
+import type {HomeDoc, Id, Item, LineMedium, Opening, OpeningType, Pt, Room, Wall} from '../model/types.ts';
 import {areaText, facing, finishText, n, said, typeName} from '../assistant/describe.ts';
+import {mediumFor} from '../assistant/lines.ts';
 import {Bench, carryOut} from '../assistant/operations.ts';
 import {Problem, Refs, type Kind} from '../assistant/refs.ts';
 import {bool, fault, list, num, obj, oneOf, str} from '../assistant/schema.ts';
@@ -51,7 +54,7 @@ export const SHORT_TOOLS: readonly Spec[] = [
     {name: 'read_room', title: 'Read a room', reads: true, description: 'One room exactly: what is on each of its four sides, where its doors, windows and things are.', input: obj({room: ROOM}, ['room'])},
     {name: 'find_things', title: 'Find furniture', reads: true, description: 'Searches the catalogue of furniture, lamps, plants and equipment. Gives the types for add_thing with their sizes.', input: obj({text: str('one or two words, like "sofa" or "wall lamp"'), max_width: num('metres', 0.01, 30)}, ['text'])},
     {
-        name: 'add_thing', title: 'Add a thing', reads: false, description: 'Puts one thing into a room. With side its back stands against that wall, with next_to it stands at another thing; a free place is found by itself. Example: {"type":"sofa-3","room":"r2","side":"right","width":2.1}',
+        name: 'add_thing', title: 'Add a thing', reads: false, description: 'Puts one thing into a room. With side its back stands against that wall, with next_to it stands at another thing; a free place is found by itself. A chair to a table: {"type":"chair-wood","room":"r2","next_to":"i1"}. A sofa of a certain width: {"type":"sofa-3","room":"r2","side":"right","width":2.1}',
         input: obj({
             type: str('from find_things, like "toilet", "washbasin", "shower", "bed-double", "table-dining"'), room: ROOM, side: oneOf(SIDES, 'the wall it stands against'),
             next_to: str('short name of a thing it belongs to, like a chair to a table: "i1"'), on: str('short name of a thing it stands on, like a lamp on a desk: "i1"'),
@@ -65,7 +68,7 @@ export const SHORT_TOOLS: readonly Spec[] = [
     {
         name: 'add_opening', title: 'Add a door or window', reads: false, description: 'Puts a door or window into a wall of a room. Without x or y it goes to the middle of the free wall. Example: {"type":"window","room":"r1","side":"top","width":1.2,"height":1.0,"sill":0.9}',
         input: obj({
-            type: oneOf(Object.keys(openingSpecs), 'door = inside door, door-front = entrance, terrace = glass door to the garden, passage = opening without a door'), room: ROOM, side: oneOf(SIDES, 'the wall of the room; windows and entrances go into an outer wall'),
+            type: oneOf(Object.keys(openingSpecs), 'door = inside door, door-front = entrance, terrace = glass door to the garden, passage = opening without a door, window-blocks = glass blocks'), room: ROOM, side: oneOf(SIDES, 'the wall of the room; windows and entrances go into an outer wall'),
             x: num('its middle, in a wall at the top or bottom'), y: num('its middle, in a wall at the left or right'), width: WIDTH, height: HEIGHT, sill: SILL,
         }, ['type', 'room', 'side']),
     },
@@ -98,7 +101,11 @@ export const SHORT_TOOLS: readonly Spec[] = [
             pitch: num('of the roof, degrees', 0, 80), x: num('left edge, default 0'), y: num('top edge, default 0'),
         }, ['width', 'depth']),
     },
-    {name: 'remove', title: 'Remove', reads: false, description: 'Takes things, doors, windows or walls away. Example: {"names":["i3","i4"]}', input: obj({names: list(str(), 'short names', 1, 200)}, ['names'])},
+    {
+        name: 'connect', title: 'Connect two things', reads: false, description: 'Lays a pipe, hose or cable between two things, along the walls or the ground, and connects it. Example: {"from":"i3","to":"i5"}',
+        input: obj({from: str('where it comes from: "i3"'), to: str('"i5"'), medium: oneOf(MEDIA, 'only when asked for')}, ['from', 'to']),
+    },
+    {name: 'remove', title: 'Remove', reads: false, description: 'Takes things, lines, doors, windows or walls away. Example: {"names":["i3","i4"]}', input: obj({names: list(str(), 'short names', 1, 200)}, ['names'])},
 ];
 
 // ---- reading ------------------------------------------------------------------------------------------------------------
@@ -147,6 +154,10 @@ export function houseText(at: Workplace): string {
             const faces = facesOf(doc, r), inside = openingsIn(doc, faces), of = (window: boolean) => inside.filter(({o}) => (o.kind === 'window') === window).map(({o, face}) => `${at.refs.name('opening', o.id)} ${face.side}`).join(', ') || 'none';
             out.push(`- ${roomName(at, r)}: ${areaText(doc, r)}, ${sizeText(r)}, ${placeText(r)}; outer walls: ${outerSides(faces)}; doors: ${of(false)}; windows: ${of(true)}; things: ${thingsIn(doc, r).map(i => `${at.refs.name('item', i.id)} ${typeName(i.type)}`).join(', ') || 'none'}`);
         }
+        // the tap at the outer wall, the sprinkler: what can be connected has to have a name
+        const beside = onLevel(doc.items, l.id).filter(i => itemType(i.type)?.tech && !rooms.some(r => pointInPolygon(i, r.polygon))), lines = onLevel(doc.lines, l.id);
+        if (beside.length) out.push(`- outside the rooms: ${beside.slice(0, 40).map(i => `${at.refs.name('item', i.id)} ${typeName(i.type)}`).join(', ')}`);
+        if (lines.length) out.push(`- pipes and cables: ${lines.slice(0, 30).map(x => `${at.refs.name('line', x.id)} ${lineKindName(x).en.toLowerCase()}${[x.from, x.to].map((e, k) => (e && doc.items[e.item] ? ` ${k ? 'to' : 'from'} ${at.refs.name('item', e.item)}` : '')).join('')}`).join(', ')}${lines.length > 30 ? ` and ${lines.length - 30} more` : ''}`);
     }
     return out.join('\n');
 }
@@ -211,6 +222,12 @@ const SIZE = {width: 'w', depth: 'd', height: 'h'}, HOLE = {width: 'width', heig
 const inRoom = (item: Item, room: Room): boolean => itemCorners(item).every(p => pointInPolygon(add(p, mul(norm(sub(item, p)), 0.03)), room.polygon));
 const newest = (before: HomeDoc, after: HomeDoc): Item | undefined => Object.values(after.items).find(i => before.items[i.id] !== i);
 
+/** What else stands there. The remarks of the operations let things be under a tree or in a plant; for a free place nothing may be. */
+const inTheWay = (doc: HomeDoc, item: Item): Item | undefined => onLevel(doc.items, item.levelId).find(o => {
+    if (o.id === item.id || o.h < 0.06 || o.type === 'curtain' || o.elevation >= item.elevation + item.h - 0.01 || item.elevation >= o.elevation + o.h - 0.01) return false;
+    const both = intersectConvex(itemCorners(o), itemCorners(item));
+    return !!both && area(both) > 0.1 * Math.min(o.w * o.d, item.w * item.d);
+});
 /** Points in front of one side of a room, from its middle outwards. */
 function* along(room: Room, side: Side): Generator<Pt> {
     const b = box(room), across = lengthwise(side), [lo, hi] = across ? [b.minX, b.maxX] : [b.minY, b.maxY], fixed = {top: b.minY + 0.3, bottom: b.maxY - 0.3, left: b.minX + 0.3, right: b.maxX - 0.3}[side];
@@ -226,8 +243,9 @@ function free(at: Workplace, room: Room, side: Side | undefined, op: Args, name:
     const look = (s: Side): Args | null => {
         for (const p of along(room, s)) {
             const one = {...op, at: [p.x, p.y], back_to: s}, t = trial(at, [one], room.levelId), item = newest(doc, t.doc);
-            if (t.clean && item && inRoom(item, room)) return one;
-            why ||= t.why;
+            const hit = item && item.h >= 0.06 ? inTheWay(t.doc, item) : undefined;
+            if (t.clean && item && !hit && inRoom(item, room)) return one;
+            why ||= t.why || (hit ? `it stands in ${at.refs.name('item', hit.id)} ${typeName(hit.type)}` : '');
             if (item) size ||= `${n(item.w)} wide × ${n(item.d)} deep`;
         }
         return null;
@@ -257,8 +275,9 @@ function beside(at: Workplace, near: Room, op: Args, name: string, type: ItemTyp
     let why = '';
     for (const {p, turn} of spots) {
         const q = turned(p), wish = {...rest, at: [q.x, q.y], facing: String((((one.rotation + turn) % 360) + 360) % 360)}, t = trial(at, [wish], room.levelId), item = newest(doc, t.doc);
-        if (t.clean && item && inRoom(item, room)) return wish;
-        why ||= t.why || 'a wall is in the way';
+        const hit = item && !seat ? inTheWay(t.doc, item) : undefined;
+        if (t.clean && item && !hit && inRoom(item, room)) return wish;
+        why ||= t.why || (hit ? `it stands in ${at.refs.name('item', hit.id)} ${typeName(hit.type)}` : '') || 'a wall is in the way';
     }
     throw new Problem(`there is no free place for ${name} next to ${at.refs.name('item', one.id)}: ${why}. Give x and y, or a side of the room`);
 }
@@ -282,7 +301,9 @@ async function addThing(at: Workplace, a: Args): Promise<Answer> {
     const b = box(room), side = a['side'] as Side | undefined, turned = a['facing'] ? {facing: a['facing']} : {};
     const op: Args = {op: 'item', type: name, ...given(a, SIZE), ...(a['color'] ? {finishes: {all: {color: a['color']}}} : {})};
     let one: Args;
-    if (a['on']) one = {...op, on: a['on']};
+    // a table lamp "next to" a desk is meant to stand on it, never on the floor beside it
+    const near = a['next_to'] === undefined ? undefined : before.items[at.refs.get(before, 'item', a['next_to'] as string)], on = a['on'] ?? (near && type.id.startsWith('lamp-table') && near.h > 0.3 && near.h < 1.3 && /table|desk|chest|sideboard|cabinet/.test(near.type) ? a['next_to'] : undefined);
+    if (on) one = {...op, on};
     else if (a['next_to']) one = beside(at, room, {...op, next_to: a['next_to']}, name, type);
     else if (a['x'] !== undefined && a['y'] !== undefined) {
         const p = {x: a['x'] as number, y: a['y'] as number};
@@ -300,7 +321,7 @@ async function addThing(at: Workplace, a: Args): Promise<Answer> {
     else if (type.mount === 'ceiling' || type.size.h < 0.06 || type.category === 'dining' || type.id.startsWith('table-coffee')) one = {...op, at: [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2], ...turned};
     else one = free(at, room, undefined, op, name);
     const done = await carry(at, `+ ${tx(type.name)}`, [one], room.levelId), item = newest(before, at.editor.store.doc);
-    return item && !done.failed ? {...done, text: `Done: ${thingText(at, item)}, in ${roomName(at, room)}${remarks(done)}`} : done;
+    return item && !done.failed ? {...done, text: `Done: ${thingText(at, item)}, ${on ? `standing on ${String(on)}, ` : ''}in ${roomName(at, room)}${remarks(done)}`} : done;
 }
 async function changeThing(at: Workplace, a: Args): Promise<Answer> {
     const {doc} = at.editor.store, id = at.refs.get(doc, 'item', a['thing'] as string), was = doc.items[id]!, room = Object.values(doc.rooms).find(r => r.levelId === was.levelId && pointInPolygon(was, r.polygon));
@@ -342,7 +363,7 @@ async function changeOpening(at: Workplace, a: Args): Promise<Answer> {
     const {doc} = at.editor.store, name = a['opening'] as string, id = at.refs.get(doc, 'opening', name), o = doc.openings[id]!, w = doc.walls[o.wallId]!, p = openingPlace(o, w).p, across = Math.abs(w.b.x - w.a.x) > Math.abs(w.b.y - w.a.y);
     const right = (a['move_right'] as number | undefined) ?? 0, down = (a['move_down'] as number | undefined) ?? 0;
     if ((right || down) && !(across ? right : down)) throw new Problem(`${name} is in a wall that runs ${across ? 'from left to right: use move_right (negative = left)' : 'from top to bottom: use move_down (negative = up)'}`);
-    const op: Args = {op: 'set_opening', opening: name, ...given(a, HOLE), ...(a['color'] ? {frame_color: a['color'], ...(o.kind === 'door' ? {leaf_color: a['color']} : {})} : {}), ...(right || down ? {at: across ? [p.x + right, p.y] : [p.x, p.y + down]} : {})};
+    const op: Args = {op: 'set_opening', opening: name, ...given(a, HOLE), ...(a['color'] ? (a['type'] ?? o.type) === 'window-blocks' ? {blocks: {color: a['color']}} : {frame_color: a['color'], ...(o.kind === 'door' ? {leaf_color: a['color']} : {})} : {}), ...(right || down ? {at: across ? [p.x + right, p.y] : [p.x, p.y + down]} : {})};
     if (Object.keys(op).length < 3) throw new Problem('say what to change: move_right, move_down, width, height, sill, type or color');
     const done = await carry(at, tx(openingSpecs[o.type].name), [op], w.levelId), now = at.editor.store.doc.openings[id];
     return now && !done.failed ? {...done, text: `Done: ${openingText(at, at.editor.store.doc, now, across)}; before it was at ${across ? `x ${n(p.x)}` : `y ${n(p.y)}`}${remarks(done)}`} : done;
@@ -419,8 +440,13 @@ function mended(input: unknown): Args {
     if (typeof a['names'] === 'string') a['names'] = a['names'].split(/[\s,]+/).filter(Boolean);
     return a;
 }
+async function connect(at: Workplace, a: Args): Promise<Answer> {
+    const {doc} = at.editor.store, from = a['from'] as string, to = a['to'] as string, look = new Bench(doc, at.levelId, at.refs, (d, r) => at.editor.store.derive(d, r));
+    const medium = (a['medium'] as LineMedium | undefined) ?? mediumFor(look, from, to), done = await carry(at, `+ ${tx(MEDIUM_NAMES[medium])}`, [{op: 'line', medium, from, to}]);
+    return done.failed ? done : {...done, text: `Done: ${done.text}`};
+}
 const RUN: Record<string, (at: Workplace, a: Args) => Promise<Answer>> = {
-    add_thing: addThing, change_thing: changeThing, add_opening: addOpening, change_opening: changeOpening, paint, split_room: splitRoom, change_room: changeRoom, build_house: buildHouse,
+    add_thing: addThing, change_thing: changeThing, add_opening: addOpening, change_opening: changeOpening, paint, split_room: splitRoom, change_room: changeRoom, build_house: buildHouse, connect,
     remove: async (at, a) => { const r = await carry(at, tx(STEP.remove), [{op: 'remove', targets: a['names']}]); return r.failed ? r : {...r, text: `Done: ${r.text}`}; },
 };
 /** One call. `what` comes with a change that was made: how the person hears of it. */

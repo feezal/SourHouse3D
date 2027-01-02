@@ -4,7 +4,8 @@ import type {PlanPath} from '../catalog/types.ts';
 import {openingSymbol, type OpeningLineStyle} from '../geom/openings.ts';
 import {stairSymbol, type StairLayout} from '../geom/stairs.ts';
 import {add, dist, leftOf, mul, norm, sub} from '../geom/vec.ts';
-import type {Barrier, Item, Opening, Pt, Wall} from '../model/types.ts';
+import {centreOf, uprights} from '../geom/lines.ts';
+import type {Barrier, Item, Line, Opening, Pt, Wall} from '../model/types.ts';
 import {n, path, seg} from './svg.ts';
 
 const p = (cls: string, d: string): string => `<path class="${cls}" d="${d}"/>`;
@@ -95,4 +96,26 @@ export function barrierSvg(b: Barrier): string {
         case 'railing': return p('barrier', d) + p('barrier', beads(pts, 1).map(({p: q, u}) => seg(add(q, mul(leftOf(u), 0.05)), add(q, mul(leftOf(u), -0.05)))).join(''));
         case 'glass': return p('glass', d);
     }
+}
+
+// ---- pipes, hoses, cables ------------------------------------------------------------------------------------------
+
+/** How a hop through the air goes on the plan: a bow beside the straight way, so that it is not taken for a cable. */
+/** `back`: the same arc from its other end. */
+const bowed = (a: Pt, b: Pt, back: boolean): Pt => add(mul(add(a, b), 0.5), mul(leftOf(sub(b, a)), back ? -0.2 : 0.2));
+export function bow(a: Pt, b: Pt, back = false): string {
+    const m = bowed(a, b, back);
+    return `M${n(a.x)} ${n(a.y)}Q${n(m.x)} ${n(m.y)} ${n(b.x)} ${n(b.y)}`;
+}
+export function bowPoints(a: Pt, b: Pt, back: boolean): Pt[] {
+    const m = bowed(a, b, back);
+    return Array.from({length: 13}, (_, k) => { const t = k / 12, s = 1 - t; return add(add(mul(a, s * s), mul(m, 2 * s * t)), mul(b, t * t)); });
+}
+export const linePath = (l: Line): string => (l.kind === 'radio' ? bow(l.points[0]!, l.points.at(-1)!) : path(centreOf(l), false));
+/** As wide as it is, and wide enough to be seen: a stroke in metres over one in pixels. */
+export function lineSvg(l: Line): string {
+    const d = linePath(l), look = `m-${l.medium.replace(/\W/g, '')}${l.kind === 'drip' || l.kind === 'radio' ? ` ${l.kind}` : ''}`;
+    // a rim of paper keeps it readable on the cut of a wall
+    return p('line-rim', d) + p(`line ${look}`, d) + (l.diameter > 0 && l.kind !== 'radio' ? `<path class="line-body ${look}" style="stroke-width:${n(l.diameter)}px" d="${d}"/>` : '')
+        + uprights(l).map(u => `<circle class="line-up ${look}" cx="${n(u.p.x)}" cy="${n(u.p.y)}" r="${n(Math.max(0.045, l.diameter / 2 + 0.02))}"/>`).join('');
 }

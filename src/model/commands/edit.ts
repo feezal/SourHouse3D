@@ -1,4 +1,5 @@
 // What can be done to anything that is selected: move, copy, remove, mirror, turn.
+import {onSpan} from '../../geom/roof.ts';
 import {add, boundsOf, dist, dot, leftOf, mul, norm, r4, rotate, roundPt, sub} from '../../geom/vec.ts';
 import {itemType, reshaped, resolveParams} from '../../catalog/index.ts';
 import {withSize, writeGrid, type Grid} from '../../catalog/grid.ts';
@@ -7,12 +8,13 @@ import {copyWindow, liftWindows, removeWindow, slideWindow} from './dormers.ts';
 import {dormerFace, wishedPlaces} from '../../geom/dormer-windows.ts';
 import {windowStorey} from '../../geom/roof-storeys.ts';
 import type {ParamSpec} from '../../catalog/types.ts';
-import {clone, COLLECTION, newId, windowInDormer} from '../doc.ts';
+import {clone, COLLECTION, idFor, windowInDormer} from '../doc.ts';
 import {entityOf} from '../store.ts';
-import type {Asset, DormerWindowEntity, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Opening, Pt, RefKind, RoofWindow, StairSegment} from '../types.ts';
+import type {Asset, DormerWindowEntity, EntityBase, EntityKind, EntityRef, HomeDoc, Id, Item, Line, LineEnd, Opening, Pt, RefKind, Room, RoofWindow, StairSegment} from '../types.ts';
 import {axisLength, isStraight, openingsOf, plainWall, plainWalls} from './lines.ts';
 import {itemCorners} from './reshape.ts';
 import {dropRoof} from './house.ts';
+import {removeTerrace} from './terraces.ts';
 
 type Rec = Record<Id, EntityBase & {levelId?: Id}>;
 const recOf = (doc: HomeDoc, kind: EntityKind): Rec => doc[COLLECTION[kind]] as unknown as Rec;
@@ -34,6 +36,7 @@ export function levelIdOf(doc: HomeDoc, ref: EntityRef): Id | undefined {
 /** Removes the things and what sits in them. Locked ones stay. Returns how many went. */
 export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
     let n = 0;
+    const gone = new Set<Id>();
     for (const {kind, id} of refs) {
         if (kind === 'dormerWindow') {
             if (!windowInDormer(draft, id)?.dormer.locked && removeWindow(draft, id)) n++;
@@ -44,10 +47,17 @@ export function remove(draft: HomeDoc, refs: readonly EntityRef[]): number {
         if (!e || e.locked || (kind === 'room' && draft.rooms[id]!.auto)) continue;
         if (kind === 'wall') for (const o of openingsOf(draft, id)) delete draft.openings[o.id];
         if (kind === 'roof') dropRoof(draft, id);
+        else if (kind === 'room' && draft.rooms[id]!.terrace) removeTerrace(draft, id);
         else delete recOf(draft, kind)[id];
+        if (kind === 'item') gone.add(id);
         n++;
     }
+    if (gone.size) leaveLines(draft, gone);
     return n;
+}
+/** Lines that ended at things which are gone stay where they are, with a free end. */
+export function leaveLines(draft: HomeDoc, items: ReadonlySet<Id>): void {
+    for (const l of Object.values(draft.lines)) for (const end of ['from', 'to'] as const) if (l[end] && items.has(l[end].item)) delete l[end];
 }
 
 /** Copied things, independent of the document they came from. */
@@ -67,8 +77,17 @@ export function copyEntities(doc: HomeDoc, refs: readonly EntityRef[]): Clip {
     return {levelId: levels.find(l => l !== undefined) ?? '', entries: [...[...all].map(([id, kind]) => ({kind, entity: clone(recOf(doc, kind)[id]!)})), ...windows.map(w => ({kind: 'dormerWindow' as const, entity: clone(w)}))], ...(assets.length ? {assets} : {})};
 }
 
+/** The ends of a copied line at the copies of its things; `now` says which those are. */
+export function rehang(l: Line, now: (item: Id) => Id | undefined): void {
+    for (const end of ['from', 'to'] as const) {
+        const item = l[end] && now(l[end].item);
+        if (item) l[end] = {...l[end]!, item};
+        else delete l[end];
+    }
+}
+
 /** New ids for everything on the clipboard; the same ones twice when the same copies are to be made again. */
-export const clipIds = (clip: Clip): Map<Id, Id> => new Map(clip.entries.map(e => [e.entity.id, newId(e.kind)]));
+export const clipIds = (clip: Clip): Map<Id, Id> => new Map(clip.entries.map(e => [e.entity.id, idFor(e.kind)]));
 
 /** Puts copies into a storey, moved by `offset`. Doors and windows without their wall go next to the original. */
 export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: Pt = {x: 0, y: 0}, ids: ReadonlyMap<Id, Id> = clipIds(clip)): EntityRef[] {
@@ -85,6 +104,15 @@ export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: P
         }
         const id = ids.get(entity.id)!, copy = {...clone(entity), id} as unknown as Record<string, unknown>;
         delete copy.locked;
+        // a terrace lies on the roof it was made for; a copy of it alone is a floor, and one of the roof has nothing beside it
+        const on = copy.terrace as Room['terrace'];
+        if (on) {
+            const roof = ids.get(on.roofId ?? '');
+            if (on.dormerId) continue;
+            if (roof) copy.terrace = {...on, roofId: roof};
+            else delete copy.terrace;
+        }
+        if (kind === 'roof') delete copy.before;
         if (isHosted(kind)) {
             const [field, host] = HOST[kind], old = copy[field] as Id, now = ids.get(old);
             if (now) copy[field] = now;
@@ -93,6 +121,8 @@ export function pasteEntities(draft: HomeDoc, clip: Clip, levelId: Id, offset: P
             if (!now) out.push({kind, id});
         } else {
             copy.levelId = levelId;
+            // copied without its thing the end is free: at the old one it would jump back to it
+            if (kind === 'line') rehang(copy as unknown as Line, was => ids.get(was));
             out.push({kind, id});
             free.push({kind, id});
         }
@@ -245,6 +275,15 @@ function transform(draft: HomeDoc, refs: readonly EntityRef[], c: Change): void 
             case 'barrier':
                 if (draft.barriers[id]) draft.barriers[id].points = poly(draft.barriers[id].points);
                 break;
+            case 'line': {
+                const e = draft.lines[id];
+                if (!e) break;
+                // an end at a thing that stays where it is stays there too, the rest goes
+                const stays = (end: LineEnd | undefined) => end && draft.items[end.item] && !refs.some(r => r.kind === 'item' && r.id === end.item && !draft.items[r.id]!.locked);
+                const from = stays(e.from), to = stays(e.to), last = e.points.length - 1;
+                e.points = e.points.map((p, i) => ((i === 0 && from) || (i === last && to) ? p : {...roundPt(c.point(p)), z: p.z}));
+                break;
+            }
             case 'dimension': {
                 const e = draft.dimensions[id];
                 if (!e) break;
@@ -286,7 +325,7 @@ export function translate(draft: HomeDoc, refs: readonly EntityRef[], v: Pt): vo
             const e = kind === 'dormer' ? draft.dormers[id] : draft.roofWindows[id], roof = e && draft.roofs[e.roofId];
             if (!e || !roof || refs.some(r => r.kind === 'roof' && r.id === e.roofId)) continue;
             const a = roof.footprint[e.edge]!, b = roof.footprint[(e.edge + 1) % roof.footprint.length]!, d = norm(sub(b, a));
-            e.along = r4(Math.max(e.width / 2, Math.min(dist(a, b) - e.width / 2, e.along + v.x * d.x + v.y * d.y)));
+            e.along = r4(onSpan(roof, e.edge, e.along + v.x * d.x + v.y * d.y, e.width));
             // pushed up the slope: against the eaves' outer side is inwards
             const up = -(v.x * leftOf(d).x + v.y * leftOf(d).y) * (inwards(roof.footprint) ? 1 : -1);
             if ('setback' in e) {
@@ -324,6 +363,7 @@ export function pointsOf(doc: HomeDoc, ref: EntityRef): Pt[] {
         case 'roof': return doc.roofs[ref.id]?.footprint ?? [];
         case 'zone': return doc.zones[ref.id]?.polygon ?? [];
         case 'barrier': return doc.barriers[ref.id]?.points ?? [];
+        case 'line': return doc.lines[ref.id]?.points ?? [];
         case 'dimension': return doc.dimensions[ref.id] ? [doc.dimensions[ref.id]!.a, doc.dimensions[ref.id]!.b] : [];
         case 'stair': {
             // a folding one is where its hatch is, folded out or not

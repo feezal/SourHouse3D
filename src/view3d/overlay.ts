@@ -128,7 +128,7 @@ export function drawOverlay(shapes: readonly OverlayShape[], pr: Projector, hot:
                 const p = pr.point(s.p, e);
                 if (!p) break;
                 const {x, y} = p;
-                late.push(s.mark === 'cross' ? svg`<path class="mark open ${s.style}" d="M${n1(x - 5)} ${n1(y - 5)}l10 10m0 -10l-10 10"/>`
+                late.push(s.mark === 'ring' ? svg`<circle class="mark ring ${s.style}" cx=${n1(x)} cy=${n1(y)} r="6"/>` : s.mark === 'cross' ? svg`<path class="mark open ${s.style}" d="M${n1(x - 5)} ${n1(y - 5)}l10 10m0 -10l-10 10"/>`
                     : s.mark === 'square' ? svg`<rect class="mark ${s.style}" x=${n1(x - 4.5)} y=${n1(y - 4.5)} width="9" height="9"/>`
                         : s.mark === 'triangle' ? svg`<path class="mark ${s.style}" d="M${n1(x)} ${n1(y - 6)}l6 10h-12z"/>`
                             : svg`<circle class="mark ${s.style}" cx=${n1(x)} cy=${n1(y)} r="4.5"/>`);
@@ -242,6 +242,8 @@ function handle(s: Extract<OverlayShape, {type: 'handle'}>, p: S, pr: Projector,
             return svg`<g class=${cls} transform=${at}>${title}<circle r="9"/><path class="ink" d="M-3.6 -2.6A4.6 4.6 0 1 0 0.6 -4.5M-3.9 -5.4v3h3"/></g>`;
         case 'move':
             return svg`<g class=${cls} transform=${at}>${title}<circle r="10"/><path class="ink" d="M-6 0H6M0 -6V6M-4 -2L-6 0L-4 2M4 -2L6 0L4 2M-2 -4L0 -6L2 -4M-2 4L0 6L2 4"/></g>`;
+        case 'gate':
+            return svg`<g class="${cls} ${s.on ? 'open' : ''}" transform=${at}>${title}<circle r="12"/><path class="ink" d="M-3.4 -4A5.4 5.4 0 1 0 3.4 -4M0 -6.6V-0.6"/></g>`;
         case 'plug':
             return svg`<g class=${cls} transform=${at}>${title}<circle r="11"/><path class="ink" d="M-3.2 0h-2.3M0.8 -3.2h-2.2a1.8 1.8 0 0 0 -1.8 1.8v2.8a1.8 1.8 0 0 0 1.8 1.8h2.2zM0.8 -1.6h3.2M0.8 1.6h3.2"/></g>`;
         default:

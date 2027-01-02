@@ -11,6 +11,8 @@ import {asTheRoof, restsOnRoof, roofTrouble} from '../src/geom/on-roof.ts';
 import {Store} from '../src/model/store.ts';
 import type {Item, Pt} from '../src/model/types.ts';
 import {HouseBuilder} from '../src/build/house.ts';
+import {flowOf, neighboursOf, stillOf} from '../src/geom/flow.ts';
+import {metBy} from '../src/geom/line-way.ts';
 
 const doc = demoHome();
 const label = (i: Item) => `${i.type} at ${i.x.toFixed(2)}/${i.y.toFixed(2)}`;
@@ -162,4 +164,35 @@ test('no odd millimetres in the chains, and none where a wall only goes on in th
     }
     // the west wall is two walls, for the colour behind the television
     expect(chains(doc, doc.levels[0]!.id).some(c => c.key.startsWith('chain:w:') && Math.abs(Math.abs(c.b.y - c.a.y) - 9) < 1e-6)).toBe(true);
+});
+
+test('pipes and cables: every category has something, no line crosses a door or a window, and each hangs on something', () => {
+    const lines = Object.values(doc.lines), run = flowOf(doc).lines;
+    expect([...new Set(lines.map(l => l.medium))].sort()).toEqual(['data', 'garden', 'heat', 'power', 'water']);
+    for (const l of lines) expect(metBy(doc, l).openings, l.name ?? l.medium).toEqual([]);
+    // all but the garden runs at once
+    expect(lines.filter(l => l.medium !== 'garden' && !run.has(l.id))).toEqual([]);
+});
+
+test('the tap is shut; opened, it waters the back lawn, and with the other valves all of the garden', () => {
+    const tap = items.find(i => i.type === 'outdoor-tap')!, box = items.find(i => i.type === 'valve-box')!;
+    const garden = (d: typeof doc): number => { const f = flowOf(d); return Object.values(d.lines).filter(l => l.medium === 'garden' && f.lines.has(l.id)).length; };
+    expect(garden(doc)).toBe(0);
+    expect(stillOf(doc, 'garden')).toEqual({why: 'shut', thing: tap.id, gate: 'open'});
+    const open = structuredClone(doc);
+    open.items[tap.id]!.params = {...tap.params, open: true};
+    const some = garden(open);
+    expect(some).toBeGreaterThan(2);
+    expect(items.filter(i => i.type === 'sprinkler-popup' && flowOf(open).takes.has(i.id))).toHaveLength(2);
+    const all = structuredClone(open);
+    all.items[box.id]!.params = {...box.params, open2: true, open3: true};
+    expect(garden(all)).toBe(Object.values(doc.lines).filter(l => l.medium === 'garden').length);
+    expect(items.filter(i => i.type === 'sprinkler-popup' && flowOf(all).takes.has(i.id))).toHaveLength(3);
+});
+
+test('what hangs on a thing is what it supplies or is supplied by, not what only branches off the same pipe', () => {
+    const named = (type: string): string[] => neighboursOf(doc, items.find(i => i.type === type)!.id).filter(n => n.medium === 'water' || n.medium === 'garden').map(n => `${n.how} ${doc.items[n.thing]!.type}`).sort();
+    expect(named('outdoor-tap')).toEqual(['from valve', 'to valve-box']);
+    expect(named('heat-pump-indoor')).toEqual(['from valve']);
+    expect(named('valve').filter(x => x.startsWith('to '))).toHaveLength(4);
 });

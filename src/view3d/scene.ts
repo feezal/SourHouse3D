@@ -1,15 +1,19 @@
 // The house as three.js objects. Kept in step with the model part by part: an unchanged part is not touched.
 import {
-    Box3, DoubleSide, Euler, Group, Matrix4, Mesh, Raycaster, Vector3, type Material, type Object3D, type Ray,
+    Box3, DoubleSide, Euler, Group, Matrix4, Mesh, Raycaster, Ray, Vector3, type Material, type Object3D,
 } from 'three';
 import {hangs} from '../geom/hanging.ts';
 import type {Editor} from '../app/editor.ts';
-import {hungOn, Layers} from '../build/layers.ts';
+import {hangingOf, staysUp} from '../build/hung.ts';
+import {Layers} from '../build/layers.ts';
 import {poseOf, type PartPose} from '../build/motion.ts';
 import {isEdge, roofEdges} from '../build/roof-edges.ts';
 import {isGround, type HouseModel, type Part} from '../build/types.ts';
-import {isShown} from '../catalog/fixed.ts';
+import {inFlow, isLineShown, isShown} from '../catalog/fixed.ts';
+import {techCategory} from '../catalog/groups.ts';
 import {itemType, lightsOf} from '../catalog/index.ts';
+import type {TechCategory} from '../catalog/tech.ts';
+import {isOwn} from '../catalog/types.ts';
 import {beamOf} from '../catalog/projection.ts';
 import {cutDormer, dormerPlace, type DormerPlace} from '../geom/dormer-place.ts';
 import {dormerWindows, pointedAt, windowPart} from '../geom/dormer-windows.ts';
@@ -19,14 +23,14 @@ import type {MeshData} from '../geom/mesh.ts';
 import {openingPlace} from '../geom/openings.ts';
 import {roofCover, DORMER_WALL} from '../geom/roof.ts';
 import {roofCuts} from '../geom/roof-storeys.ts';
-import {isBelowStorey, isIndoors, levelRooms} from '../geom/rooms.ts';
+import {isIndoors, isInHouse, levelRooms} from '../geom/rooms.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
-import {area, boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
+import {boundsOf, lerp, nearestOnSegment, pointInPolygon} from '../geom/vec.ts';
 import {levelIdOf} from '../model/commands/index.ts';
 import {DEFAULTS} from '../model/doc.ts';
-import type {EntityRef, HomeDoc, Id, Level, Pt, Room, Wall} from '../model/types.ts';
+import type {EntityRef, HomeDoc, Id, Level, Pt, Wall} from '../model/types.ts';
 import type {Pane} from './daylight.ts';
-import {isDoor} from './arrive.ts';
+import {doorIn} from './arrive.ts';
 import {cornersOf} from './camera.ts';
 import type {Standing} from './contact.ts';
 import {Ground} from './ground.ts';
@@ -69,8 +73,10 @@ const FOLD_TIME = 2.2;
 const poseMatrix = (part: Part, pose: PartPose = poseOf(part), out = new Matrix4()): Matrix4 =>
     out.makeRotationFromEuler(new Euler(pose.rotationX, pose.rotationY, 0, 'YXZ')).setPosition(...pose.position);
 
-/** The building itself, without furniture and garden. */
-export const isHouse = (p: Part): boolean => !['item', 'barrier'].includes(p.ref.kind) && !isGround(p);
+/** What runs through the garden, or in the walls: it does not say how big a house is. */
+const isRunning = (p: Part): boolean => p.ref.kind === 'barrier' || p.ref.kind === 'line';
+/** The building itself, without furniture, lines and garden. */
+export const isHouse = (p: Part): boolean => !['item', 'barrier', 'line'].includes(p.ref.kind) && !isGround(p);
 
 export interface Obstacle { kind: 'item' | 'stair' | 'house'; id: Id; /** with a body's width around it */ box: Box3; /** is there no room for a body at this place? */ hit(x: number, z: number): boolean }
 /** worked out when somebody comes near, and kept with the form */
@@ -83,7 +89,7 @@ const idOf = (m: MeshData): number => {
 };
 
 /** By the light of a day a ceiling is a little lighter than the walls, a slope a little darker. */
-const isRoof = ({role, ref}: Part): boolean => role === 'roof' || role === 'roof-trim' || role === 'roof-lining' || ref.kind === 'roofWindow' || ref.kind === 'dormer';
+const isRoof = ({role, ref}: Part): boolean => role === 'roof' || role === 'roof-trim' || role === 'roof-lining' || ref.kind === 'roofWindow' || ref.kind === 'dormer' || (ref.kind === 'roof' && ref.part === 'end');
 /** Front, cheeks and windows of a dormer: the walls of the room behind them, which stay when only the roof is taken off. */
 const isDormerWall = ({role, ref}: Part): boolean => ref.kind === 'dormer' && role !== 'roof' && role !== 'roof-trim' && (role !== 'roof-lining' || ref.part === 'inside');
 /** so much of the roof is seen while one works under it */
@@ -106,8 +112,8 @@ export class HouseScene {
     #sorted = false;
     #walls = new Map<Id, WallState>();
     #model: HouseModel | null = null;
-    /** the furniture before the gesture that is going on */
-    #placed: HomeDoc['items'] = {};
+    /** the furniture and the lines before the gesture that is going on */
+    #placed: Pick<HomeDoc, 'items' | 'lines'> = {items: {}, lines: {}};
     #doc: HomeDoc | null = null;
     #roof = {now: 1, goal: 1};
     /** the roof is switched off: what is left of the dormers stands at its storey, like the walls there */
@@ -122,11 +128,13 @@ export class HouseScene {
     #veils = new Map<Material, Material>();
     #editor: Editor;
     #materials: MaterialLibrary;
-    #lampsOn: (ref: EntityRef) => {color: string; power: number} | null = () => null;
+    #lampsOn: (ref: EntityRef, thick?: boolean) => {color: string; power: number} | null = () => null;
     #raycaster = new Raycaster();
     #within = false;
-    /** the pieces that are switched off with the furniture: not seen, and nobody bumps into them */
+    /** the pieces and lines that are switched off: not seen, and nobody bumps into them */
     #gone: ReadonlySet<Id> = new Set();
+    /** the pieces that stand out in a flow view */
+    #flowing: ReadonlySet<Id> = new Set();
     /** the house as it is, for a picture: every storey, the roof on, no wall out of the way */
     whole = false;
     #geometries = new Geometries();
@@ -140,9 +148,11 @@ export class HouseScene {
         this.#editor = editor;
         this.#materials = materials;
         this.#raycaster.layers.enableAll();
+        // the lights are not in here: whoever looks for them passes it by (picture.ts)
+        this.root.name = 'house';
     }
 
-    set lamps(fn: (ref: EntityRef) => {color: string; power: number} | null) {
+    set lamps(fn: (ref: EntityRef, thick?: boolean) => {color: string; power: number} | null) {
         this.#lampsOn = fn;
     }
 
@@ -227,9 +237,9 @@ export class HouseScene {
     }
 
     #look(part: Part): Look {
-        const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') || part.gleam ? this.#lampsOn(part.ref) : null;
+        const glow = part.glow || (part.role === 'glass' && part.ref.kind !== 'item') || part.gleam ? this.#lampsOn(part.ref, !!part.blocks) : null;
         const tone = TONE[part.role];
-        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow && part.gleam ? {gleam: {...part.gleam, ...glow}} : {}), ...(glow && (part.glow || part.role === 'glass') ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {})};
+        return {...(tone ? {tone} : {}), ...(part.role === 'glass' ? {glass: true} : {}), ...(part.blocks ? {blocks: part.blocks} : {}), ...(part.doubleSided ? {doubleSided: true} : {}), ...(glow && part.gleam ? {gleam: {...part.gleam, ...glow}} : {}), ...(glow && (part.glow || part.role === 'glass') ? {glow, ...(part.bulbs ? {bulbs: part.bulbs} : {})} : {}), ...(part.picture ? {picture: part.picture} : {}), ...(part.screen ? {screen: true} : {})};
     }
     #add(part: Part): void {
         const mesh = new Mesh(this.#geometries.take(part.mesh), this.#materials.get(part.finish, this.#look(part)));
@@ -244,9 +254,15 @@ export class HouseScene {
         const old = e.part;
         e.part = part;
         // folded out or up with a click: it is seen how it gets there
-        if (part.motion?.type === 'fold' && old.state !== part.state) {
-            e.ajar ??= old.state ?? 0;
-            this.#folding.add(e);
+        if (part.motion?.type === 'fold' && old.motion?.type === 'fold') {
+            if (old.state !== part.state) {
+                e.ajar ??= old.state ?? 0;
+                this.#folding.add(e);
+            }
+        } else if (part.motion?.type !== old.motion?.type) {
+            // under the same key it is another thing now: how far the old one was on its way says nothing about it
+            delete e.ajar;
+            this.#folding.delete(e);
         }
         if (old.mesh !== part.mesh || old.state !== part.state) this.#reshape(e, poseOf(part).mesh);
         this.#dress(e);
@@ -302,12 +318,18 @@ export class HouseScene {
     /** A lamp must not stand in its own light; a tree with candles only while they burn. */
     #inOwnLight({ref}: Part): boolean {
         const item = ref.kind === 'item' ? this.#editor.store.doc.items[ref.id] : undefined, type = itemType(item?.type ?? '');
-        return !!item && lightsOf(type, item, item.params).length > 0 && (!type!.lamp || this.#lampsOn(ref) !== null);
+        // a screen is no shade: its light comes from its front
+        return !!item && !type!.display && lightsOf(type, item, item.params).length > 0 && (!type!.lamp || this.#lampsOn(ref) !== null);
     }
     /** Place it; a leaf or shutter as far open as it is. */
     #pose(e: Entry): void {
         const {part, mesh} = e;
-        if (!part.node) return;
+        if (!part.node) {
+            // a leaf that slid and is fixed now keeps its key, but its form lies in the coordinates of the house: the old place must not be added to it
+            mesh.matrix.identity();
+            mesh.matrixWorldNeedsUpdate = true;
+            return;
+        }
         const pose = poseOf(part, e.ajar ?? part.state);
         poseMatrix(part, pose, mesh.matrix);
         if (part.node.mirrored) mesh.matrix.multiply(new Matrix4().makeScale(-1, 1, 1));
@@ -428,7 +450,7 @@ export class HouseScene {
             return place && ((this.#loose(part) && part.levelId !== place.levelId ? null : place.wallId) ?? id);
         }
         // what hangs on a wall goes with it
-        return kind === 'item' ? hungOn(doc, doc.items[id]) : null;
+        return kind === 'item' ? hangingOf(doc, id)?.wall ?? null : null;
     }
     #dropCap(w: WallState): void {
         w.cap?.removeFromParent();
@@ -480,7 +502,8 @@ export class HouseScene {
         for (const w of this.#walls.values()) {
             let goal = Infinity;
             const lift = this.#levels.get(w.level.id)?.lift ?? 0;
-            const shown = inside && (s.levels === 'exploded' || w.level.id === this.#editor.store.levelId) && !this.#covered(w);
+            // a tool lays something on it: it neither sinks nor is cut
+            const stays = w.wall.id === this.#editor.wallInHand, shown = inside && !stays && (s.levels === 'exploded' || w.level.id === this.#editor.store.levelId) && !this.#covered(w);
             if (shown) {
                 const gives = s.wallView === 'auto' || s.wallView === 'half';
                 if (gives) w.away = this.#inTheWay(doc, w, camera, lift);
@@ -514,10 +537,7 @@ export class HouseScene {
         if (this.#rooms.doc !== doc) this.#rooms = {doc, of: new Map()};
         let of = this.#rooms.of.get(levelId);
         if (!of) {
-            // walls that do not quite meet, as they come out of an import, make no outline; under the house above a room is indoors all the same
-            const here = doc.levels.find(l => l.id === levelId), above = doc.levels.filter(l => here && !l.hidden && l.elevation > here.elevation + 1).map(l => ({outlines: levelRooms(doc, l.id).exteriors}));
-            const within = (r: Room): boolean => isIndoors(doc, r) || isBelowStorey(r, above, 0.5 * area(r.polygon));
-            of = Object.values(doc.rooms).filter(r => r.levelId === levelId && (r.auto || (!r.hidden && r.polygon.length >= 3)) && within(r)).map(r => r.polygon);
+            of = Object.values(doc.rooms).filter(r => r.levelId === levelId && (r.auto || (!r.hidden && r.polygon.length >= 3)) && isInHouse(doc, r)).map(r => r.polygon);
             this.#rooms.of.set(levelId, of);
         }
         return of;
@@ -543,7 +563,9 @@ export class HouseScene {
             if (this.#gone.has(i.id)) continue;
             const type = itemType(i.type), z0 = (doc.levels.find(l => l.id === i.levelId)?.elevation ?? floor) + i.elevation;
             // a tree reaches past the storey it stands on; what hangs on a wall goes with it
-            if ((i.levelId !== level.id && (z0 > floor || z0 + i.h < floor + 0.3)) || i.hidden || (type?.mount === 'wall' && i.elevation > 0.9) || i.h < 0.06) continue;
+            if ((i.levelId !== level.id && (z0 > floor || z0 + i.h < floor + 0.3)) || i.hidden || i.h < 0.06) continue;
+            const hung = hangingOf(doc, i.id);
+            if (i.elevation > 0.9 && (hung ? !staysUp(doc, hung, this.#editor.linesAway) : type?.mount === 'wall')) continue;
             const here = i.levelId === level.id && type?.mount !== 'ceiling' && pointInPolygon(i, place.polygon) && !without.some(r => pointInPolygon(i, r));
             // under a crown and under a sunshade one sees through
             const from = /^tree-/.test(i.type) ? 0.25 : /^parasol/.test(i.type) ? 0.75 : /^(pergola|carport)/.test(i.type) ? 0.9 : 0, k = /^tree-/.test(i.type) ? 0.75 : 1;
@@ -623,11 +645,14 @@ export class HouseScene {
         });
         // a hint of the roof stays over the storey under it
         this.#roof.goal = walk ? 1 : sheer ? SHEER : !s.showRoof ? 0 : !this.#open && this.#insideWork() ? HINT : 1;
+        // a terrace does not float: as long as it is seen, the flat roof under it is its slab
+        const slabs = new Set(apart ? [] : Object.values(doc.rooms).flatMap(r => (r.terrace?.roofId && !r.hidden && this.#levels.get(r.levelId)?.group.visible ? [r.terrace.roofId] : [])));
         for (const x of this.#entries.values()) {
             const {role, ref} = x.part;
             let on = true;
             if (isDormerWall(x.part) || ref.kind === 'stair') this.#hang(x);
             if (isDormerWall(x.part) && this.#roof.goal !== HINT) this.#veil(x, 1);
+            else if (slabs.has(ref.id) && ref.kind === 'roof' && ref.part !== 'end' && !sheer) this.#veil(x, 1);
             else if (sheer && isRoof(x.part)) {
                 // the tiles are a tint; boards, gutters and what lies on the roof would only be in the way. A roof window keeps its frame.
                 const window = ref.kind === 'roofWindow' && role !== 'roof-lining', tint = role === 'roof' && ref.part !== 'ridge' && ref.kind !== 'item';
@@ -643,12 +668,12 @@ export class HouseScene {
                 this.#veil(x, s.showRoof && (ref.kind === 'roofWindow' || ref.kind === 'dormer') ? 1 : this.#roof.now);
             }
             else if (role === 'ceiling') on = s.showCeilings || walk;
+            else if (ref.kind === 'line') on = this.there(ref.id);
             else if (ref.kind === 'item') {
                 on = this.whole || !this.#gone.has(ref.id);
                 const w = x.wallId ? this.#walls.get(x.wallId) : undefined;
                 // with less than half of it before the wall that is left it would hang in the air
-                const {elevation = 0, h = 0} = doc.items[ref.id] ?? {};
-                if (on && w && w.now < Math.min(w.top - 0.02, w.level.elevation + elevation + Math.max(0.1, h / 2))) on = held.has(ref.id);
+                if (on && w && !this.#stands(doc, ref.id, w, held)) on = held.has(ref.id);
             }
             if (on && x.home !== x.part.levelId && !this.#levels.get(this.#sorted ? x.home : x.part.levelId)?.group.visible) on = false;
             if (x.mesh.visible !== on) {
@@ -658,25 +683,58 @@ export class HouseScene {
         }
     }
 
+    /** The category that stands out; a picture of the house as it is has none. */
+    get flow(): TechCategory | null {
+        const {flow} = this.#editor.settings;
+        return this.whole || flow === 'off' ? null : flow;
+    }
+    /** Is enough of the wall left for a piece that hangs on it, or on something that does? */
+    #stands(doc: HomeDoc, id: Id, w: WallState, held: ReadonlySet<Id>): boolean {
+        if (w.now >= w.top - 0.02) return true;
+        const hung = hangingOf(doc, id), {elevation = 0, h = 0} = doc.items[hung?.chain.at(-1) ?? id] ?? {};
+        // with less than half of it before the wall that is left it would hang in the air, and with it what it carries
+        return w.now >= w.level.elevation + elevation + Math.max(0.1, h / 2) || (!!hung && (staysUp(doc, hung, this.#editor.linesAway) || hung.chain.some(x => held.has(x) || this.#joined(doc.items[x]?.type ?? ''))));
+    }
+    /** Is a building service there together with its pipes and cables? Those stay when their wall gives way, and would end in nothing. */
+    #joined(type: string): boolean {
+        const category = techCategory(type);
+        return !!category && !this.#editor.linesAway.includes(category);
+    }
+    /** Does a piece stand out in the flow view? */
+    flows(id: Id): boolean {
+        return this.#flowing.has(id);
+    }
+    /** The visible meshes of the pieces that stand out. */
+    flowing(): Mesh[] {
+        return this.#flowing.size ? [...this.#entries.values()].filter(e => this.#flowing.has(e.part.ref.id) && e.mesh.visible && e.mesh.parent?.visible).map(e => e.mesh) : [];
+    }
+    /** The first of them along the ray: they are seen through everything, so they are taken through everything. */
+    pickFlowing(ray: Ray): Hit | null {
+        return this.#flowing.size ? this.pick(ray, 1000, p => this.#flowing.has(p.ref.id)) : null;
+    }
     #switch(doc: HomeDoc, held: ReadonlySet<Id>): void {
-        const gone = new Set(this.#editor.settings.showFurniture ? [] : Object.values(doc.items).filter(i => !isShown(i, false, held)).map(i => i.id));
+        const {flow} = this;
+        if (flow || this.#flowing.size) this.#flowing = flow ? inFlow(doc, flow) : new Set();
+        const furniture = this.#editor.settings.showFurniture, {techAway: away, linesAway} = this.#editor, gone = new Set<Id>();
+        if (!furniture || away.length) for (const i of Object.values(doc.items)) if (!isShown(i, furniture, held, away)) gone.add(i.id);
+        if (linesAway.length) for (const l of Object.values(doc.lines)) if (!isLineShown(l, linesAway, held)) gone.add(l.id);
         if (gone.size === this.#gone.size && [...gone].every(id => this.#gone.has(id))) return;
         this.#gone = gone;
         // what stands in the way is another matter now
         this.#room = {model: null, lists: new Map()};
         this.relight();
     }
-    /** Is a piece there, as far as the switch for the furniture goes? */
+    /** Is a piece there, as far as the switches go? */
     there(id: Id): boolean {
         return this.whole || !this.#gone.has(id);
     }
 
     /** What one works on is seen whatever its wall does: what is selected, the piece in the hand, the screen a projector looks at. */
     #held(): ReadonlySet<Id> {
-        const {store} = this.#editor, items = store.doc.items;
-        if (!store.busy) this.#placed = items;
-        const ids = new Set(store.selection.filter(r => r.kind === 'item').map(r => r.id));
-        if (this.#placed !== items) for (const id in items) if (!(id in this.#placed)) ids.add(id);
+        const {store} = this.#editor, {items, lines} = store.doc;
+        if (!store.busy) this.#placed = {items, lines};
+        const ids = new Set(store.selection.filter(r => r.kind === 'item' || r.kind === 'line').map(r => r.id)), was = this.#placed;
+        for (const [now, before] of [[items, was.items], [lines, was.lines]] as const) if (now !== before) for (const id in now) if (!(id in before)) ids.add(id);
         for (const id of [...ids]) {
             const screen = items[id] && beamOf(store.doc, items[id])?.screen;
             if (screen) ids.add(screen.id);
@@ -764,14 +822,14 @@ export class HouseScene {
 
     /** Doors open for whoever walks up to them and close behind; `feet` null: everything as it was. True while one moves. */
     openDoors(feet: Vector3 | null, going: Vector3, dt: number, still: boolean): boolean {
-        const doc = this.#editor.store.doc, near = new Map<Id, boolean>();
-        const isNear = (id: Id): boolean => {
+        const doc = this.#editor.store.doc, near = new Map<string, boolean>();
+        const isNear = (id: string, part: Part): boolean => {
             let n = near.get(id);
             if (n === undefined) {
-                const o = doc.openings[id], w = o && doc.walls[o.wallId], base = doc.levels.find(l => l.id === w?.levelId)?.elevation ?? 0;
+                const door = doorIn(doc, part);
                 n = false;
-                if (feet && w && isDoor(o) && Math.abs(feet.y - base) < 1) {
-                    const {p} = openingPlace(o, w);
+                if (feet && door && Math.abs(feet.y - door.floor) < 1) {
+                    const {opening: o} = door, {p} = openingPlace(o, door.wall);
                     const x = p.x - feet.x, z = p.y - feet.z, d = Math.hypot(x, z);
                     // who only stands there and looks around keeps the door shut; who is in it, or on the way back, does not get it in the face
                     n = d < 0.9 + o.width / 2 && (this.#ajar.has(id) || x * going.x + z * going.z > 0.3 * d);
@@ -787,8 +845,8 @@ export class HouseScene {
         let busy = false;
         for (const e of this.#entries.values()) {
             const {part} = e;
-            if (part.ref.kind !== 'opening' || !part.node || !part.motion || part.motion.type === 'roll' || part.motion.type === 'gather') continue;
-            const own = part.state ?? 0, goal = isNear(part.ref.id) ? Math.max(own, 0.92) : own, now = e.ajar ?? own;
+            if ((part.ref.kind !== 'opening' && part.ref.kind !== 'dormer') || !part.node || !part.motion || part.motion.type === 'roll' || part.motion.type === 'gather') continue;
+            const own = part.state ?? 0, goal = isNear(part.ref.kind === 'dormer' ? pointedAt(part.ref).id : part.ref.id, part) ? Math.max(own, 0.92) : own, now = e.ajar ?? own;
             if (now === goal) {
                 if (goal === own) delete e.ajar;
                 continue;
@@ -857,6 +915,41 @@ export class HouseScene {
     }
     mirrors(): Mesh[] {
         return [...this.#entries.values()].filter(e => e.part.finish.material === 'mirror' && e.cutAt === Infinity && e.mesh.visible && e.mesh.parent?.visible).map(e => e.mesh);
+    }
+    /** The screens with a moving picture that are there to be seen. */
+    screens(): {mesh: Mesh; asset: Id}[] {
+        return [...this.#entries.values()].flatMap(({part, mesh}) => (part.screen && isOwn(part.picture) && part.picture.moves && mesh.visible && mesh.parent?.visible ? [{mesh, asset: part.picture.id}] : []));
+    }
+    /**
+     * What is between the eye and a screen (four corners, from the lower left one round): nothing, something one looks through, or so much that nothing of it is
+     * seen. A few places on it stand for the whole.
+     */
+    between(eye: Vector3, corners: readonly Vector3[]): 'clear' | 'veiled' | 'hidden' {
+        const [a, b, , d] = corners as [Vector3, Vector3, Vector3, Vector3], right = b.clone().sub(a), up = d.clone().sub(a), dir = new Vector3();
+        let seen = 0, veils = 0;
+        for (const u of [0.04, 0.5, 0.96]) for (const v of [0.04, 0.5, 0.96]) {
+            const at = a.clone().addScaledVector(right, u).addScaledVector(up, v), far = at.distanceTo(eye) - 0.01;
+            dir.copy(at).sub(eye).normalize();
+            let free = true, veil = false;
+            for (const h of this.#along(new Ray(eye, dir), far)) {
+                const m = h.material;
+                if (!m.transparent) free = false;
+                else if (m.opacity > 0.01) veil = true;
+                if (!free) break;
+            }
+            if (free) seen++;
+            if (free && veil) veils++;
+        }
+        return !seen ? 'hidden' : veils ? 'veiled' : 'clear';
+    }
+    /** Whatever is drawn along a ray, also what the pointer goes through. */
+    *#along(ray: Ray, far: number): Generator<{material: Material}, undefined> {
+        this.#raycaster.ray.copy(ray);
+        this.#raycaster.near = 0.01;
+        this.#raycaster.far = far;
+        const list = this.#seats().filter(s => s.group.visible).flatMap(s => s.group.children.filter(c => c.visible && c instanceof Mesh && (c.userData.entry || c.userData.wallId)));
+        for (const h of this.#raycaster.intersectObjects(list, false)) yield {material: (h.object as Mesh).material as Material};
+        return undefined;
     }
     shows(levelId: Id): boolean {
         return this.#levels.get(levelId)?.group.visible ?? false;
@@ -934,7 +1027,7 @@ export class HouseScene {
             if (!item && !['stair', 'wall', 'glass', 'frame', 'railing', 'barrier', 'roof-lining'].includes(role)) continue;
             // its sides are closed anyway (Walker), and its posts stand beside the way onto it
             if (role === 'railing' && ref.kind === 'stair' && ref.part !== 'guard') continue;
-            if (e.part.node && ref.kind === 'opening' && isDoor(doc.openings[ref.id])) continue;
+            if (e.part.node && doorIn(doc, e.part)) continue;
             // one brushes it aside, and it hangs before the way to the terrace
             if (item && doc.items[ref.id]?.type === 'curtain') continue;
             // one steps over the cable of a wall box
@@ -1001,7 +1094,7 @@ export class HouseScene {
         else {
             for (const e of this.#entries.values()) {
                 if (!e.mesh.visible || !e.mesh.parent?.visible || (levelId && e.part.levelId !== levelId)) continue;
-                if (isGround(e.part) || e.part.ref.kind === 'barrier' || (only && !only(e.part))) continue;
+                if (isGround(e.part) || isRunning(e.part) || (only && !only(e.part))) continue;
                 add(e.mesh);
             }
         }
@@ -1022,7 +1115,7 @@ export class HouseScene {
             const {role, ref, mesh} = e.part;
             // a roof on its way in belongs to the picture already, one on its way out no longer
             const seen = isRoof(e.part) && !isDormerWall(e.part) ? this.#roof.goal > 0.02 : e.mesh.visible;
-            if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (isGround(e.part) || ref.kind === 'barrier' || (built && ref.kind === 'item')))) continue;
+            if (!seen || !e.mesh.parent?.visible || role === 'ceiling' || (!plot && (isGround(e.part) || isRunning(e.part) || (built && ref.kind === 'item')))) continue;
             const p = e.shape.positions, still = lifts.get(e.mesh.parent) ?? 0, from = out.length;
             if (p.length < 1200 && ref.kind !== 'item') {
                 for (let i = 0; i < p.length; i += 3) out.push(new Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(e.mesh.matrixWorld));

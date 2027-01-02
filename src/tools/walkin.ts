@@ -6,6 +6,7 @@ import type {OverlayShape, PlanPointer, Tool} from './types.ts';
 
 export class WalkInTool implements Tool {
     readonly id = 'walkin';
+    readonly looks = true;
     readonly cursor = 'copy';
     #editor: Editor | null = null;
     #p: Pt | null = null;

@@ -3,6 +3,7 @@
 import type {V3} from '../../geom/mesh.ts';
 import type {Finish} from '../../model/types.ts';
 import {Model, Plan, ellipsePath, painted, plain, plastic, rectOutline, rectPath} from '../kit/index.ts';
+import {port} from '../kit/services.ts';
 import type {Charger, ItemSize, ItemType, ParamSpec, Params, SlotSpec, Text} from '../types.ts';
 
 export const CABLE_R = 0.0105;
@@ -133,6 +134,8 @@ function entry(post: boolean, own: Pick<ItemType, 'id' | 'name' | 'size' | 'min'
             if (post) plan.soft(rectPath(0, 0, Math.min(s.w, 0.26), s.d, 0.02));
             return plan.body(rectPath(0, c.back + c.deep / 2, s.w, c.deep, 0.02)).line(...xs.map(x => ellipsePath(x, Math.min(s.d / 2 - 0.035, c.back + c.deep + 0.01), 0.035))).paths;
         },
+        // a box on the wall is fed from above, one on a post out of the ground
+        tech: {role: 'sink', media: ['power'], equipment: 'wallbox', ports: (s, p) => { const {case_: c} = layout(s, p, post); return [port('feed', 'power', post ? [0, 0, -s.d / 2 + s.d * 0.17] : [0, c.y + c.h, c.back + c.deep * 0.5], 'Zuleitung', 'Feed')]; }},
         ...own,
     };
 }

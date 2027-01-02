@@ -1,7 +1,7 @@
 // Mirrors that show the room: the nearest ones get a real reflection, all others go on shining like metal.
 import {BufferAttribute, BufferGeometry, Group, Matrix4, Vector3, type Mesh} from 'three';
 import {Reflector} from 'three/examples/jsm/objects/Reflector.js';
-import {WEAK} from './weak.ts';
+import {WEAK} from '../app/weak.ts';
 
 const COUNT = {low: 0, medium: 1, high: 2}, REACH = 9;
 /** A phone's reflection has the shape of its picture and no more pixels than this: a square of 2048 is 200 MB with its samples, more than the whole house. */

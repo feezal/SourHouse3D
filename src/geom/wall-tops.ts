@@ -4,7 +4,7 @@ import {dormerPlaces} from './dormer-windows.ts';
 import {hangs} from './hanging.ts';
 import {overRoof} from './roofline.ts';
 import {floorsOver, levelRooms, type Stretch} from './rooms.ts';
-import {DORMER_WALL, coverUnderFronts, planeAt, roofBodies, roofCover, type RoofCover, type UnderFront} from './roof.ts';
+import {DORMER_WALL, UNDER_FLOOR, coverUnderFronts, planeAt, roofBodies, roofCover, type RoofCover, type UnderFront} from './roof.ts';
 import {levelGraph, pointAlong, wallAxis} from './walls.ts';
 import {add, dist, dot, leftOf, lerp, mul, norm, pointInPolygon, r4, sub} from './vec.ts';
 
@@ -71,14 +71,14 @@ export interface Ledge {
  */
 export function wallCover(doc: HomeDoc, wall: Wall): {cover: RoofCover; ledges: Ledge[]} {
     const level = doc.levels.find(l => l.id === wall.levelId)!, ledges: Ledge[] = [], fronts: UnderFront[] = [], dir = norm(sub(wall.b, wall.a));
-    if (!wall.sagitta) for (const {dormer, frame: fr, level: own} of roofBodies(doc)) {
+    if (!wall.sagitta) for (const {dormer, frame: fr, level: own, step} of roofBodies(doc)) {
         if (!dormer || !fr || own.elevation > level.elevation + 1e-6 || Math.abs(dot(dir, fr.d)) < 0.98) continue;
         const along = [wall.a, wall.b].map(p => dot(sub(p, fr.f0), fr.d)), deep = [wall.a, wall.b].map(p => dot(sub(p, fr.f0), fr.n));
         const u0 = Math.max(DORMER_WALL, Math.min(...along)), u1 = Math.min(dormer.width - DORMER_WALL, Math.max(...along));
         const outer = Math.min(...deep) - wall.thickness / 2, inner = Math.max(...deep) + wall.thickness / 2;
         if (u1 - u0 < 0.01 || outer > DORMER_WALL - 1e-3 || inner < DORMER_WALL + 1e-3) continue;
         const at = (u: number, x: number): Pt => add(fr.f0, add(mul(fr.d, u), mul(fr.n, x)));
-        const slope = planeAt(fr.plane, at(0, inner)), sill = Math.min(...dormerPlaces(doc, dormer.id).map(w => w.hole?.z0 ?? Infinity)), z = r4(Math.min(slope, sill));
+        const slope = planeAt(fr.plane, at(0, inner)), sill = step ? step.floor - UNDER_FLOOR : Math.min(...dormerPlaces(doc, dormer.id).map(w => w.hole?.z0 ?? Infinity)), z = r4(Math.min(slope, sill));
         fronts.push({dormerId: dormer.id, z});
         ledges.push({
             z, side: dot(leftOf(dir), fr.n) > 0 ? 'left' : 'right',

@@ -5,16 +5,18 @@ import {levelOf} from '../model/doc.ts';
 import type {Item} from '../model/types.ts';
 import {addLevel, removeLevel} from '../model/commands/index.ts';
 import {language, setLanguage, t} from '../i18n/index.ts';
+import {hiddenLines} from '../catalog/tech.ts';
 import {planSvg} from '../plan2d/export.ts';
 import {registerObjectActions} from './object-actions.ts';
 import {replaceable, startReplacing} from './replacing.ts';
 import {placeLike} from './start.ts';
-import {PHONE, getPrefs, insistInspector, setPrefs} from './base.ts';
+import {techActions} from './tech-view.ts';
+import {PHONE, getPrefs, insistInspector, onHandheld, setPrefs} from './base.ts';
 import type {PanelId} from './dock.ts';
 
 const SETTINGS_KEY = 'sh.settings';
 /** How one house is looked at, as opposed to how this person likes to work. */
-const SCENE = ['time', 'day', 'wallView', 'showCeilings', 'showFurniture', 'showFloors', 'locked'] as const;
+const SCENE = ['time', 'day', 'wallView', 'showCeilings', 'showFurniture', 'hiddenTech', 'shownLines', 'showFloors'] as const;
 
 function applyTheme(theme: Settings['theme']): void {
     const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -90,6 +92,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         if ([d.walls, d.items, d.roofs, d.zones].every(x => Object.keys(x).length === 0)) for (const k of SCENE) delete kept[k];
         editor.restore(kept);
     } catch { /* nothing stored */ }
+    onHandheld(small => editor.followDevice(small));
     applyTheme(editor.settings.theme);
     document.documentElement.lang = language();
     editor.subscribe(e => {
@@ -145,7 +148,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
             startReplacing(editor, !there);
         }},
         {id: 'edit.another', label: 'edit.another', words: 'edit.another.words', icon: 'plus', group: 'object', enabled: () => another(editor) !== undefined, run: () => { const i = another(editor); if (i) placeLike(editor, i); }},
-        {id: 'level.rename', label: 'level.rename', icon: 'edit', group: 'level', run: () => host.rename('level')},
+        {id: 'level.rename', label: 'level.rename', icon: 'edit', group: 'level', changes: true, run: () => host.rename('level')},
         {id: 'view.mouse3d', label: 'mouse3d.name', words: 'mouse3d.words', icon: 'mouse3d', group: 'view', enabled: () => mouse3dSettings(getPrefs().mouse3d).seen, checked: () => mouse3dSettings(getPrefs().mouse3d).on, run: () => {
             const now = mouse3dSettings(getPrefs().mouse3d);
             setPrefs({mouse3d: {...now, on: !now.on}});
@@ -154,14 +157,15 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         {id: 'help.shortcuts', label: 'ui.shortcuts', group: 'help', shortcut: '?|F1', run: () => host.openShortcuts()},
         {id: 'view.language.de', label: 'Deutsch', group: 'view', checked: () => language() === 'de', run: () => setLanguage('de')},
         {id: 'view.language.en', label: 'English', group: 'view', checked: () => language() === 'en', run: () => setLanguage('en')},
+        ...techActions(editor),
     ];
     registerObjectActions(editor);
     // undo and redo belong to the model's actions; until those are there the keys must still work
     if (!editor.actions.has('edit.undo')) {
-        list.push({id: 'edit.undo', label: 'ui.undo', group: 'edit', shortcut: 'Ctrl+Z', enabled: () => editor.store.canUndo, run: () => editor.store.undo()});
+        list.push({id: 'edit.undo', label: 'ui.undo', group: 'edit', changes: false, shortcut: 'Ctrl+Z', enabled: () => editor.store.canUndo, run: () => editor.store.undo()});
     }
     if (!editor.actions.has('edit.redo')) {
-        list.push({id: 'edit.redo', label: 'ui.redo', group: 'edit', shortcut: 'Ctrl+Shift+Z|Ctrl+Y', enabled: () => editor.store.canRedo, run: () => editor.store.redo()});
+        list.push({id: 'edit.redo', label: 'ui.redo', group: 'edit', changes: false, shortcut: 'Ctrl+Shift+Z|Ctrl+Y', enabled: () => editor.store.canRedo, run: () => editor.store.redo()});
     }
     const download = (blob: Blob, ext: string): void => {
         const a = document.createElement('a');
@@ -171,7 +175,7 @@ export function registerUiActions(editor: Editor, host: ShellHost): void {
         setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     };
     const svg = (): string => planSvg(editor.store.doc, editor.store.levelId, {
-        furniture: s().showFurniture, roof: s().showRoof !== false, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden,
+        furniture: s().showFurniture, hiddenTech: s().hiddenTech, hiddenLines: hiddenLines(s()), roof: s().showRoof !== false, dimensions: s().showDimensions, floors: s().showFloors, garden: s().exportGarden,
     });
     list.push(
         {id: 'file.export.svg', label: 'ui.file.export.svg', group: 'file', run: () => download(new Blob([svg()], {type: 'image/svg+xml'}), 'svg')},

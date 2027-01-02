@@ -1,8 +1,10 @@
+import {execFileSync} from 'node:child_process';
+import {join} from 'node:path';
 import {expect, test} from 'vitest';
 import {strToU8, zipSync} from 'fflate';
 import {contentId} from '../src/io/content-id.ts';
 import {packProject, unpackProject} from '../src/io/project-file.ts';
-import {readHome} from '../src/io/validate.ts';
+import {readHome, readSteps} from '../src/io/validate.ts';
 import {surplusVersions} from '../src/io/versions.ts';
 import {addHouseBlock} from '../src/model/commands/index.ts';
 import {emptyHome} from '../src/model/doc.ts';
@@ -95,4 +97,44 @@ test('notes on the house come through a file; what is none is left out, and an o
     expect(r.doc.notes).toEqual([{id: 'n1', text: 'Bad 2,40 m'}, {id: 'n4', text: 'y'.repeat(240)}]);
     expect(readHome({...house(), notes: {length: 3}}).doc).not.toHaveProperty('notes');
     expect(readHome(house()).doc).not.toHaveProperty('notes');
+});
+
+test('a house from before there were lines opens as it was, its undo steps too', () => {
+    const d = JSON.parse(JSON.stringify(house())), {lines, ...old} = d;
+    expect(lines).toEqual({});
+    const r = readHome(old);
+    expect(r.problems).toEqual([]);
+    expect(r.doc).toEqual({...old, lines: {}});
+    const [step] = readSteps([{label: 'Wand', doc: old}], r.doc);
+    expect(step!.doc).toEqual({...old, lines: {}});
+    // what it has in common with the next one stays the same object
+    expect(step!.doc.walls).toBe(old.walls);
+});
+
+test('lines go through a file unchanged, also of a sort that only a newer version knows', () => {
+    const d = house(), levelId = d.levels[0]!.id, points = [{x: 0, y: 0, z: -0.3}, {x: 2, y: 0, z: 1}];
+    d.items['i'] = {id: 'i', levelId, type: 'radiator', x: 0, y: 0, elevation: 0, rotation: 0, w: 1, d: 0.1, h: 0.6};
+    d.lines['a'] = {id: 'a', levelId, medium: 'heat', kind: 'pipe', points, diameter: 0.018, from: {item: 'i', port: 'x'}, to: {item: 'i'}, color: '#aabbcc', role: 'flow'};
+    d.lines['b'] = {id: 'b', levelId, medium: 'steam', kind: 'channel', points, diameter: 0, bar: 3} as never;
+    const p = unpackProject(packProject(d, new Map()));
+    expect(p.problems).toEqual([]);
+    expect(p.doc).toEqual(JSON.parse(JSON.stringify(d)));
+});
+
+test('of a broken line only what is broken goes', () => {
+    const d = JSON.parse(JSON.stringify(house())), levelId = d.levels[0].id, points = [{x: 0, y: 0, z: 0}, {x: 2, y: 0, z: 1}], line = {levelId, medium: 'water', kind: 'pipe', points, diameter: 0.018};
+    d.lines = {
+        ok: line, flat: {...line, points: [{x: 0, y: 0}, {x: 2, y: 0}]}, one: {...line, points: points.slice(1)}, lost: {...line, levelId: 'nowhere'},
+        loose: {...line, from: {item: 'gone'}, to: 'there', color: 'red', spacing: 0},
+    };
+    const r = readHome(d);
+    expect(Object.keys(r.doc.lines)).toEqual(['ok', 'loose']);
+    expect(r.doc.lines['loose']).toEqual({...line, id: 'loose'});
+});
+
+test('the server reads a house with lines as the program does', async () => {
+    execFileSync(process.execPath, [join(import.meta.dirname, '../scripts/server-bundle.mjs')]);
+    const path = '../server/house.mjs', server = await import(/* @vite-ignore */ path) as {readHome: typeof readHome}, d = house();
+    d.lines['a'] = {id: 'a', levelId: d.levels[0]!.id, medium: 'water', kind: 'pipe', points: [{x: 0, y: 0, z: 0}, {x: 2, y: 0, z: 1}], diameter: 0.018};
+    expect(server.readHome(d)).toEqual(readHome(d));
 });

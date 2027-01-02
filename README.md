@@ -15,6 +15,8 @@ plan to scale, quick enough to have a house standing in a minute.
 If you like, an assistant builds with you, from words, photos of a room or a house, or a scanned plan. It is Claude, used with an Anthropic API key of your own, and it is off
 until you enter one. Or let [an AI program you already have](docs/mcp.md) work on the open house: Claude, ChatGPT, or a model on your own machine. And if your home is a smart one, the finished house can go to [feezal](https://github.com/feezal/feezal), where its lamps, blinds and doors come to life.
 
+What runs in the walls has its place too: [pipes, cables and the watering of the garden](docs/installations.md), out of sight until you ask for them.
+
 No account, no cloud: without an AI nothing leaves your computer. [What the assistant sends](#privacy)
 
 **This is a beta.** The file format may still change; keep an exported copy of anything you care about. [What is new](CHANGELOG.md)

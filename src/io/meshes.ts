@@ -3,6 +3,10 @@ import {MeshBuilder, type MeshData, type V3} from '../geom/mesh.ts';
 import {poseOf} from '../build/motion.ts';
 import type {Part} from '../build/types.ts';
 
+/** What the files for others need of a number: whole millimetres, and no minus before a zero. */
+export const mm = (v: number): number => Math.round(v * 1000) / 1000 + 0;
+export const mm3 = (p: V3): V3 => [mm(p[0]), mm(p[1]), mm(p[2])];
+
 /** How a point of the part's own mesh gets into the world. */
 export function placed(part: Part, state = part.state ?? 0): {mesh: MeshData; point(p: V3): V3; turn(n: V3): V3; flip: boolean} {
     const {position: o, rotationY, rotationX, mesh} = poseOf(part, state);

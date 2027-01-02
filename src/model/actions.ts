@@ -6,13 +6,15 @@ import {COLLECTION, levelOf} from './doc.ts';
 import {
     ALIGN_EDGES, addLevel, align, besideStep, centreOf, copyEntities, distribute, duplicate, isOff, levelIdOf, mirror, pasteEntities, piecesOf, remove, removeLevel, setOff, sitsInAnother, switchable, turn, turnStair, type Clip,
 } from './commands/index.ts';
-import {isBuilt} from './lock.ts';
+import {LOCKS, isBuilt, nextLock, type Lock} from './lock.ts';
 import {entityOf, type Store} from './store.ts';
 import type {EntityBase, EntityKind, EntityRef, HomeDoc, Id, Pt} from './types.ts';
 import './strings.ts';
 
 /** What "everything" means: not the rooms (they follow the walls), not the picture to trace. */
-const SELECTABLE: EntityKind[] = ['wall', 'opening', 'roof', 'dormer', 'roofWindow', 'stair', 'item', 'zone', 'barrier', 'dimension'];
+const SELECTABLE: EntityKind[] = ['wall', 'opening', 'roof', 'dormer', 'roofWindow', 'stair', 'item', 'zone', 'barrier', 'line', 'dimension'];
+
+export const LOCK_ICONS: Record<Lock, string> = {off: 'unlock', building: 'lock-house', all: 'lock'};
 
 /** The user goes to another storey. What is selected on the old one is let go, or its handles would lie on a plan it is not in; roofs are seen from every storey. */
 export function goToStorey(store: Store, id: Id): void {
@@ -34,7 +36,7 @@ export function registerModelActions(editor: Editor): void {
     /** A key is quickly pressed: what belongs to the locked building stays, and it is said why. */
     const free = (run: () => void) => () => {
         if (!refs().some(r => editor.held(r))) return run();
-        editor.notify(t('lock.refused'), 'info', {label: t('lock.open'), run: () => editor.setLocked(false)});
+        editor.notify(t('lock.refused'), 'info', {label: t('lock.open'), run: () => editor.setLock('off')});
     };
     const entity = (r: EntityRef): EntityBase | undefined => entityOf(store.doc, r);
     /** a found room has no life of its own */
@@ -141,13 +143,13 @@ export function registerModelActions(editor: Editor): void {
     const edit = (id: string, icon: string, shortcut: string | undefined, enabled: () => boolean, run: Action['run'], more: Partial<Action> = {}): Action =>
         ({id, label: id, icon, ...(shortcut ? {shortcut} : {}), group: 'edit', enabled, run, ...more});
     editor.registerAction(
-        edit('edit.undo', 'undo', 'Ctrl+Z', () => store.canUndo || store.busy, () => store.undo()),
-        edit('edit.redo', 'redo', 'Ctrl+Shift+Z|Ctrl+Y', () => store.canRedo, () => store.redo()),
+        edit('edit.undo', 'undo', 'Ctrl+Z', () => store.canUndo || store.busy, () => store.undo(), {changes: false}),
+        edit('edit.redo', 'redo', 'Ctrl+Shift+Z|Ctrl+Y', () => store.canRedo, () => store.redo(), {changes: false}),
         edit('edit.cut', 'cut', 'Ctrl+X', () => real().length > 0, free(() => {
             copy();
             del(t('edit.cut'));
         })),
-        edit('edit.copy', 'copy', 'Ctrl+C', () => real().length > 0, copy),
+        edit('edit.copy', 'copy', 'Ctrl+C', () => real().length > 0, copy, {changes: false}),
         edit('edit.paste', 'paste', 'Ctrl+V', () => clip !== null, paste),
         edit('edit.duplicate', 'duplicate', 'Ctrl+D', () => real().length > 0, () => {
             const list = real(), {items} = store.doc, first = items[list[0]!.id], was = row && row.to === first?.id ? items[row.from] : undefined;
@@ -163,7 +165,7 @@ export function registerModelActions(editor: Editor): void {
         edit('edit.selectAll', 'select-all', 'Ctrl+A', () => true, () => {
             store.select(SELECTABLE.flatMap(kind =>
                 Object.values(store.doc[COLLECTION[kind]] as unknown as Record<Id, EntityBase>)
-                    .filter(e => !e.locked && (kind !== 'item' || editor.shows(store.doc.items[e.id]!)) && !(editor.locked && isBuilt(store.doc, {kind, id: e.id})) && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
+                    .filter(e => !e.locked && (kind !== 'item' || editor.shows(store.doc.items[e.id]!)) && (kind !== 'line' || editor.showsLine(store.doc.lines[e.id]!)) && !(editor.locked && isBuilt(store.doc, {kind, id: e.id})) && (!e.hidden || isOff(store.doc, {kind, id: e.id})) && levelIdOf(store.doc, {kind, id: e.id}) === store.levelId)
                     .map(e => ({kind, id: e.id}))));
             // "everything" is this storey, not the house: said before somebody deletes it
             const said = SELECTABLE.flatMap(kind => {
@@ -190,17 +192,21 @@ export function registerModelActions(editor: Editor): void {
             for (const k of SELECTABLE) for (const e of Object.values(d[COLLECTION[k]] as unknown as Record<Id, EntityBase>)) if (e.hidden) delete e.hidden;
         }), {group: 'object', words: 'edit.hide.words'}),
         {
-            id: 'building.lock', words: 'lock.words', shortcut: 'Ctrl+Shift+L', group: 'edit', checked: () => editor.locked,
+            id: 'building.lock', words: 'lock.words', shortcut: 'Ctrl+Shift+L', group: 'edit', changes: false, enabled: () => editor.lockable, checked: () => editor.locked,
             // it says what it will do
-            get label() { return editor.locked ? 'lock.off' : 'lock.on'; }, get icon() { return editor.locked ? 'unlock' : 'lock'; },
-            run: () => editor.setLocked(!editor.locked),
+            get label() { return `lock.next.${nextLock(editor.lock)}`; }, get icon() { return LOCK_ICONS[nextLock(editor.lock)]; },
+            run: () => editor.setLock(nextLock(editor.lock)),
         },
+        // and straight to each step
+        ...LOCKS.map((to): Action => ({
+            id: `building.lock.${to}`, label: `lock.to.${to}`, words: 'lock.words', icon: LOCK_ICONS[to], group: 'edit', changes: false, enabled: () => editor.lockable, checked: () => editor.lock === to, run: () => editor.setLock(to),
+        })),
         {id: 'level.up', label: 'level.up', icon: 'level-up', shortcut: 'PageUp', group: 'level', enabled: () => canStep(1), run: () => step(1)},
         {id: 'level.down', label: 'level.down', icon: 'level-down', shortcut: 'PageDown', group: 'level', enabled: () => canStep(-1), run: () => step(-1)},
-        {id: 'level.add.above', label: 'level.add.above', icon: 'level-add', shortcut: 'Ctrl+PageUp', group: 'level', run: () => storey('above')},
-        {id: 'level.add.below', label: 'level.add.below', icon: 'level-add', shortcut: 'Ctrl+PageDown', group: 'level', run: () => storey('below')},
+        {id: 'level.add.above', label: 'level.add.above', icon: 'level-add', shortcut: 'Ctrl+PageUp', group: 'level', changes: true, run: () => storey('above')},
+        {id: 'level.add.below', label: 'level.add.below', icon: 'level-add', shortcut: 'Ctrl+PageDown', group: 'level', changes: true, run: () => storey('below')},
         {
-            id: 'level.delete', label: 'level.delete', icon: 'delete', group: 'level', enabled: () => store.doc.levels.length > 1,
+            id: 'level.delete', label: 'level.delete', icon: 'delete', group: 'level', changes: true, enabled: () => store.doc.levels.length > 1,
             run: () => {
                 const name = levelOf(store.doc, store.levelId)?.name ?? '';
                 store.update(t('level.delete'), d => void removeLevel(d, store.levelId));

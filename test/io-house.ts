@@ -33,7 +33,7 @@ export function exportHouse(o: {everyItem?: boolean} = {}): HomeDoc {
         put('o-door', cross.walls[0]!, 'door', 1.5, {flipHinge: true});
         put('o-pass', mid.walls[0]!, 'passage', 1.5);
         const gable = wall(x => x < 1, d.levels[1]!.id);
-        if (gable) put('o-attic', gable.id, 'window', 4);
+        if (gable) put('o-attic', gable.id, 'window', 4, {shutter: {kind: 'hinged', style: 'heart', closed: 0.4}});
         const roof = Object.values(d.roofs)[0]!, long = roof.edges.findIndex(e => e.type === 'slope');
         d.dormers['dm'] = {id: 'dm', roofId: roof.id, edge: long, along: 3, setback: 0.6, width: 1.8, eave: 2.3, kind: 'gable', pitch: 38, window: {width: 1.2, height: 1.1, sashes: 2}};
         d.roofWindows['rw'] = {id: 'rw', roofId: roof.id, edge: long, along: 7, sill: 1.2, width: 0.78, height: 1.18, shutter: {kind: 'roller'}};

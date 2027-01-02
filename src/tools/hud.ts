@@ -10,6 +10,9 @@ const isField = (t: EventTarget | undefined): boolean =>
     t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement
     || (t instanceof HTMLElement && t.isContentEditable);
 
+/** What is tapped here is not tapped in the drawing below. */
+const stay = (e: Event): void => e.stopPropagation();
+
 export class ToolHud extends LitElement {
     static override properties = {editor: {attribute: false}, view: {type: String}, _edit: {state: true}, _bad: {state: true}};
     static override styles = css`
@@ -27,6 +30,8 @@ export class ToolHud extends LitElement {
         .field.fixed { background: var(--sh-primary-soft); }
         .field.edit { border-color: var(--sh-primary); background: var(--sh-surface); pointer-events: auto; }
         .field.bad { border-color: var(--sh-danger); }
+        /* a finger has no keys: it taps the number it wants to type */
+        @media (pointer: coarse) { .fields { flex-wrap: wrap; max-width: calc(100vw - 32px); } .field { pointer-events: auto; min-height: 36px; align-items: center; border-color: var(--sh-border); } }
         .label { color: var(--sh-text-muted); font-weight: 400; font-size: var(--sh-font-sm); }
         .value { font-size: var(--sh-font-lg); }
         .unit { color: var(--sh-text-muted); font-weight: 400; font-size: var(--sh-font-sm); }
@@ -129,7 +134,8 @@ export class ToolHud extends LitElement {
         if (e.altKey) return;
         if (e.key === 'Tab') {
             taken();
-            this.#open(hud.fields.length > 1 && hud.fields[0]!.fixed ? 1 : 0);
+            const own = hud.fields.findIndex(f => f.id === hud.tab);
+            this.#open(own >= 0 ? own : hud.fields.length > 1 && hud.fields[0]!.fixed ? 1 : 0);
         } else if (STARTS.test(e.key)) {
             taken();
             const f = hud.fields.find(x => !x.fixed) ?? hud.fields[0]!;
@@ -183,7 +189,7 @@ export class ToolHud extends LitElement {
     override render() {
         const hud = this.#hud;
         if (!hud || (!hud.fields.length && !hud.note) || (hud.quiet && !this._edit)) return nothing;
-        return html`<div class="box" role="group">
+        return html`<div class="box" role="group" @pointerdown=${stay} @pointermove=${stay} @pointerup=${stay}>
             ${hud.fields.length ? html`<div class="fields">${hud.fields.map(f => this.#field(f))}</div>` : nothing}
             ${hud.note ? html`<div class="note">${hud.note}</div>` : nothing}
         </div>`;
@@ -193,7 +199,7 @@ export class ToolHud extends LitElement {
         const unit = f.unit ? html`<span class="unit">${f.unit}</span>` : nothing;
         const edit = this._edit?.id === f.id ? this._edit : null;
         if (!edit) {
-            return html`<div class="field ${f.fixed ? 'fixed' : ''}" data-field=${f.id}><span class="label">${f.label}</span>
+            return html`<div class="field ${f.fixed ? 'fixed' : ''}" data-field=${f.id} @click=${() => this.#open(this.#hud?.fields.findIndex(x => x.id === f.id) ?? -1)}><span class="label">${f.label}</span>
                 <span class="value">${showMeasure(f.value, f.unit, language())}</span>${unit}</div>`;
         }
         // "420" is read as centimetres: say so before Enter

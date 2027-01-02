@@ -101,7 +101,7 @@ test('folded it says the storey and the lock; with the keys and by search too', 
     await expect(page.locator('sh-level-bar .now')).toHaveText('Erdgeschoss');
     expect((await box(page)).height).toBeLessThan(50);
     await expect(page.locator('sh-level-bar .lock')).toHaveCount(0);
-    await page.evaluate(() => { const {editor} = window.sourhouse; editor.setLocked(true); editor.run('level.up'); });
+    await page.evaluate(() => { const {editor} = window.sourhouse; editor.setLock('building'); editor.run('level.up'); });
     await expect(page.locator('sh-level-bar .lock')).toHaveAttribute('aria-pressed', 'true');
     await page.reload();
     await start(page);
@@ -135,6 +135,8 @@ test.describe('on a phone', () => {
     test('it comes to rest at a side, and stays in reach over a sheet and when the phone is turned', async ({page}) => {
         await start(page);
         await page.locator('sh-app nav [data-tab="3d"]').tap();
+        // on a phone everything is locked until somebody wants to change something
+        await page.evaluate(() => window.sourhouse.editor.setLock('off'));
         await page.locator('sh-level-bar .fold').tap();
         const s = await box(page, '.stage');
         await drag(page, -90, 330);
@@ -154,10 +156,12 @@ test.describe('on a phone', () => {
         await page.setViewportSize({width, height});
         await start(page);
         await page.locator('sh-app nav [data-tab="3d"]').tap();
+        // on a phone everything is locked until somebody wants to change something
+        await page.evaluate(() => window.sourhouse.editor.setLock('off'));
         for (let i = 0; i < 5; i++) await page.evaluate(() => window.sourhouse.editor.run('level.add.above'));
         await expect.poll(() => bar(page).evaluate((e: HTMLElement) => {
             const own = e.getBoundingClientRect(), stage = e.offsetParent!.getBoundingClientRect(), root = e.shadowRoot!;
-            const all = ['.roof', '.levels', '.walls', '.furnished', '.whole', '.fan', '.lock', '.fold'].map(s => root.querySelector(s)!.getBoundingClientRect());
+            const all = ['.roof', '.levels', '.walls', '.furnished', '.tech', '.whole', '.fan', '.lock', '.fold'].map(s => root.querySelector(s)!.getBoundingClientRect());
             return own.top >= stage.top && own.bottom <= stage.bottom && all.every((r, i) => r.height >= 24 && r.top >= (all[i - 1]?.bottom ?? own.top) - 0.5 && r.bottom <= own.bottom);
         })).toBe(true);
         await bar(page).locator('.walls').tap();

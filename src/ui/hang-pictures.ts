@@ -5,10 +5,10 @@ import {itemType, resolveParams} from '../catalog/index.ts';
 import type {ItemType} from '../catalog/types.ts';
 import {t} from '../i18n/index.ts';
 import {putAsset} from '../io/assets.ts';
-import {PictureError, readOwnPicture} from '../io/read-picture.ts';
+import {PictureError, readOwnPicture, readScreenPicture} from '../io/read-picture.ts';
 import {hangPicture} from '../model/commands/index.ts';
 import {levelOf} from '../model/doc.ts';
-import type {Asset, Id, Item} from '../model/types.ts';
+import type {Asset, HomeDoc, Id, Item} from '../model/types.ts';
 import type {PlanPointer} from '../tools/types.ts';
 import {isTyping, matchesShortcut} from './keyboard.ts';
 
@@ -37,6 +37,12 @@ function selected(editor: Editor): Item | null {
     return it && framed(it) ? it : null;
 }
 
+/** Whoever gives a screen a picture wants to see it. */
+export function switchOn(d: HomeDoc, itemId: Id): void {
+    const it = d.items[itemId];
+    if (it) it.light = {...it.light, on: true};
+}
+
 /** Several files go into the chosen frame, then into the empty ones, then over the others. One step to undo. */
 export async function hangFiles(editor: Editor, itemId: Id, files: readonly File[], frame = frameOf(itemId)): Promise<void> {
     const {store} = editor, house = store.doc.id, it = store.doc.items[itemId], type = framed(it);
@@ -51,8 +57,9 @@ export async function hangFiles(editor: Editor, itemId: Id, files: readonly File
         for (const f of files) {
             if (got.length === n) break;
             try {
-                const {bytes, format, w, h} = await readOwnPicture(f);
+                const {bytes, format, w, h, still} = type.display ? await readScreenPicture(f) : {...await readOwnPicture(f), still: undefined};
                 got.push(await putAsset(bytes, {name: f.name || t('picture.pasted'), kind: 'image', format, pixels: [w, h]}));
+                if (still) editor.notify(t('picture.still', {name: f.name || t('picture.pasted')}));
             } catch (e) {
                 if (!(e instanceof PictureError)) console.error(e);
                 editor.notify(t(`picture.no.${e instanceof PictureError ? e.why : 'broken'}`, {name: f.name || t('picture.pasted')}), 'error');
@@ -64,8 +71,11 @@ export async function hangFiles(editor: Editor, itemId: Id, files: readonly File
     }
     // another house may have been opened meanwhile, or the piece removed
     if (!got.length || store.doc.id !== house || !store.doc.items[itemId]) return;
-    store.update(t(got.length > 1 ? 'picture.step.many' : 'picture.step'), d => got.forEach((a, i) => hangPicture(d, itemId, places[i]!, a)));
-    if (files.length > n) editor.notify(n === 1 ? t('picture.one') : t('picture.more', {n}));
+    store.update(t(type.display ? 'picture.step.screen' : got.length > 1 ? 'picture.step.many' : 'picture.step'), d => {
+        got.forEach((a, i) => hangPicture(d, itemId, places[i]!, a));
+        if (type.display) switchOn(d, itemId);
+    });
+    if (files.length > n) editor.notify(n === 1 ? t(type.display ? 'picture.one.screen' : 'picture.one') : t('picture.more', {n}));
 }
 
 /** What the computer's clipboard has. For a button: the browser asks first. */
@@ -82,7 +92,7 @@ export async function hangFromClipboard(editor: Editor, itemId: Id): Promise<voi
     }
 }
 
-const isPicture = (f: File): boolean => f.type.startsWith('image/') || /\.(jpe?g|png|webp|hei[cf])$/i.test(f.name);
+const isPicture = (f: File): boolean => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|hei[cf])$/i.test(f.name);
 interface View { at(e: MouseEvent): PlanPointer }
 
 /** Files and the clipboard, wherever they arrive. In the capture phase: elsewhere a dropped picture is a plan to trace. */

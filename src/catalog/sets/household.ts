@@ -5,7 +5,9 @@ import type {ItemSize, ItemType, SlotSpec} from '../types.ts';
 import {Model, Plan, fabric, lacquer, linePath, painted, plain, plastic, rectPath, roundPath, wood} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import type {V3} from '../../geom/mesh.ts';
-import {DECO, FRONT, MIRROR, board, choice, flag, front, handleParam, inset, rail, random, slots, split} from '../kit/cabinet.ts';
+import {DECO, FRONT, MIRROR, board, choice, flag, front, handleParam, inset, random, slots, split} from '../kit/cabinet.ts';
+import {CLOTHES, HANGERS, WEAR, dressRail, fillOn, railSymbol} from '../kit/clothes.ts';
+import type {Fill, Wear} from '../kit/clothes.ts';
 import type {FrontStyle, HandleKind, Span} from '../kit/cabinet.ts';
 
 const slot = (id: string, de: string, en: string, finish: Finish): SlotSpec => ({id, label: {de, en}, finish});
@@ -334,8 +336,8 @@ const hanging: ItemType = {
     ...floor, id: 'clothes-rack', name: {de: 'Kleiderständer', en: 'Clothes rack'}, category: 'sleeping',
     keywords: ['kleiderstange', 'garderobenständer', 'rollgarderobe', 'garderobe', 'ankleide', 'flur', 'schlafzimmer', 'clothes rail', 'garment rack'],
     size: {w: 1.11, d: 0.51, h: 1.6}, sizes: sizes([0.99, 0.46, 1.52], [1.11, 0.51, 1.26], [1.11, 0.51, 1.6], [1.11, 0.51, 1.75]), min: {w: 0.6, d: 0.35, h: 1.1}, max: {w: 2, d: 0.7, h: 2.1},
-    params: [flag('filled', 'Mit Kleidung', 'With clothes', true), flag('shelf', 'Ablage unten', 'Shelf below', true)],
-    slots: [slot('metal', 'Gestell', 'Frame', painted('#2b2c2e')), slot('top', 'Ablage', 'Shelf', wood()), wheel, ...slots(...DECO)],
+    params: [flag('filled', 'Mit Kleidung', 'With clothes', true), flag('shelf', 'Ablage unten', 'Shelf below', true), fillOn('full'), WEAR], silent: p => (p.filled ? [] : ['fill', 'wear']),
+    slots: [slot('metal', 'Gestell', 'Frame', painted('#2b2c2e')), slot('top', 'Ablage', 'Shelf', wood()), wheel, HANGERS, ...CLOTHES],
     build({w, d, h}, p) {
         const m = new Model(), s = m.slot('metal'), r = 0.012, k = 0.025, y = 2 * k + r, x = w / 2 - r;
         castors(m, w + 2 * (k - r), d, k);
@@ -346,15 +348,15 @@ const hanging: ItemType = {
         s.tube(roundPath([[-x, y, 0], [-x, h - r, 0], [x, h - r, 0], [x, y, 0]], 0.06, 5), r, {sides: 12});
         s.tube([[-x, y, 0], [x, y, 0]], r * 0.8, {sides: 10});
         if (p.shelf) m.slot('top').slats([0, y + r, 0], [2 * x - 0.03, 0.014, d - 0.06], 5, 'z', {gap: 0.02});
-        if (p.filled) rail(m, 'metal', [-x + 0.06, x - 0.06], h - r, 0, {slots: DECO, length: Math.min(1, h - 0.45), depth: Math.min(0.46, d - 0.03), seed: 6});
+        if (p.filled) dressRail(m, {hanger: 'hanger', wire: 'metal'}, [-x + 0.06, x - 0.06], h - r, 0, {...racked(p), width: Math.min(0.46, d - 0.03), drop: h - r - y - (p.shelf ? 0.05 : 0.02), r});
         return m.parts();
     },
-    symbol: ({w, d}) => {
-        const s = new Plan().body(rectPath(0, 0, w, d, 0.02)).line(linePath([-w / 2 + 0.03, 0], [w / 2 - 0.03, 0]));
-        for (let x = -w / 2 + 0.12; x < w / 2 - 0.1; x += 0.11) s.line(linePath([x - 0.02, -d * 0.36], [x + 0.02, d * 0.36]));
-        return s.paths;
-    },
+    symbol: ({w, d}, p) => [
+        ...new Plan().body(rectPath(0, 0, w, d, 0.02)).line(linePath([-w / 2 + 0.03, 0], [w / 2 - 0.03, 0])).paths,
+        ...(p.filled ? railSymbol([-w / 2 + 0.072, w / 2 - 0.072], 0, {...racked(p), width: Math.min(0.46, d - 0.03)}) : []),
+    ],
 };
+const racked = (p: Record<string, unknown>) => ({fill: p.fill as Fill, wear: p.wear as Wear, seed: 6});
 
 const wineCells = ({w, h}: ItemSize) => ({cols: Math.max(1, Math.round((w - 0.02) / 0.105)), rows: Math.max(1, Math.round((h - 0.02) / 0.105))});
 const wine: ItemType = {

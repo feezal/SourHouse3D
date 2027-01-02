@@ -7,8 +7,8 @@ import {isOwn} from '../catalog/types.ts';
 import {finishLook, materialDef} from '../materials/index.ts';
 import type {Raster} from '../materials/types.ts';
 import {COLLECTION} from '../model/doc.ts';
-import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Opening} from '../model/types.ts';
-import {itemName, nameOf, openingName} from './entities.ts';
+import type {EntityBase, EntityKind, Finish, HomeDoc, Id, Item, Line, Opening} from '../model/types.ts';
+import {itemName, lineName, nameOf, openingName} from './entities.ts';
 import {writeGlb, type GlbImage, type GlbMaterial, type GlbNode, type GlbPrimitive, type GlbStats} from './glb.ts';
 import {append} from './meshes.ts';
 import {ownKey, type OwnSource} from './own-export.ts';
@@ -40,13 +40,13 @@ export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode =
         return hung.get(key)!;
     };
     const material = async (p: Part): Promise<number> => {
-        const mine = await ownImage(p), look = finishLook(p.finish), glass = p.role === 'glass', key = JSON.stringify([p.finish.material, p.finish.color, p.finish.params, glass, p.doubleSided, mine]);
+        const mine = await ownImage(p), look = finishLook(p.finish), glass = p.role === 'glass', key = JSON.stringify([p.finish.material, p.finish.color, p.finish.params, glass, p.doubleSided, mine, p.screen]);
         const have = known.get(key);
         if (have !== undefined) return have;
         const picture = glass ? null : mine !== null ? {image: mine} : await paint(p.finish);
         const m: GlbMaterial = {
-            name: mine === null ? materialDef(p.finish.material).name.en : 'Picture', color: picture ? '#ffffff' : look.color, roughness: look.roughness, metalness: look.metalness,
-            opacity: glass && look.opacity === 1 ? 0.25 : look.opacity, ...(p.doubleSided ? {doubleSided: true} : {}), ...(picture ? {image: picture.image} : {}),
+            name: mine === null ? materialDef(p.finish.material).name.en : 'Picture', color: picture ? (p.screen ? '#000000' : '#ffffff') : look.color, roughness: look.roughness, metalness: look.metalness,
+            opacity: glass && look.opacity === 1 ? 0.25 : look.opacity, ...(p.doubleSided ? {doubleSided: true} : {}), ...(picture ? {image: picture.image} : {}), ...(p.screen && mine !== null ? {shines: true} : {}),
         };
         known.set(key, materials.push(m) - 1);
         return materials.length - 1;
@@ -72,7 +72,7 @@ export async function modelGlb(doc: HomeDoc, model: HouseModel, encode: Encode =
                 }
                 for (let i = 0; i < uvs.length; i += 2) at.uv.push((c * uvs[i]! + s * uvs[i + 1]!) / metres[0], 1 - (c * uvs[i + 1]! - s * uvs[i]!) / metres[1]);
             }
-            const name = !e ? kind : kind === 'item' ? itemName(e as Item) : kind === 'opening' ? openingName(e as Opening) : nameOf(kind, e);
+            const name = !e ? kind : kind === 'item' ? itemName(e as Item) : kind === 'opening' ? openingName(e as Opening) : kind === 'line' ? lineName(e as Line) : nameOf(kind, e);
             children.push({
                 name, extras: {kind, id, ...(e?.props ? {properties: e.props} : {})},
                 primitives: [...by].map(([m, x]): GlbPrimitive => ({mesh: x.b.build(), material: m, ...(materials[m]!.image === undefined ? {} : {uvs: Float32Array.from(x.uv)})})),

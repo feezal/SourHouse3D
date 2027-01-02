@@ -36,5 +36,6 @@ export function roomText(doc: HomeDoc, refs: Refs, room: Room): string {
         lines.get('house')!.line, `On ${lines.get(level)!.line}`, ...part('The room (clear inner outline):', [refs.name('room', room.id)]), ...part('Its walls (axis from → to, thickness):', walls.map(w => refs.name('wall', w.id))),
         ...part('Doors and windows in them:', openings.map(o => refs.name('opening', o.id))), ...part('Stairs:', stairs.map(s => refs.name('stair', s.id))),
         ...(items.length ? part('Things in it (middle, size width×depth×height, where the front looks):', items.map(i => refs.name('item', i.id))) : ['Nothing stands in it.']),
+        ...part('Pipes, hoses and cables at these things (points with their height):', Object.values(doc.lines).filter(l => [l.from, l.to].some(e => e && items.some(i => i.id === e.item))).map(l => refs.name('line', l.id))),
     ].join('\n');
 }

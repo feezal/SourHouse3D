@@ -123,7 +123,7 @@ function hobSymbol(s: Plan, w: number, d: number): Plan {
     return s;
 }
 const kitchenHob: ItemType = {
-    ...floor, id: 'kitchen-hob', name: {de: 'Kochfeld mit Backofen', en: 'Hob with oven'}, keywords: ['küche', 'herd', 'backofen', 'kochfeld', 'ceran', 'induktion', 'gasherd', 'cooker', 'oven', 'hob'],
+    ...floor, id: 'kitchen-hob', name: {de: 'Kochfeld mit Backofen', en: 'Hob with oven'}, keywords: ['küche', 'herd', 'backofen', 'kochfeld', 'induktion', 'gasherd', 'cooker', 'oven', 'hob'],
     size: baseSize(0.6), sizes: widths([0.6, 0.8, 0.9], WORKTOP.depth, WORKTOP.height), ...limits(0.6, 1.2),
     params: [choice('hob', 'Kochfeld', 'Hob', HOB_KIND), flag('oven', 'Backofen darunter', 'Oven below', true), ...frontParams],
     slots: [...base, ...appliance],

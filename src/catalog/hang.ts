@@ -2,7 +2,8 @@
 import type {MeshData, V3} from '../geom/mesh.ts';
 import {r4, rotate} from '../geom/vec.ts';
 import type {HomeDoc, Id, Item, Pt} from '../model/types.ts';
-import type {Frame, Hung, ItemPart, ItemSize, ItemType} from './types.ts';
+import {BUILT_IN, BUILT_IN_SIZE} from './screen-picture.ts';
+import type {Frame, Hung, ItemPart, ItemSize, ItemType, OwnPicture} from './types.ts';
 
 type Params = Record<string, number | string | boolean>;
 const share = (v: number | undefined): number => Math.min(1, Math.max(0, v ?? 0.5));
@@ -29,7 +30,7 @@ export function printed(slot: string, at: V3, field: {w: number; h: number}, p: 
         positions: Float32Array.from([x0, y0, at[2], x1, y0, at[2], x1, y1, at[2], x0, y1, at[2]]), normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
         uvs: Float32Array.from([l, 1 - c.v1, r, 1 - c.v1, r, 1 - c.v0, l, 1 - c.v0]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]),
     };
-    return {slot, mesh, picture: {mesh, image: {id: p.id, own: true, width: p.width, height: p.height, under: '#ffffff'}}};
+    return {slot, mesh, picture: {mesh, image: {id: p.id, own: true, width: p.width, height: p.height, under: '#ffffff', ...(p.moves ? {moves: true} : {})}}};
 }
 export function shifted(p: ItemPart, by: V3): ItemPart {
     const mesh = {...p.mesh, positions: p.mesh.positions.map((v, i) => v + by[i % 3]!)};
@@ -43,14 +44,21 @@ export function leant(p: ItemPart, by: V3, degrees: number): ItemPart {
     return shifted({...p, mesh, ...(p.picture ? {picture: {...p.picture, mesh}} : {})}, by);
 }
 
+/** The same on a screen that is on: what is see-through in it is black there, and so is what it leaves free. */
+export function shining(slot: string, at: V3, field: {w: number; h: number}, p: Hung): ItemPart {
+    const s = printed(slot, at, field, p), own = s.picture!;
+    return {...s, screen: true, finish: {material: 'screen', color: '#000000'}, picture: {...own, image: {...own.image as OwnPicture, under: '#000000'}}};
+}
+const builtIn = (flipped: boolean): Hung => ({id: BUILT_IN, ...BUILT_IN_SIZE, ...(flipped ? {flipped: true} : {})});
+
 /** What hangs in a piece, by frame. Undefined when it is nothing: such a piece is built as if there were no own pictures. */
 export function hungIn(doc: Pick<HomeDoc, 'assets'>, type: ItemType, item: Item, params: Params): (Hung | undefined)[] | undefined {
-    if (!item.pictures || !type.frames) return undefined;
+    if (!type.frames || (type.display ? !item.light?.on : !item.pictures)) return undefined;
     const list = type.frames(item, params).map((_, i): Hung | undefined => {
-        const p = item.pictures![i], size = p && doc.assets[p.asset]?.pixels;
-        if (!p || !size) return undefined;
+        const p = item.pictures?.[i], of = p && doc.assets[p.asset], size = of?.pixels;
+        if (!p || !size) return type.display ? builtIn(item.mirrored === true) : undefined;
         const {asset, ...how} = p;
-        return {...how, id: asset, width: size[0], height: size[1], ...(item.mirrored ? {flipped: true} : {})};
+        return {...how, id: asset, width: size[0], height: size[1], ...(item.mirrored ? {flipped: true} : {}), ...(type.display && of.format === 'gif' ? {moves: true} : {})};
     });
     return list.some(Boolean) ? list : undefined;
 }

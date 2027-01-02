@@ -1,7 +1,7 @@
 // The line at the bottom: what the tool expects now, and the few switches one wants while drawing.
 import {css, html, nothing} from 'lit';
 import {t} from '../i18n/index.ts';
-import {ShElement, TOUCH, controls, getPrefs, setPrefs} from './base.ts';
+import {ShElement, TOUCH, controls, getPrefs, handheld, setPrefs} from './base.ts';
 import type {LengthUnit} from './parse.ts';
 import {KEY, touchHint} from './touch-hints.ts';
 import './icons.ts';
@@ -48,8 +48,8 @@ export class StatusBar extends ShElement {
         });
         return html`
             <span class="hint" id="hint">${parts.map((x, i) => html`${i ? html`<span aria-hidden="true">  ·  </span>` : nothing}${x}`)}</span>
-            <button class="sw" id="snap" aria-pressed=${s.snap} title="${t('ui.view.snap')} (Alt)" @click=${() => this.editor.set({snap: !s.snap})}>
-                <sh-icon name="magnet" size="16"></sh-icon>${t('ui.view.snap')}</button>
+            ${this.editor.lock === 'all' && handheld() ? nothing : html`<button class="sw" id="snap" aria-pressed=${s.snap} title="${t('ui.view.snap')} (Alt)" @click=${() => this.editor.set({snap: !s.snap})}>
+                <sh-icon name="magnet" size="16"></sh-icon>${t('ui.view.snap')}</button>`}
             <button class="sw" id="unit" data-tip=${t('ui.units')} data-tip-side="up-end" aria-label=${t('ui.units')} @click=${() => setPrefs({unit: units[(units.indexOf(getPrefs().unit) + 1) % 3]!})}>
                 <sh-icon name="dimension" size="16"></sh-icon><span id="unit-name">${getPrefs().unit}</span></button>`;
     }

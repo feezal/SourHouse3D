@@ -25,6 +25,7 @@ function mirrored(m: Motion, side: number): Motion {
 /** An own picture is printed on paper of the finish's colour, whatever the finish is. */
 function dressed(m: Part, finish: Finish): Pick<Part, 'finish' | 'picture'> {
     if (!isOwn(m.picture)) return {finish};
+    if (m.screen) return {finish: m.finish, picture: m.picture};
     const under = finishLook(finish).color;
     return {finish: {material: 'paper', color: under}, picture: {...m.picture, under}};
 }
@@ -45,6 +46,7 @@ const formPart = (type: ItemType, p: ItemPart, i: number): Part => ({
     ...(p.gleam ? {gleam: p.gleam} : {}),
     ...(p.doubleSided ? {doubleSided: true} : {}),
     ...(p.picture ? {picture: p.picture.image} : {}),
+    ...(p.screen ? {screen: true} : {}),
     ...(p.work ? {work: p.work} : {}),
     ...(p.making ? {making: true} : {}),
     ...(p.cable !== undefined ? {cable: p.cable} : {}),

@@ -1,14 +1,14 @@
 // Short names for the things of the house, as the model says them: w3, o1, L2. They hold for one conversation.
 // Those of another house carry its own name in front (H1:w3), so that none can be taken for one of the open house.
 import {COLLECTION} from '../model/doc.ts';
-import type {EntityKind, EntityRef, HomeDoc, Id} from '../model/types.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Room} from '../model/types.ts';
 import {said as quoted} from './describe.ts';
 
 /** What is wrong with an operation, said to the model. */
 export class Problem extends Error {}
 
 const PREFIX: Record<EntityKind, string> = {
-    wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', dimension: 'dim', underlay: 'pic',
+    wall: 'w', opening: 'o', room: 'r', roof: 'roof', dormer: 'dormer', roofWindow: 'rw', stair: 'st', item: 'i', zone: 'z', barrier: 'b', line: 'ln', dimension: 'dim', underlay: 'pic',
 };
 export type Kind = EntityKind | 'level';
 type Known = EntityRef & {kind: EntityKind};
@@ -35,6 +35,8 @@ export class Refs {
     #names = new Map<Id, string>();
     #things = new Map<string, {kind: Kind; id: Id}>();
     #count = new Map<string, number>();
+    /** rooms whose walls were opened, the last one first: closed again a step later, it is the same room. For as long as one works, never written down */
+    readonly opened: Room[] = [];
 
     constructor(prefix = '') {
         this.prefix = prefix;

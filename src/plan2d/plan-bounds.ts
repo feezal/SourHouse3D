@@ -1,4 +1,5 @@
-import {isShown} from '../catalog/fixed.ts';
+import {isLineShown, isShown} from '../catalog/fixed.ts';
+import type {TechCategory} from '../catalog/tech.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import {pictureCorners} from '../model/commands/index.ts';
@@ -18,14 +19,14 @@ export function contentBounds(doc: HomeDoc, levelId: Id): Bounds | null {
     if (house.length) return boundsOf(house);
     const rest = boundsOf([
         ...onLevel(doc.rooms, levelId).flatMap(r => r.polygon), ...onLevel(doc.zones, levelId).flatMap(z => z.polygon), ...onLevel(doc.roofs, levelId).flatMap(r => r.footprint),
-        ...onLevel(doc.items, levelId).flatMap(i => itemRect(i)),
+        ...onLevel(doc.items, levelId).flatMap(i => itemRect(i)), ...onLevel(doc.lines, levelId).flatMap(l => l.points),
     ]);
     // a plan that waits to be traced
     return rest ?? boundsOf(onLevel(doc.underlays, levelId).filter(u => !u.hidden).flatMap(u => pictureCorners(u)));
 }
 
 /** The same as points the view can be fitted to: the house alone, and with its chains, whose rows stand off in pixels. */
-export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof: boolean, furniture = true, /** also what is deactivated */ off = false): {house: Seen[]; all: Seen[]; /** with the garden */ plot: Seen[]} | null {
+export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof: boolean, furniture = true, /** also what is deactivated */ off = false, {hiddenTech, hiddenLines}: {hiddenTech?: readonly TechCategory[]; hiddenLines?: readonly TechCategory[]} = {}): {house: Seen[]; all: Seen[]; /** with the garden */ plot: Seen[]} | null {
     const b = contentBounds(doc, levelId);
     if (!b) return null;
     const corners = (q: Bounds) => [{x: q.minX, y: q.minY}, {x: q.maxX, y: q.minY}, {x: q.maxX, y: q.maxY}, {x: q.minX, y: q.maxY}].map(p => ({p}));
@@ -41,7 +42,8 @@ export function contentSeen(doc: HomeDoc, levelId: Id, dimensions: boolean, roof
         ...onLevel(doc.roofs, levelId).filter(r => ground.has(r.id) && !r.hidden).flatMap(r => r.footprint),
         // a hedge is wider than its line
         ...onLevel(doc.barriers, levelId).filter(x => off || !x.hidden).flatMap(x => x.points.flatMap(p => [{x: p.x - 0.3, y: p.y - 0.3}, {x: p.x + 0.3, y: p.y + 0.3}])),
-        ...onLevel(doc.items, levelId).filter(i => (off || !i.hidden) && isShown(i, furniture)).flatMap(i => itemRect(i)),
+        ...onLevel(doc.lines, levelId).filter(l => (off || !l.hidden) && isLineShown(l, hiddenLines)).flatMap(l => l.points),
+        ...onLevel(doc.items, levelId).filter(i => (off || !i.hidden) && isShown(i, furniture, undefined, hiddenTech)).flatMap(i => itemRect(i)),
     ]);
     return {house, all, plot: garden ? [...all, ...corners(garden)] : all};
 }

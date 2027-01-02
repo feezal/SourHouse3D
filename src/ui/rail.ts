@@ -1,5 +1,6 @@
 // What the tool rail offers: few tools, each with its kinds. The options are what `editor.setTool(id, options)` gets.
 import {t} from '../i18n/index.ts';
+import type {OpeningOptions} from '../tools/opening.ts';
 
 export interface Kind {
     id: string;
@@ -13,6 +14,8 @@ export interface Kind {
     category?: string;
     /** i18n key: what the name does not say by itself */
     about?: string;
+    /** i18n key: what else one may search for */
+    words?: string;
     /** a measure shown under the name */
     metres?: number;
 }
@@ -38,6 +41,7 @@ export interface RailTool {
 
 const k = (id: string, tool: string, options?: Record<string, unknown>, more: Partial<Kind> = {}): Kind =>
     ({id, icon: id, label: `ui.kind.${id}`, tool, ...(options ? {options} : {}), ...more});
+const slides = (id: string, options: OpeningOptions = {}): Kind => k(id, 'opening', {type: 'door-sliding', ...options}, {about: `ui.kind.${id}.about`, words: `ui.kind.${id}.words`});
 
 export const RAIL: RailTool[] = [
     {id: 'select', icon: 'select', label: 'ui.tool.select', tools: ['select'], action: 'tool.select'},
@@ -66,9 +70,17 @@ export const RAIL: RailTool[] = [
                 label: 'ui.group.doors',
                 kinds: [
                     k('door', 'opening', {type: 'door'}), k('door-front', 'opening', {type: 'door-front'}),
-                    k('door-double', 'opening', {type: 'door-double'}), k('door-sliding', 'opening', {type: 'door-sliding'}),
+                    k('door-double', 'opening', {type: 'door-double'}),
                     k('door-glass', 'opening', {type: 'door-glass'}), k('passage', 'opening', {type: 'passage'}),
                     k('door-garage', 'opening', {type: 'door-garage'}),
+                ],
+            },
+            {
+                label: 'ui.group.sliding',
+                kinds: [
+                    slides('door-sliding'), slides('door-barn', {width: 1.01, slide: {run: 'barn', leaf: 'boards'}}), slides('door-pocket', {slide: {run: 'pocket'}}),
+                    slides('door-loft', {width: 1.01, slide: {leaf: 'loft'}, handleColor: '#2b2d2f'}), slides('door-telescope', {width: 2.51, height: 2.135, sashes: 3, slide: {run: 'covered', telescope: true}}),
+                    slides('door-niche', {width: 2.01, height: 2.135, sashes: 2, slide: {run: 'niche'}}),
                 ],
             },
             {
@@ -78,20 +90,21 @@ export const RAIL: RailTool[] = [
                     k('window-3', 'opening', {type: 'window', sashes: 3}),
                     k('window-bars-1', 'opening', {type: 'window', sashes: 1, width: 1.01, panes: [2, 3]}), k('window-bars-2', 'opening', {type: 'window', sashes: 2, panes: [1, 3]}),
                     k('window-bars-3', 'opening', {type: 'window', sashes: 3, width: 1.76, panes: [1, 3]}), k('window-fixed', 'opening', {type: 'window-fixed'}),
-                    k('window-round', 'opening', {type: 'window-round'}), k('terrace', 'opening', {type: 'terrace'}),
+                    k('window-round', 'opening', {type: 'window-round'}), k('window-blocks', 'opening', {type: 'window-blocks'}), k('terrace', 'opening', {type: 'terrace'}),
                     k('terrace-sliding', 'opening', {type: 'terrace-sliding'}),
                 ],
             },
         ],
     },
     {
-        id: 'roof', icon: 'roof', label: 'ui.tool.roof', tools: ['roof', 'dormer', 'roofwindow'], action: 'tool.roof',
+        id: 'roof', icon: 'roof', label: 'ui.tool.roof', tools: ['roof', 'dormer', 'roofwindow', 'terrace'], action: 'tool.roof',
         groups: [
             {
                 label: 'ui.group.roofs',
                 kinds: ['gable', 'hip', 'halfhip', 'pyramid', 'shed', 'mansard', 'flat'].map(x => k(`roof-${x}`, 'roof', {preset: x})),
             },
-            {label: 'ui.group.onroof', kinds: [k('dormer', 'dormer', {kind: 'gable'}), k('roofwindow', 'roofwindow'), k('roofhatch', 'roofwindow', {type: 'hatch'}, {about: 'ui.kind.roofhatch.about'})]},
+            {label: 'ui.group.onroof', kinds: [k('dormer', 'dormer', {kind: 'gable'}), k('roofwindow', 'roofwindow'), k('roofhatch', 'roofwindow', {type: 'hatch'}, {about: 'ui.kind.roofhatch.about'}),
+                k('roof-terrace', 'terrace', undefined, {about: 'ui.kind.roof-terrace.about', words: 'terrace.words'}), k('roof-cut', 'dormer', {kind: 'cut'}, {about: 'ui.kind.roof-cut.about', words: 'terrace.words'})]},
             {label: 'ui.group.catalog', kinds: [k('on-house', 'item', undefined, {icon: 'house', category: 'roof-facade'})]},
         ],
     },
@@ -125,6 +138,17 @@ export const RAIL: RailTool[] = [
             {label: 'ui.group.borders', kinds: ['fence', 'hedge', 'railing', 'glass'].map(x => k(x, 'barrier', {kind: x}))},
             {label: 'ui.group.catalog', kinds: [k('plants', 'item', undefined, {icon: 'tree', category: 'trees'}), k('garden-things', 'item', undefined, {icon: 'item', category: 'garden-furniture'}),
                 k('refuse', 'item', undefined, {icon: 'trash', category: 'refuse'})]},
+        ],
+    },
+    {
+        id: 'line', icon: 'pipes', label: 'ui.tool.line', tools: ['line'], action: 'tool.line',
+        groups: [
+            {label: 'ui.group.line.garden', kinds: [k('line-hose', 'line', {medium: 'garden', kind: 'hose'}), k('line-drip', 'line', {medium: 'garden', kind: 'drip'}), k('line-buried', 'line', {medium: 'garden', kind: 'pipe'})]},
+            {label: 'ui.group.line.water', kinds: [k('line-water', 'line', {medium: 'water', kind: 'pipe'})]},
+            {label: 'ui.group.line.power', kinds: [k('line-power', 'line', {medium: 'power', kind: 'cable'})]},
+            {label: 'ui.group.line.data', kinds: [k('line-data', 'line', {medium: 'data', kind: 'cable'}), k('line-radio', 'line', {medium: 'data', kind: 'radio'})]},
+            {label: 'ui.group.line.heating', kinds: [k('line-gas', 'line', {medium: 'gas', kind: 'pipe'}), k('line-flow', 'line', {medium: 'heat', kind: 'pipe', role: 'flow'}), k('line-return', 'line', {medium: 'heat', kind: 'pipe', role: 'return'})]},
+            {label: 'ui.group.line.air', kinds: [k('line-duct', 'line', {medium: 'air', kind: 'duct'})]},
         ],
     },
     {id: 'measure', icon: 'measure', label: 'ui.tool.measure', tools: ['measure'], action: 'tool.measure'},

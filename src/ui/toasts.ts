@@ -10,7 +10,7 @@ interface Shown extends Toast { key: number }
 export class Toasts extends ShElement {
     static override properties = {list: {state: true}};
     static override styles = [controls, css`
-        :host { position: absolute; left: calc(var(--mid, 0.5) * 100%); bottom: var(--sh-space-4); transform: translateX(-50%); z-index: 15; display: flex; flex-direction: column;
+        :host { position: absolute; left: calc(var(--mid, 0.5) * 100%); bottom: var(--sh-space-4); transform: translateX(-50%); z-index: 15; display: flex; flex-direction: column; width: max-content;
             align-items: center; gap: var(--sh-space-2); pointer-events: none; }
         .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sh-space-3); min-height: var(--sh-control-lg); padding: var(--sh-space-1) var(--sh-space-2) var(--sh-space-1) var(--sh-space-4);
             background: var(--sh-text); color: var(--sh-surface); border-radius: var(--sh-radius-full); box-shadow: var(--sh-shadow-2); animation: rise 180ms var(--sh-ease); max-width: min(560px, calc(var(--room, 1) * 100vw - 120px)); }

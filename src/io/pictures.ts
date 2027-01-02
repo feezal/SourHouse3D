@@ -2,6 +2,7 @@
 // `onPictures` tells when one has arrived.
 import type {Id} from '../model/types.ts';
 import type {OwnPicture} from '../catalog/types.ts';
+import {BUILT_IN, BUILT_IN_SIZE, builtInPixels} from '../catalog/screen-picture.ts';
 import {getAsset, onAssets} from './assets.ts';
 import type {Cut, OwnSource} from './own-export.ts';
 import {canvasOf, decode, encodedAs, freed} from './read-picture.ts';
@@ -47,12 +48,23 @@ async function load(id: Id): Promise<void> {
     tell();
 }
 
+let lake: HTMLCanvasElement | null = null;
+/** What our own picture for screens is drawn from: computed once, and small. */
+function ours(): HTMLCanvasElement {
+    if (!lake) {
+        const [c, g] = canvasOf(BUILT_IN_SIZE.width, BUILT_IN_SIZE.height, null);
+        g.putImageData(new ImageData(builtInPixels(), c.width, c.height), 0, 0);
+        lake = c;
+    }
+    return lake;
+}
+
 /** A picture's pixels or those of a part of it, no longer than `longest`, on paper of a colour. Null: its bytes are not here, or no picture. Whoever asked frees the canvas. */
 export async function drawn(id: Id, longest: number, under: string | null, part?: Cut): Promise<HTMLCanvasElement | null> {
-    const bytes = await getAsset(id);
-    if (!bytes) return null;
+    const bytes = id === BUILT_IN ? null : await getAsset(id);
+    if (!bytes && id !== BUILT_IN) return null;
     try {
-        const p = await decode(new Blob([bytes])), {x, y, w, h} = part ?? {x: 0, y: 0, w: p.width, h: p.height}, k = Math.min(1, longest / Math.max(w, h)), [c, g] = canvasOf(w * k, h * k, under);
+        const p = bytes ? await decode(new Blob([bytes])) : ours(), {x, y, w, h} = part ?? {x: 0, y: 0, w: p.width, h: p.height}, k = Math.min(1, longest / Math.max(w, h)), [c, g] = canvasOf(w * k, h * k, under);
         g.drawImage(p, x, y, w, h, 0, 0, c.width, c.height);
         if ('close' in p) p.close();
         return c;
@@ -79,6 +91,13 @@ export function small(id: Id): string | null {
     });
     return null;
 }
+
+/** Without the person's own pictures: a television still shows ours. */
+export const plainSource: OwnSource = {
+    image: async p => (p.id === BUILT_IN ? ownSource.image(p) : null),
+    pixels: async (p, longest) => (p.id === BUILT_IN ? ownSource.pixels(p, longest) : null),
+    cut: async (p, part, longest) => (p.id === BUILT_IN ? ownSource.cut(p, part, longest) : null),
+};
 
 /** What the exports read the person's own pictures with. */
 export const ownSource: OwnSource = {

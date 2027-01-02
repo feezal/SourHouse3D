@@ -2,7 +2,7 @@
 // The storey bar and the command palette take them from here.
 import type {Editor} from '../app/editor.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
-import {isIndoors, roomFacts} from '../geom/rooms.ts';
+import {isIndoors, isPlainName, roomFacts} from '../geom/rooms.ts';
 import {area, pointInPolygon} from '../geom/vec.ts';
 import {language} from '../i18n/index.ts';
 import {goToStorey} from '../model/actions.ts';
@@ -11,8 +11,6 @@ import {sees3d} from './actions.ts';
 
 export interface Place { id: Id; name: string; /** m² */ area: number; outside: boolean }
 
-/** a name nobody gave (geom/rooms.ts `newName`), in either language */
-const NUMBERED = /^(Raum|Room) \d+$/;
 /** What is smaller is a shaft or a gap between two walls, unless somebody gave it a name; and lower than this nobody gets in. */
 const SMALL = 1.5, TINY = 0.4, LOW = 1.2;
 
@@ -20,7 +18,7 @@ const SMALL = 1.5, TINY = 0.4, LOW = 1.2;
 export function placesOn(doc: HomeDoc, levelId: Id): Place[] {
     const rooms = Object.values(doc.rooms).filter(r => r.levelId === levelId && !r.hidden).flatMap((r): Place[] => {
         const f = roomFacts(doc, r.id), size = f?.area ?? area(r.polygon);
-        if (size < (NUMBERED.test(r.name.trim()) ? SMALL : TINY) || (f && f.heightMax < LOW)) return [];
+        if (size < (isPlainName(r.name) ? SMALL : TINY) || (f && f.heightMax < LOW)) return [];
         return [{id: r.id, name: r.name, area: size, outside: !isIndoors(doc, r)}];
     });
     const garden = Object.values(doc.zones).filter(z => z.levelId === levelId && !z.hidden && z.name?.trim() && z.kind !== 'water' && z.kind !== 'pool')

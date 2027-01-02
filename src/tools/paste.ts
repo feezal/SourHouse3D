@@ -1,6 +1,6 @@
 // What was copied hangs on the pointer until the click, as a new piece from the catalogue does.
 import {t} from '../i18n/index.ts';
-import type {EntityRef, HomeDoc, Id, Item} from '../model/types.ts';
+import type {EntityRef, HomeDoc, Id, Item, Line} from '../model/types.ts';
 import {BaseTool} from './base.ts';
 import {centreOf, clipIds, pasteEntities, turn, type Clip} from './commands.ts';
 import {Context, dragThings, type Drag} from './drags.ts';
@@ -21,7 +21,8 @@ export class PasteTool extends BaseTool {
     }
     protected override start(): void {
         this.#turned = 0;
-        this.editor.welcome(this.#clip?.entries.flatMap(e => (e.kind === 'item' ? [e.entity as Item] : [])) ?? []);
+        const all = this.#clip?.entries ?? [];
+        this.editor.welcome(all.flatMap(e => (e.kind === 'item' ? [e.entity as Item] : [])), all.flatMap(e => (e.kind === 'line' ? [e.entity as Line] : [])));
         this.#begin((this.options as PasteOptions | undefined)?.at ?? null);
     }
     protected override reset(): void {

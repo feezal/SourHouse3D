@@ -40,6 +40,8 @@ test('a change right before the page goes away is kept', async ({page}) => {
     await wall(page, 1);
     await expect.poll(async () => (await row(page)).walls).toEqual([1]);
     for (let i = 2; i < 7; i++) {
+        // from the dev server the page is hundreds of files; reloaded while they are still on their way, the browser refuses some of the next ones
+        await page.waitForLoadState('networkidle');
         await page.evaluate(i => {
             const {store} = window.sourhouse.editor;
             store.update('wall', d => void (d.walls[`w${i}`] = {id: `w${i}`, levelId: store.levelId, a: {x: i, y: 0}, b: {x: i, y: 4}, thickness: 0.2}));

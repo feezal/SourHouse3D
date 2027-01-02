@@ -1,4 +1,5 @@
 // What stands on a piece of furniture, and what that stands in the way of. Nothing is refused: some do put a wardrobe before a window, but they should know.
+import {tankOf} from '../../catalog/at-water.ts';
 import {itemType} from '../../catalog/index.ts';
 import {openingPlace} from '../../geom/openings.ts';
 import {dot, rotate, sub} from '../../geom/vec.ts';
@@ -36,9 +37,10 @@ export function hiddenWindows(doc: HomeDoc, i: Omit<Item, 'id'>): Id[] {
     return out;
 }
 
-/** The small things that stand on this one: they go along when it is moved. An imported model says nothing of a surface, there it is its top. */
+/** The small things that stand on this one: they go along when it is moved. An imported model says nothing of a surface, there it is its top. And the pump that stands in a tank. */
 export function ridersOf(doc: HomeDoc, i: Item): Item[] {
     const surface = itemType(i.type)?.surface ?? (i.type.startsWith('asset:') ? 1 : undefined);
+    if (itemType(i.type)?.tech?.tank) return onLevel(doc.items, i.levelId).filter(x => itemType(x.type)?.tech?.meets === 'tank' && tankOf(doc, x)?.id === i.id);
     if (surface === undefined) return [];
     const top = i.elevation + i.h * surface;
     return onLevel(doc.items, i.levelId).filter(x => {

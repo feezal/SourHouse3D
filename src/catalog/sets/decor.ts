@@ -216,7 +216,7 @@ const rugSizes = (...s: [number, number][]) => s.map(([w, d]) => ({label: `${Mat
 
 export const decor: ItemType[] = [
     decor_({
-        id: 'curtain', name: {de: 'Vorhang', en: 'Curtains'}, keywords: ['vorhang', 'gardine', 'store', 'fenster', 'curtain', 'drapes'], mount: 'wall', snapBack: true, elevation: 0.02,
+        id: 'curtain', name: {de: 'Vorhang', en: 'Curtains'}, keywords: ['vorhang', 'gardine', 'store', 'fenster', 'curtain', 'drapes'], mount: 'wall', snapBack: true, fromWall: true, elevation: 0.02,
         size: {w: 2, d: 0.13, h: 2.4}, min: {w: 0.6, d: 0.08, h: 0.6}, max: {w: 8, d: 0.2, h: 5},
         params: [
             {id: 'closed', label: {de: 'Zugezogen', en: 'Drawn'}, type: 'number', default: 0, min: 0, max: 1, step: 0.05, unit: ''},

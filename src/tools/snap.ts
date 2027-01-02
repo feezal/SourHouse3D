@@ -6,6 +6,7 @@ import {levelBelow, onLevel, wallsOf} from '../model/doc.ts';
 import {
     add, cross, deg, dist, dot, leftOf, len, lerp, lineIntersect, mul, nearestOnSegment, norm, pointInPolygon, rad, rotate, roundPt, sub,
 } from '../geom/vec.ts';
+import {dormerFace} from '../geom/dormer-windows.ts';
 import {levelRooms} from '../geom/rooms.ts';
 import {levelGraph, type WallOutline} from '../geom/walls.ts';
 import {bestEqualGap, type GapBox, type GapCandidate} from './gaps.ts';
@@ -16,7 +17,8 @@ import type {OverlayShape} from './types.ts';
 export type Word =
     | 'corner' | 'middle' | 'wall' | 'face' | 'close' | 'below' | 'edge' | 'point'
     | 'square' | 'parallel' | 'straight' | 'diagonal' | 'step'
-    | 'level' | 'extension' | 'equal' | 'gap' | 'centred' | 'flush' | 'touch' | 'window' | 'storey' | 'headroom' | 'roof' | 'seat' | 'docked' | 'aimed' | 'axis' | 'fills' | 'noceiling' | 'sill' | 'area' | 'ground';
+    | 'level' | 'extension' | 'equal' | 'gap' | 'centred' | 'flush' | 'touch' | 'window' | 'storey' | 'headroom' | 'roof' | 'seat' | 'docked' | 'aimed' | 'axis' | 'fills' | 'noceiling' | 'sill' | 'area' | 'ground'
+    | 'inwall' | 'line' | 'lineEnd' | 'upright' | 'sameHeight' | 'jamb' | 'dormer' | 'zoneLow' | 'zoneHigh' | 'floor' | 'ceiling';
 
 export interface SnapPoint { p: Pt; word: Word; key: string; rank?: number }
 export interface SnapSegment {
@@ -53,6 +55,8 @@ export interface SceneOptions {
     boxes?: boolean;
     /** seen from the garden: the outer faces of the house and its doors and windows, nothing that is indoors or below */
     outside?: boolean;
+    /** for terraces: in line with the cheeks of the dormers and, so that a railing clears them, the sides of the doors in them; the edges of the roofs */
+    fronts?: boolean;
 }
 /** Garden areas, fences and hedges; a railing may as well stand on a gallery. */
 export const inGarden = (r: {kind: string}, barrier?: string): boolean => r.kind === 'zone' || (r.kind === 'barrier' && (barrier === 'fence' || barrier === 'hedge'));
@@ -126,10 +130,27 @@ export function buildScene(doc: HomeDoc, levelId: Id, o: SceneOptions): SnapScen
         if (!skip.has(z.id) && !z.hidden) addPolygon(s, z.id, z.polygon, true);
     }
     for (const b of onLevel(doc.barriers, levelId)) if (!skip.has(b.id) && !b.hidden) addPolygon(s, b.id, b.points, b.closed ?? false);
+    if (o.fronts) addFronts(s, doc);
     if (o.boxes) {
         for (const i of onLevel(doc.items, levelId)) if (!skip.has(i.id) && !i.hidden && !rooms?.exteriors.some(r => pointInPolygon(i, r))) s.boxes.push(boxOf(i));
     }
     return s;
+}
+
+/** so far beside a door a terrace may end: its railing stands on this strip and not in the way */
+export const BESIDE_DOOR = 0.15;
+function addFronts(s: SnapScene, doc: HomeDoc): void {
+    for (const r of Object.values(doc.roofs)) if (!r.hidden) addPolygon(s, r.id, r.footprint, true);
+    for (const d of Object.values(doc.dormers)) {
+        const f = d.kind === 'cut' || d.hidden ? null : dormerFace(doc, d.id);
+        if (!f) continue;
+        const put = (at: number, word: Word, key: string): void => {
+            const a = add(f.mid, mul(f.right, at));
+            s.segments.push({a, b: add(a, mul(f.out, 8)), word, key: `f${d.id}${key}`});
+        };
+        for (const k of [-1, 1]) put(k * d.width / 2, 'dormer', `s${k}`);
+        f.places.forEach(({window, built: b}, i) => { if (window.door && b) for (const k of [-1, 1]) put(b.at + k * (b.width / 2 + BESIDE_DOOR), 'jamb', `d${i}${k}`); });
+    }
 }
 
 export const boxOf = (i: Pick<Item, 'id' | 'x' | 'y' | 'w' | 'd' | 'rotation'>): SceneBox =>

@@ -62,6 +62,7 @@ export function leafLook(raw: Raw, piece: XmlPiece, colorOf: (material: string) 
 const fold = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const WINDOW = /window|fenster|fenetre|ventana|finestra|velux|skylight|glazing|verglasung/;
 const DOOR = /door|tur\b|tuer|turen|porte\b|puerta|porta\b|gate\b|\btor\b|garage/;
+const BLOCKS = /glass[ -]?(block|brick)|glasbaustein|glasstein|(brique|pave)s? de verre|window-blocks/;
 const HOLE = /door ?frame|doorway|durchgang|durchbruch|durchreiche|offnung|passage|service ?hatch|archway|\barch\b|opening|wall ?hole/;
 
 /** A shape without corners, about as wide as high. */
@@ -86,6 +87,8 @@ export function openingType(piece: XmlPiece, look: LeafLook | null, sill: number
     // "door to the garage" is an ordinary one
     if (/garage|sektionaltor|sectional/.test(name) && width > 1.8) return 'door-garage';
     const isWindow = WINDOW.test(name), isDoor = DOOR.test(name), low = sill < 0.2 && height > 1.8;
+    // a wall of glass blocks opens nowhere, and one with a door in it is a door
+    if (BLOCKS.test(name) && leaves === 0 && !DOOR.test(name)) return 'window-blocks';
     if (HOLE.test(name) && leaves === 0) return 'passage';
     const slides = (look?.sliding ?? 0) > 0 || /sliding|schiebe|coulissant/.test(name);
     const glazed = (look?.glass ?? 0) > 0.42;
@@ -155,11 +158,12 @@ export function matchOpening(piece: XmlPiece, walls: readonly Wall[], rooms: rea
     const hangs = sash ? (sash.xAxis > 0.5 ? 1 : -1) * side * dot(x, p.dir) : 1;
     const leaves = Math.max(piece.sashes.length, look?.hinged ?? 0, look?.sliding ?? 0) || (spec.kind === 'window' && spec.sashes > 1 ? (width > 1.05 ? 2 : 1) : spec.sashes);
     const sashes = Math.min(spec.sashRange[1], Math.max(spec.sashRange[0], leaves));
+    const coats = type === 'passage' || type === 'window-blocks' ? {} : {...(look?.frameColor ? {frameColor: look.frameColor} : {}), ...(look?.leafColor ? {leafColor: look.leafColor} : {})};
     const opening: Omit<Opening, 'id'> = {
         ...base, wallId: wall.id, pos: r4(p.pos), width: r4(width), height: r4(height), sill: r4(Math.max(0, sill)),
         ...(piece.name ? {name: piece.name} : {}), ...(spec.sashes > 0 ? {sashes} : {}),
         ...(spec.flips && flipSide ? {flipSide: true} : {}), ...(sashes === 1 && spec.flips && hangs < 0 ? {flipHinge: true} : {}),
-        ...(look?.frameColor && type !== 'passage' ? {frameColor: look.frameColor} : {}), ...(look?.leafColor && type !== 'passage' ? {leafColor: look.leafColor} : {}),
+        ...coats,
         ...(piece.visible ? {} : {hidden: true}),
     };
     // walls drawn in layers: the other layers the piece reaches through get a plain hole

@@ -1,13 +1,15 @@
 // What is under the pointer. Small things win over large ones, a direct hit over a near one.
 import {area, cross, lerp, nearestOnSegment, pointInPolygon, sub} from '../geom/vec.ts';
 import {stairLayoutOf} from '../geom/stairs.ts';
-import {isShown} from '../catalog/fixed.ts';
+import {isLineShown, isShown} from '../catalog/fixed.ts';
+import type {TechCategory} from '../catalog/tech.ts';
 import {itemType} from '../catalog/index.ts';
 import {pictureCorners} from '../model/commands/index.ts';
 import {dormerWindows, onLevel, windowRef} from '../model/doc.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
 import {dimensionLine} from './dimensions.ts';
 import {itemRect, openingRect, outlinesOf} from './geometry.ts';
+import {nearestOnPlan} from '../geom/lines.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {dormerRect, quietRoofs, roofWindowRect, windowRect} from './roofplan.ts';
@@ -17,12 +19,15 @@ export interface PickOptions {
     /** metres around the pointer that still count as a hit */
     tolerance: number;
     furniture: boolean;
+    /** the categories of building services whose devices, and whose pipes and cables, are not there to be taken */
+    hiddenTech?: readonly TechCategory[];
+    hiddenLines?: readonly TechCategory[];
     roof: boolean;
     /** the roofs whose inner lines are drawn although they stand back otherwise */
     roofsInHand?: 'all' | ReadonlySet<Id>;
     /** kept when it lies under the pointer too, so that a drag takes what is selected */
     selection: readonly EntityRef[];
-    /** pieces that can be taken although the furniture is switched off: the selected ones, when nothing else is said */
+    /** pieces and lines that can be taken although they are switched off: the selected ones, when nothing else is said */
     held?: ReadonlySet<Id>;
 }
 
@@ -95,7 +100,7 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     const inside = onLevel(doc.rooms, levelId).filter(r => r.auto && pointInPolygon(p, r.polygon));
     const held = o.held ?? new Set(o.selection.map(s => s.id));
     for (const i of onLevel(doc.items, levelId)) {
-        if (!isShown(i, o.furniture, held)) continue;
+        if (!isShown(i, o.furniture, held, o.hiddenTech)) continue;
         // the crown of a tree in the garden reaches over the house: who points into a room means the room
         if (inside.length && itemType(i.type)?.category === 'plants' && !inside.some(r => pointInPolygon(i, r.polygon)) && !o.selection.some(s => s.id === i.id)) continue;
         // what hangs overhead is taken after what stands below it
@@ -111,6 +116,16 @@ function find(doc: HomeDoc, levelId: Id, p: Pt, o: PickOptions, all: boolean): E
     for (const b of onLevel(doc.barriers, levelId)) {
         const e = edgeDistance(p, b.points, b.closed ?? false);
         if (e.d <= o.tolerance) direct.push({ref: {kind: 'barrier', id: b.id}, size: b.hidden ? 0.09 : 0.08});
+    }
+    for (const l of onLevel(doc.lines, levelId)) {
+        if (!isLineShown(l, o.hiddenLines, held)) continue;
+        const {d} = nearestOnPlan(l, p);
+        // where it ends in something small, that lies on top and is what one means: a tap, a socket, a valve box
+        const end = [l.from?.item, l.to?.item].map(id => (id === undefined ? undefined : doc.items[id])).find(i => i && i.w * i.d < 0.4 && direct.some(h => h.ref.kind === 'item' && h.ref.id === i.id) && pointInPolygon(p, itemRect(i)));
+        if (end && d <= o.tolerance) { direct.push({ref: {kind: 'line', id: l.id}, size: 0.11 + end.w * end.d + (l.hidden ? 1 : 0)}); continue; }
+        // it runs in a wall as thin as a finger is wide: right on it the line is meant, a little beside it the wall
+        if (d <= Math.max(l.diameter / 2, o.tolerance / 2)) direct.push({ref: {kind: 'line', id: l.id}, size: l.hidden ? 0.09 : 0.035});
+        else if (d <= o.tolerance) direct.push({ref: {kind: 'line', id: l.id}, size: l.hidden ? 0.09 : 0.07});
     }
 
     if (direct.length) {

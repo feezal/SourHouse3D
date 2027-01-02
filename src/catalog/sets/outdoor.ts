@@ -5,6 +5,7 @@ import type {Finish} from '../../model/types.ts';
 import {Model, Plan, ellipseOutline, ellipsePath, fabric, lacquer, linePath, metal, painted, plain, plastic, polyPath, rectOutline, rectPath, roundPath, superOutline, wood} from '../kit/index.ts';
 import type {P2} from '../kit/index.ts';
 import {DRIVE, DRIVES} from '../cars/card.ts';
+import {port} from '../kit/services.ts';
 import type {ItemSize, ItemType, ParamSpec, PlanPath, Port, SlotSpec} from '../types.ts';
 
 type Params = Record<string, number | string | boolean>;
@@ -368,13 +369,20 @@ function solar({w, d, h}: ItemSize, p: Params): Model {
     }
     return m;
 }
+/** where the tap sits, and how far it reaches out in front */
+const BARREL_TAP = 0.16;
 function rainBarrel({w, d, h}: ItemSize): Model {
-    const m = new Model(), r = Math.min(w, d) / 2;
+    const m = new Model(), r = Math.min(w, d) / 2, t = m.slot('hoops');
     m.slot('body').lathe([0, 0, 0], [[0, 0], [r * 0.82, 0], [r * 0.9, h * 0.1], [r * 0.985, h * 0.4], [r * 0.985, h * 0.6], [r * 0.9, h * 0.9], [r * 0.88, h - 0.04], [r, h - 0.04], [r, h - 0.01], [r * 0.9, h], [0, h]], {seg: 32, crease: 30});
-    for (const v of [0.22, 0.78]) m.slot('hoops').lathe([0, h * v, 0], [[r * 0.93, 0], [r * 0.97, 0], [r * 0.97, 0.03], [r * 0.93, 0.03], [r * 0.93, 0]], {seg: 32});
-    m.slot('hoops').cylinder([0, 0.16, r * 0.86], 0.012, r * 0.14, {tilt: -90, seg: 10});
+    for (const v of [0.22, 0.78]) t.lathe([0, h * v, 0], [[r * 0.93, 0], [r * 0.97, 0], [r * 0.97, 0.03], [r * 0.93, 0.03], [r * 0.93, 0]], {seg: 32});
+    // the tap: a round body with a wing on it and a spout bent down
+    t.cylinder([0, BARREL_TAP, r * 0.86], 0.02, 0.022, {tilt: -90, seg: 12, edge: 0}).cylinder([0, BARREL_TAP, r * 0.86], 0.012, r * 0.14 - 0.012, {tilt: -90, seg: 10, edge: 0});
+    t.tube(roundPath([[0, BARREL_TAP, r - 0.03], [0, BARREL_TAP, r - 0.002], [0, BARREL_TAP - 0.035, r - 0.002]], 0.018, 4), 0.0095, {sides: 10});
+    t.cylinder([0, BARREL_TAP, r - 0.02], 0.007, 0.026, {seg: 8, edge: 0}).box([0, BARREL_TAP + 0.022, r - 0.02], [0.05, 0.009, 0.012], {r: 0.003, seg: 1});
     return m;
 }
+/** The room inside as a box as wide as its belly, and what goes in: a little less than the round body's volume. */
+const barrelHolds = ({w, d, h}: ItemSize): number => Math.round((Math.PI * (Math.min(w, d) / 2) ** 2 * h * 0.87 * 1000) / 10) * 10;
 function dryer({w, h}: ItemSize): Model {
     const m = new Model(), r = w / 2, top = h - 0.06, low = h * 0.72, s = m.slot('steel');
     s.cylinder([0, 0, 0], 0.024, h, {seg: 14});
@@ -493,7 +501,7 @@ export const outdoor: ItemType[] = [
         slots: [slot('body', 'Schale', 'Bowl', painted('#5c4336')), slot('logs', 'Holzscheite', 'Logs', {material: 'bark', color: '#6b5746'})], make: fireBowl, symbol: ({w, d}) => new Plan().body(ellipsePath(0, 0, w / 2, d / 2)).line(ellipsePath(0, 0, w * 0.42, d * 0.42), linePath([-w * 0.2, -w * 0.1], [w * 0.2, w * 0.1]), linePath([-w * 0.2, w * 0.1], [w * 0.2, -w * 0.1])).paths,
     }),
     out({
-        id: 'hot-tub', name: {de: 'Whirlpool', en: 'Hot tub'}, keywords: ['jacuzzi', 'badefass', 'spa'], ...near({w: 2.1, d: 2.1, h: 0.9}, 1.4),
+        id: 'hot-tub', name: {de: 'Whirlpool', en: 'Hot tub'}, keywords: ['badefass', 'spa'], ...near({w: 2.1, d: 2.1, h: 0.9}, 1.4),
         slots: [WOOD(wood('walnut', true)), slot('shell', 'Wanne', 'Shell', plastic('#e6e4de')), slot('water', 'Wasser', 'Water', {material: 'water', color: '#4fb0c4'})], make: hotTub, symbol: ({w, d}) => new Plan().body(polyPath(superOutline(w, d, 6, 48))).soft(polyPath(superOutline(w * 0.84, d * 0.84, 6, 48))).paths,
     }),
     out({
@@ -541,6 +549,12 @@ export const outdoor: ItemType[] = [
     }),
     out({
         id: 'rain-barrel', name: {de: 'Regentonne', en: 'Rain barrel'}, keywords: ['regenwasser', 'tonne', 'garten', 'water butt'], ...near({w: 0.68, d: 0.68, h: 0.95}, 1.6), slots: [slot('body', 'Tonne', 'Barrel', plastic('#48604a', 'matt')), slot('hoops', 'Reifen und Hahn', 'Hoops and tap', painted('#3a3c3e'))], make: rainBarrel, symbol: round,
+        facts: s => [{id: 'litres', label: {de: 'Inhalt', en: 'Capacity'}, value: {de: `${number(barrelHolds(s), 0).de} l`, en: `${number(barrelHolds(s), 0).en} l`}}],
+        tech: {
+            role: 'store', media: ['garden'], equipment: 'tank',
+            ports: ({w, d, h}) => [{id: 'in', medium: 'garden', at: [0, h, 0], label: {de: 'Zulauf', en: 'Inlet'}}, {id: 'out', medium: 'garden', at: [0, BARREL_TAP - 0.035, Math.min(w, d) / 2], label: {de: 'Hahn', en: 'Tap'}}],
+            tank: s => { const k = Math.min(s.w, s.d); return {litres: barrelHolds(s), body: {at: [0, 0, 0], size: [k, s.h - 0.04, k]}, top: [0, s.h, 0]}; },
+        },
     }),
     out({
         id: 'laundry-tree', name: {de: 'Wäschespinne', en: 'Rotary clothes line'}, keywords: ['wäsche', 'trocknen', 'laundry', 'dryer'], ...span({w: 2.8, d: 2.8, h: 2.1}, {w: 1.8, d: 1.8, h: 1.7}, {w: 3.5, d: 3.5, h: 2.4}), slots: [slot('steel', 'Gestell', 'Frame', metal('steel')), slot('line', 'Leine', 'Line', plastic('#7d9a4c'))], make: dryer,
@@ -573,9 +587,11 @@ export const outdoor: ItemType[] = [
         },
         slots: [frame(painted('#2f3133')), slot('cells', 'Zellen', 'Cells', lacquer('#1c2633', 'high')), slot('lines', 'Leiterbahnen', 'Lines', painted('#5b6672'))], make: solar,
         symbol: ({w, d}, p) => { const c = Number(p.columns), r = Number(p.rows); return new Plan().body(rectPath(0, 0, w, d)).line(...range(c - 1).map(i => linePath([-w / 2 + ((i + 1) * w) / c, -d / 2], [-w / 2 + ((i + 1) * w) / c, d / 2])), ...range(r - 1).map(i => linePath([-w / 2, -d / 2 + ((i + 1) * d) / r], [w / 2, -d / 2 + ((i + 1) * d) / r]))).paths; },
+        // under the upper edge of the field, in its middle: there the cables go under the tiles
+        tech: {role: 'source', media: ['power'], equipment: 'pv', ports: s => [port('out', 'power', [0, Math.max(0, s.h - 0.04), -s.d / 2 + 0.02], 'Zum Wechselrichter', 'To the inverter')]},
     }),
     out({
-        id: 'car', category: 'vehicles', name: {de: 'Auto', en: 'Car'}, keywords: ['pkw', 'suv', 'kombi', 'garage', 'vehicle'], ...span({w: 1.95, d: 4.4, h: 1.5}, {w: 1.6, d: 3.4, h: 1.35}, {w: 2.2, d: 5.4, h: 2.1}),
+        id: 'car', kinds: true, category: 'vehicles', name: {de: 'Auto', en: 'Car'}, keywords: ['pkw', 'suv', 'kombi', 'garage', 'vehicle'], ...span({w: 1.95, d: 4.4, h: 1.5}, {w: 1.6, d: 3.4, h: 1.35}, {w: 2.2, d: 5.4, h: 2.1}),
         sizes: [{label: 'S', size: {w: 1.8, d: 3.7, h: 1.5}}, {label: 'SUV', size: {w: 2.05, d: 4.6, h: 1.68}, params: {body: 'suv'}}, {label: 'Van', size: {w: 2.1, d: 4.9, h: 1.95}, params: {body: 'van'}}],
         params: [choice('body', 'Bauform', 'Body', [['saloon', 'Limousine', 'Saloon'], ['suv', 'SUV / Kombi', 'SUV / estate'], ['van', 'Van', 'Van']]), DRIVES], port: (p, s) => carPort(p, s ?? {w: 1.95, d: 4.4, h: 1.5}),
         slots: [slot('paint', 'Lack', 'Paint', lacquer('#5d7386', 'high')), slot('glass', 'Scheiben', 'Windows', lacquer('#22282c', 'high')), slot('rubber', 'Reifen', 'Tyres', plain('rubber', '#28292b')), slot('rims', 'Felgen', 'Rims', metal('steel')), slot('lights', 'Scheinwerfer', 'Headlights', lacquer('#e4e8ea', 'high')), slot('tail', 'Rückleuchten', 'Tail lights', lacquer('#8f2623', 'high')), slot('trim', 'Zierteile', 'Trim', plastic('#2a2c2e', 'matt')), slot('plate', 'Kennzeichen', 'Number plate', plastic('#e9e9e4'))],

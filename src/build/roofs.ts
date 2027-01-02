@@ -1,13 +1,17 @@
 // Roofs, dormers and roof windows as parts: covering, lining, the boards at eaves and verges, gutters, ridge tiles.
 // The surfaces come from geom/roof.ts already cut against each other; here they only get thickness and detail.
-import type {Finish, HomeDoc, Id, Opening, Pt, Roof, Wall} from '../model/types.ts';
+import type {Finish, HomeDoc, Id, Pt, Roof, Wall} from '../model/types.ts';
 import type {BuildContext} from './house.ts';
 import type {Part, PartRole} from './types.ts';
 import {MeshBuilder, norm3} from '../geom/mesh.ts';
 import type {V3} from '../geom/mesh.ts';
-import {DORMER_WALL, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
+import {DORMER_WALL, behindEdge, cutBodies, cutter, inFront, type Cutter, type DormerFrame, type Plane, type RoofBody, type RoofSurfaces, type SolvedRoof, type SurfaceFace, type WindowFrame, convexPieces, faceLines, planeAt, roofLines, roofSurfaces, solveRoof, spansUnder} from '../geom/roof.ts';
+import {besideFlat} from '../geom/terraces.ts';
+import {centroid, nearestOnSegment} from '../geom/vec.ts';
 import {groundRoofs} from '../geom/ground-roofs.ts';
-import {type Region, intersectConvex, splitConvex} from '../geom/clip.ts';
+import {type Region, intersectConvex, positive, splitConvex} from '../geom/clip.ts';
+import {doorSteps} from '../geom/door-steps.ts';
+import {frontWall, inFrontWall} from '../geom/dormer-doors.ts';
 import {between, cuttersOf, dormerFront, windowPlaces, windowSuffix} from '../geom/dormer-windows.ts';
 import {coatColor, fasciaCoat, roofWindowCoat} from '../model/coats.ts';
 import {DEFAULTS} from '../model/doc.ts';
@@ -15,7 +19,7 @@ import {GUTTER, PIPE, type PipePoint, pipeStands} from './downpipes.ts';
 import {openingParts} from './openings.ts';
 
 export function buildRoofs({doc, cache, parts}: BuildContext): void {
-    parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels, [...groundRoofs(doc)].join()], () => roofParts(doc)));
+    parts.push(...cache.get('roofs', [doc.roofs, doc.dormers, doc.roofWindows, doc.levels, [...groundRoofs(doc)].join(), doorSteps(doc).size ? JSON.stringify([...doorSteps(doc)]) : '', JSON.stringify(roofEnds(doc))], () => roofParts(doc)));
     // the downpipes look at all that stands around the house: found anew after each change, so compared by where they are
     for (const [id, pipes] of downpipes(doc)) {
         const {levelId} = doc.roofs[id]!;
@@ -47,7 +51,7 @@ export function roofParts(doc: HomeDoc): Part[] {
         const put = (name: string, part: string, role: PartRole, mb: MeshBuilder, finish: Finish): void => {
             if (!mb.empty) parts.push({key: key + name, ref: {...ref, part}, levelId, role: body.ground ? 'zone' : role, mesh: mb.build(), finish});
         };
-        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h));
+        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h.filter(c => !c.only || c.only === body.owner.id)));
         const base = body.level.elevation;
         const top = solveRoof(body.roof, base, 'top'), under = solveRoof(body.roof, base, 'under');
         const flat = top.faces.every(f => f.m === 0);
@@ -110,6 +114,8 @@ export function roofParts(doc: HomeDoc): Part[] {
         }
         if (body.dormer && body.frame) parts.push(...dormerWalls(body, body.frame, s));
     });
+    for (const body of cutBodies(doc)) if (!body.owner.hidden && !body.dormer!.hidden) parts.push(...dormerWalls(body, body.frame!, s), ...cutWalls(body, body.frame!));
+    for (const e of roofEnds(doc)) parts.push(...endWall(doc, e));
     parts.push(...valleys(s));
     for (const w of s.windows) if (!w.body.owner.hidden) parts.push(...roofWindow(w.frame, w.body));
     return parts;
@@ -167,7 +173,7 @@ export function downpipes(doc: HomeDoc): Map<Id, PipePoint[][]> {
     const s = roofSurfaces(doc), stand = pipeStands(doc);
     s.bodies.forEach((body, bi) => {
         if (body.dormer || body.cross || body.ground || !wanted(body.owner)) return;
-        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h));
+        const others = s.hides.flatMap((h, i) => (i === bi || s.bodies[i]!.ground !== body.ground ? [] : h.filter(c => !c.only || c.only === body.owner.id)));
         const top = solveRoof(body.roof, body.level.elevation, 'top');
         if (top.faces.every(f => f.m === 0)) return;
         const n = top.outline.length, fp = body.roof.footprint, pipes: PipePoint[][] = [];
@@ -475,7 +481,7 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
     const mb = new MeshBuilder(), inside = new MeshBuilder();
     const parts: Part[] = [];
     // cheeks: along the sides, a hair inside the dormer so that its own roof is what is above
-    for (const side of [0, 1]) {
+    for (const side of fr.cut ? [] : [0, 1]) {
         const o = inFrom(fr.f0, side ? w - 1e-4 : 1e-4, 0), end = inFrom(o, 0, fr.depth - 1e-4);
         for (const r of between(o, end, main, own)) upright(mb, r, side ? inFrom(fr.f0, w, 0) : fr.f0, fr.n, side ? {x: -fr.d.x, y: -fr.d.y} : fr.d, T, inside);
     }
@@ -483,6 +489,7 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
     const front = dormerFront(body, fr), places = windowPlaces(body, fr, s, front);
     for (const {hole: h} of places) if (h) front.regions[0]!.holes.push([{x: h.u0, y: h.z0}, {x: h.u0, y: h.z1}, {x: h.u1, y: h.z1}, {x: h.u1, y: h.z0}]);
     for (const r of front.regions) upright(mb, r, fr.f0, fr.d, fr.n, T, inside);
+    if (body.step && !fr.cut) parts.push(...wayOut(body, fr, mb, inside));
     if (!mb.empty) {
         parts.push({
             key: `dormer:${dormer.id}:r-walls`, ref: {kind: 'dormer', id: dormer.id, part: 'cheeks'}, levelId: body.level.id, role: 'wall',
@@ -496,22 +503,104 @@ function dormerWalls(body: RoofBody, fr: DormerFrame, s: RoofSurfaces): Part[] {
             mesh: inside.build(), finish: body.owner.lining ?? DEFAULTS.lining,
         });
     }
-    for (const {window: win, hole} of places) {
-        if (!hole) continue;
-        // an ordinary window in a wall that stands where the front is; its left side is the inside
-        const dir = {x: -fr.n.y, y: fr.n.x};
-        const along = dir.x * fr.d.x + dir.y * fr.d.y > 0, mid = (hole.u0 + hole.u1) / 2;
-        const p0 = inFrom(fr.f0, along ? 0 : w, T / 2), p1 = inFrom(fr.f0, along ? w : 0, T / 2);
-        const wall: Wall = {id: `${dormer.id}:front`, levelId: body.level.id, a: p0, b: p1, thickness: T};
-        const opening: Opening = {
-            id: `${dormer.id}:window`, wallId: wall.id, kind: 'window', type: 'window', pos: along ? mid : w - mid, width: hole.u1 - hole.u0, height: hole.z1 - hole.z0,
-            sill: hole.z0 - base, sashes: win.sashes, boards: false, ...(win.shutter ? {shutter: win.shutter} : {}), ...(win.frameColor ? {frameColor: win.frameColor} : {}),
-            ...(win.panes ? {panes: win.panes} : {}),
-        };
+    const {wall, along} = frontWall(body, fr);
+    for (const place of places) {
+        const {window: win} = place, opening = inFrontWall(body, along, place);
+        if (!opening) continue;
         const own = openingParts(opening, wall, body.level, {kind: 'dormer', id: dormer.id}), suffix = windowSuffix(win), head = `dormer:${dormer.id}`;
         parts.push(...(suffix ? own.map(p => ({...p, key: `${head}${suffix}${p.key.slice(head.length)}`, ref: {...p.ref, part: `${p.ref.part}${suffix}`}})) : own));
     }
     return parts;
+}
+
+interface RoofEnd { roof: Id; flat: Id; a: Pt; b: Pt; finish: Finish }
+/** Where a slope ends because a terrace took the rest of it. What closes it there looks like the outer wall it ends at. */
+function roofEnds(doc: HomeDoc): RoofEnd[] {
+    return Object.values(doc.roofs).filter(f => f.before?.rest?.length && !f.hidden).flatMap(f => besideFlat(doc, f).filter(x => x.roof.levelId === f.levelId).map(({roof, a, b}) => {
+        const at = (w: Wall): number => Math.min(...[a, b].map(p => nearestOnSegment(p, w.a, w.b).d)), wall = Object.values(doc.walls).filter(w => w.levelId === f.levelId && at(w) < w.thickness).toSorted((v, w) => at(v) - at(w))[0];
+        // its outside is the side away from the middle of the two roofs
+        const c = wall && centroid(roof.footprint), left = wall && c ? (wall.b.x - wall.a.x) * (c.y - wall.a.y) - (wall.b.y - wall.a.y) * (c.x - wall.a.x) < 0 : false;
+        return {roof: roof.id, flat: f.id, a, b, finish: (left ? wall?.finishRight : wall?.finishLeft) ?? DEFAULTS.wallOutside};
+    }));
+}
+/** The upright triangle between a flat roof and the slope beside it, from the one up to under the other. */
+function endWall(doc: HomeDoc, {roof: id, flat, a, b, finish}: RoofEnd): Part[] {
+    const roof = doc.roofs[id]!, low = doc.roofs[flat]!, level = doc.levels.find(l => l.id === roof.levelId)!, l = Math.hypot(b.x - a.x, b.y - a.y), d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l}, n = {x: d.y, y: -d.x};
+    const mb = new MeshBuilder(), inside = new MeshBuilder(), floor = [cutter(positive([a, b, {x: b.x + n.x, y: b.y + n.y}, {x: a.x + n.x, y: a.y + n.y}].map(p => ({x: p.x - n.x / 2, y: p.y - n.y / 2}))), {a: 0, b: 0, c: level.elevation + low.eave})];
+    for (const r of between(a, b, floor, cuttersOf(solveRoof(roof, level.elevation, 'under')))) upright(mb, r, a, d, n, 0.115, inside);
+    const ref = {kind: 'roof' as const, id, part: 'end'}, key = `roof:${id}:r-end:${flat}`;
+    return [
+        ...(mb.empty ? [] : [{key, ref, levelId: level.id, role: 'wall' as const, mesh: mb.build(), finish}]),
+        ...(inside.empty ? [] : [{key: `${key}-inside`, ref: {...ref, part: 'lining'}, levelId: level.id, role: 'roof-lining' as const, mesh: inside.build(), finish: roof.lining ?? DEFAULTS.lining}]),
+    ];
+}
+
+/** A wall of sheet thickness: what stands between two surfaces over the line from `a` to `b`, seen from the side of `n`. */
+function face(mb: MeshBuilder, a: Pt, b: Pt, low: readonly Cutter[], high: readonly Cutter[], n: Pt): void {
+    const l = Math.hypot(b.x - a.x, b.y - a.y), d = {x: (b.x - a.x) / l, y: (b.y - a.y) / l}, at = (p: Pt): V3 => [a.x + d.x * p.x, p.y, a.y + d.y * p.x];
+    for (const r of between(a, b, low, high)) mb.polygon(r.outer.map(at), {holes: r.holes.map(h => h.map(at)), normal: [n.x, 0, n.y]});
+}
+const level = (fr: DormerFrame, w: number, z: number): Cutter[] => [cutter(inFront(fr, -2, w + 2, -50, 50), {a: 0, b: 0, c: z})];
+const back = (p: Pt): Pt => ({x: -p.x, y: -p.y});
+
+/**
+ * Before a dormer one steps out of the roof is gone: where the front stands back from the eave, the cheeks go on to the edge and there is a
+ * floor between them; further out the eave is cut off clean.
+ */
+function wayOut(body: RoofBody, fr: DormerFrame, mb: MeshBuilder, inside: MeshBuilder): Part[] {
+    const {owner, step} = body, dormer = body.dormer!, w = dormer.width, T = DORMER_WALL, s = behindEdge(fr), base = body.level.elevation;
+    const top = cuttersOf(solveRoof(owner, base, 'top')), under = cuttersOf(solveRoof(owner, base, 'under')), floor = level(fr, w, step!.floor - 0.02);
+    const at = (u: number, x: number): Pt => inFront(fr, u, u, x, x)[0]!, out = Math.max(owner.overhang, owner.overhangGable) + 0.3, ends = new MeshBuilder();
+    for (const [u, k] of [[0, 1], [w, -1]] as const) {
+        const n = k > 0 ? fr.d : back(fr.d), e = u + k * 1e-4;
+        face(ends, at(e, -s - out), at(e, -s), under, top, n);
+        if (s < 0.02) continue;
+        face(mb, at(e, -s), at(e, 0), floor, top, n);
+        face(inside, at(u - k * T, -s), at(u - k * T, T), floor, under, back(n));
+    }
+    const parts: Part[] = [], ref = {kind: 'dormer' as const, id: dormer.id}, levelId = body.level.id;
+    if (!ends.empty) parts.push({key: `dormer:${dormer.id}:r-ends`, ref: {...ref, part: 'ends'}, levelId, role: 'roof-trim', mesh: ends.build(), finish: fasciaCoat(owner)});
+    if (s > 0.02) {
+        const plate = new MeshBuilder(), z = step!.sill, ring = inFront(fr, 0, w, -s - (step!.outside ? 0 : 0.04), T / 2);
+        plate.polygon(ring.map(p => [p.x, z, p.y] as V3), {normal: [0, 1, 0]});
+        face(plate, ring[0]!, ring[1]!, level(fr, w, z - 0.05), level(fr, w, z), back(fr.n));
+        parts.push({key: `dormer:${dormer.id}:r-way`, ref: {...ref, part: 'way'}, levelId: step!.levelId, role: 'floor', mesh: plate.build(), finish: step!.outside?.finish ?? SHEET});
+    }
+    return parts;
+}
+
+/** The walls to both sides of a cut in the slope and the one before it, and the sheet metal around its edge. The wall at its back is the front of a dormer. */
+function cutWalls(body: RoofBody, fr: DormerFrame): Part[] {
+    const {owner, step} = body, dormer = body.dormer!, w = dormer.width, T = DORMER_WALL, base = body.level.elevation, x0 = fr.cut!.x0 - fr.cut!.x1, FLAP = 0.13;
+    const top = cuttersOf(solveRoof(owner, base, 'top')), under = cuttersOf(solveRoof(owner, base, 'under')), floor = level(fr, w, step!.floor - 0.02);
+    const at = (u: number, x: number): Pt => inFront(fr, u, u, x, x)[0]!, mb = new MeshBuilder(), inside = new MeshBuilder(), sheet = new MeshBuilder();
+    for (const [u, k] of [[0, 1], [w, -1]] as const) {
+        const n = k > 0 ? fr.d : back(fr.d), v = u - k * T;
+        face(mb, at(u, x0), at(u, 0), floor, top, n);
+        face(inside, at(v, x0 - T), at(v, T), floor, under, back(n));
+        // the end of the wall beside the one at the back
+        face(inside, at(Math.min(u, v), T), at(Math.max(u, v), T), floor, under, fr.n);
+    }
+    face(mb, at(0, x0), at(w, x0), floor, top, fr.n);
+    face(inside, at(-T, x0 - T), at(w + T, x0 - T), floor, under, back(fr.n));
+    const thick = owner.thickness * Math.hypot(1, fr.m), plane = {...fr.plane, c: fr.plane.c + thick + 0.008};
+    const lie = (u0: number, u1: number, a: number, b: number): void => sheet.polygon(inFront(fr, u0, u1, a, b).map(p => on(plane, p)), {normal: [-plane.a, 1, -plane.b]});
+    lie(-FLAP, w + FLAP, x0 - FLAP, x0);
+    lie(-FLAP, w + FLAP, 0, FLAP);
+    lie(-FLAP, 0, x0, 0);
+    lie(w, w + FLAP, x0, 0);
+    // … and turned down over the edge; at the back it hides the thickness of the roof
+    const rim = [cutter(inFront(fr, -1, w + 1, x0 - 1, 1), plane)], lower = (d: number): Cutter[] => [cutter(inFront(fr, -1, w + 1, x0 - 1, 1), {...plane, c: plane.c - d})], h = 0.004;
+    face(sheet, at(h, x0), at(h, 0), lower(0.07), rim, fr.d);
+    face(sheet, at(w - h, x0), at(w - h, 0), lower(0.07), rim, back(fr.d));
+    face(sheet, at(0, x0 + h), at(w, x0 + h), lower(0.07), rim, fr.n);
+    face(sheet, at(0, -h), at(w, -h), lower(thick + 0.03), rim, back(fr.n));
+    const ref = {kind: 'dormer' as const, id: dormer.id}, levelId = body.level.id;
+    return [
+        {key: `dormer:${dormer.id}:r-sides`, ref: {...ref, part: 'cheeks'}, levelId, role: 'wall', mesh: mb.build(), finish: dormer.cheeks ?? DEFAULTS.wallOutside},
+        {key: `dormer:${dormer.id}:r-sides-inside`, ref: {...ref, part: 'inside'}, levelId, role: 'roof-lining', mesh: inside.build(), finish: owner.lining ?? DEFAULTS.lining},
+        {key: `dormer:${dormer.id}:r-sheet`, ref: {...ref, part: 'sheet'}, levelId, role: 'roof-trim', mesh: sheet.build(), finish: SHEET},
+    ];
 }
 
 /**
@@ -610,7 +699,7 @@ function roofWindow(fr: WindowFrame, body: RoofBody): Part[] {
         const hang = local(-W / 2, -(H + 2 * OUT), -0.006);
         const run = H + 2 * OUT, slats = sh.kind === 'awning' ? 1 : Math.max(2, Math.round(run / 0.055));
         for (let i = 0; i < slats; i++) box(curtain, hang, 0, (run * i) / slats + (slats > 1 ? 0.002 : 0), 0, W, (run * (i + 1)) / slats, 0.012);
-        const color = sh.color ?? '#5a5f63';
+        const color = sh.color ? coatColor(sh.color) : '#5a5f63';
         parts.push(
             {key: `roofWindow:${win.id}:shutter-box`, ref: {...ref, part: 'shutter'}, levelId, role: 'frame', mesh: housing.build(), finish: {material: 'metal-painted', color: win.frameColor ? coatColor(win.frameColor) : color}},
             {

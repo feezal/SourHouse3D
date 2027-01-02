@@ -3,6 +3,7 @@ import {LitElement, css, html, svg, unsafeCSS} from 'lit';
 import type {Editor} from '../app/editor.ts';
 import {fmtLength, onLanguage, t} from '../i18n/index.ts';
 import {otherEnd, type End} from '../model/commands/index.ts';
+import {reachOf} from '../catalog/tech.ts';
 import {boundsOf, type Bounds} from '../geom/vec.ts';
 import {freeOf} from '../geom/free.ts';
 import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
@@ -18,9 +19,12 @@ import {layingDefs} from './patterns.ts';
 import {pick, pickAll} from './pick.ts';
 import {contentSeen} from './plan-bounds.ts';
 import {OVER, UNDER, planScene, shapeOf, type Layer, type PlanNode, type Scene} from './scene.ts';
+import {arrowsSvg, paceOf, PERIOD} from './runs.ts';
 import {n, n2} from './svg.ts';
 import {dimensionsSvg, textsSvg, type Ruler} from './text.ts';
+import {isCalm, onMotion, Pace} from '../app/motion.ts';
 import {slideOf} from '../app/mouse3d.ts';
+import {WEAK} from '../app/weak.ts';
 import {between, extent, fitted, holding, MIN_SCALE, niceStep, panned, shows, toPlan, toScreen, zoomed, type Insets, type Seen, type Viewport} from './viewport.ts';
 import './strings.ts';
 
@@ -28,9 +32,9 @@ import './strings.ts';
 export const DRAG_TYPE = 'application/x-sourhouse-item';
 const NS = 'http://www.w3.org/2000/svg';
 /** what these tools draw stays in the picture */
-const DRAWS = new Set(['wall', 'house', 'room', 'zone', 'barrier']);
+const DRAWS = new Set(['wall', 'house', 'room', 'zone', 'barrier', 'line', 'terrace']);
 /** these work on roofs, whose lines are then all drawn */
-const ROOFS = new Set(['roof', 'dormer', 'roofwindow']);
+const ROOFS = new Set(['roof', 'dormer', 'roofwindow', 'terrace']);
 /** the pointer pushes against the edge, pixels: at the very rim or beyond it, not somewhere near it */
 const EDGE = 2;
 /** what is drawn with the button down ends this far inside, so that its line and its measure stay in sight */
@@ -63,6 +67,27 @@ export class PlanView extends LitElement {
         .plan-picture { mix-blend-mode: var(--sh-picture-blend); filter: var(--sh-picture-filter); }
         .overlay text { font: 500 12px var(--sh-font); fill: var(--c); text-anchor: middle; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--sh-surface); stroke-width: 3px; stroke-linejoin: round; }
         .texts.back .chains { opacity: .35; }
+        /* the flow view: one layer stands out, everything else is there only to say where */
+        .sheet.flows .world.p > g:not(.l-flow), .sheet.flows .texts > g:not([data-key^='line:']) { opacity: .3; }
+        .sheet.flows .l-flow .line { stroke-width: 3px; }
+        .sheet.flows .l-flow .line-rim { stroke-width: 6px; stroke-opacity: 1; }
+        /* what runs: a wider bed, and light marks with a tail that go along it; --run is moved on by the view */
+        .world .run, .world .rain, .world .run-bed { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+        .world .run-bed { stroke-width: 6px; }
+        .world .run { --len: 11px; stroke: var(--sh-surface); stroke-width: 2.2px; stroke-opacity: .32; stroke-dasharray: var(--len) calc(26px - var(--len)); stroke-dashoffset: calc(var(--len) - var(--run, 0px)); }
+        .world .run.fast { stroke-dashoffset: calc(var(--len) - var(--fast, 0px)); }
+        .world .run.body { --len: 6px; stroke-opacity: .5; }
+        .world .run.head { --len: 1.5px; stroke-width: 3px; stroke-opacity: 1; }
+        .world .run.radio { stroke: var(--sh-medium-data); stroke-width: 3px; }
+        .world .run.radio.tail, .world .run.radio.body { stroke: none; }
+        .world .run.radio.head { stroke-width: 6px; }
+        .world .soaked { stroke: var(--sh-medium-water); stroke-opacity: .22; stroke-width: .3px; stroke-linecap: round; stroke-linejoin: round; }
+        .world .rain { stroke: var(--sh-medium-water); stroke-width: 2.6px; stroke-opacity: .75; stroke-dasharray: .01px 26px; stroke-dashoffset: calc(-1 * var(--run, 0px) - var(--at, 0px)); }
+        .r1 { --at: 11px; } .r2 { --at: 4px; } .r3 { --at: 19px; } .r4 { --at: 8px; } .r5 { --at: 23px; } .r6 { --at: 15px; }
+        .sheet.calm .run, .sheet.calm .rain { display: none; }
+        .arrows path { fill: var(--sh-surface); stroke: var(--sh-text); stroke-width: 1px; stroke-linejoin: round; }
+        .sheet.flows .world .flow-edge.near { fill: var(--sh-primary-soft); stroke: var(--sh-primary); stroke-width: 3px; }
+        .sheet.flows .world .line-near { stroke: var(--sh-primary); stroke-opacity: .55; stroke-width: 13px; fill: none; }
         .overlay path { fill: none; }
         .measure .world path { fill: color-mix(in srgb, var(--sh-primary) 28%, transparent); stroke: var(--sh-primary); stroke-width: 1px; vector-effect: non-scaling-stroke; }
         .measure .world path.moves { fill: color-mix(in srgb, var(--sh-primary) 70%, transparent); stroke-width: 2px; }
@@ -79,6 +104,7 @@ export class PlanView extends LitElement {
         .dashed { stroke-dasharray: 5 4; }
         .overlay .o-area { fill: color-mix(in srgb, var(--c) 14%, transparent); stroke: var(--c); stroke-width: 1.5px; }
         .o-dot { fill: var(--c); stroke: var(--sh-surface); stroke-width: 1.5px; }
+        .o-ring { fill: var(--sh-surface); stroke: var(--c); stroke-width: 2.5px; }
         .overlay .o-mark { stroke: var(--c); stroke-width: 1.75px; }
         .o-label rect { fill: var(--c); }
         .overlay .o-label text, .overlay .o-button.hot text { fill: var(--sh-surface); stroke: none; }
@@ -88,7 +114,8 @@ export class PlanView extends LitElement {
         .o-handle > rect, .o-handle > circle { fill: var(--sh-surface); stroke: var(--c); stroke-width: 1.75px; }
         .o-handle .glyph { stroke: var(--c); stroke-width: 1.4px; stroke-linecap: round; stroke-linejoin: round; }
         .o-handle.hot > rect, .o-handle.hot > circle { fill: var(--c); }
-        .overlay .o-handle.hot .glyph { stroke: var(--sh-surface); }
+        .overlay .o-handle.hot .glyph, .overlay .o-handle.open .glyph { stroke: var(--sh-surface); }
+        .o-handle.open > circle { fill: var(--c); }
 
         .furniture { position: absolute; left: var(--sh-space-3); bottom: var(--sh-space-3); display: flex; align-items: flex-end; gap: var(--sh-space-3); pointer-events: none; color: var(--sh-text-muted); font-size: var(--sh-font-xs); font-variant-numeric: tabular-nums; }
         .bar { height: 5px; border: 1px solid currentColor; border-top: none; margin-top: 2px; }
@@ -125,6 +152,8 @@ export class PlanView extends LitElement {
     /** nobody has moved the plan yet: it may still fit itself to what is there */
     #untouched = true;
     #docId = '';
+    /** the marks of what runs, moved on slowly as long as there are any */
+    #pace = new Pace(WEAK ? 10 : 20, now => this.#run(now));
 
     // ---- life -----------------------------------------------------------------------------------------------------
 
@@ -136,6 +165,7 @@ export class PlanView extends LitElement {
         window.addEventListener('keyup', this.#onKey);
         this.#off.push(onLanguage(() => { this.requestUpdate(); this.#mark('scene', 'overlay'); }));
         this.#off.push(onPictures(() => this.#mark('scene')));
+        this.#off.push(onMotion(() => this.#mark('scene')));
         if (this.hasUpdated) this.#listen();
         // the tools bring it; the plan works without
         void customElements.whenDefined('sh-hud').then(() => this.requestUpdate());
@@ -146,6 +176,7 @@ export class PlanView extends LitElement {
         window.removeEventListener('keydown', this.#onKey);
         window.removeEventListener('keyup', this.#onKey);
         for (const f of this.#off.splice(0)) f();
+        this.#pace.run(false);
         cancelAnimationFrame(this.#frame);
         cancelAnimationFrame(this.#slide);
         this.#frame = this.#slide = 0;
@@ -175,11 +206,14 @@ export class PlanView extends LitElement {
                     this.#mark('marks');
                     if (e === 'selection') {
                         this.#roofsInHand();
-                        // a piece in hand is drawn although the furniture is switched off
-                        if (!ed.settings.showFurniture) this.#mark('scene');
+                        if ([...this.#senders].join() !== this.#sendersDrawn) this.#mark('scene');
+                        // what is in hand is drawn although it is switched off
+                        if (!ed.settings.showFurniture || ed.techAway.length || ed.linesAway.length || ed.settings.flow !== 'off') this.#mark('scene');
                     }
                     // the panel points at one of the selected thing's numbers
-                    if (this.#chips.length) this.#mark('overlay');
+                    const line = ed.store.hover?.kind === 'line';
+                    if (this.#chips.length || line || this.#onLine) this.#mark('overlay');
+                    this.#onLine = line;
                 }
                 // a drag has ended: the names may look for a better place
                 else if (e === 'history') this.#mark('scene');
@@ -194,6 +228,7 @@ export class PlanView extends LitElement {
         const r = this.getBoundingClientRect();
         // not shown (3D only): nothing is drawn, what changes meanwhile is made up for afterwards
         this.#shown = r.width >= 1 && r.height >= 1;
+        this.#paced();
         if (!this.#shown) return;
         if (this.#dirty.size) this.#mark();
         if (r.width === this.#size.w && r.height === this.#size.h) return;
@@ -228,6 +263,12 @@ export class PlanView extends LitElement {
         if (tool && ROOFS.has(tool.id)) return 'all';
         return new Set(store.selection.flatMap(r => (r.kind === 'roof' ? [r.id] : r.kind === 'dormer' || r.kind === 'dormerWindow' ? [doc.dormers[r.kind === 'dormer' ? r.id : r.id.slice(0, r.id.lastIndexOf(':'))]?.roofId ?? ''] : r.kind === 'roofWindow' ? [doc.roofWindows[r.id]?.roofId ?? ''] : [])));
     }
+    /** Of the selected things those that send: how far is on the plan. */
+    get #senders(): ReadonlySet<Id> {
+        const {selection, doc} = this.editor.store;
+        return new Set(selection.flatMap(r => (r.kind === 'item' && doc.items[r.id] && reachOf(doc.items[r.id]!) !== null ? [r.id] : [])));
+    }
+    #sendersDrawn = '';
     #roofsDrawn = '';
     #roofsInHand(): void {
         const now = this.#roofs, key = now === 'all' ? now : [...now].join();
@@ -235,12 +276,17 @@ export class PlanView extends LitElement {
         this.#roofsDrawn = key;
         this.#mark('scene');
     }
+    /** in the flow view the one thing in hand shows what hangs on it */
+    get #asked(): Id | null {
+        const [one, more] = this.editor.store.selection;
+        return one?.kind === 'item' && !more ? one.id : null;
+    }
     get #options() {
-        const s = this.editor.settings;
+        const s = this.editor.settings, {techAway: hiddenTech, linesAway: hiddenLines} = this.editor;
         const keep = this.editor.store.busy ? new Map(this.#scene.texts.map(x => [x.key, x.p])) : undefined;
         return {
-            furniture: s.showFurniture, roof: s.showRoof !== false, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
-            ...(keep ? {keep} : {}), ...(s.showFurniture ? {} : {held: this.editor.inHand}),
+            selected: this.#senders, furniture: s.showFurniture, hiddenTech, hiddenLines, flow: s.flow === 'off' ? null : s.flow, asked: s.flow === 'off' ? null : this.#asked, roof: s.showRoof !== false, roofsInHand: this.#roofs, below: true, off: true, floors: s.showFloors || this.#painting, dimensions: s.showDimensions, wash: washScreen, picture: (id: Id) => picture(id)?.url ?? null,
+            ...(keep ? {keep} : {}), ...(s.showFurniture && !hiddenTech.length && !hiddenLines.length ? {} : {held: this.editor.inHand}),
         };
     }
 
@@ -249,8 +295,12 @@ export class PlanView extends LitElement {
         const dirty = new Set(this.#dirty), {store} = this.editor;
         this.#dirty.clear();
         if (dirty.has('scene')) {
+            this.#sendersDrawn = [...this.#senders].join();
             this.#scene = planScene(store.doc, store.levelId, this.#options);
             this.#patch(this.#scene.nodes);
+            this.#sheet.classList.toggle('flows', this.editor.settings.flow !== 'off');
+            this.#sheet.classList.toggle('calm', isCalm());
+            this.#paced();
             if (this.#docId !== store.doc.id) { this.#docId = store.doc.id; this.#first = !Object.keys(store.doc.walls).length; this.fit(); dirty.add('view'); }
         }
         if (dirty.has('scene') || dirty.has('overlay')) this.#follow(dirty.has('scene'));
@@ -266,10 +316,11 @@ export class PlanView extends LitElement {
             const chain = dimensionsSvg(this.#scene.dimensions, v);
             this.#numbers = chain.targets;
             this.#set('.texts', `<g class="chains">${chain.svg}</g>` + textsSvg(this.#scene.texts, v, ruler));
+            this.#set('.arrows', this.#scene.runs && isCalm() ? arrowsSvg(this.#scene.runs, v) : '');
             this.#written = v;
         }
         const w = this.#written!;
-        root.querySelector('.texts')!.setAttribute('transform', `translate(${n2((w.x - v.x) * v.scale)} ${n2((w.y - v.y) * v.scale)})`);
+        for (const g of root.querySelectorAll('.texts, .arrows')) g.setAttribute('transform', `translate(${n2((w.x - v.x) * v.scale)} ${n2((w.y - v.y) * v.scale)})`);
         if (dirty.has('marks')) {
             this.#set('.chosen', store.selection.map(r => this.#shape(r)).join(''));
             const h = store.hover;
@@ -292,6 +343,15 @@ export class PlanView extends LitElement {
             const el = root.querySelector<SVGGElement>(`.texts > g[data-key="${CSS.escape(x.key)}"]`);
             if (el) el.style.opacity = this.#targets.length && covered(this.#targets, toScreen(v, x.p), 24, 14) ? '0.12' : '';
         }
+    }
+    /** Nothing that runs, or nobody who sees it: then the page rests. */
+    #paced(): void {
+        this.#pace.run(this.#shown && !!this.#scene.runs && !isCalm());
+    }
+    #run(now: number): void {
+        const at = (speed: number): string => `${n2((now * speed) % PERIOD)}px`, {style} = this.#sheet;
+        style.setProperty('--run', at(paceOf('garden')));
+        style.setProperty('--fast', at(paceOf('power')));
     }
     #shape(r: EntityRef): string {
         const s = shapeOf(this.editor.store.doc, this.editor.store.levelId, r);
@@ -345,6 +405,7 @@ export class PlanView extends LitElement {
                 <g class="world p">${UNDER.map(l => svg`<g class="l-${l}"></g>`)}</g>
                 <g class="grid"></g>
                 <g class="world p">${OVER.map(l => svg`<g class="l-${l}"></g>`)}</g>
+                <g class="arrows"></g>
                 <g class="world hover"></g>
                 <g class="world chosen"></g>
                 <g class="texts t"></g>
@@ -374,7 +435,7 @@ export class PlanView extends LitElement {
         if (!w || w.scale !== v.scale || (tool && tool !== 'select') || this.editor.store.busy) return null;
         const hit = targetAt(this.#numbers, {x: s.x + (v.x - w.x) * v.scale, y: s.y + (v.y - w.y) * v.scale}, extra);
         // the chains measure the building
-        if (hit && this.editor.locked && !hit.id.startsWith('dimension:')) return null;
+        if (hit && this.editor.locked && (this.editor.lock === 'all' || !hit.id.startsWith('dimension:'))) return null;
         return hit && this.#dimension(hit.id) ? hit : null;
     }
     #type(key: string): void {
@@ -493,7 +554,7 @@ export class PlanView extends LitElement {
     }
     #content(): ReturnType<typeof contentSeen> {
         const {doc, levelId} = this.editor.store, s = this.editor.settings;
-        return contentSeen(doc, levelId, s.showDimensions, s.showRoof !== false, s.showFurniture, true);
+        return contentSeen(doc, levelId, s.showDimensions, s.showRoof !== false, s.showFurniture, true, {hiddenTech: this.editor.techAway, hiddenLines: this.editor.linesAway});
     }
     #camera(): void {
         const q = this.editor.cameraRequest, {doc, levelId, selection} = this.editor.store;
@@ -535,6 +596,8 @@ export class PlanView extends LitElement {
     /** how much of the house is in the picture since the view was last moved by hand: that much stays in it */
     #sees: 'all' | 'house' | null = 'all';
     /** the view has made itself smaller for a tool; and that tool has just been put down */
+    /** the pointer was on a pipe or a cable: its heights are told */
+    #onLine = false;
     #gaveWay = false;
     #putDown = false;
     /** no wall yet: the first house is shown whole */
@@ -748,7 +811,8 @@ export class PlanView extends LitElement {
 
     #space = false;
     #inside = false;
-    #pan: {id: number; x: number; y: number; moved: boolean} | null = null;
+    /** `press`: where nothing can be taken the plan is what one pulls at; without a pull it was a click */
+    #pan: {id: number; x: number; y: number; moved: boolean; press?: PointerEvent} | null = null;
     /** fingers on the glass, client positions */
     #touches = new Map<number, Pt>();
     #pinch = false;
@@ -780,7 +844,7 @@ export class PlanView extends LitElement {
         if ((number?.id ?? null) !== this.#number) { this.#number = number?.id ?? null; this.#mark('overlay'); }
         this.#cursorOf(target ?? number);
         const o = {
-            tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture,
+            tolerance: (TOLERANCE[kind] ?? 6) / this.#view.scale, furniture: this.editor.settings.showFurniture, hiddenTech: this.editor.techAway, hiddenLines: this.editor.linesAway,
             roof: this.editor.settings.showRoof !== false, roofsInHand: this.#roofs, selection: store.selection,
         };
         const top = pick(store.doc, store.levelId, p, o);
@@ -788,7 +852,7 @@ export class PlanView extends LitElement {
         const held = this.editor.held(top) ? top : null, free = () => pickAll(store.doc, store.levelId, p, o).filter(r => !this.editor.held(r));
         return {
             p, handle: hot ?? this.#number, view: '2d', pxPerM: this.#view.scale, clientX: e.clientX, clientY: e.clientY,
-            shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: e.button,
+            shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: e.button, ...((e as Partial<PointerEvent>).pointerType === 'touch' ? {touch: true} : {}),
             hit: held ? free()[0] ?? null : top, held, under: free,
         };
     }
@@ -830,16 +894,23 @@ export class PlanView extends LitElement {
         this.#send('down', e);
     }
 
+    /** Everything is locked, and nothing else is in hand either. */
+    get #onlyLooks(): boolean {
+        return this.editor.lock === 'all' && (this.editor.tool?.id ?? 'select') === 'select';
+    }
+
     #onDown = (e: PointerEvent): void => {
         this.focus({preventScroll: true});
         this.#sheet.setPointerCapture(e.pointerId);
         if (e.pointerType === 'touch') {
             this.#touches.set(e.pointerId, this.#at(e));
             if (this.#touches.size === 2) {
+                this.#pan = null;
                 if (this.#pending) { clearTimeout(this.#pending.timer); this.#pending = null; }
                 else if (this.#pressed) { this.#pressed = false; this.editor.cancel(); }
                 this.#pinch = true;
-            } else if (this.#touches.size === 1 && !this.#pinch) this.#pending = {e, timer: window.setTimeout(() => this.#flush(), 110)};
+            } else if (this.#touches.size === 1 && !this.#pinch && this.#onlyLooks) this.#pan = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, press: e};
+            else if (this.#touches.size === 1 && !this.#pinch) this.#pending = {e, timer: window.setTimeout(() => this.#flush(), 110)};
             return;
         }
         if (e.button === 1 || e.button === 2 || (e.button === 0 && this.#space)) {
@@ -848,7 +919,8 @@ export class PlanView extends LitElement {
             this.#cursor();
             return;
         }
-        if (e.button === 0) this.#send('down', e);
+        if (e.button === 0 && this.#onlyLooks) this.#pan = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, press: e};
+        else if (e.button === 0) this.#send('down', e);
     };
     #onMove = (e: PointerEvent): void => {
         this.#inside = true;
@@ -874,8 +946,9 @@ export class PlanView extends LitElement {
         }
         if (this.#pan?.id === e.pointerId) {
             const dx = e.clientX - this.#pan.x, dy = e.clientY - this.#pan.y;
-            if (!this.#pan.moved && Math.hypot(dx, dy) < 3) return;
+            if (!this.#pan.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 8 : 3)) return;
             this.#pan = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: true};
+            this.#cursor();
             this.setViewport(panned(this.#view, dx, dy));
             return;
         }
@@ -891,10 +964,14 @@ export class PlanView extends LitElement {
             this.#flush();
         }
         if (this.#pan?.id === e.pointerId) {
-            const click = !this.#pan.moved && e.button === 2;
+            const {moved, press} = this.#pan;
             this.#pan = null;
             this.#cursor();
-            if (click) this.#askMenu(e);
+            if (moved) return;
+            if (press) {
+                this.#send('down', press);
+                this.#send('up', e);
+            } else if (e.button === 2) this.#askMenu(e);
             return;
         }
         if (this.#pressed || this.#taken) this.#send('up', e);
@@ -973,7 +1050,7 @@ export class PlanView extends LitElement {
         if (on !== this.#space) { this.#space = on; this.#cursor(); }
     };
     #cursorOf(target: Target | null): void {
-        const c = this.#pan ? 'grabbing' : this.#space ? 'grab' : (target?.cursor ?? (this.#pressed ? this.style.cursor : this.editor.tool?.cursor) ?? 'default');
+        const c = this.#pan && !(this.#pan.press && !this.#pan.moved) ? 'grabbing' : this.#space ? 'grab' : (target?.cursor ?? (this.#pressed ? this.style.cursor : this.editor.tool?.cursor) ?? 'default');
         if (this.style.cursor !== c) this.style.cursor = c;
     }
     #cursor(): void {

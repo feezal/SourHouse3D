@@ -10,25 +10,32 @@ import {downpipes} from '../build/roofs.ts';
 import {findItems} from '../catalog/search.ts';
 import {allItemTypes, freshOf, itemType, lightsOf, resolveParams, reshaped} from '../catalog/index.ts';
 import {plugsOf} from '../catalog/charging.ts';
+import {LINE_KINDS, MEDIA, sunkBy} from '../catalog/tech.ts';
 import {readGrid, strangeSizes, withSize} from '../catalog/grid.ts';
 import type {GridKind} from '../catalog/grid.ts';
 import type {GridParam, ItemType, ParamSpec} from '../catalog/types.ts';
-import {outOfRoof} from '../geom/wall-tops.ts';
+import {newFaults, type CoverFault} from '../geom/roof-rest.ts';
 import {intersectConvex, positive} from '../geom/clip.ts';
 import {ceilingAt, onRoof, standsInRoof} from '../geom/on-roof.ts';
 import {underEave} from '../catalog/eaves.ts';
+import {intoWater} from '../catalog/at-water.ts';
 import {intoRoof, stemOf} from '../catalog/on-roofs.ts';
 import {onRamp} from '../geom/foot-lines.ts';
 import {isSloped, putHeights} from '../geom/slope.ts';
-import {openingDefaults, openingPlace, openingSpecs, sashesOf} from '../geom/openings.ts';
+import {BLOCK_SIZES, blockGrid, evenSizes} from '../geom/glass-blocks.ts';
+import {openingDefaults, openingPlace, openingSpecs, sashRangeOf, sashesOf} from '../geom/openings.ts';
+import {shutterBlock} from '../geom/shutter-room.ts';
+import {slideBlock, type SlideBlock} from '../geom/slide-room.ts';
+import {SLIDE_LEAVES, SLIDE_RUNS} from '../geom/sliding.ts';
+import {LEAST_HEART} from '../geom/shutters.ts';
 import {BAR_GAP} from '../geom/bars.ts';
 import {BARRIER_DEFAULTS, ZONE_DEFAULTS, groundLevel, standingHeight} from '../geom/outside.ts';
-import {MOST_WINDOWS, dormerWindows} from '../geom/dormer-windows.ts';
-import {dormerDefaults, dormerPitch, roofPreset, roofWindowDefaults, roofWindowFrame, type RoofKind} from '../geom/roof.ts';
+import {MOST_WINDOWS, dormerFace, dormerWindows, shuttersFit} from '../geom/dormer-windows.ts';
+import {CUT_DEPTH, CUT_FRONT, dormerDefaults, dormerPitch, roofCover, roofPreset, roofWindowDefaults, roofWindowFrame, slopeSpan, type RoofKind} from '../geom/roof.ts';
 import {atHatch, clearOf, fitReach, FOLDING, foldStair, hatchPlace, isFolding, newFolding, reachFor} from '../geom/folding-stair.ts';
 import {roofCuts, windowStorey} from '../geom/roof-storeys.ts';
 import {region, trianglesArea} from '../geom/region.ts';
-import {isOpenAbove, levelRooms} from '../geom/rooms.ts';
+import {isOpenAbove, isPlainName, levelRooms} from '../geom/rooms.ts';
 import {betterStepsFor, mirrorSegments, stairFactsOf, stairHintText, stairLayoutOf, stairPreset, stairPresets, stairStrip, stripLeast, stripStair, type StairEnd} from '../geom/stairs.ts';
 import {replaced} from '../tools/replace.ts';
 import {add, area, boundsOf, centroid, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, r4, rad, rotate, roundPt, signedArea, sub} from '../geom/vec.ts';
@@ -37,15 +44,17 @@ import {allMaterials, hasMaterial, materialDef} from '../materials/index.ts';
 import {directionOf, likelySlope} from '../model/commands/slopes.ts';
 import {
     addHouseBlock, addLevel, addRectangle, addWallChain, assetsOf, axisLength, canBeOff, clearParts, dropRoof, faceSpan, hangOnRoof, hiddenWindows, itemCorners, liftWindows, moveWallLine, outerSide, paintSurface, partsOn, PARTS, plainWalls, putDormerWindows, remove, removeLevel, resizeItem, ridersOf,
-    modelStair, setEavesHeight, setLevelHeight, setOff, setOpeningType, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setWindowCount, setBase, splitWall, stairBehind, usualFoot, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
+    modelStair, roofToStorey, newCut, raiseForDoor, setDormerKind, terraceOfCut, withDoor, setEavesHeight, setLevelHeight, setOff, setOpeningType, setSlide, setPitch, setRidge, setRoofKind, setRoomSize, setThickness, setWallLength, setWindowCount, setBase, splitWall, stairBehind, usualFoot, stairsFromModels, takeOver, takeStairLook, wallsCollide, type Converted, type Part,
 } from '../model/commands/index.ts';
 import {COLLECTION, DEFAULTS, floorToFloor, levelAbove, levelOf, newId, onLevel} from '../model/doc.ts';
 import type {OfferSet} from '../materials/offers.ts';
-import {coatOf, openingSet} from '../model/coats.ts';
+import {asShutter, coatOf, openingSet} from '../model/coats.ts';
 import {NOTES, setNote} from '../model/notes.ts';
 import type {Recipe} from '../model/store.ts';
-import type {Barrier, Coat, Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
-import {areaText, at, atticStairText, dormerWindowsText, facing, finishText, modelNamed, n, plugsText, roofWindowText, said, slopeText, surfacesText, typeName} from './describe.ts';
+import type {Barrier, BlockSize, Coat, Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Roof, RoofFoot, RoofWindow, Room, Shutter, ShutterStyle, Slide, Stair, StairPreset, Wall, Zone, ZoneKind} from '../model/types.ts';
+import {areaText, at, atticStairText, dormerWindowsText, facing, finishText, gatesText, modelNamed, n, plugsText, portsText, roofWindowText, said, slopeText, surfacesText, typeName} from './describe.ts';
+import {changeLine, layLine, leftLoose, linesAt, sortsText, type LineFields} from './lines.ts';
+import {layTerrace, oldRoof, takeAway, terraceText, type TerraceWish} from './terraces.ts';
 import {Problem, type Other, type Refs} from './refs.ts';
 import {bool, fault, int, list, num, obj, oneOf, str, type Schema} from './schema.ts';
 
@@ -67,6 +76,8 @@ export class Bench {
     left = '';
     /** the storeys that were worked on, for the view to go there */
     readonly touched = new Set<Id>();
+    /** the lines that were laid or changed: the person is to see them */
+    readonly laid = new Set<Id>();
     /** the other house of this name; throws a Problem when there is none */
     readonly source: (house: string) => Source;
     constructor(doc: HomeDoc, levelId: Id, refs: Refs, derive: Derive, source: (house: string) => Source = () => { throw new Problem('other houses cannot be read here'); }) {
@@ -102,7 +113,30 @@ const AS = str();
 const ONLY = bool('the finish ends where the room does that seen_from is in, also when the wall runs on: it is divided there');
 const THROUGH = bool('it keeps its height and stands out of the roof (fire wall, parapet)');
 const BARS = num('widest clear gap between two bars, rails or pickets, at most 0.12 where children are', BAR_GAP.min, BAR_GAP.max);
-const SHUTTER = oneOf(['none', 'roller', 'venetian', 'awning']);
+const SHUTTER = oneOf(['none', 'roller', 'venetian', 'awning', 'hinged'], 'hinged: Klappläden');
+/** What hangs before a window; the last four only hinged ones have. */
+const SHADE: Record<string, Schema> = {
+    shutter: SHUTTER, shutter_color: COLOR, shutter_closed: num('0 open … 1 shut', 0, 1),
+    shutter_finish: FINISH, shutter_style: oneOf(['panel', 'louvre', 'boards', 'heart'], 'panel: louvres over panels'), heart: num('its height, default 0.1', LEAST_HEART, 0.5), shutter_leaves: int('', 1, 2),
+};
+function shadeIn(was: Shutter | undefined, a: Args): Shutter | undefined {
+    if (a['shutter'] === 'none') return undefined;
+    const out = has(a, 'shutter') ? asShutter(was, a['shutter'] as Shutter['kind']) : was && {...was}, said = Object.keys(SHADE).filter(k => k !== 'shutter' && has(a, k));
+    if (!out) {
+        if (said.length) throw new Problem(`${said.join(', ')} without a shutter`);
+        return undefined;
+    }
+    const wood = said.filter(k => k !== 'shutter_color' && k !== 'shutter_closed');
+    if (wood.length && out.kind !== 'hinged') throw new Problem(`only hinged shutters have ${wood.join(', ')}`);
+    if (has(a, 'shutter_closed')) out.closed = a['shutter_closed'] as number;
+    if (has(a, 'shutter_color')) out.color = color(a['shutter_color'], 'shutter_color');
+    if (has(a, 'shutter_finish')) out.color = coatOf(finishIn(a['shutter_finish']), 'shutter');
+    if (has(a, 'shutter_style')) out.style = a['shutter_style'] as ShutterStyle;
+    if (has(a, 'heart')) out.heart = r4(a['heart'] as number);
+    if (a['shutter_leaves'] === 1) out.leaves = 1;
+    else if (has(a, 'shutter_leaves')) delete out.leaves;
+    return out;
+}
 
 /** The side of an outline that points most nearly this way, as a direction to rise in: a drive is rarely quite square to the paper. */
 const upTo = (points: readonly Pt[], dir: Pt): number => directionOf(points.map((p, i) => norm(sub(points[(i + 1) % points.length]!, p))).flatMap(u => [u, {x: -u.x, y: -u.y}, leftOf(u), mul(leftOf(u), -1)]).reduce((a, u) => (dot(u, dir) > dot(a, dir) + 1e-6 ? u : a)));
@@ -290,6 +324,35 @@ function against(b: Bench, levelId: Id, p: Pt, side: Side | 'nearest', w: number
     return best.spot;
 }
 
+/** On foot one needs 0.40 m, two radii of who walks; below this it is a squeeze. */
+const WALK = {needs: 0.4, squeeze: 0.6};
+const narrow = (free: number): string => free < WALK.needs ? `nobody gets through there any more (${n(Math.round(free * 100) / 100)} free, ${n(WALK.needs)} needed)` : `only ${n(Math.round(free * 100) / 100)} is left to walk through`;
+/** How much of a doorway the things right before and behind it leave free, and which ones they are; null where it is enough. */
+function doorway(b: Bench, o: Opening, w: Wall): {free: number; by: Id[]} | null {
+    if (o.kind === 'window' && !o.type.startsWith('terrace')) return null;
+    const pl = openingPlace(o, w), half = pl.width / 2, u = norm(sub(pl.at(half, 0), pl.at(-half, 0))), from = w.thickness / 2;
+    let worst: {free: number; by: Id[]} | null = null;
+    for (const side of [1, -1]) {
+        const strip = positive([pl.at(-half, side * from), pl.at(half, side * from), pl.at(half, side * (from + WALK.needs)), pl.at(-half, side * (from + WALK.needs))]), by: Id[] = [], taken: [number, number][] = [];
+        for (const i of onLevel(b.doc.items, w.levelId)) {
+            const type = itemType(i.type);
+            // one steps over a threshold or a doormat and walks under a lamp
+            if (i.hidden || i.elevation + i.h < 0.2 || i.elevation > 1.8 || type?.shelter) continue;
+            const both = intersectConvex(itemCorners(i), strip);
+            if (!both || area(both) < 1e-3) continue;
+            const along = both.map(p => dot(sub(p, pl.p), u));
+            taken.push([Math.min(...along), Math.max(...along)]);
+            by.push(i.id);
+        }
+        let free = 0, at = -half;
+        for (const [x, y] of [...taken.toSorted((p, q) => p[0] - q[0]), [half, half] as const]) {
+            free = Math.max(free, x - at);
+            at = Math.max(at, y);
+        }
+        if (by.length && free < WALK.squeeze && (!worst || free < worst.free)) worst = {free, by};
+    }
+    return worst;
+}
 /** What one would see at once: it stands in another thing, in a wall, before a door or a window. */
 function troubles(b: Bench, item: Item): void {
     const doc = b.doc, me = itemCorners(item), type = itemType(item.type), flat = (i: Item) => i.h < 0.06;
@@ -297,10 +360,14 @@ function troubles(b: Bench, item: Item): void {
     for (const o of onLevel(doc.items, item.levelId)) {
         if (o.id === item.id || o.hidden || item.hidden || flat(o) || flat(item) || Math.min(o.elevation + o.h, item.elevation + item.h) - Math.max(o.elevation, item.elevation) < 0.02) continue;
         if ((seat(o) && table(item)) || (seat(item) && table(o))) continue;
+        // under a pavilion or a tent is where the tables of a party stand
+        if (type?.shelter || itemType(o.type)?.shelter) continue;
         if (!belongs(o, item) && shared(o, item) > 0.12) b.note(`it stands in ${b.refs.name('item', o.id)} ${typeName(o.type)}`);
     }
     // a chimney is built in or at a wall, and up in the roof no wall is in its way
-    if (type?.mount === 'floor' && !type.inRoof && !flat(item)) for (const w of plainWalls(doc, item.levelId)) {
+    if (type?.mount === 'floor' && !type.inRoof && !type.onRoof && !flat(item)) for (const w of plainWalls(doc, item.levelId)) {
+        // a slab laid over the walls stands in none of them
+        if (item.elevation > (w.height ?? levelOf(doc, w.levelId)!.height) - 0.01 && (w.ownHeight || roofCover(doc, w.levelId).at(item) === null)) continue;
         const u = norm(sub(w.b, w.a)), l = mul(leftOf(u), w.thickness / 2 - 0.02);
         const both = intersectConvex(me, positive([add(w.a, l), add(w.b, l), sub(w.b, l), sub(w.a, l)]));
         if (both && area(both) > 0.02) b.note(`it stands in the wall ${b.refs.name('wall', w.id)}`);
@@ -310,7 +377,9 @@ function troubles(b: Bench, item: Item): void {
         if (!w || w.levelId !== item.levelId || o.kind === 'window' && !o.type.startsWith('terrace')) continue;
         const pl = openingPlace(o, w), reach = w.thickness / 2 + 0.5, h = pl.width / 2 - 0.03;
         const both = intersectConvex(me, positive([pl.at(-h, reach), pl.at(h, reach), pl.at(h, -reach), pl.at(-h, -reach)]));
-        if (both && area(both) > 0.02) b.note(`it stands in front of the ${o.type} ${b.refs.name('opening', o.id)}`);
+        if (!both || area(both) <= 0.02) continue;
+        const way = doorway(b, o, w);
+        b.note(`it stands in front of the ${o.type} ${b.refs.name('opening', o.id)}${way?.by.includes(item.id) ? `, ${narrow(way.free)}` : ''}`);
     }
     if (plugsOf(doc).get(item.id)?.some(p => p.trouble)) b.note(plugsText(doc, item.id, b.refs));
     const dark = hiddenWindows(doc, item);
@@ -324,7 +393,7 @@ const ITEM: Record<string, Schema> = {
     elevation: num('height of its bottom above the floor, when it is not the usual one', -5, 20),
     above_roof: num('chimney, tv-aerial: its top ends so far above the roof at its place. It then begins inside the roof, or at `elevation` (0: it comes up through the storey), and its height follows', 0.05, 12),
     w: num('width, left to right', 0.005, 30), d: num('depth, back to front', 0.005, 30), h: num('height', 0.005, 20),
-    mirrored: bool(), params: PARAMS, light: bool('lamps: switched on'), light_name: str('conifers with candles: what the candles, a lamp of their own, are called; default "Licht" and the name of the tree'), name: str(),
+    mirrored: bool(), params: PARAMS, light: bool('lamps, televisions and monitors: switched on'), light_name: str('trees with candles, cameras with a light: what that lamp of their own is called; default "Licht" and its name'), name: str(),
     finishes: {type: 'object', description: 'finish per slot of the type; the slot "all" is the whole piece; without `material` a slot keeps its own and is only coloured', additionalProperties: SLOT_FINISH},
 };
 function finishesIn(type: ItemType, v: unknown): Record<string, Finish> {
@@ -416,7 +485,7 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
     if (has(a, 'elevation')) out.elevation = r4(a['elevation'] as number);
     else if (base) out.elevation = r4(base.elevation + base.h * (itemType(base.type)?.surface ?? 1));
     else if (type.mount === 'ceiling' && (moved || has(a, 'h'))) out.elevation = r4(Math.max(0, (ceilingAt(b.doc, out.levelId, out) ?? levelOf(b.doc, out.levelId)!.height) - out.h));
-    else if (fresh) out.elevation = type.elevation ?? standingHeight(b.doc, out.levelId, out);
+    else if (fresh) out.elevation = sunkBy(type) ? r4(standingHeight(b.doc, out.levelId, out) - sunkBy(type)) : type.elevation ?? standingHeight(b.doc, out.levelId, out);
     if (has(a, 'above_roof') && !type.inRoof) b.note(`above_roof LEFT OUT: ${typeName(type.id)} does not come out of a roof; give elevation`);
     // a new chimney comes out of the roof over it unless its height is given
     else if (type.inRoof && (has(a, 'above_roof') || (fresh && !base && !has(a, 'elevation') && !has(a, 'h')))) {
@@ -424,6 +493,9 @@ function shapeItem(b: Bench, item: Item, a: Args, fresh: boolean): Item {
         if (into) Object.assign(out, into);
         else b.note(`${has(a, 'above_roof') ? 'above_roof LEFT OUT: ' : ''}no roof is over ${at(out)}, it stands on the floor of its storey`);
     }
+    // skimmer and inlet go into the edge of the pool they were put at, a submersible pump to the bottom of its tank
+    const wet = moved && !base && !has(a, 'elevation') ? intoWater(b.doc, out) : null;
+    if (wet) Object.assign(out, wet);
     // under a low eave a new awning begins below it, unless its height is given
     const low = fresh && !base && !has(a, 'elevation') && !has(a, 'h') ? underEave(b.doc, out) : null;
     if (low) {
@@ -457,23 +529,42 @@ function putItem(b: Bench, item: Item, along: readonly Item[] = []): void {
 
 // ---- openings -----------------------------------------------------------------------------------------------------------
 
+const OPENING_TYPE = oneOf(Object.keys(openingSpecs));
 const OPENING: Record<string, Schema> = {
     width: num('', 0.2, 12), height: num('', 0.2, 8), sill: num('height of its lower edge above the floor', 0, 12), sashes: int('leaves', 1, 6),
     panes: list(int('', 1, 12), 'glazing bars: panes [across, up] in each sash; [1,1] = none', 2, 2),
-    opens_towards: POINT, hinge_near: POINT,
-    frame: FINISH, leaf: FINISH, handle: FINISH, frame_color: COLOR, leaf_color: COLOR, handle_color: COLOR, shutter: SHUTTER, shutter_color: COLOR, open: num('how far it is shown open', 0, 1), name: str(),
+    blocks: obj({size: oneOf(Object.keys(BLOCK_SIZES), 'cm'), pattern: oneOf(['clear', 'wavy', 'frosted']), color: COLOR, joints: COLOR}, [], 'only window-blocks: glass blocks (Glasbausteine) in mortar, nothing to open; their number follows from width and height'),
+    slide: obj({run: oneOf(SLIDE_RUNS), leaf: oneOf(SLIDE_LEAVES), telescope: {type: 'boolean'}}, [], 'only door-sliding. rail, barn, covered: on the wall; pocket: into it; niche: 2–3 leaves on tracks, a wardrobe front. loft: steel bars by panes. telescope (covered, pocket): leaves behind each other'),
+    opens_towards: POINT, hinge_near: {...POINT, description: 'a sliding door opens to there'},
+    frame: FINISH, leaf: FINISH, handle: FINISH, frame_color: COLOR, leaf_color: COLOR, handle_color: COLOR, ...SHADE, open: num('how far it is shown open', 0, 1), name: str(),
 };
 function shapeOpening(b: Bench, o: Opening, a: Args): Opening {
     const out = {...o}, w = b.doc.walls[o.wallId]!, spec = openingSpecs[o.type], v = norm(sub(w.b, w.a));
     for (const k of ['width', 'height', 'sill', 'open'] as const) if (has(a, k)) out[k] = r4(a[k] as number);
+    if (has(a, 'slide')) {
+        if (o.type !== 'door-sliding') throw new Problem(`a ${o.type} has no slide; the type is door-sliding`);
+        setSlide(out, a['slide'] as Slide);
+    }
     if (has(a, 'sashes')) {
         out.sashes = a['sashes'] as number;
-        if (sashesOf(out) !== out.sashes) throw new Problem(`a ${o.type} has ${spec.sashRange.join(' to ')} sashes`);
+        if (sashesOf(out) !== out.sashes) throw new Problem(`a ${o.type}${out.slide?.run ? ` (${out.slide.run})` : ''} has ${sashRangeOf(out).join(' to ')} sashes`);
     }
     if (has(a, 'panes')) {
         const [x, y] = a['panes'] as [number, number];
         if (x * y > 1) out.panes = [x, y];
         else delete out.panes;
+    }
+    if (has(a, 'blocks')) {
+        if (o.type !== 'window-blocks') throw new Problem(`a ${o.type} has no blocks; the type is window-blocks`);
+        const {size, pattern, color: glass, joints} = a['blocks'] as Record<string, string | undefined>;
+        out.blocks = {
+            ...o.blocks, ...(size ? {size: size as BlockSize} : {}), ...(pattern ? {pattern: pattern as 'wavy'} : {}),
+            ...(glass ? {color: color(glass, 'blocks.color')} : {}), ...(joints ? {joints: color(joints, 'blocks.joints')} : {}),
+        };
+    }
+    if (o.type === 'window-blocks') {
+        const none = ['panes', 'frame', 'leaf', 'handle', 'frame_color', 'leaf_color', 'handle_color', 'open'].find(k => has(a, k));
+        if (none) throw new Problem(`window-blocks have no ${none}; use blocks`);
     }
     if (has(a, 'opens_towards')) out.flipSide = cross(v, sub(p2(a['opens_towards']), w.a)) > 0;
     if (has(a, 'hinge_near')) out.flipHinge = dot(v, sub(p2(a['hinge_near']), w.a)) < o.pos;
@@ -481,17 +572,18 @@ function shapeOpening(b: Bench, o: Opening, a: Args): Opening {
     if (frame) out.frameColor = frame;
     if (leaf) out.leafColor = leaf;
     if (handle) out.handleColor = handle;
-    if (has(a, 'shutter')) {
-        if (a['shutter'] === 'none') delete out.shutter;
-        else if (!spec.shutter) throw new Problem(`a ${o.type} takes no shutter`);
-        else out.shutter = {kind: a['shutter'] as Shutter['kind']};
-    }
-    if (has(a, 'shutter_color')) {
-        if (!out.shutter) throw new Problem('shutter_color without a shutter');
-        out.shutter = {...out.shutter, color: color(a['shutter_color'], 'shutter_color')};
-    }
+    if (!spec.shutter && Object.keys(SHADE).some(k => has(a, k) && a[k] !== 'none')) throw new Problem(`a ${o.type} takes no shutter`);
+    const shade = shadeIn(o.shutter, a);
+    if (shade) out.shutter = shade;
+    else delete out.shutter;
     if (has(a, 'name')) out.name = a['name'] as string;
     return out;
+}
+/** How many blocks there are, and at which size they would come out even. */
+function blocksText(o: Opening): string {
+    if (o.type !== 'window-blocks') return '';
+    const {across, up} = blockGrid(o), even = across.fit === 'even' && up.fit === 'even' ? undefined : evenSizes(o)[0];
+    return `, ${across.count}×${up.count} blocks${even ? ` (more mortar at the edges; even would be ${n(even.width)}×${n(even.height)})` : ''}`;
 }
 function putOpening(b: Bench, o: Opening): void {
     const w = b.doc.walls[o.wallId]!, L = axisLength(w), others = Object.values(b.doc.openings).filter(x => x.wallId === w.id && x.id !== o.id);
@@ -503,7 +595,21 @@ function putOpening(b: Bench, o: Opening): void {
     const top = o.sill + o.height, high = w.height ?? levelOf(b.doc, w.levelId)!.height;
     if (top > high + 1e-3 && w.toRoof === false) b.note(`its top (${n(top)}) is above the wall (${n(high)})`);
     b.change(d => { d.openings[o.id] = {...o, pos: r4(pos)}; });
+    const meets = shutterBlock(b.doc, b.doc.openings[o.id]!);
+    if (meets) b.note(`open, its shutters meet ${meets.by === 'thing' ? b.refs.name('item', meets.id) : MEETS[meets.by]}`);
+    const stops = slideBlock(b.doc, b.doc.openings[o.id]!);
+    if (stops) b.note(slideNote(b, stops));
+    const way = doorway(b, b.doc.openings[o.id]!, w);
+    if (way) b.note(`${way.by.map(id => `${b.refs.name('item', id)} ${typeName(b.doc.items[id]!.type)}`).join(', ')} before it: ${narrow(way.free)}`);
 }
+function slideNote(b: Bench, s: SlideBlock): string {
+    const what = s.pocket ? 'its pocket' : 'open, it';
+    if (s.by === 'thin') return `a pocket needs a wall ${n(s.need)} thick, this one is ${n(s.has)}`;
+    if (s.by === 'ceiling') return `its rail needs ${n(s.need)} above the opening, there are ${n(s.has)}`;
+    if ('need' in s) return `${what} needs ${n(s.need)} of wall beside it, there are ${n(s.has)} to the ${s.by === 'opening' ? 'next opening' : 'end'}; hinge_near turns its direction`;
+    return `${what} runs into ${s.by === 'thing' ? b.refs.name('item', s.id) : {leaf: 'the sliding door beside it', roof: 'the roof', curve: 'the curved wall'}[s.by]}`;
+}
+const MEETS = {opening: 'the opening beside it', shutter: 'the shutters beside it', corner: 'the end of the wall', roof: 'the roof'} as const;
 
 // ---- roofs --------------------------------------------------------------------------------------------------------------
 
@@ -518,9 +624,24 @@ function footIn(a: Args, was: RoofFoot | undefined, pitch: number, usual: number
 }
 const ROOF: Record<string, Schema> = {
     kind: oneOf(KINDS), pitch: num('degrees', 0, 80), ridge: oneOf(['horizontal', 'vertical'], 'direction of the ridge on the plan'), low_side: oneOf(SIDES, 'shed roof: the side of the eave'),
-    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('from the gutters down the outer walls, where there is a place; off unless asked for'),
-    snow_guards: oneOf(['none', 'lattice', 'tubes'], 'along the eaves, a little above them, interrupted by dormers; none unless asked for or seen'), thickness: num('', 0.05, 1), ...FOOT,
+    overhang: num('at the eaves', 0, 4), overhang_gable: num('', 0, 4), covering: FINISH, lining: FINISH, trim: FINISH, trim_color: COLOR, gutters: bool(), downpipes: bool('off unless asked for'),
+    snow_guards: oneOf(['none', 'lattice', 'tubes'], 'none unless asked for or seen'), thickness: num('', 0.05, 1), ...FOOT,
 };
+/** The narrowest strip a roof is made over, and the least it covers: 0.05 m, a few square decimetres. */
+const ROOF_LEAST = {width: 0.05, area: 0.03};
+/** What is wrong with the outline of a roof, and what would do; null when one can be built on it. */
+function outlineFault(outline: readonly Pt[]): string | null {
+    const pts = outline.filter((p, i) => dist(p, outline[(i + 1) % outline.length]!) > 1e-4), size = area(pts), N = pts.length;
+    if (N < 3) return 'they are fewer than three different places; a roof needs an outline around an area';
+    for (let i = 0; i < N; i++) for (let j = i + 2; j < N; j++) {
+        if (i === 0 && j === N - 1) continue;
+        const a = pts[i]!, c = pts[(i + 1) % N]!, p = pts[j]!, q = pts[(j + 1) % N]!, side = (u: Pt, v: Pt, w: Pt) => cross(sub(v, u), sub(w, u));
+        if (side(a, c, p) * side(a, c, q) < -1e-12 && side(p, q, a) * side(p, q, c) < -1e-12) return `the line ${at(a)}–${at(c)} crosses ${at(p)}–${at(q)}; give them in the order around the outline`;
+    }
+    const long = Math.max(...pts.map((p, i) => dist(p, pts[(i + 1) % N]!))), narrow = size / long;
+    if (size >= ROOF_LEAST.area && narrow >= ROOF_LEAST.width) return null;
+    return `they enclose ${n(Math.round(size * 1e4) / 1e4)} m², ${n(r4(narrow))} m wide; a roof needs at least ${n(ROOF_LEAST.area)} m² and a width of ${n(ROOF_LEAST.width)} m`;
+}
 /** The footprint edge on a side of the plan; the nearest one to a point if there is one. */
 function edgeOf(footprint: readonly Pt[], side: Side | undefined, p?: Pt): number | null {
     const s = signedArea(footprint) > 0 ? 1 : -1;
@@ -562,13 +683,15 @@ function shapeRoof(b: Bench, id: Id, a: Args): void {
     }
 }
 const DORMER_WINDOW = obj({
-    at: num('its middle from the middle of the front, positive to the right seen from outside; without it the windows are spread evenly', -10, 10), width: num('', 0.3, 10), height: num('', 0.3, 6),
+    door: bool(), at: num('from the middle of the front, positive to the right seen from outside; default: spread evenly', -10, 10), width: num('', 0.3, 10), height: num('', 0.3, 6),
     sill: num('lower edge above the floor; without sill and head it hangs under the eave', 0, 12), head: num('or its upper edge; in a gable it may be above the eave', 0.3, 14), sashes: int('', 1, 6), panes: OPENING['panes']!,
-    frame: FINISH, frame_color: COLOR, shutter: SHUTTER, shutter_color: COLOR, shutter_closed: num('0 up … 1 down', 0, 1),
+    frame: FINISH, frame_color: COLOR, ...SHADE,
 });
+const RAISE = bool('too low for its door, its front goes up (a cut goes deeper); pitches stay');
 const DORMER: Record<string, Schema> = {
-    kind: oneOf(['gable', 'shed', 'flat', 'hip']), width: num('', 0.6, 20), setback: num('front wall behind the outer wall', 0, 10), front_height: num('of its eave above the floor', 0.5, 10), pitch: num('', 0, 70),
-    windows: list(DORMER_WINDOW, 'several windows with plaster between them, each with its own shutter', 0, MOST_WINDOWS), window_count: int('so many alike, spread evenly', 0, MOST_WINDOWS),
+    kind: oneOf(['gable', 'shed', 'flat', 'hip', 'cut'], 'cut: a loggia cut into the slope, with floor, side walls and a door at its back'), depth: num('of a cut', 0.6, 10), width: num('', 0.6, 20), setback: num('front wall behind the outer wall', 0, 10), front_height: num('of its eave above the floor', 0.5, 10), pitch: num('', 0, 70),
+    door: bool('its first window becomes one'), raise_front: RAISE,
+    windows: list(DORMER_WINDOW, 'several, plaster between them', 0, MOST_WINDOWS), window_count: int('so many alike, spread evenly', 0, MOST_WINDOWS),
     window_width: num('', 0.2, 10), window_height: num('', 0.2, 4), window_sashes: int('', 1, 6), window_panes: OPENING['panes']!, frame: FINISH, frame_color: COLOR, shutter: SHUTTER,
     covering: FINISH, cheeks: FINISH, trim: FINISH, trim_color: COLOR, overhang: num('at its eaves', 0, 2), overhang_front: num('', 0, 2), ...FOOT,
 };
@@ -591,18 +714,21 @@ function windowIn(was: DormerWindow, a: Args): DormerWindow {
         else delete w.panes;
     }
     if (frame) w.frameColor = frame;
-    if (a['shutter'] === 'none') delete w.shutter;
-    else if (has(a, 'shutter')) w.shutter = {...w.shutter, kind: a['shutter'] as Shutter['kind']};
-    if (has(a, 'shutter_color') || has(a, 'shutter_closed')) {
-        if (!w.shutter) throw new Problem('shutter_color and shutter_closed need a shutter');
-        w.shutter = {...w.shutter, ...(has(a, 'shutter_color') ? {color: color(a['shutter_color'], 'shutter_color')} : {}), ...(has(a, 'shutter_closed') ? {closed: a['shutter_closed'] as number} : {})};
-    }
+    const shade = shadeIn(w.shutter, a);
+    if (shade) w.shutter = shade;
+    else delete w.shutter;
     return w;
+}
+/** What a cut brings with it. */
+function cutText(b: Bench, id: Id): string {
+    const d = b.doc.dormers[id], room = d?.kind === 'cut' ? terraceOfCut(b.doc, id) : undefined;
+    return d && room ? `, ${n(d.depth ?? CUT_DEPTH)} deep, its floor is ${b.refs.name('room', room.id)}${terraceText(b.doc, room, b.refs).replace(/^;[^,]*/, '')}` : '';
 }
 /** A dormer with everything that is said of it, new or changed. */
 function shapeDormer(b: Bench, was: Dormer, a: Args): void {
     const d = structuredClone(was), trim = coatIn(a, 'trim', 'fascia'), covering = finishOr(a, 'covering'), cheeks = finishOr(a, 'cheeks');
     if (has(a, 'kind')) d.kind = a['kind'] as Dormer['kind'];
+    if (has(a, 'depth')) { if (d.kind !== 'cut') throw new Problem('only a cut has a depth'); d.depth = r4(a['depth'] as number); }
     for (const [k, to] of [['width', 'width'], ['setback', 'setback'], ['front_height', 'eave'], ['pitch', 'pitch'], ['overhang', 'overhang'], ['overhang_front', 'overhangGable']] as const) if (has(a, k)) d[to] = r4(a[k] as number);
     // windows with a sill of their own go up and down with the front
     if (has(a, 'front_height')) liftWindows(d, d.eave - was.eave);
@@ -616,6 +742,8 @@ function shapeDormer(b: Bench, was: Dormer, a: Args): void {
     const given = a['windows'] as Args[] | undefined;
     if (given && has(a, 'window_count') && a['window_count'] !== given.length) throw new Problem('window_count and windows say different numbers');
     if (given || has(a, 'window_count')) setWindowCount(d, given ? given.length : a['window_count'] as number);
+    if (has(a, 'door')) putDormerWindows(d, withDoor(d, a['door'] as boolean));
+    given?.forEach((w, i) => { if (has(w, 'door')) putDormerWindows(d, withDoor(d, w['door'] as boolean, i)); });
     const all = {
         ...Object.fromEntries((['width', 'height', 'sashes', 'panes'] as const).flatMap(k => (has(a, `window_${k}`) ? [[k, a[`window_${k}`]]] : []))),
         ...Object.fromEntries((['frame', 'frame_color', 'shutter'] as const).flatMap(k => (has(a, k) ? [[k, a[k]]] : []))),
@@ -626,7 +754,10 @@ function shapeDormer(b: Bench, was: Dormer, a: Args): void {
         if (has(own, 'frame') || has(own, 'frame_color')) for (const k of ['frame', 'frame_color']) delete plain[k];
         return windowIn(w, {...plain, ...own});
     }));
-    b.change(doc => { doc.dormers[d.id] = d; });
+    b.change(doc => { doc.dormers[d.id] = d; if (a['raise_front']) raiseForDoor(doc, d.id); });
+    if (d.kind === 'cut' && d.setback < CUT_FRONT) b.note(`a cut begins at least ${n(CUT_FRONT)} behind the outside of the wall: it is built there`);
+    const face = dormerWindows(d).some(w => w.shutter?.kind === 'hinged') ? dormerFace(b.doc, d.id) : null;
+    if (face?.places.some((p, i) => p.window.shutter?.kind === 'hinged' && !shuttersFit(face, i))) b.note('open, hinged shutters have no room on this dormer');
 }
 const ROOF_WINDOW: Record<string, Schema> = {
     kind: oneOf(['window', 'hatch'], 'hatch: small, of sheet metal, for a cold attic (Dachluke)'), width: num('', 0.3, 3), height: num('along the slope', 0.3, 4),
@@ -691,13 +822,20 @@ function slopeAt(b: Bench, a: Args): {roofId: Id; edge: number; along: number} {
 function lowestSlope(r: Roof, p: Pt): {roofId: Id; edge: number; along: number; far: number} | null {
     let best: {roofId: Id; edge: number; along: number; far: number} | null = null;
     r.edges.forEach((e, i) => {
-        const q = r.footprint[i]!, u = norm(sub(r.footprint[(i + 1) % r.footprint.length]!, q)), L = dist(q, r.footprint[(i + 1) % r.footprint.length]!), along = dot(sub(p, q), u);
+        const q = r.footprint[i]!, u = norm(sub(r.footprint[(i + 1) % r.footprint.length]!, q)), along = dot(sub(p, q), u), {from, to} = slopeSpan(r, i);
         // the plane that is lowest there is the one that is the roof
         const far = Math.abs(cross(u, sub(p, q))) * Math.tan(rad(e.pitch));
-        if (e.type === 'slope' && e.pitch > 3 && along >= 0 && along <= L && (!best || far < best.far)) best = {roofId: r.id, edge: i, along, far};
+        if (e.type === 'slope' && e.pitch > 3 && along >= from && along <= to && (!best || far < best.far)) best = {roofId: r.id, edge: i, along, far};
     });
     return best;
 }
+
+const LINE: Record<string, Schema> = {
+    kind: oneOf(LINE_KINDS, 'default: the first of its medium'), from: str('i3, or with one of its ports i3/out1; or a line it branches off'), to: str(),
+    points: list(list(num(), '', 2, 3), '[x, y] or [x, y, height], the way between from and to', 1, 200), height: num('it runs at', -5, 20), laid: oneOf(['on', 'in'], 'on or in the walls'),
+    diameter: num('', 0.002, 0.5), color: COLOR, spacing: num('drip: between two emitters', 0.05, 2), role: oneOf(['flow', 'return'], 'heat'), name: str(),
+};
+const lineFields = (a: Args): LineFields => ({...a, ...(has(a, 'color') ? {color: color(a['color'])} : {})}) as LineFields;
 
 // ---- the operations -----------------------------------------------------------------------------------------------------
 
@@ -759,8 +897,7 @@ export const OPERATIONS: Record<string, Operation> = {
                     ...(has(a, 'height') ? {height: a['height'] as number} : {}), ...(a['through_roof'] === true ? {toRoof: false} : has(a, 'height') ? {ownHeight: true} : {}),
                 });
             });
-            if (!r.walls.length) throw new Problem('there are walls at all those places already');
-            outOfRoofNote(b, r.walls);
+            if (!r.walls.length) throw new Problem(r.shared.length ? `there are walls at all those places already: ${names(b, 'wall', r.shared)}` : 'these points lie too near to each other for a wall');
             const made = turned ? r.walls.toReversed() : r.walls, own = has(a, 'as') ? made.map((_, i) => `${a['as'] as string}${made.length > 1 ? i + 1 : ''}`) : [];
             own.forEach((name, i) => b.refs.alias(name, 'wall', made[i]!));
             return `walls ${made.map((id, i) => `${own[i] ? `${own[i]} = ` : ''}${extent(b, b.doc.walls[id]!)}`).join(', ')}${roomsText(b, levelId)}`;
@@ -834,7 +971,6 @@ export const OPERATIONS: Record<string, Operation> = {
                 }
             });
             const divided = f ? paintWall(b, id, sideAt(w, p2(a['seen_from'])), f, p2(a['seen_from']), a['only_this_room'] === true) : '';
-            outOfRoofNote(b, [id]);
             return `${extent(b, b.doc.walls[id]!)}, thickness ${n(b.doc.walls[id]!.thickness)}${hangs(b.doc.walls[id]!) ? `, lower edge ${footOf(b.doc.walls[id]!).map(n).join('→')}` : ''}${divided}`;
         },
     },
@@ -867,17 +1003,19 @@ export const OPERATIONS: Record<string, Operation> = {
     },
     opening: {
         about: 'A door, window or passage in the wall nearest to `at` (its middle). Size, sill and sashes default to what is usual for the type; windows and outer doors open inwards by themselves.',
-        fields: {type: oneOf(Object.keys(openingSpecs)), at: POINT, level: LEVEL, ...OPENING, as: AS}, need: ['type', 'at'],
+        fields: {type: OPENING_TYPE, at: POINT, level: LEVEL, ...OPENING, as: AS}, need: ['type', 'at'],
         run(b, a) {
             const type = a['type'] as OpeningType, levelId = levelIn(b, a), {wall, pos} = wallNear(b.doc, levelId, p2(a['at']));
             const outer = outerSide(plainWalls(b.doc, levelId), wall), id = newId('opening');
             const o = shapeOpening(b, {id, wallId: wall.id, ...openingDefaults(type), pos, ...(outer === 'left' ? {flipSide: true} : {})}, a);
+            // without a wish it slides to where there is room
+            if (type === 'door-sliding' && !has(a, 'hinge_near') && slideBlock(b.doc, o) && !slideBlock(b.doc, {...o, flipHinge: true})) o.flipHinge = true;
             putOpening(b, o);
-            return `${called(b, a, 'opening', id)} ${type} ${n(o.width)}×${n(o.height)} in ${b.refs.name('wall', wall.id)} at ${at(openingPlace(b.doc.openings[id]!, wall).p)}`;
+            return `${called(b, a, 'opening', id)} ${type} ${n(o.width)}×${n(o.height)}${blocksText(o)} in ${b.refs.name('wall', wall.id)} at ${at(openingPlace(b.doc.openings[id]!, wall).p)}`;
         },
     },
     set_opening: {
-        about: 'Changes a door or window.', fields: {opening: str(), type: oneOf(Object.keys(openingSpecs)), at: {...POINT, description: 'its new middle, in the same wall'}, ...OPENING}, need: ['opening'],
+        about: 'Changes a door or window.', fields: {opening: str(), type: OPENING_TYPE, at: {...POINT, description: 'its new middle, in the same wall'}, ...OPENING}, need: ['opening'], like: 'opening',
         run(b, a) {
             const id = b.refs.get(b.doc, 'opening', a['opening'] as string);
             if (has(a, 'type')) b.change(d => setOpeningType(d, id, a['type'] as OpeningType));
@@ -885,17 +1023,22 @@ export const OPERATIONS: Record<string, Operation> = {
             const pos = has(a, 'at') ? nearestOnSegment(p2(a['at']), w.a, w.b).t * dist(w.a, w.b) : o.pos;
             putOpening(b, shapeOpening(b, {...o, pos}, a));
             const now = b.doc.openings[id]!;
-            return `${b.refs.name('opening', id)} ${now.type} ${n(now.width)}×${n(now.height)} sill ${n(now.sill)}`;
+            return `${b.refs.name('opening', id)} ${now.type} ${n(now.width)}×${n(now.height)} sill ${n(now.sill)}${blocksText(now)}`;
         },
     },
     roof: {
         about: 'A roof on a storey: over its outer walls, or over `points`. The house operation makes one already.',
-        fields: {level: str('the storey it covers; default: the top one'), points: list(POINT, 'outline of the walls below, without the overhang', 3, 40), eave: num('height of its underside at the walls above the floor of the storey; default: the clear height (a knee wall is less)', 0, 12), ...ROOF, as: AS}, need: ['kind'],
+        fields: {level: str('the storey it covers; default: the top one'), points: list(POINT, 'outline of the walls below, without the overhang', 3, 40), eave: num('height of its underside at the walls above the floor of the storey; default: the clear height (a knee wall is less)', 0, 12), replaces: list(str(), 'pieces (roofs, blocks, railings) of an old roof that go; points then default to what they covered', 1, 200), ...ROOF, as: AS}, need: ['kind'],
         run(b, a) {
-            const levelId = has(a, 'level') ? b.refs.level(b.doc, a['level'] as string) : b.doc.levels.at(-1)!.id, id = newId('roof');
-            const outline = has(a, 'points') ? (a['points'] as unknown[]).map(p2) : levelRooms(b.doc, levelId).exteriors.toSorted((x, y) => area(y) - area(x))[0];
-            if (!outline || area(outline) < 0.5) throw new Problem('there are no closed outer walls on that storey; give points');
-            const fp = signedArea(outline) < 0 ? outline.toReversed() : [...outline], kind = a['kind'] as RoofKind, height = levelOf(b.doc, levelId)!.height;
+            const old = has(a, 'replaces') ? oldRoof(b, a['replaces'] as string[]) : null, levelId = has(a, 'level') ? b.refs.level(b.doc, a['level'] as string) : old?.levelId ?? b.doc.levels.at(-1)!.id, id = newId('roof');
+            if (old && !old.outline && !has(a, 'points')) throw new Problem('the pieces lie apart and no outer walls say what they cover; give points');
+            const outline = has(a, 'points') ? (a['points'] as unknown[]).map(p2) : old ? old.outline! : levelRooms(b.doc, levelId).exteriors.toSorted((x, y) => area(y) - area(x))[0];
+            // what was found by itself may be a shaft between two walls; what somebody gave is meant, also a strip beside a dormer
+            if (!has(a, 'points') && (!outline || area(outline) < 0.5)) throw new Problem(`there are no closed outer walls on ${b.refs.name('level', levelId)}${outline ? `, only a gap of ${n(area(outline))} m² between walls` : ''}; give points`);
+            const wrong = outlineFault(outline!);
+            if (wrong) throw new Problem(`points: ${wrong}`);
+            if (old) takeAway(b, old.refs, outline!, levelId);
+            const fp = signedArea(outline!) < 0 ? outline!.toReversed() : [...outline!], kind = a['kind'] as RoofKind, height = levelOf(b.doc, levelId)!.height;
             b.change(d => {
                 d.roofs[id] = {
                     id, levelId, footprint: fp.map(roundPt), ...roofPreset(kind, fp, has(a, 'pitch') ? {pitch: a['pitch'] as number} : {}), eave: r4((a['eave'] as number | undefined) ?? height),
@@ -903,17 +1046,33 @@ export const OPERATIONS: Record<string, Operation> = {
                 };
             });
             shapeRoof(b, id, a);
-            return `${called(b, a, 'roof', id)} ${kind}`;
+            return `${called(b, a, 'roof', id)} ${kind}${old ? ` over ${fp.map(at).join(' ')} in place of ${old.refs.length} pieces` : ''}`;
+        },
+    },
+    roof_terrace: {
+        about: 'A walkable terrace on a roof, or changes one (`terrace`). A pitched roof becomes flat under it, the rest keeps its slope; railing, upstand and threshold come by themselves: never piece it together from roofs, blocks and fences.',
+        fields: {
+            roof: str(), at: POINT, terrace: str(), points: list(POINT, 'for a part of the roof', 3, 40), short_of: oneOf(SIDES, 'or: it stops short of this side,'), beside: str('beside this dormer\'s door, opening or wall'), length: num('or so long', 0.5, 100),
+            guard: oneOf(['railing', 'glass', 'parapet', 'none']), guard_height: num('', 0.3, 3), guard_finish: FINISH, floor: FINISH, build_up: num('', 0, 1),
+            door_in: list(str(), 'dormers that get a door to it', 1, 20), raise_front: RAISE, name: str(), as: AS,
+        },
+        need: [],
+        run(b, a) {
+            const guardFinish = finishOr(a, 'guard_finish'), floor = finishOr(a, 'floor');
+            const r = layTerrace(b, {...a, ...(has(a, 'at') ? {at: p2(a['at'])} : {}), ...(has(a, 'points') ? {points: (a['points'] as unknown[]).map(p2)} : {}), ...(guardFinish ? {guard_finish: guardFinish} : {}), ...(floor ? {floor} : {})} as TerraceWish);
+            b.touched.add(b.doc.rooms[r.id]!.levelId);
+            return `${called(b, a, 'room', r.id)} ${r.text}`;
         },
     },
     set_roof: {
-        about: 'Changes a roof.', fields: {roof: str(), ...ROOF, eave: num('height of its underside at the walls above the floor of its storey', 0, 12), eaves_above_ground_floor: num('pulls the eaves to this height; storeys come and go with it', 1, 40), ridge_height: num('above the floor of its storey', 0.5, 40)}, need: ['roof'],
+        about: 'Changes a roof.', fields: {roof: str(), ...ROOF, level: str('the storey whose outer walls carry it and go up to it; the roof itself stays as high as it is'), eave: num('height of its underside at the walls above the floor of its storey', 0, 12), eaves_above_ground_floor: num('pulls the eaves to this height; storeys come and go with it', 1, 40), ridge_height: num('above the floor of its storey', 0.5, 40)}, need: ['roof'],
         run(b, a) {
             const id = b.refs.get(b.doc, 'roof', a['roof'] as string);
             if (has(a, 'eaves_above_ground_floor')) b.change(d => {
                 const r = setEavesHeight(d, id, a['eaves_above_ground_floor'] as number);
                 if (r.stoppedBy) b.note(`a storey stays because ${r.stoppedBy} things are on it`);
             });
+            if (has(a, 'level')) b.change(d => roofToStorey(d, id, b.refs.level(b.doc, a['level'] as string)));
             shapeRoof(b, id, a);
             b.change(d => {
                 if (has(a, 'eave')) {
@@ -927,31 +1086,35 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     dormer: {
-        about: 'A dormer on the slope over `at`, with one window under its eave unless `windows` or window_count say otherwise. windows and the window_… fields go together: these hold for all windows that say nothing of their own.',
+        about: 'A dormer on the slope over `at`, with one window under its eave unless `windows` or window_count say otherwise. The window_… fields hold for all `windows` that say nothing of their own.',
         fields: {at: POINT, roof: str(), ...DORMER, as: AS},
         need: ['at'],
         run(b, a) {
-            const s = slopeAt(b, a), base = dormerDefaults(b.doc.roofs[s.roofId]!, s.edge, s.along, (a['kind'] ?? 'gable') as 'gable'), id = newId('dormer');
-            if (!base) throw new Problem('no dormer fits there');
+            const s = slopeAt(b, a), cut = a['kind'] === 'cut', roof = b.doc.roofs[s.roofId]!, id = newId('dormer');
+            const base = cut ? newCut(b.doc, roof, s.edge, s.along, {width: a['width'] as number | undefined, setback: a['setback'] as number | undefined, depth: a['depth'] as number | undefined, id}) : dormerDefaults(roof, s.edge, s.along, (a['kind'] ?? 'gable') as 'gable');
+            if (!base) throw new Problem(`no ${cut ? 'cut' : 'dormer'} fits there`);
             const width = (a['width'] as number | undefined) ?? base.width;
-            const window = {...base.window!, width: Math.max(0.3, r4(width - 0.5)), sashes: width > 2 ? 2 : base.window!.sashes};
+            const window = cut ? base.window! : {...base.window!, width: Math.max(0.3, r4(width - 0.5)), sashes: width > 2 ? 2 : base.window!.sashes};
             shapeDormer(b, {...base, id, width, window}, a);
-            return `${called(b, a, 'dormer', id)} ${n(width)} wide${dormerWindowsText(b.doc, id)}`;
+            return `${called(b, a, 'dormer', id)} ${n(width)} wide${cutText(b, id)}${dormerWindowsText(b.doc, id)}`;
         },
     },
     set_dormer: {
-        about: 'Changes a dormer that is there; what is left out stays. `windows` is the whole list in the order you read it: {} leaves a window as it is, a shorter list takes the last ones away, [] all.',
+        about: 'Changes a dormer that is there; what is left out stays. `windows` is the whole list in its order: {} leaves one as it is, a shorter list takes the last away.',
         fields: {dormer: str(), at: {...POINT, description: 'a point over the slope it moves along or to'}, ...DORMER}, need: ['dormer'], like: 'dormer',
         run(b, a) {
             const id = b.refs.get(b.doc, 'dormer', a['dormer'] as string), x = b.doc.dormers[id]!;
             const kind = a['kind'] as Dormer['kind'] | undefined, upright = (k: string) => k === 'gable' || k === 'hip';
-            shapeDormer(b, {
+            // to a cut and back more changes than the name
+            const other = kind && kind !== x.kind && [kind, x.kind].includes('cut');
+            if (other) b.change(d => setDormerKind(d, id, kind));
+            shapeDormer(b, other ? b.doc.dormers[id]! : {
                 ...x, ...(has(a, 'at') ? slopeAt(b, {at: a['at']}) : {}),
                 // a gable's pitch on a lean-to roof would never meet the slope
                 ...(kind && upright(kind) !== upright(x.kind) ? {pitch: dormerPitch(kind, b.doc.roofs[x.roofId]!.edges[x.edge]!.pitch)} : {}),
             }, a);
             const now = b.doc.dormers[id]!;
-            return `${b.refs.name('dormer', id)} ${now.kind} ${n(now.width)} wide, front ${n(now.eave)} high${dormerWindowsText(b.doc, id)}`;
+            return `${b.refs.name('dormer', id)} ${now.kind} ${n(now.width)} wide${now.kind === 'cut' ? cutText(b, id) : `, front ${n(now.eave)} high`}${dormerWindowsText(b.doc, id)}`;
         },
     },
     roof_window: {
@@ -1043,7 +1206,7 @@ export const OPERATIONS: Record<string, Operation> = {
             const it = shapeItem(b, {id, levelId: levelIn(b, a), type: type.id, x: 0, y: 0, elevation: 0, rotation: 0, ...structuredClone(freshOf(type).size), ...(type.fresh ? {params: {...type.fresh.params}} : {})}, a, true);
             const first = !Object.values(b.doc.items).some(i => i.type === type.id), surfaces = first ? surfacesText(type) : '';
             putItem(b, it);
-            return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[id]!)}${surfaces ? `; its surfaces: ${surfaces}` : ''}`;
+            return `${called(b, a, 'item', id)} ${typeName(type.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[id]!)}${surfaces ? `; its surfaces: ${surfaces}` : ''}${portsText(it) ? `; ports ${portsText(it)}` : ''}${gatesText(it, a['params'])}`;
         },
     },
     set_item: {
@@ -1056,8 +1219,22 @@ export const OPERATIONS: Record<string, Operation> = {
             }
             const was = b.doc.items[itemId]!, riders = ridersOf(b.doc, was), it = shapeItem(b, was, a, false);
             putItem(b, it, riders.length ? follow(was, it, riders) : []);
-            return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[it.id]!)}`;
+            linesAt(b, was);
+            return `${b.refs.name('item', it.id)} at ${at(it)} faces ${facing(it.rotation)}, ${n(it.w)}×${n(it.d)}×${n(it.h)}${inRoofText(b.doc, b.doc.items[it.id]!)}${gatesText(it, a['params'])}`;
         },
+    },
+    line: {
+        about: `A pipe, hose or cable. With \`from\` and \`to\` it finds its way by itself, along the walls or on the ground outside, and is connected; \`points\` lead it another way or end it at no thing. The sorts with diameter and height: ${sortsText()}.`,
+        fields: {medium: oneOf(MEDIA), ...LINE, level: LEVEL, as: AS}, need: ['medium'],
+        run(b, a) {
+            const {ids, text} = layLine(b, lineFields(a) as LineFields & {medium: (typeof MEDIA)[number]}, has(a, 'level') ? levelIn(b, a) : undefined);
+            called(b, a, 'line', ids[0]!);
+            return text;
+        },
+    },
+    set_line: {
+        about: 'Changes a line. Another end lays it anew unless `points` are given; "none" takes it off its thing.', fields: {line: str(), ...LINE}, need: ['line'], like: 'line',
+        run: (b, a) => changeLine(b, b.refs.get(b.doc, 'line', a['line'] as string), lineFields(a)),
     },
     ground: {
         about: 'An area outside: lawn, terrace, path, bed, water. Later ones lie on top.',
@@ -1132,8 +1309,8 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     copy_from: {
-        about: 'Copies from another house of the person into the open one, exactly as it is there: a storey or parts of it (`from`), or single things by their short names (`things`). Walls bring their doors, windows, room names and floors, a roof its dormers and roof windows. '
-            + 'It goes to the same place on the plan, or moved. Into the storey `to`, or into a new one beside it (`new_storey`), which gets the name, clear height and floor thickness from there.',
+        about: 'Copies from another house of the person, exactly as it is there: a storey or parts of it (`from`), or single `things`. Walls bring their doors, windows, room names and floors, a roof its dormers and windows. '
+            + 'Into the storey `to`, or a new one beside it (`new_storey`), which gets its name and heights from there.',
         fields: {
             house: str('H1 or its name'), from: str('the storey there: short name or name'), parts: list(oneOf(PARTS), 'only these; default: all of them', 1, PARTS.length), things: list(str(), 'instead of from: H1:st1, H1:i4, …', 1, 300),
             to: str('storey of the open house; default: the one on the screen'), new_storey: oneOf(['above', 'below'], 'make a new storey next to `to`'), name: str('of the new storey'),
@@ -1163,12 +1340,12 @@ export const OPERATIONS: Record<string, Operation> = {
         },
     },
     set_active: {
-        about: 'Deactivates things, ground areas and fences, or activates them again. Deactivated ones stay on the plan and keep all their values, but are not in 3D, not in pictures and in nobody\'s way. For trying the house without them; `remove` takes them away for good.',
+        about: 'Deactivates things, lines, ground areas and fences, or activates them again. Deactivated ones stay on the plan and keep all their values, but are not in 3D, not in pictures and in nobody\'s way. For trying the house without them; `remove` takes them away for good.',
         fields: {targets: list(str(), '', 1, 200), active: bool()}, need: ['targets', 'active'],
         run(b, a) {
             const all = (a['targets'] as string[]).map(s => ({s, r: b.refs.find(b.doc, s)})), on = a['active'] as boolean;
             const not = on ? undefined : all.find(({r}) => r.kind === 'level' || !canBeOff(b.doc, r as EntityRef));
-            if (not) throw new Problem(`${not.s} cannot be deactivated: only things, ground areas and fences can, and no imported stair`);
+            if (not) throw new Problem(`${not.s} cannot be deactivated: only things, lines, ground areas and fences can, and no imported stair`);
             let count = 0;
             b.change(d => void (count = setOff(d, all.flatMap(({r}) => (r.kind === 'level' ? [] : [r as EntityRef])), !on)));
             return `${count} ${on ? 'activated' : 'deactivated'}`;
@@ -1177,7 +1354,7 @@ export const OPERATIONS: Record<string, Operation> = {
     remove: {
         about: 'Takes things away: anything with a short name. Rooms go with their walls.', fields: {targets: list(str(), '', 1, 200)}, need: ['targets'],
         run(b, a) {
-            const all = (a['targets'] as string[]).map(s => b.refs.find(b.doc, s)), room = all.find(r => r.kind === 'room' && b.doc.rooms[r.id]?.auto);
+            const before = b.doc, all = (a['targets'] as string[]).map(s => b.refs.find(b.doc, s)), room = all.find(r => r.kind === 'room' && b.doc.rooms[r.id]?.auto);
             if (room) throw new Problem('a room between walls is there as long as its walls are; remove walls instead');
             let count = 0;
             b.change(d => {
@@ -1192,6 +1369,7 @@ export const OPERATIONS: Record<string, Operation> = {
                 }
             });
             if (count < all.length) b.note(`${all.length - count} of them stayed: locked, or gone with the others already`);
+            leftLoose(b, before);
             return `${count} removed`;
         },
     },
@@ -1274,6 +1452,11 @@ function copyFrom(b: Bench, a: Args): string {
     if (under.length) b.note(`the old roof ${under.map(id => b.refs.name('roof', id)).join(', ')} is still there under the new storey; replace: true would have taken it away`);
     const lost = assetsOf(there, refs.flatMap(r => (r.kind === 'item' ? [r.id] : []))).filter(x => missing.includes(x.id));
     if (lost.length) b.note(`${lost.length} imported models or pictures cannot be had just now; their places are there and stay empty. Tell the person`);
+    const loose = refs.flatMap(r => {
+        const was = r.kind === 'line' ? there.lines[r.id] : undefined, l = was && b.doc.lines[now.get(r.id) ?? ''];
+        return l && ((was.from && !l.from) || (was.to && !l.to)) ? [b.refs.name('line', l.id)] : [];
+    });
+    if (loose.length) b.note(`what ${loose.join(', ')} hung on there was not copied with it: name those things too, or connect the ends with set_line`);
     const renamed = [...now].flatMap(([old, id]) => {
         const kind = entityKind(there, old);
         return kind && Object.hasOwn(b.doc[COLLECTION[kind]], id) ? [`${names.name(kind, old)}→${b.refs.name(kind, id)}`] : [];
@@ -1291,16 +1474,46 @@ function roomsChanged(b: Bench, before: HomeDoc, text: string): string {
         const over = now.find(r => r.levelId === old.levelId && trianglesArea(region([[old.polygon], [r.polygon]], i => i[0]! && i[1]!)) > area(old.polygon) / 2);
         // another one was put in its place
         if (over && !before.rooms[over.id]) continue;
+        b.refs.opened.unshift(old);
+        b.refs.opened.splice(20);
         b.note(`the room ${named(old)} ${over ? `is one with ${named(over)} now` : 'is not closed any more'}: its floor, ceiling and name are gone`);
     }
-    const fresh = now.filter(r => !before.rooms[r.id] && !new RegExp(`\\b${b.refs.name('room', r.id)}\\b`).test(text));
-    return fresh.length ? `; new room ${fresh.map(r => `${named(r)} around ${at(roundPt(centroid(r.polygon)))} ${areaText(b.doc, r)}`).join(', ')}` : '';
+    const made = now.filter(r => !before.rooms[r.id]), back = made.filter(r => asBefore(b, r)).map(r => b.doc.rooms[r.id]!);
+    const again = back.length ? `; closed again, with name, floor and ceiling as before: ${back.map(named).join(', ')}` : '';
+    const fresh = made.filter(r => !back.some(x => x.id === r.id) && !new RegExp(`\\b${b.refs.name('room', r.id)}\\b`).test(text));
+    return again + (fresh.length ? `; new room ${fresh.map(r => `${named(r)} around ${at(roundPt(centroid(r.polygon)))} ${areaText(b.doc, r)}`).join(', ')}` : '');
 }
-function outOfRoofNote(b: Bench, walls: readonly Id[]): void {
-    for (const id of walls) {
-        const out = outOfRoof(b.doc, b.doc.walls[id]!);
-        if (out) b.note(`${b.refs.name('wall', id)} stands ${n(Math.round(out.by * 1000) / 1000)} out of the roof at ${at(roundPt(out.at))}`);
+/** A room that was open for a step or two gets back what it had, unless this step gave it something else. */
+function asBefore(b: Bench, room: Room): boolean {
+    const both = (r: Room) => trianglesArea(region([[room.polygon], [r.polygon]], i => i[0]! && i[1]!));
+    const i = b.refs.opened.findIndex(r => r.levelId === room.levelId && !b.doc.rooms[r.id] && both(r) > 0.8 * Math.max(area(r.polygon), area(room.polygon))), was = b.refs.opened[i];
+    if (!was || !isPlainName(room.name)) return false;
+    b.refs.opened.splice(i, 1);
+    b.change(d => {
+        const r = d.rooms[room.id]!;
+        if (!Object.values(d.rooms).some(x => x.levelId === r.levelId && x.name === was.name)) r.name = was.name;
+        Object.assign(r, structuredClone({floor: was.floor, ceiling: was.ceiling, ...(was.openCeiling ? {openCeiling: true} : {})}));
+    });
+    return true;
+}
+/** What has become wrong with the roofs, in one short piece for each roof or kind, and the operation that mends it. */
+function coverTexts(b: Bench, faults: readonly CoverFault[]): string[] {
+    const out: string[] = [], m = (v: number) => n(Math.round(v * 1000) / 1000), some = (names: string[]) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
+    const wall = (id: Id) => b.refs.name('wall', id), roof = (id: Id) => b.refs.name('roof', id), levelOfWall = (id: Id) => b.refs.name('level', b.doc.walls[id]!.levelId);
+    const floats = faults.filter(f => f.kind === 'floats'), through = faults.filter(f => f.kind === 'through'), open = faults.filter(f => f.kind === 'open');
+    for (const roofId of new Set(floats.map(f => f.roofId))) {
+        const mine = floats.filter(f => f.roofId === roofId).map(f => f.rest), own = mine.filter(r => r.own), low = mine.filter(r => !r.own), gap = Math.min(...mine.map(r => r.gap)), most = Math.max(...mine.map(r => r.most));
+        const mend = [...(own.length ? [`set_wall usual_height takes ${low.length ? some(own.map(r => wall(r.wallId))) : 'them'} up to it`] : []), ...(low.length ? [`set_roof level ${levelOfWall(low[0]!.wallId)} takes ${own.length ? 'the others' : 'them'} up to it`] : [])];
+        out.push(`${roof(roofId)} does not rest on its walls: a gap of ${most - gap > 0.01 ? `up to ${m(most)}` : m(gap)} above ${some(mine.map(r => wall(r.wallId)))}, which ${mine.length > 1 ? 'end' : 'ends'} at ${m(mine[0]!.top)} above the floor of ${levelOfWall(mine[0]!.wallId)}; ${mend.join(', ')}`);
     }
+    for (const f of through.slice(0, 6)) out.push(`${wall(f.wallId)} stands ${m(f.by)} out of the roof at ${at(roundPt(f.at))}${f.roofId && b.doc.walls[f.wallId]!.toRoof !== false ? `; set_roof ${roof(f.roofId)} level ${levelOfWall(f.wallId)} lets it cut the walls` : ''}`);
+    for (const f of faults) {
+        if (f.kind === 'flat') out.push(`${roof(f.roofId)} has level pieces where its slopes do not meet; set_roof kind gives it whole slopes`);
+        else if (f.kind === 'lid') out.push(`${b.refs.name('item', f.itemId)} lies ${m(f.gap)} above ${wall(f.wallId)}, which ends at ${m(f.top)}`);
+        else if (f.kind === 'beside') out.push(f.pitch ? `${roof(f.roofId)} has a pitch of ${n(f.pitch[0])}, ${roof(f.otherId)} beside it ${n(f.pitch[1])}` : `${roof(f.roofId)} and ${roof(f.otherId)} beside it do not line up: a step of ${m(f.step!)}`);
+    }
+    if (open.length) out.push(`neither roof nor storey is over ${some(open.map(f => `${b.refs.name('room', f.roomId)} ${said(b.doc.rooms[f.roomId]!.name)}`))} any more`);
+    return out;
 }
 function roomsText(b: Bench, levelId: Id): string {
     const rooms = onLevel(b.doc.rooms, levelId);
@@ -1346,7 +1559,7 @@ export const operationSchema = (op: string): Schema => {
 };
 
 /** What belongs together: a thing whose new place cannot be had stays where it is and is not put half way. */
-const TOGETHER = [['at', 'back_to', 'facing', 'gap', 'on', 'elevation'], ['finish', 'seen_from', 'only_this_room']];
+const TOGETHER = [['at', 'back_to', 'facing', 'gap', 'on', 'elevation'], ['finish', 'seen_from', 'only_this_room'], ['points', 'from', 'to']];
 /** The fields of an operation as the pieces that can be done without each other. */
 function piecesOf(a: Args, need: readonly string[]): {name: string; add: Args}[] {
     const free = Object.keys(a).filter(k => k !== 'op' && !need.includes(k)), out: ReturnType<typeof piecesOf> = [];
@@ -1415,7 +1628,7 @@ function runParts(b: Bench, op: string, raw: Args, before: HomeDoc, first: Probl
 }
 
 /** The operations that change one thing, and the field that names it: a list of names there means the same for each. */
-export const MANY: Readonly<Record<string, string>> = {set_item: 'item', set_opening: 'opening', set_room: 'room', set_wall: 'wall', set_dormer: 'dormer', paint: 'target'};
+export const MANY: Readonly<Record<string, string>> = {set_item: 'item', set_opening: 'opening', set_room: 'room', set_wall: 'wall', set_dormer: 'dormer', set_line: 'line', paint: 'target'};
 /** Those that place something at a point, and can do it several times in a row. */
 export const REPEAT: readonly string[] = ['item', 'opening', 'roof_window', 'dormer'];
 const REPEATED = obj({times: int('', 2, 40), step: POINT}, ['times', 'step']);
@@ -1436,7 +1649,7 @@ function spread(raw: unknown): unknown[] {
 export interface Carried { done: number; failed: number; cut: number; lines: string[] }
 /** One after the other. What cannot be done leaves no trace and does not stop the others. */
 export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
-    const out: Carried = {done: 0, failed: 0, cut: 0, lines: []};
+    const out: Carried = {done: 0, failed: 0, cut: 0, lines: []}, start = b.doc, did: {line: number; text: string; left: string; notes: string[]; doc: HomeDoc}[] = [];
     for (const {raw, nr} of operations.flatMap((x, i) => spread(x).map((one, k, all) => ({raw: one, nr: all.length > 1 ? `${i + 1}.${k + 1}` : `${i + 1}`})))) {
         const before = b.doc, op = (raw as {op?: unknown} | null)?.op;
         b.notes = [];
@@ -1453,7 +1666,7 @@ export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
             text += roomsChanged(b, before, text);
             out.done++;
             if (b.left) out.cut++;
-            out.lines.push(`${nr} ${op}: ${text}${b.left ? ` — LEFT OUT ${b.left}` : ''}${b.notes.length ? ` — NOTE: ${b.notes.join('; ')}` : ''}`);
+            did.push({line: out.lines.push('') - 1, text: `${nr} ${op}: ${text}`, left: b.left, notes: b.notes, doc: b.doc});
         } catch (e) {
             b.doc = before;
             out.failed++;
@@ -1462,5 +1675,11 @@ export function carryOut(b: Bench, operations: readonly unknown[]): Carried {
             if (!(e instanceof Problem)) console.error('assistant: operation failed', op, e);
         }
     }
+    // looked at when all is done: a roof may float until the next operation brings its walls
+    const wrong = newFaults(start, did.map(d => d.doc));
+    did.forEach((d, i) => {
+        const notes = [...d.notes, ...coverTexts(b, wrong.filter(w => w.step === i).map(w => w.fault))];
+        out.lines[d.line] = `${d.text}${d.left ? ` — LEFT OUT ${d.left}` : ''}${notes.length ? ` — NOTE: ${notes.join('; ')}` : ''}`;
+    });
     return out;
 }

@@ -309,11 +309,13 @@ export const aerials: ItemType[] = [
         params: [choice('mount', 'Befestigung', 'Mounting', [['wall', 'Wandhalter', 'Wall bracket'], ['mast', 'Mast mit Fuß', 'Mast with a foot']]), amount('tilt', 'Neigung nach oben', 'Tilted up by', 25, 0, 45, 1, '°'), amount('turn', 'Geschwenkt', 'Swivelled by', 0, -45, 45, 1, '°')],
         slots: [slot('dish', 'Spiegel', 'Dish', painted('#d6d8d9')), slot('mount', 'Halter', 'Bracket', metal('steel')), slot('lnb', 'Empfangskopf', 'Head', plastic('#b9bcbe', 'matt'))],
         make: dish, symbol: ({w, d}) => new Plan().body(rectPath(0, -d / 2 + 0.06, 0.09, 0.12)).line(linePath([0, -d / 2 + 0.1], [0, 0]), linePath([-w / 2, -d * 0.06], [-w * 0.3, 0.02], [w * 0.3, 0.02], [w / 2, -d * 0.06])).dash(linePath([0, 0.02], [0, d / 2])).paths,
+        tech: {role: 'source', media: ['data'], equipment: 'satellite-dish'},
     }),
     part({
         id: 'tv-aerial', inRoof: {w: 0.04, d: 0.04}, name: {de: 'Fernsehantenne', en: 'TV aerial'}, keywords: ['antenne', 'dachantenne', 'antennenmast', 'mast', 'yagi', 'rundfunk', 'roof aerial', 'antenna'],
         ...span({w: 0.9, d: 1.3, h: 2}, {w: 0.4, d: 0.6, h: 0.6}, {w: 1.6, d: 2.6, h: 8}),
         slots: [slot('mount', 'Mast', 'Mast', metal('steel')), slot('rods', 'Stäbe', 'Rods', metal('aluminium')), slot('lnb', 'Anschlussdose', 'Junction box', plastic('#b9bcbe', 'matt')), slot('flashing', 'Einfassung am Dach', 'Flashing at the roof', ZINC)],
         make: aerial, symbol: ({w, d}) => { const n = Math.max(4, Math.round(d / 0.16)); return new Plan().body(ellipsePath(0, 0, 0.03)).line(linePath([0, -d / 2], [0, d / 2]), ...range(n).map(i => { const t = i / (n - 1), l = i === 0 ? w : w * (0.62 - 0.22 * t), z = -d / 2 + 0.01 + t * (d - 0.02); return linePath([-l / 2, z], [l / 2, z]); })).paths; },
+        tech: {role: 'source', media: ['data'], equipment: 'tv-aerial'},
     }),
 ];

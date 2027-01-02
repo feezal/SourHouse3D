@@ -5,7 +5,7 @@ import type {Text} from '../catalog/types.ts';
 import {swatch, t} from './params.ts';
 
 export interface Offer { id: string; name: Text; finish: Finish }
-export type OfferSet = 'garage' | 'front' | 'interior' | 'window' | 'roof-window' | 'handle' | 'fascia' | 'railing';
+export type OfferSet = 'garage' | 'front' | 'interior' | 'window' | 'roof-window' | 'handle' | 'fascia' | 'railing' | 'shutter';
 
 const wood = (species: string, color?: string): Finish => ({material: 'wood', ...(color ? {color} : {}), params: {species}});
 /** a colour is one of the material such a thing is made of when nothing else is said */
@@ -20,10 +20,11 @@ const known: Record<string, [Text, Coat]> = {
     brass: [t('Messing', 'Brass'), {material: 'metal', params: {kind: 'brass'}}], bronze: [t('Bronze', 'Bronze'), {material: 'metal', params: {kind: 'bronze'}}],
     'black-metal': [t('Schwarz matt', 'Matt black'), {material: 'metal', params: {kind: 'black'}}], iron: [t('Schmiedeeisen', 'Wrought iron'), {material: 'metal', params: {kind: 'iron'}}],
     zinc: [t('Zink', 'Zinc'), {material: 'metal', params: {kind: 'galvanised'}}], 'grey-brown': [t('Graubraun', 'Grey brown'), '#4b4f53'],
+    'wine-red': [t('Weinrot', 'Wine red'), '#7a1f2b'], 'fir-green': [t('Tannengrün', 'Fir green'), '#234a36'], 'dove-blue': [t('Taubenblau', 'Dove blue'), '#56708a'], grey: [t('Grau', 'Grey'), '#8b908f'],
 };
 /** the material a plain colour means in each place */
 export const PLAIN: Record<OfferSet, string> = {
-    garage: 'lacquer', front: 'lacquer', interior: 'lacquer', window: 'lacquer', 'roof-window': 'metal-painted', handle: 'metal', fascia: 'lacquer', railing: 'metal-painted',
+    garage: 'lacquer', front: 'lacquer', interior: 'lacquer', window: 'lacquer', 'roof-window': 'metal-painted', handle: 'metal', fascia: 'lacquer', railing: 'metal-painted', shutter: 'lacquer',
 };
 const sets: Record<OfferSet, string[]> = {
     garage: ['white', 'light-grey', 'anthracite', 'brown', 'wood-light', 'golden-oak', 'walnut', 'wood-dark'],
@@ -34,6 +35,7 @@ const sets: Record<OfferSet, string[]> = {
     handle: ['steel', 'aluminium', 'brass', 'black-metal', 'bronze'],
     fascia: ['white', 'light-grey', 'anthracite', 'brown', 'pine', 'larch', 'wood-dark', 'zinc'],
     railing: ['steel', 'anthracite', 'black', 'white', 'iron', 'beech', 'oak', 'walnut'],
+    shutter: ['wine-red', 'fir-green', 'dove-blue', 'grey', 'white', 'brown', 'larch', 'pine', 'golden-oak', 'wood-dark'],
 };
 const made = new Map<OfferSet, Offer[]>();
 export function offersFor(set: OfferSet): Offer[] {
@@ -52,5 +54,5 @@ const slats = [swatch('Weiß', 'White', '#f1f0ea'), swatch('Hellgrau', 'Light gr
     swatch('Holzton', 'Wood tone', '#a8794a'), swatch('Braun', 'Brown', '#4a3526'), swatch('Anthrazit', 'Anthracite', '#3f4448')];
 const cloth = [swatch('Natur', 'Natural', '#c9b48c'), swatch('Weiß', 'White', '#efece4'), swatch('Grau', 'Grey', '#8d8f8f'), swatch('Anthrazit', 'Anthracite', '#46494c'), swatch('Rot', 'Red', '#9c3a30'),
     swatch('Blau', 'Blue', '#3b5878'), swatch('Grün', 'Green', '#52694a')];
-/** Slats and cloth come in colours only. */
-export const shutterColors = (kind: Shutter['kind']): {name: Text; color: string}[] => (kind === 'awning' ? cloth : slats);
+/** Slats and cloth come in colours only; hinged ones have the offers of 'shutter'. */
+export const shutterColors = (kind: Exclude<Shutter['kind'], 'hinged'>): {name: Text; color: string}[] => (kind === 'awning' ? cloth : slats);

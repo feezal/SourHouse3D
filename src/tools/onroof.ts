@@ -1,17 +1,18 @@
 // Dormers and roof windows: they ride on the slope under the pointer as doors do on walls.
 import {roofCuts, storeyAt, windowStorey} from '../geom/roof-storeys.ts';
-import {dormerLimit, dormerPitch, planeAt, roofFaces, squareShift} from '../geom/roof.ts';
-import {add, cross, dist, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, sub} from '../geom/vec.ts';
+import {dormerLimit, dormerPitch, planeAt, roofFaces, slopeSpan, squareShift} from '../geom/roof.ts';
+import {add, cross, dot, leftOf, mul, nearestOnSegment, norm, pointInPolygon, signedArea, sub} from '../geom/vec.ts';
 import {t} from '../i18n/index.ts';
 import {levelOf, newId} from '../model/doc.ts';
 import type {Dormer, DormerKind, HomeDoc, Id, Pt, Roof, RoofWindow} from '../model/types.ts';
-import {BaseTool, atHeight, say} from './base.ts';
+import {newCut} from '../model/commands/index.ts';
+import {BaseTool, atHeight, notes, say} from './base.ts';
 import {otherStoreysOpenings} from './opening.ts';
 import {snapValue, type Mark, type Word} from './snap.ts';
 import type {Hud, HudField, OverlayShape, PlanPointer} from './types.ts';
 
-/** `along`: from the edge's start, `up`: horizontally in from the edge */
-export interface Slope { roof: Roof; edge: number; a: Pt; d: Pt; inward: Pt; length: number; pitch: number; along: number; up: number }
+/** `along`: from the edge's start, `up`: horizontally in from the edge, `from`: where the slope begins along it, `length`: how long it is from there */
+export interface Slope { roof: Roof; edge: number; a: Pt; d: Pt; inward: Pt; from: number; length: number; pitch: number; along: number; up: number }
 
 /** The boards at the eaves stick out over the house: who points there means the slope they belong to, at its foot. */
 function overEaves(doc: HomeDoc, p: Pt): Pt {
@@ -40,18 +41,18 @@ export function slopeAt(doc: HomeDoc, p: Pt): Slope | null {
         // a flat top is none
         const a = roof.footprint[face.edge], b = face.edge >= 0 && roof.footprint[(face.edge + 1) % roof.footprint.length];
         if (!a || !b) continue;
-        const d = norm(sub(b, a)), v = sub(p, a), n = leftOf(d), inward = dot(v, n) >= 0 ? n : mul(n, -1);
-        best = {roof, edge: face.edge, a, d, inward, length: dist(a, b), pitch: roof.edges[face.edge]?.pitch ?? 38, along: dot(v, d), up: dot(v, inward)};
+        const d = norm(sub(b, a)), v = sub(p, a), inward = mul(leftOf(d), signedArea(roof.footprint) > 0 ? -1 : 1), span = slopeSpan(roof, face.edge);
+        best = {roof, edge: face.edge, a, d, inward, from: span.from, length: span.to - span.from, pitch: roof.edges[face.edge]?.pitch ?? 38, along: dot(v, d), up: dot(v, inward)};
     }
     return best;
 }
 
 /** The middle of the slope, in line with others on it, the same way from the other end, over windows below. */
-export function slopeMarks(doc: HomeDoc, s: Pick<Slope, 'roof' | 'edge' | 'a' | 'd' | 'length'>, windows: readonly Pt[], skip?: Id): Mark[] {
+export function slopeMarks(doc: HomeDoc, s: Pick<Slope, 'roof' | 'edge' | 'a' | 'd' | 'from' | 'length'>, windows: readonly Pt[], skip?: Id): Mark[] {
     const row = [...Object.values(doc.dormers), ...Object.values(doc.roofWindows)]
         .filter(x => x.roofId === s.roof.id && x.edge === s.edge && x.id !== skip).map(x => x.along).toSorted((a, b) => a - b);
-    const marks: Mark[] = [{at: s.length / 2, word: 'middle', rank: 1}];
-    for (const x of row) marks.push({at: x, word: 'level', rank: 1}, {at: s.length - x, word: 'gap', rank: 1});
+    const marks: Mark[] = [{at: s.from + s.length / 2, word: 'middle', rank: 1}];
+    for (const x of row) marks.push({at: x, word: 'level', rank: 1}, {at: 2 * s.from + s.length - x, word: 'gap', rank: 1});
     for (let i = 0; i + 1 < row.length; i++) {
         const gap = row[i + 1]! - row[i]!;
         marks.push({at: row[i + 1]! + gap, word: 'gap', rank: 1}, {at: row[i]! - gap, word: 'gap', rank: 1}, {at: row[i]! + gap / 2, word: 'centred', rank: 1});
@@ -80,6 +81,8 @@ abstract class OnRoofTool extends BaseTool {
     /** more to type than its place along the eaves and its width; true: it was that */
     protected fields(): HudField[] { return []; }
     protected type(_id: string, _v: number): boolean { return false; }
+    /** why nothing is there although there is a slope */
+    protected lacks(): string { return ''; }
     protected abstract ref(id: Id): {kind: 'dormer' | 'roofWindow'; id: Id};
 
     protected override start(): void {
@@ -114,11 +117,11 @@ abstract class OnRoofTool extends BaseTool {
             return;
         }
         const o = {pxPerM: e.pxPerM, grid: this.grid, off: this.free(e)};
-        const x = snapValue(s.along, slopeMarks(this.#base, s, this.#windows), {...o, held: this.#held, origin: width / 2});
+        const x = snapValue(s.along, slopeMarks(this.#base, s, this.#windows), {...o, held: this.#held, origin: s.from + width / 2});
         this.#held = x.key;
         this.#word = x.word;
-        const along = this.#typed !== undefined ? this.#typed + width / 2 : x.v;
-        const at = {...s, width, along: Math.min(s.length - width / 2, Math.max(width / 2, along)), up: Math.max(0, snapValue(s.up, [], {...o, held: null}).v)};
+        const along = this.#typed !== undefined ? s.from + this.#typed + width / 2 : x.v;
+        const at = {...s, width, along: Math.min(s.from + s.length - width / 2, Math.max(s.from + width / 2, along)), up: Math.max(0, snapValue(s.up, [], {...o, held: null}).v)};
         this.at = at;
         if (!this.live.on) this.live.begin(t(`tool.${this.id}.step`));
         this.live.preview(d => this.put(d, at));
@@ -133,6 +136,7 @@ abstract class OnRoofTool extends BaseTool {
     #place(more: boolean): void {
         if (!this.live.on) return;
         const ref = this.ref(this.newId);
+        if (!this.editor.store.doc[ref.kind === 'dormer' ? 'dormers' : 'roofWindows'][ref.id]) return;
         this.live.commit();
         this.reset();
         if (more) return;
@@ -144,12 +148,12 @@ abstract class OnRoofTool extends BaseTool {
         const s = this.at;
         if (!s) return this.last ? {fields: [], set: () => {}, note: t(this.#narrow ? 'tool.onroof.narrow' : 'tool.onroof.none')} : null;
         const fields: HudField[] = [
-            {id: 'along', label: t('hud.along'), value: s.along - s.width / 2, unit: 'm', fixed: this.#typed !== undefined},
+            {id: 'along', label: t('hud.along'), value: s.along - s.from - s.width / 2, unit: 'm', fixed: this.#typed !== undefined},
             {id: 'width', label: t('hud.width'), value: s.width, unit: 'm', fixed: this.#width !== undefined},
             ...this.fields(),
         ];
         return {
-            fields, note: say(this.#word),
+            fields, note: notes(say(this.#word), this.lacks()),
             set: (id, v) => {
                 if (id === 'width') this.#width = Math.max(0.3, v);
                 else if (!this.type(id, v)) this.#typed = v;
@@ -166,7 +170,7 @@ abstract class OnRoofTool extends BaseTool {
         // the thing itself lies above the storey that is drawn: its place on the plan
         const c = [s.along - h, s.along + h].map(on), into = (p: Pt) => add(p, mul(s.inward, s.up + this.depth(s)));
         const box: OverlayShape = {type: 'line', points: [add(c[0]!, mul(s.inward, s.up)), add(c[1]!, mul(s.inward, s.up)), into(c[1]!), into(c[0]!)], closed: true, style: 'accent', width: 1.5, view: '2d'};
-        return [box, ...([[0, s.along - h], [s.along + h, s.length]] as const).flatMap(([a, b]) => b - a > 0.02
+        return [box, ...([[s.from, s.along - h], [s.along + h, s.from + s.length]] as const).flatMap(([a, b]) => b - a > 0.02
             ? [{type: 'dimension' as const, a: on(a), b: on(b), offset: 0.3, style: 'measure' as const, elevation: eave}] : [])];
     }
 }
@@ -177,11 +181,19 @@ export class DormerTool extends OnRoofTool {
     readonly id = 'dormer';
     readonly builds = true;
     readonly shows = 'house';
-    protected readonly standard = 1.8;
+    get #cut(): boolean { return (this.options as {kind?: DormerKind} | undefined)?.kind === 'cut'; }
+    protected get standard(): number { return this.#cut ? 3 : 1.8; }
+    protected override lacks(): string { return this.#cut && this.live.on && !this.editor.store.doc.dormers[this.newId] ? t('tool.dormer.cut.none') : ''; }
+    override hint(): string { return t(this.#cut ? 'tool.dormer.cut.hint' : 'tool.dormer.hint'); }
     protected ref(id: Id) { return {kind: 'dormer' as const, id}; }
-    protected depth(s: Slope): number { return Math.min(4, 1.3 / Math.max(0.2, Math.tan(s.pitch * Math.PI / 180))); }
+    protected depth(s: Slope): number { return this.#cut ? 1.8 : Math.min(4, 1.3 / Math.max(0.2, Math.tan(s.pitch * Math.PI / 180))); }
     protected put(d: HomeDoc, s: Slope & {width: number}): void {
         const wish = (this.options as {kind?: DormerKind} | undefined)?.kind, kind = wish ?? 'gable';
+        if (this.#cut) {
+            const cut = newCut(this.editor.store.doc, s.roof, s.edge, s.along, {id: this.newId, width: s.width, setback: round(Math.max(0.8, s.up))});
+            if (cut) d.dormers[cut.id] = cut;
+            return;
+        }
         // the front is as high as a window needs, always clear of the slope it stands on
         const foot = s.roof.eave + s.up * Math.tan(s.pitch * Math.PI / 180), eave = round(Math.max(2.1, foot + 1.1), 0.01);
         const dormer: Dormer = {

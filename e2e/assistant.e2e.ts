@@ -390,3 +390,64 @@ for (const {name, size, dark} of [{name: 'desk', size: {width: 1360, height: 860
         await context.close();
     });
 }
+
+test('lays a hose and cables between things, shows them, and sees them in its own pictures also when they are hidden', async ({page}) => {
+    test.setTimeout(180_000);
+    const house = [
+        {op: 'house', x: 0, y: 0, width: 10, depth: 8, storeys: 1},
+        {op: 'walls', points: [[5, 0.1825], [5, 7.8175]], thickness: 0.115}, {op: 'walls', points: [[5, 4], [9.8175, 4]], thickness: 0.115},
+        {op: 'opening', type: 'door', at: [5, 2]}, {op: 'opening', type: 'door', at: [7.5, 4]}, {op: 'opening', type: 'door', at: [5, 6]}, {op: 'opening', type: 'window', at: [7.5, 8], width: 1.6},
+        {op: 'item', type: 'outdoor-tap', at: [2, 8.3], back_to: 'top', as: 'tap'}, {op: 'item', type: 'sprinkler-impact', at: [14, 11], facing: 'bottom', as: 'sprinkler'},
+        {op: 'item', type: 'distribution-board', at: [1, 6], back_to: 'left', as: 'board'}, {op: 'item', type: 'socket', at: [9, 1], back_to: 'right', as: 'far'},
+        {op: 'item', type: 'water-meter', at: [1, 7], back_to: 'bottom', as: 'meter'}, {op: 'item', type: 'valve', at: [2, 7], back_to: 'bottom', as: 'valve'},
+    ];
+    const lines = [{op: 'line', medium: 'garden', from: 'i1', to: 'i2'}, {op: 'line', medium: 'power', from: 'i3', to: 'i4'}, {op: 'line', medium: 'water', from: 'i5', to: 'i6'}];
+    const look = (id: string): Block => step(id, 'look', {view: 'eye', at: [4.5, 1], towards: [1, 7], angle: 90});
+    const sent = await model(page, [
+        [step('a', 'change_house', {summary: 'Haus', operations: house})], [{type: 'text', text: 'Steht'}],
+        [step('b', 'change_house', {summary: 'Leitungen gelegt', operations: lines})], [look('c')], [{type: 'text', text: 'Liegt'}],
+        [look('d')], [{type: 'text', text: 'Gesehen'}],
+    ]);
+    const errors = await open(page), panel = page.locator('sh-assistant-panel');
+    const ask = async (text: string, answer: string): Promise<void> => {
+        await panel.locator('textarea').fill(text);
+        await panel.locator('#send').click();
+        await expect(panel.locator('.it .text').last()).toHaveText(answer, {timeout: 100_000});
+    };
+    const shown = () => page.evaluate(() => [...window.sourhouse.editor.settings.shownLines].toSorted().join());
+    await ask('Baue ein Haus', 'Steht');
+    await ask('Lege einen Schlauch vom Außenwasserhahn zum Regner und schließe alles an', 'Liegt');
+    const told = sent[3]!.messages.at(-1)!.content[0]!.content!.find(c => c.type === 'text')!.text!;
+    expect(told).toMatch(/garden hose, .* from i1\/out to i2\/in/);
+    expect(told).not.toMatch(/NOT DONE|LEFT OUT/);
+    expect(await shown()).toBe('garden,power,water');
+    if (process.env['SH_SHOTS']) {
+        for (const theme of ['light', 'dark'] as const) for (const layout of ['2d', '3d'] as const) {
+            await page.evaluate(s => { const {editor} = window.sourhouse; editor.set(s as never); editor.lookAt({to: 'fit'}); }, {theme, layout});
+            await page.waitForTimeout(2500);
+            await page.screenshot({path: `${process.env['SH_SHOTS']}/lines-${layout}-${theme}.png`});
+        }
+    }
+    const photoOf = (s: Sent): string => s.messages.at(-1)!.content[0]!.content!.find(c => c.type === 'image')!.source!.data;
+    await page.evaluate(() => window.sourhouse.editor.set({shownLines: []} as never));
+    await ask('Schau noch einmal', 'Gesehen');
+    const [open1, hidden] = [photoOf(sent[4]!), photoOf(sent[6]!)];
+    if (process.env['SH_SHOTS']) for (const [name, data] of [['look-shown', open1], ['look-hidden', hidden]] as const) (await import('node:fs')).writeFileSync(`${process.env['SH_SHOTS']}/${name}.jpg`, Buffer.from(data, 'base64'));
+    // the same picture: the person's own switches hide nothing from it
+    const apart = await page.evaluate(async two => {
+        const px = await Promise.all(two.map(async d => {
+            const i = new Image();
+            i.src = `data:image/jpeg;base64,${d}`;
+            await i.decode();
+            const c = new OffscreenCanvas(i.naturalWidth, i.naturalHeight), g = c.getContext('2d')!;
+            g.drawImage(i, 0, 0);
+            return g.getImageData(0, 0, c.width, c.height).data;
+        }));
+        let n = 0;
+        for (let k = 0; k < px[0]!.length; k += 4) if (Math.abs(px[0]![k]! - px[1]![k]!) + Math.abs(px[0]![k + 1]! - px[1]![k + 1]!) + Math.abs(px[0]![k + 2]! - px[1]![k + 2]!) > 60) n++;
+        return n / (px[0]!.length / 4);
+    }, [open1, hidden]);
+    expect(apart).toBeLessThan(0.002);
+    expect(await shown()).toBe('');
+    expect(errors).toEqual([]);
+});

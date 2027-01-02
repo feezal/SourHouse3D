@@ -204,7 +204,7 @@ test('from the plan: by search, by the inspector and by the menu; also with the 
     expect(await inside(page)).toBe('Bad');
     await page.keyboard.press('Escape');
 
-    await page.evaluate(() => window.sourhouse.editor.setLocked(true));
+    await page.evaluate(() => window.sourhouse.editor.setLock('building'));
     await level(page, 'EG').hover();
     await place(page, 'Terrasse').click();
     await sees(page, 'Terrasse');
@@ -239,6 +239,8 @@ test.describe('on a phone', () => {
         await sees(page, 'Eltern');
 
         // from the panel of a room, which then makes way
+        // on a phone everything is locked until somebody wants to change something
+        await page.evaluate(() => window.sourhouse.editor.setLock('off'));
         await page.evaluate(() => { const {store} = window.sourhouse.editor; store.select([{kind: 'room', id: Object.values(store.doc.rooms).find(r => r.name === 'Bad')!.id}]); });
         await page.locator('sh-inspector [data-act="view.enter"]').tap();
         await expect(page.locator('sh-inspector')).toHaveCount(0);

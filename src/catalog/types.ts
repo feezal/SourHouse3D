@@ -1,5 +1,5 @@
 // The furniture catalogue: every type builds itself from its size and parameters. Pure: no three.js, no DOM.
-import type {Finish, HungPicture, Pt} from '../model/types.ts';
+import type {Finish, HungPicture, LineMedium, Pt} from '../model/types.ts';
 import type {Motion} from '../build/types.ts';
 import type {GridKind} from './grid.ts';
 import type {MeshData, V3} from '../geom/mesh.ts';
@@ -54,11 +54,13 @@ export interface OwnPicture {
     height: number;
     /** #rrggbb: what is seen through its transparent parts */
     under: string;
+    /** an animated GIF: on a screen it moves, everywhere else its first frame is seen */
+    moves?: true;
 }
 export const isOwn = (p: Picture | OwnPicture | undefined): p is OwnPicture => p !== undefined && 'own' in p;
 
 /** A place for a picture in a piece: the frame's middle and lower edge, its outside, and the area the picture is seen in. */
-export interface Frame { x: number; y: number; w: number; h: number; field: {w: number; h: number} }
+export interface Frame { x: number; y: number; /** in depth, of its middle; only of screens */ z?: number; w: number; h: number; field: {w: number; h: number} }
 /** A picture and how it hangs, ready for `build`. */
 export interface Hung extends Omit<HungPicture, 'asset'> {
     id: string;
@@ -66,6 +68,7 @@ export interface Hung extends Omit<HungPicture, 'asset'> {
     height: number;
     /** the piece is mirrored, and the picture must not be */
     flipped?: boolean;
+    moves?: true;
 }
 
 /** Small flames beside a part, and how far their light on it reaches, in metres. */
@@ -105,6 +108,8 @@ export interface ItemPart {
     cable?: number;
     /** what the machine is making at the moment: for our own pictures only, whoever shows the machine at work draws his own */
     making?: boolean;
+    /** the picture of a screen that is on: it shines by itself */
+    screen?: true;
     /** shown while the slot has no finish of its own; `mesh` is the same mesh with one repeat of the picture per texture unit (v upwards) */
     picture?: {image: Picture | OwnPicture; mesh: MeshData};
 }
@@ -112,8 +117,8 @@ export interface ItemPart {
 export interface PlanPath {
     /** SVG path data in local plan metres: x −w/2…w/2, y −d/2 (back) … +d/2 (front) */
     d: string;
-    /** 'body': filled outline; 'soft': lighter fill (cushions); 'line': detail line; 'dash': hidden/overhead */
-    style: 'body' | 'soft' | 'line' | 'dash';
+    /** 'body': filled outline; 'soft': lighter fill (cushions); 'line': detail line; 'dash': hidden/overhead; 'wet': the edge of what a sprinkler reaches */
+    style: 'body' | 'soft' | 'line' | 'dash' | 'wet';
 }
 
 export interface ItemLight {
@@ -138,6 +143,32 @@ export interface Charger {
 export type WasteKind = 'residual' | 'paper' | 'organic' | 'packaging' | 'glass' | 'other';
 export interface Waste { kind: WasteKind; litres: number; body: {at: V3; size: V3}; top: V3; /** bags that are put out for the collection and are not there otherwise */ bag?: true }
 
+/** Where a line goes in or out (local). `gate`: the boolean parameter that opens this port alone (an outlet of a valve box); undefined: the thing's own gate decides. `unless`: the boolean parameter that shuts it instead (the grid, while the house runs on something else) */
+export interface TechPort { id: string; medium: LineMedium; at: V3; label: Text; gate?: string; unless?: string }
+/** What a thing is for the lines of the building services (catalog/tech.ts, geom/installation.ts). */
+export interface Tech {
+    /** gives, takes, lets through, or keeps (tank, battery, pool: both gives and takes) */
+    role: 'source' | 'sink' | 'pass' | 'store';
+    media: readonly LineMedium[];
+    /** what it is for whoever shows values at it: 'electricity-meter', 'gas-boiler', 'valve', 'sprinkler', … */
+    equipment: string;
+    /** the boolean parameter that says it lets through or runs ('on', 'open'); undefined: always */
+    gate?: string;
+    /** it drives: a store gives only through one of these that runs */
+    pump?: true;
+    ports?(size: ItemSize, params: Params): TechPort[];
+    /** where a sign with values stands (local); undefined: over the middle of its top */
+    sign?(size: ItemSize, params: Params): V3;
+    /** what it wets: from the nozzle `at`, as far as `reach`, over the sector `from`…`to` (degrees, clockwise from its front), or a rectangle `size` before it */
+    spray?(size: ItemSize, params: Params): {at: V3; reach: number; from: number; to: number; rise: number; /** one jet that goes round, and not a fan over all of it */ turns?: boolean} | {at: V3; size: [number, number]; rise: number};
+    /** a container whose level can be shown: like `waste`'s body */
+    tank?(size: ItemSize, params: Params): {litres: number; body: {at: V3; size: V3}; top: V3};
+    /** joined without a line: with what stands at the same pool (skimmer and inlet are one store), or with the tank it was put into (geom/installation.ts) */
+    meets?: 'pool' | 'tank';
+    /** how far its radio reaches, drawn as a circle; an illustration, nothing is calculated */
+    reach?(params: Params): number;
+}
+
 export interface ItemType {
     id: string;
     /** its model has not been read yet: building it asks for that, and another type takes its place when it is there */
@@ -153,6 +184,8 @@ export interface ItemType {
     size: ItemSize;
     /** only these sizes make sense (standard modules); the inspector offers them as presets */
     sizes?: {label: string | Text; size: ItemSize; params?: Record<string, number | string | boolean>}[];
+    /** the presets are different things rather than one thing in several sizes; the catalogue calls them so */
+    kinds?: true;
     min?: Partial<ItemSize>;
     max?: Partial<ItemSize>;
     /** what a new one starts with, when that is not `size` and the usual parameters */
@@ -169,8 +202,14 @@ export interface ItemType {
     mount: 'floor' | 'wall' | 'ceiling';
     /** its back is put against a wall when it comes near one */
     snapBack?: boolean;
-    /** default elevation (wall-mounted ones, worktop appliances) */
+    /** it hangs on the wall however far down it reaches (curtains) */
+    fromWall?: true;
+    /** when its wall is lowered it stays, whole and at its height: what one looks for even then (a television, a wall lamp) */
+    staysUp?: true;
+    /** default elevation (wall-mounted ones, worktop appliances). Negative on a `floor` type: it is let into what it stands on by so much, indoors and out (catalog/tech.ts `sunkBy`) */
     elevation?: number;
+    /** let into the ground and standing open with these parameters: the outline (local x, depth) in which no lawn is, so that one sees into it; null: closed */
+    opening?(size: ItemSize, params: Params): Pt[] | null;
     /** one walks through it or under it (a porch, an awning): in front of a door it is in nobody's way */
     shelter?: true;
     /** it is a roof (an imported one): hidden and faded with the roofs */
@@ -199,6 +238,12 @@ export interface ItemType {
     build(size: ItemSize, params: Record<string, number | string | boolean>, hung?: readonly (Hung | undefined)[]): ItemPart[];
     /** pictures of the person's own can hang in these */
     frames?(size: ItemSize, params: Record<string, number | string | boolean>): Frame[];
+    /** a television, a monitor: its `frames` are screens. Switched off (`Item.light`) they are dark glass, and `build` is told nothing of pictures; switched on it always gets some, our own where the person gave none (hang.ts) */
+    display?: true;
+    /** parameters that say nothing with these: the switch of a fourth valve where there are three */
+    silent?(params: Params): readonly string[];
+    /** parameters its picture in the catalogue has besides those of a new piece: a lid that is up shows what is in the box */
+    shown?: Params;
     /** parameters and slots that say nothing once every frame has a picture of the person's own */
     onlyMotif?: string[];
     symbol?(size: ItemSize, params: Record<string, number | string | boolean>): PlanPath[];
@@ -228,6 +273,8 @@ export interface ItemType {
      * hand has on the bar when that is in, the direction its elbow goes to, and the length of each of its two halves (local)
      */
     awning?(size: ItemSize, params: Params): {state: number; travel: V3; arms: {shoulder: V3; hand: V3; elbow: V3; length: number}[]; /** its upper side all out, `z` from the middle of its depth */ top(z: number): number};
+    /** a part of the building services: lines end at it */
+    tech?: Tech;
     /** its light is that of an appliance: it is no lamp of the room, does not go on by itself in the dark, and is furniture for the exports */
     device?: true;
     /** lamps: where the light comes from (local); an empty list: with these parameters it is none (catalog/index.ts `lightsOf`) */

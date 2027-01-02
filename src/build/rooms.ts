@@ -7,13 +7,17 @@ import {drawnRooms, floorsOver, isBelowStorey, levelRooms, levelThresholds, thre
 import {hangs} from '../geom/hanging.ts';
 import {levelGraph} from '../geom/walls.ts';
 import {roomsFound} from './walls.ts';
-import {planeAt, roofCover, roofSurfaces, type RoofCover} from '../geom/roof.ts';
+import {DORMER_WALL, inFront, openPlaces, planeAt, roofBodies, roofCover, roofSurfaces, type RoofCover} from '../geom/roof.ts';
+import {deckOf, guardLine, type Deck} from '../geom/terraces.ts';
 import {region, under, type Light, type Rings, type Triangles} from '../geom/region.ts';
 import type {BuildContext} from './house.ts';
+import {guardParts} from './terraces.ts';
 import type {Part} from './types.ts';
 
 /** A sloped ceiling hangs this far under the roof's own underside, a slab's underside this far over the ceilings below: no two surfaces in one plane. */
 const GAP = 0.004;
+/** the edge of what lies on a flat roof is covered with sheet metal */
+const SHEET: Finish = {material: 'metal-painted', color: '#4a4f54'};
 const SLAB: Finish = {material: 'concrete', color: '#b9b6b0'};
 
 /** Triangles on the plan put into space at `height(p)`, looking along n. */
@@ -109,6 +113,10 @@ export interface RoomSetting {
     strips?: Rings;
     /** where roof windows open into the slopes */
     lights?: readonly Light[];
+    /** where the roof is cut away for a loggia or a way out: no ceiling there */
+    open?: Rings;
+    /** of a terrace: how high it lies, and where one could fall */
+    deck?: Deck & {guard: ReturnType<typeof guardLine>};
 }
 
 /** The parts of one room: `floor`, `ceiling`, and for a hand-drawn one (terrace, balcony) the slab it lies on. */
@@ -120,13 +128,24 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
     };
     const floor = new MeshBuilder();
     const strips = s.strips ?? [], here = [...rings, ...strips], holes = holesNear(s.holes, here), minus = room.auto && s.drawn ? [...holes, ...holesNear(s.drawn, here)] : holes;
-    lay(floor, region([rings, ...strips.map(p => [p]), ...minus.map(h => [h])], i => {
-        for (let g = strips.length + 1; g < i.length; g++) if (i[g]) return false;
-        for (let g = 0; g <= strips.length; g++) if (i[g]) return true;
-        return false;
-    }), () => e, [0, 1, 0]);
+    // outside before a dormer's door and in a cut the floor is another one; the strip under the door is this one's again
+    const gone = room.auto ? s.open ?? [] : [], n = strips.length + 1;
+    lay(floor, region([rings, ...strips.map(p => [p]), ...minus.map(h => [h]), ...gone.map(h => [h])], i => {
+        for (let g = n; g < n + minus.length; g++) if (i[g]) return false;
+        for (let g = 1; g < n; g++) if (i[g]) return true;
+        return i[0]! && !i.slice(n + minus.length).some(Boolean);
+    }), () => s.deck?.z ?? e, [0, 1, 0]);
     part('floor', 'floor', floor, room.floor);
 
+    if (s.deck) {
+        const {z, low, guard} = s.deck, slab = new MeshBuilder();
+        if (room.terrace?.roofId) {
+            for (const r of rings) band(slab, r, low, z, r !== room.polygon);
+            lay(slab, without(rings, []), () => low + GAP / 2, [0, -1, 0]);
+        }
+        part('slab', 'slab', slab, SHEET);
+        return [...parts, ...guardParts(room, guard, z)];
+    }
     if (!room.auto) {
         const slab = new MeshBuilder();
         // like a storey's slab: what is below may have its ceiling in just this plane
@@ -138,10 +157,10 @@ export function roomParts(room: Room, s: RoomSetting): Part[] {
         return parts;
     }
     const ceiling = new MeshBuilder();
-    const flat = {a: 0, b: 0, c: e + s.level.height}, over = s.over ?? [];
+    const flat = {a: 0, b: 0, c: e + s.level.height}, over = s.over ?? [], open = holesNear(s.open ?? [], rings);
     // under a storey the ceiling is what its slab shows from below: a room can only be open up to there
-    const pieces = over.flatMap((f, i) => under(rings, s.cover, {a: 0, b: 0, c: f.z}, false, [...holesNear(f.holes, rings), ...over.slice(0, i).flatMap(x => x.outlines)], f.outlines, s.lights));
-    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, [...holesNear(s.holesAbove, rings), ...over.flatMap(f => f.outlines)], [], s.lights)) {
+    const pieces = over.flatMap((f, i) => under(rings, s.cover, {a: 0, b: 0, c: f.z}, false, [...open, ...holesNear(f.holes, rings), ...over.slice(0, i).flatMap(x => x.outlines)], f.outlines, s.lights));
+    for (const piece of under(rings, s.cover, flat, room.openCeiling === true, [...open, ...holesNear(s.holesAbove, rings), ...over.flatMap(f => f.outlines)], [], s.lights)) {
         // open: no flat ceiling, the room goes up to the roof
         if (piece.roof || !room.openCeiling) pieces.push(piece);
     }
@@ -255,6 +274,18 @@ export function buildRooms(ctx: BuildContext): void {
             if (room) strips.set(room.id, [...(strips.get(room.id) ?? []), o.polygon]);
             edges.push(o.polygon);
         }
+        // behind a dormer's door the room's floor goes on through the wall, up to under the leaf
+        for (const b of roofBodies(doc)) {
+            if (b.step?.levelId !== level.id || !b.frame || b.dormer!.hidden) continue;
+            const fr = b.frame, w = b.dormer!.width, at = (x: number): Pt => inFront(fr, w / 2, w / 2, x, x)[0]!;
+            for (let x = DORMER_WALL; x < 0.9; x += 0.05) {
+                const room = rooms.find(r => r.auto && !r.hidden && pointInPolygon(at(x), r.polygon));
+                if (!room) continue;
+                if (x > DORMER_WALL + 0.001) strips.set(room.id, [...(strips.get(room.id) ?? []), inFront(fr, DORMER_WALL, w - DORMER_WALL, DORMER_WALL / 2, x + 0.01)]);
+                break;
+            }
+        }
+        const gaps = openPlaces(doc, level.id, false);
         const floors = floorsOver(doc, level.id).map(f => ({...f, holes: ctx.floorHoles[f.levelId] ?? NO_HOLES}));
         // a slab lower than this storey's ceiling hides that ceiling
         const low = floors.filter(f => f.z < level.elevation + level.height - 1e-4);
@@ -264,9 +295,12 @@ export function buildRooms(ctx: BuildContext): void {
             const mine = strips.get(room.id), sk = mine ? JSON.stringify(mine) : '';
             const covered = room.auto && room.openCeiling === true && isBelowStorey(room, floors), over = !room.auto ? [] : room.openCeiling ? floors : low;
             if (room.openCeiling && !covered) open.push([room.polygon, ...(room.holes ?? [])]);
+            const near = room.auto && gaps.length ? holesNear(gaps, [room.polygon]) : [], at = room.terrace ? deckOf(doc, room) : null, deck = at && {...at, guard: guardLine(doc, room, at.z)};
+            // on nothing there is no terrace
+            if (room.terrace && !deck) continue;
             const lit = room.auto ? lights.filter(l => holesNear([l.ring], [room.polygon]).length) : [];
-            ctx.parts.push(...cache.get(`room:${room.id}`, [lit.length ? JSON.stringify(lit) : '', room, level, use, hk, hak, room.auto ? dk : '', sk, covered, ...over.flatMap(f => [JSON.stringify(f.outlines), f.z, f.holes.length ? JSON.stringify(f.holes) : ''])], () =>
-                roomParts(covered ? {...room, openCeiling: false} : room, {level, cover: use, holes, holesAbove, over, drawn, ...(mine ? {strips: mine} : {}), ...(lit.length ? {lights: lit} : {})})));
+            ctx.parts.push(...cache.get(`room:${room.id}`, [near.length || deck ? JSON.stringify([near, deck]) : '', lit.length ? JSON.stringify(lit) : '', room, level, use, hk, hak, room.auto ? dk : '', sk, covered, ...over.flatMap(f => [JSON.stringify(f.outlines), f.z, f.holes.length ? JSON.stringify(f.holes) : ''])], () =>
+                roomParts(covered ? {...room, openCeiling: false} : room, {level, cover: use, holes, holesAbove, over, drawn, ...(mine ? {strips: mine} : {}), ...(lit.length ? {lights: lit} : {}), ...(near.length ? {open: near} : {}), ...(deck ? {deck} : {})})));
         }
         const first = rooms.find(r => r.auto);
         if (!first) return;

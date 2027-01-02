@@ -129,7 +129,7 @@ export function standHandles<T extends {p: Pt; shape: string}>(handles: readonly
         return {of, p: add(c, mul(u, Math.max(r, of.shape === 'rotate' ? CLEAR + 20 : CLEAR))), middle: c};
     });
     if (!small) return stood;
-    const first = (x: Stood<T>) => dist(x.of.p, c) < 1 || x.of.shape === 'plug' ? 0 : x.of.shape === 'rotate' || x.of.shape === 'height' ? 1 : x.of.shape === 'move' ? 3 : 2, kept: Stood<T>[] = [];
+    const first = (x: Stood<T>) => dist(x.of.p, c) < 1 || x.of.shape === 'plug' || x.of.shape === 'gate' ? 0 : x.of.shape === 'rotate' || x.of.shape === 'height' ? 1 : x.of.shape === 'move' ? 3 : 2, kept: Stood<T>[] = [];
     for (const x of [...stood].sort((a, d) => first(a) - first(d))) if (kept.every(k => dist(k.p, x.p) >= 15)) kept.push(x);
     return stood.filter(x => kept.includes(x));
 }

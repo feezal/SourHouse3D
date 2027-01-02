@@ -35,6 +35,9 @@ export const speciesColor = (id: string): string => (species[id] ?? species.oak!
 export const speciesParam = (def: string): ParamSpec =>
     select('species', t('Holzart', 'Wood'), def, Object.entries(species).map(([id, s]) => [id, s.de, s.en]));
 const woodLook = (def: string): MaterialDef['look'] => f => ({color: f.color ?? speciesColor(String(f.params?.species ?? def))});
+/** Wood one makes things of is oiled or matt as a rule; an instrument or a piano stool is varnished until it shines. */
+const sheen = select('gloss', t('Glanz', 'Gloss'), 'matt', [['matt', 'Matt', 'Matt'], ['satin', 'Seidenmatt', 'Satin'], ['high', 'Glänzend lackiert', 'Glossy varnish']]);
+const SHEEN: Record<string, {roughness: number; coat?: number}> = {satin: {roughness: 0.38}, high: {roughness: 0.2, coat: 0.8}};
 /** Stains; the species' own colour is there without a tint. */
 const stains = [
     swatch('Weiß lasiert', 'White glaze', '#e2dbce'), swatch('Hell', 'Light', '#cdb08a'), swatch('Honig', 'Honey', '#bd8a4e'), swatch('Cognac', 'Cognac', '#96602f'),
@@ -109,8 +112,8 @@ export const wood: MaterialDef[] = [
     {
         id: 'wood', name: t('Holz', 'Wood'), category: 'wood', uses: ['furniture', 'ceiling', 'wall', 'joinery'], keywords: ['holz', 'massivholz', 'furnier', 'eiche', 'buche', 'veneer', 'solid wood'],
         color: species.oak!.color, tintable: true, swatches: stains, roughness: 0.6, relief: 0.0004,
-        params: [speciesParam('oak'), select('cut', t('Aufbau', 'Make-up'), 'veneer', [['veneer', 'Durchgehend', 'Continuous'], ['staves', 'Verleimte Lamellen', 'Glued staves'], ['butcher', 'Kurze Stäbe', 'Butcher block']]), variation(0.4)],
-        look: woodLook('oak'),
+        params: [speciesParam('oak'), select('cut', t('Aufbau', 'Make-up'), 'veneer', [['veneer', 'Durchgehend', 'Continuous'], ['staves', 'Verleimte Lamellen', 'Glued staves'], ['butcher', 'Kurze Stäbe', 'Butcher block']]), variation(0.4), sheen],
+        look: f => ({...woodLook('oak')!(f), ...SHEEN[String(f.params?.gloss)]}),
         presets: Object.entries(species).filter(([id]) => id !== 'bangkirai').map(([id, s]) => ({id, name: t(s.de, s.en), params: {species: id}})).concat([
             {id: 'oak-staves', name: t('Eiche Leimholz', 'Oak glued staves'), params: {species: 'oak', cut: 'staves'} as never},
             {id: 'beech-butcher', name: t('Buche Arbeitsplatte', 'Beech worktop'), params: {species: 'beech', cut: 'butcher'} as never},

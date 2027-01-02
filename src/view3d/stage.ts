@@ -9,9 +9,10 @@ import type {Settings} from '../app/editor.ts';
 import {LAWN} from './lawn.ts';
 import type {MaterialLibrary} from './materials.ts';
 import {treeLine} from './horizon.ts';
+import type {Outside} from './glass-blocks.ts';
 import {SkyLight, type Daylight} from './sky.ts';
 import {sunDirection, sunPosition} from './sun.ts';
-import {WEAK} from './weak.ts';
+import {WEAK} from '../app/weak.ts';
 
 export class Stage {
     readonly renderer: WebGLRenderer;
@@ -127,6 +128,7 @@ export class Stage {
         this.#trees.material.uniforms.color!.value.set('#4a6144').multiplyScalar(Math.max(0.06, 1 - d.dark)).lerp(d.horizon, 0.5);
         this.sun.color.copy(d.color);
         this.sun.intensity = d.power * Math.PI;
+        this.scene.userData.outside = {...this.sky.tones, sun: d.direction, light: d.color.clone().multiplyScalar(d.power)} satisfies Outside;
         this.sky.forget();
         this.#around = {whole: this.sky.environment(this.renderer), rest: new Map()};
         this.scene.environment = this.#surroundings();

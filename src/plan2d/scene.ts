@@ -14,7 +14,8 @@ import {levelBelow, levelOf, onLevel} from '../model/doc.ts';
 import type {EntityRef, Finish, HomeDoc, Id, Item, Pt, Room, RoofWindow} from '../model/types.ts';
 import {facesOf, hangingPlan, itemRect, openingRect, outlinesOf} from './geometry.ts';
 import {plugsOf} from '../catalog/charging.ts';
-import {isShown} from '../catalog/fixed.ts';
+import {inFlow, isLineShown, isShown} from '../catalog/fixed.ts';
+import {categoryOf, reachOf, signOf, type TechCategory} from '../catalog/tech.ts';
 import {n, path, seg} from './svg.ts';
 import {dimensionLine, drawnChains, type PlanDimension} from './dimensions.ts';
 import {placeLabels} from './labels.ts';
@@ -22,24 +23,38 @@ import {GROUND} from './palette.ts';
 import {contentBounds} from './plan-bounds.ts';
 import {layingOf, type Laying} from './patterns.ts';
 import {dormerRect, groundPlan, quietRoofs, rampOn, roofOutline, roofPlan, roofWindowRect, windowRect} from './roofplan.ts';
-import {barrierSvg, isOverhead, itemSvg, openingSvg, stairSvg} from './symbols.ts';
+import {flowOf, neighboursOf} from '../geom/flow.ts';
+import {crowded, uprights} from '../geom/lines.ts';
+import {wetOf} from '../geom/wet.ts';
+import {runSvg, runsOfLine, wetSvg} from './runs.ts';
+import {guardSvg, waysOut} from './way-out.ts';
+import {barrierSvg, isOverhead, itemSvg, linePath, lineSvg, openingSvg, stairSvg} from './symbols.ts';
 
-/** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. */
+/** Bottom to top. The grid lies between UNDER and OVER: on the ground, not on the floors. Lines lie over the walls: most of them run in one. */
 export const UNDER = ['zone', 'below'] as const;
-export const OVER = ['floor', 'underlay', 'heights', 'barrier', 'stair', 'item', 'wall-line', 'wall-fill', 'opening', 'overhead', 'roof'] as const;
+export const OVER = ['floor', 'underlay', 'heights', 'barrier', 'stair', 'item', 'wall-line', 'wall-fill', 'opening', 'line', 'overhead', 'roof', 'flow'] as const;
 export type Layer = (typeof UNDER)[number] | (typeof OVER)[number];
 
 export interface PlanNode { key: string; layer: Layer; svg: string }
 /** Written at a constant size on the screen. */
 export interface PlanText { key: string; p: Pt; lines: {cls: 'name' | 'sub' | 'note' | 'slope'; text: string}[]; /** the free width around p, metres */ space: number; /** a room's label: what is free at p, metres */ free?: {w: number; h: number}; /** the middle of the room, for when there is no room for the name beside the furniture */ middle?: {p: Pt; free: {w: number; h: number}}; /** what is around the letters, when it is not the paper */ halo?: string }
-export interface Scene { nodes: PlanNode[]; texts: PlanText[]; dimensions: PlanDimension[]; /** the floor patterns the nodes refer to */ layings: Laying[] }
+export interface Scene { /** the flow view: the middle lines of what runs, in its direction */ runs?: Pt[][]; nodes: PlanNode[]; texts: PlanText[]; dimensions: PlanDimension[]; /** the floor patterns the nodes refer to */ layings: Laying[] }
 
 /** the height above the floor at which the plan cuts through the house */
 const CUT = 1.1;
 
 export interface SceneOptions {
     furniture: boolean;
-    /** pieces that are drawn although the furniture is switched off, besides those that belong to the building */
+    /** the categories of building services whose devices, and whose pipes and cables, are left out */
+    hiddenTech?: readonly TechCategory[];
+    hiddenLines?: readonly TechCategory[];
+    /** what is selected: of a thing that sends, the plan shows how far that reaches */
+    selected?: ReadonlySet<Id>;
+    /** the flow view: what belongs to this category lies on top of everything, in a layer of its own that does not pale */
+    flow?: TechCategory | null;
+    /** the flow view: the thing whose neighbours on the lines are marked */
+    asked?: Id | null;
+    /** pieces and lines that are drawn although they are switched off */
     held?: ReadonlySet<Id>;
     roof: boolean;
     /** the roofs that are drawn in full although they stand back otherwise */
@@ -60,6 +75,8 @@ export interface SceneOptions {
     keep?: ReadonlyMap<string, Pt>;
 }
 
+/** a height as it is written at a pipe: 2,60 */
+const height = (m: number): string => m.toLocaleString(language(), {minimumFractionDigits: 2, maximumFractionDigits: 3}).replace('-', '−');
 /** 0.183 → 18,3 */
 const cm = (m: number): string => (Math.round(m * 1000) / 10).toLocaleString(language());
 const p = (cls: string, d: string): string => `<path class="${cls}" d="${d}"/>`;
@@ -143,6 +160,7 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         if (r.hidden) continue;
         const d = roomPath(r);
         put('floor', `room:${r.id}`, o.floors ? surface('floor', d, r.floor, 15, 'paper') : `<path class="floor" fill-rule="evenodd" d="${d}"/>`);
+        if (r.terrace) put('barrier', `guard:${r.id}`, guardSvg(doc, r));
         const c = visualCentre(r), f = roomFacts(doc, r.id);
         for (const [lines, name] of f ? [[f.line1, '1 m'], [f.line2, '2 m']] as const : []) if (lines.length) {
             put('heights', `height:${r.id}:${name}`, p('height-line', lines.map(l => path(l, false)).join('')));
@@ -196,11 +214,25 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     // what comes up from below is seen whole, with its last step at this floor
     if (down) for (const s of onLevel(doc.stairs, down.id)) if (!s.hidden && s.cutsFloor !== false) put('stair', `stair-below:${s.id}`, stairSvg(stairLayoutOf(doc, s), null));
 
-    const there = (i: Item): boolean => isShown(i, o.furniture, o.held);
+    // what hangs on the thing in hand is marked, with the lines between them
+    const flow = o.flow ? flowOf(doc) : null, runs: Pt[][] = [];
+    const near = o.flow && o.asked ? neighboursOf(doc, o.asked).filter(x => categoryOf(x.medium) === o.flow) : [], nearThings = new Set(near.map(x => x.thing)), nearLines = new Set(near.flatMap(x => x.lines));
+    /** A sprinkler's symbol, with what it wets in this garden instead of all its type could. */
+    const watering = (i: Item, svg: string): string => {
+        const wet = i.hidden ? null : wetOf(doc, i.id), rains = !!flow && o.flow === 'garden' && flow.takes.has(i.id);
+        return wet && (wet.cut || rains) ? `${svg.replace(/<path class="wet"[^>]*>/, '')}<g class="item">${wetSvg(wet, rains)}</g>` : svg;
+    };
+    const there = (i: Item): boolean => isShown(i, o.furniture, o.held, o.hiddenTech), flowing = o.flow ? inFlow(doc, o.flow) : null;
     // what is really there lies over what is not
     for (const i of onLevel(doc.items, levelId).filter(there).toSorted((a, b) => Number(b.hidden ?? false) - Number(a.hidden ?? false) || a.elevation + a.h - b.elevation - b.h)) {
+        const reach = !i.hidden && (o.flow === 'data' || o.selected?.has(i.id)) ? reachOf(i) : null;
+        if (reach) put('flow', `reach:${i.id}`, `<circle class="sends m-data" cx="${n(i.x)}" cy="${n(i.y)}" r="${n(reach)}"/>`);
+        if (flowing?.has(i.id) && !i.hidden) {
+            put('flow', `item:${i.id}`, watering(i, itemSvg(i)) + p(`flow-edge m-${signOf(o.flow!)}${nearThings.has(i.id) ? ' near' : ''}`, path(itemRect(i))));
+            continue;
+        }
         const q = i.hidden ? itemRect(i) : [];
-        put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, itemSvg(i)));
+        put(isOverhead(i) ? 'overhead' : 'item', `item:${i.id}`, i.hidden ? ghost(itemSvg(i), path(q), p('off-cross', seg(q[0]!, q[2]!))) : outside(i, watering(i, itemSvg(i))));
     }
 
     for (const [id, plugs] of plugsOf(doc)) {
@@ -225,7 +257,26 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
         const w = outlines.get(x.wallId);
         if (w && !x.hidden) put('opening', `opening:${x.id}`, openingSvg(w.wall, x));
     }
+    for (const w of waysOut(doc, levelId)) {
+        const on = (q: readonly Pt[] | undefined, f: Finish | undefined): string => (!q ? '' : p('void', path(q)) + (f && o.floors ? surface('floor', path(q), f, 15, 'paper') : ''));
+        put('opening', `dormer:${w.id}`, on(w.inner, rooms.find(x => x.auto && !x.hidden && pointInPolygon(w.mid, x.polygon))?.floor) + on(w.outer, w.floor) + w.svg);
+    }
     for (const s of lightShafts(doc)) if (s.levelId === levelId) put('opening', `shaft:${s.openings[0]!}`, p('thin', outlineEdges(s.inside).map(([a, b]) => seg(a, b)).join('')));
+
+    const many = crowded(onLevel(doc.lines, levelId).filter(l => !l.hidden && isLineShown(l, o.hiddenLines, o.held) && (!o.flow || categoryOf(l.medium) === o.flow)));
+    for (const l of onLevel(doc.lines, levelId)) if (l.points.length > 1 && isLineShown(l, o.hiddenLines, o.held)) {
+        // not paled beside the chains like the rest of the garden: so thin a line would be gone
+        const svg = l.hidden ? ghost(lineSvg(l), linePath(l)) : garden || indoors(middleOf(l.points)) ? lineSvg(l) : '';
+        const flows = !!o.flow && !l.hidden && categoryOf(l.medium) === o.flow;
+        const runsHere = flows && svg !== '' && flow!.lines.has(l.id);
+        if (runsHere) runs.push(...runsOfLine(l, flow!));
+        put(flows ? 'flow' : 'line', `line:${l.id}`, (flows && svg && nearLines.has(l.id) ? p('line-near', linePath(l)) : '') + svg + (runsHere ? runSvg(l, flow!) : ''));
+        // where it goes up or down, from which height to which; in a flow view the pale ones are not talked about. Where many stand side by side only their circles, and the heights under the pointer
+        if (svg && !l.hidden && (flows || !o.flow)) for (const [i, u] of uprights(l).entries()) {
+            if (many.has(`${l.id}:${i}`)) continue;
+            texts.push({key: `line:${l.id}:${i}`, p: add(u.p, {x: 0, y: 0.2}), space: 1, lines: [{cls: 'note', text: `${height(u.from)} → ${height(u.to)}`}]});
+        }
+    }
 
     const r = o.roof ? roofPlan(doc, levelId, quietRoofs(doc, levelId, o.roofsInHand)) : null;
     if (o.roof) {
@@ -240,7 +291,7 @@ export function planScene(doc: HomeDoc, levelId: Id, o: SceneOptions): Scene {
     }
 
     placeLabels(texts, doc, levelId, there, o.off ?? false, r?.lines ?? [], o.keep);
-    return {nodes, texts, dimensions, layings: [...layings.values()]};
+    return {nodes, texts, dimensions, layings: [...layings.values()], ...(runs.length ? {runs} : {})};
 }
 
 /** A hatch in the roof: two lines from the ends of its hinge to the middle of the side that opens. */
@@ -269,6 +320,7 @@ export function shapeOf(doc: HomeDoc, levelId: Id, ref: EntityRef): {d: string; 
         case 'zone': { const z = get(doc.zones); return z ? {d: path(z.polygon)} : null; }
         case 'stair': { const s = get(doc.stairs); return s ? {d: path(stairLayoutOf(doc, s).outline)} : null; }
         case 'barrier': { const b = get(doc.barriers); return b ? {d: path(b.points, b.closed ?? false), open: true} : null; }
+        case 'line': { const l = get(doc.lines); return l ? {d: linePath(l), open: true} : null; }
         case 'roof': { const r = get(doc.roofs); return r ? {d: path(r.footprint)} : null; }
         case 'dormer': { const x = doc.dormers[ref.id], q = x && doc.roofs[x.roofId]?.levelId === levelId ? dormerRect(doc, x) : null; return q ? {d: path(q)} : null; }
         case 'dormerWindow': { const q = windowRect(doc, ref.id, levelId); return q ? {d: path(q)} : null; }

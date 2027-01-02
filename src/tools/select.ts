@@ -6,12 +6,13 @@ import {gripPlane} from '../geom/on-roof.ts';
 import {planeAt} from '../geom/roof.ts';
 import {heightOn, isSloped, slopeEnds, slopeFrame, slopePlane} from '../geom/slope.ts';
 import {add, boundsOf, dist, dot, lerp, leftOf, mul, norm, pointInPolygon, rotate, sub} from '../geom/vec.ts';
-import {language, t} from '../i18n/index.ts';
-import {levelOf, newId} from '../model/doc.ts';
+import {fmtLength, language, t} from '../i18n/index.ts';
+import {idFor, levelOf, onLevel} from '../model/doc.ts';
 import {entityOf} from '../model/store.ts';
-import type {EntityKind, EntityRef, HomeDoc, Id, Pt, RefKind, Roof} from '../model/types.ts';
+import type {EntityKind, EntityRef, HomeDoc, Id, Line, Pt, RefKind, Roof} from '../model/types.ts';
 import {isOff} from '../model/commands/index.ts';
 import {beamsAt} from './aim.ts';
+import {dragSpray, gateHandles, sprayHandles, sprayShapes, switchAt, switchGate} from './tech.ts';
 import {cableShapes, isPlugged, plug, plugHandles} from './charge.ts';
 import {BaseTool, atHeight, movedPx} from './base.ts';
 import {levelIdOf, measuresOf, moveWallLine, ridgeOf, translate, zoneBase, type Measure} from './commands.ts';
@@ -21,7 +22,7 @@ import {
 } from './drags.ts';
 import {bendPoint, dragBase, dragBend, dragEaves, dragFoot, eaveHeight, dragHouseCorner, dragRidge, dragStairEnd, sizeStair, stairEnd, wallUnder} from './shape.ts';
 import {dragSlopeEnd} from './ramp.ts';
-import {dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
+import {dragBack, dragDormerEave, dragFront, dragWindowEdge, onRoofBody, onRoofHandles, sizeOnRoof} from './roof-handles.ts';
 import {dragFrontWindow, dragFrontWindowEdge, frontWindowBody, frontWindowHandles, frontWindows, sizeFrontWindow} from './front.ts';
 import {dormerFace} from '../geom/dormer-windows.ts';
 import {otherStoreysOpenings} from './opening.ts';
@@ -29,6 +30,11 @@ import {offerNear} from './near.ts';
 import {angleOf} from './snap.ts';
 import {clearOf, hatchPlace, isFolding} from '../geom/folding-stair.ts';
 import {flipStair, stairStrip} from '../geom/stairs.ts';
+import {crowded, dist3, isUpright, uprights, nearestInSpace, nearestOnPlan} from '../geom/lines.ts';
+import {atThing, insertPoint, stackOf} from '../model/commands/index.ts';
+import {faceOf} from '../geom/line-faces.ts';
+import {dragLinePiece, dragLinePoint, dragLineRiser} from './line-drags.ts';
+import {onGround} from './line-snap.ts';
 import {TUNE} from './tuning.ts';
 import type {Hud, MenuAsk, OverlayShape, PlanPointer, Tool} from './types.ts';
 import {showMeasure} from './units.ts';
@@ -43,15 +49,19 @@ interface Press {
     marquee: boolean;
 }
 type OutlinedRef = {kind: 'zone' | 'room' | 'roof' | 'barrier'; id: Id};
-const MOVABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'dimension', 'underlay', 'roof', 'wall', 'room']);
-const COPYABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier']);
+const MOVABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line', 'dimension', 'underlay', 'roof', 'wall', 'room']);
+const COPYABLE = new Set<RefKind>(['item', 'stair', 'zone', 'barrier', 'line']);
 /** arrow presses closer together than this are one undo step (ms) */
 const NUDGE_REST = 600;
+/** so soon after a line was taken another click on it is the same one (ms) */
+const TAKEN = 450;
 
 interface After { drag: Drag; until: number; doc: HomeDoc }
 
 export class SelectTool extends BaseTool {
     readonly id = 'select';
+    /** what is locked never comes to it */
+    readonly looks = true;
     override cursor = 'default';
     #press: Press | null = null;
     #box: {a: Pt; b: Pt} | null = null;
@@ -68,6 +78,9 @@ export class SelectTool extends BaseTool {
         this.#after = null;
         this.#edit = null;
     }
+
+    /** when the thing in hand was taken */
+    #taken = 0;
 
     get #selection(): readonly EntityRef[] {
         return this.editor.store.selection;
@@ -132,6 +145,7 @@ export class SelectTool extends BaseTool {
         if (p.drag) {
             if (!this.live.on) return;
             this.live.commit();
+            this.editor.holdWall(null);
             if (p.drag.selects) this.editor.store.select(p.drag.selects);
             // dragged onto the roof of another storey: the plan goes there with it
             const now = this.#one && levelIdOf(this.editor.store.doc, this.#one);
@@ -143,11 +157,13 @@ export class SelectTool extends BaseTool {
             const k = Number(p.handle.slice(5)), i = this.editor.store.doc.items[this.#one.id];
             if (i) plug(this.editor, [i.id], !isPlugged(i, k), k);
         }
+        else if (p.handle?.startsWith('gate:') && this.#one) switchGate(this.editor, this.#one.id, p.handle.slice(5));
         else if (p.handle?.startsWith('m:') && this.#one && !this.#adds(p, e)) this.#edit = {ref: this.#one, id: p.handle.slice(2), at: {x: e.clientX, y: e.clientY}};
         else if (!p.handle || this.#adds(p, e)) {
             // nothing is taken, and the lock says that it is the reason
-            if (!p.ref && p.e.held) this.editor.emit('held');
-            this.#click(p.ref && seenFrom(this.editor.store.doc, p.ref, e), e.shift || e.ctrl);
+            if (!p.ref && p.e.held) this.editor.knock();
+            if (!this.#corner(p, e)) this.#click(p.ref && seenFrom(this.editor.store.doc, p.ref, e), e.shift || e.ctrl);
+            this.#switch(p, e);
         }
     }
 
@@ -160,17 +176,44 @@ export class SelectTool extends BaseTool {
         this.editor.emit('overlay');
     }
 
+    #pieceDrag(ctx: Context, e: PlanPointer, id: string, i: number): Drag {
+        const {points} = ctx.doc.lines[id]!;
+        return isUpright(points[i]!, points[i + 1]!) ? dragLineRiser(ctx, e, id, i) : dragLinePiece(ctx, e, id, i);
+    }
+
+    /** A click on the line in hand puts a corner into it, where one clicked. The second half of a double click does not. */
+    #corner(p: Press, e: PlanPointer): boolean {
+        const {store} = this.editor, one = this.#one, l = p.ref?.kind === 'line' && one?.id === p.ref.id ? store.doc.lines[one.id] : undefined;
+        if (!l || l.kind === 'radio' || e.shift || e.ctrl || this.#locked(p.ref!) || Date.now() - this.#taken < TAKEN) return false;
+        const on = e.view === '3d' && e.ray ? onRay(l, e.ray, levelOf(store.doc, l.levelId)?.elevation ?? 0) : nearestOnPlan(l, e.p), a = l.points[on.piece]!, b = l.points[on.piece + 1]!;
+        // not on top of one that is there, and on the plan not into what goes straight up
+        if (Math.min(dist3(on.p, a), dist3(on.p, b)) * e.pxPerM < TUNE.corner || (e.view === '2d' && isUpright(a, b))) return true;
+        store.update(t('drag.line.insert'), d => insertPoint(d, l.id, on.piece, on.p));
+        return true;
+    }
+
     /** With Shift one collects things: a number of the first that lies over its neighbour is not what was meant. */
     #adds(p: Press, e: PlanPointer): boolean {
         return !!p.handle?.startsWith('m:') && (e.shift || e.ctrl) && !!p.ref && p.ref.kind !== 'room' && p.ref.id !== this.#one?.id;
     }
+
+    /** In the flow view a click on a tap opens it; the second half of a double click does not shut it again. */
+    #switch(p: Press, e: PlanPointer): void {
+        if (p.ref?.kind !== 'item' || e.shift || e.ctrl || Date.now() - this.#switched < TAKEN) return;
+        const at = e.world ? {x: e.world[0], y: e.world[2]} : e.p;
+        if (switchAt(this.editor, p.ref.id, at)) this.#switched = Date.now();
+    }
+    #switched = 0;
 
     #click(ref: EntityRef | null, more: boolean): void {
         const s = this.editor.store;
         if (!ref) {
             if (!more) s.select([]);
         } else if (more) s.toggleSelect(ref);
-        else s.select([ref]);
+        else {
+            if (!s.isSelected(ref.kind, ref.id)) this.#taken = Date.now();
+            s.select([ref]);
+        }
     }
 
     #beginDrag(p: Press): void {
@@ -181,7 +224,7 @@ export class SelectTool extends BaseTool {
             p.drag = this.#bodyDrag(p.ref, p.e);
         }
         if (!p.drag) {
-            p.marquee = !p.handle;
+            p.marquee = !p.handle && this.editor.lock !== 'all';
             return;
         }
         this.live.begin(p.drag.label);
@@ -210,9 +253,15 @@ export class SelectTool extends BaseTool {
             if (ref.kind === 'dormer' || ref.kind === 'roofWindow') return dragOnRoof(ctx, e, {kind: ref.kind, id: ref.id});
         }
         const things = refs.filter(r => MOVABLE.has(r.kind));
+        // in 3D one takes a pipe at the piece that is under the hand: on a wall that piece goes up and down on it, or along it
+        const l = refs.length === 1 && ref.kind === 'line' && e.view === '3d' && e.ray && !e.alt ? ctx.doc.lines[ref.id] : undefined;
+        if (l && l.kind !== 'radio') {
+            const {piece, p} = onRay(l, e.ray!, levelOf(ctx.doc, l.levelId)?.elevation ?? 0), up = isUpright(l.points[piece]!, l.points[piece + 1]!), [a, b] = stackOf(l.points, piece);
+            if (faceOf(ctx.doc, l.levelId, p, l.diameter) && !(up && (atThing(l, a) || atThing(l, b)))) return this.#pieceDrag(ctx, e, l.id, piece);
+        }
         if (!things.length) return null;
         if (!e.alt || !things.every(r => COPYABLE.has(r.kind))) return dragThings(ctx, e, things, ref, null);
-        const ids = new Map(things.map(r => [r.id, newId(r.kind)]));
+        const ids = new Map(things.map(r => [r.id, idFor(r.kind)]));
         return {
             ...dragThings(ctx, e, things, ref, r => ids.get(r.id)!),
             selects: things.map(r => ({kind: r.kind, id: ids.get(r.id)!})),
@@ -244,14 +293,18 @@ export class SelectTool extends BaseTool {
             case 'end': return dragCorner(ctx, one.id, arg as 'a' | 'b');
             case 'line': return dragWall(ctx, e, arg || one.id);
             case 'front': return dragFront(ctx, e, one.id);
+            case 'back': return dragBack(ctx, e, one.id);
             case 'sill': case 'head': return one.kind === 'dormerWindow' ? dragFrontWindowEdge(ctx, e, one.id, what) : dragWindowEdge(ctx, e, one.id, what);
             case 'foot': return dragFoot(ctx, e, one.id);
             case 'size': if (one.kind === 'stair') return sizeStair(ctx, e, one.id, arg[0] === 'l' ? 'length' : 'width', arg[1] === '+' ? 1 : -1);
                 if (one.kind === 'dormerWindow') return sizeFrontWindow(ctx, e, one.id, arg === '+' ? 1 : -1);
                 if (one.kind === 'dormer' || one.kind === 'roofWindow') return sizeOnRoof(ctx, e, one as {kind: 'dormer' | 'roofWindow'; id: Id}, arg === '+' ? 1 : -1);
                 return one.kind === 'opening' ? sizeOpening(ctx, e, one.id, arg === '+' ? 1 : -1) : sizeItem(ctx, e, one.id, arg[0] as 'w' | 'd', arg[1] === '+' ? 1 : -1);
-            case 'vertex': return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
-            case 'edge': return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
+            case 'vertex': if (one.kind === 'line') return dragLinePoint(ctx, e, one.id, Number(arg));
+                return (one.kind === 'roof' ? dragHouseCorner(ctx, e, one.id, Number(arg)) : null) ?? dragVertex(ctx, outlined, Number(arg));
+            case 'edge': if (one.kind === 'line') return this.#pieceDrag(ctx, e, one.id, Number(arg));
+                return this.#houseSide(ctx, e, one, Number(arg)) ?? dragEdge(ctx, e, outlined, Number(arg));
+            case 'spray': return dragSpray(ctx, e, one.id, Number(arg));
             case 'slope': return dragSlopeEnd(ctx, e, one.id, arg as 'low' | 'high');
             case 'base': return dragBase(ctx, e, one.id, arg as 'a' | 'b' | 'both');
             case 'bend': return dragBend(ctx, e, one.id);
@@ -287,10 +340,10 @@ export class SelectTool extends BaseTool {
         const doc = this.editor.store.doc, level = this.levelId, refs: EntityRef[] = [];
         const consider = (kind: EntityKind, id: Id) => {
             const pts = outlineOf(doc, {kind, id});
-            if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier', box, inside) : pts.every(inside))) refs.push({kind, id});
+            if (pts.length && !this.editor.held({kind, id}) && (crossing ? touches(pts, kind !== 'wall' && kind !== 'barrier' && kind !== 'line', box, inside) : pts.every(inside))) refs.push({kind, id});
         };
-        for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['dimension', doc.dimensions]] as const) {
-            for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (kind !== 'item' || this.editor.shows(doc.items[x.id]!)) && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
+        for (const [kind, rec] of [['wall', doc.walls], ['item', doc.items], ['stair', doc.stairs], ['zone', doc.zones], ['barrier', doc.barriers], ['line', doc.lines], ['dimension', doc.dimensions]] as const) {
+            for (const x of Object.values(rec)) if (x.levelId === level && !x.locked && (kind !== 'item' || this.editor.shows(doc.items[x.id]!)) && (kind !== 'line' || this.editor.showsLine(doc.lines[x.id]!)) && (!x.hidden || (e.view === '2d' && isOff(doc, {kind, id: x.id})))) consider(kind, x.id);
         }
         for (const o of Object.values(doc.openings)) if (doc.walls[o.wallId]?.levelId === level) consider('opening', o.id);
         // the area under everything is not what somebody meant who caught other things too
@@ -461,7 +514,17 @@ export class SelectTool extends BaseTool {
         if (this.#box || !s.length || !s.every(r => isOff(doc, r))) return shapes;
         return shapes.filter(x => x.view !== '3d').map(x => ({...x, view: '2d'}));
     }
+    /** From which height to which a line goes where it goes up: under the pointer, as the plan leaves it out where many stand side by side. */
+    #risers(): OverlayShape[] {
+        const {store} = this.editor, h = store.hover, l = h?.kind === 'line' ? store.doc.lines[h.id] : undefined;
+        if (!l || this.#press || l.levelId !== this.levelId || store.isSelected('line', l.id)) return [];
+        const up = uprights(l), many = up.length ? crowded(onLevel(store.doc.lines, this.levelId).filter(x => !x.hidden && this.editor.showsLine(x))) : null;
+        return up.filter((_, i) => many!.has(`${l.id}:${i}`)).map(u => ({type: 'label', p: add(u.p, {x: 0, y: this.#px(22)}), text: `${fmtLength(u.from)} → ${fmtLength(u.to)}`, style: 'accent', view: '2d'}));
+    }
     #shapes(): OverlayShape[] {
+        return [...this.#risers(), ...this.#inHand()];
+    }
+    #inHand(): OverlayShape[] {
         const drag = this.#press?.drag;
         if (drag) return drag.guides?.() ?? [];
         if (this.#box) {
@@ -475,7 +538,7 @@ export class SelectTool extends BaseTool {
         const lifted = (s: OverlayShape): OverlayShape => ({
             ...s, elevation: (s.elevation ?? 0) + lift, ...('elevationB' in s && s.elevationB !== undefined ? {elevationB: s.elevationB + lift} : {}),
         });
-        const measures = [...this.#measures], rank = ranks(one, measures);
+        const measures = [...this.#measures], laid = one.kind === 'line' ? doc.lines[one.id] : undefined, rank = ranks(one, measures, !!laid && laid.points.every((_, i) => onGround(doc, laid, i) || atThing(laid, i)));
         // the pointer is on its row in the panel: here it is, even if the drawing does without it otherwise
         const {hover} = this.editor.store, row = hover?.kind === one.kind && hover.id === one.id && hover.part?.startsWith('measure:') ? hover.part.slice(8) : null;
         if (row && !measures.some(m => m.id === row)) measures.push(...measuresOf(doc, one).filter(m => m.id === row));
@@ -492,7 +555,7 @@ export class SelectTool extends BaseTool {
         const lit: OverlayShape[] = roof && a && b ? [{type: 'line', points: [a, b], width: 5, style: 'accent', elevation: roof.eave}] : [];
         // the plan draws the windows of a dormer while it is in hand: there they can be taken
         const face = one.kind === 'dormer' ? dormerFace(doc, one.id) : one.kind === 'dormerWindow' ? dormerFace(doc, one.id.slice(0, one.id.lastIndexOf(':'))) : null;
-        return [...lit, ...(face ? frontWindows(face, 0) : []), ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(one.kind === 'item' ? cableShapes(doc, doc.items[one.id], levelOf(doc, own ?? this.levelId)?.elevation ?? 0) : []), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
+        return [...lit, ...(face ? frontWindows(face, 0) : []), ...beamsAt(doc, one.kind === 'item' ? doc.items[one.id] : undefined), ...(one.kind === 'item' ? sprayShapes(doc, doc.items[one.id]!) : []), ...(one.kind === 'item' ? cableShapes(doc, doc.items[one.id], levelOf(doc, own ?? this.levelId)?.elevation ?? 0) : []), ...(this.#locked(one) ? [] : this.#handles(one)), ...measures.map(m => ({
             rank: rank(m), ...(m.id === row ? {lit: true} : {}), ...(pair && (m === w || m === h) ? {pair, ...(leans ? {} : {other: opposite(m, across!)})} : {}),
             type: 'dimension' as const, id: `m:${m.id}`, editable: true, a: m.a, b: m.b, style: 'measure' as const,
             offset: m.offset, ...(m.elevation !== undefined ? {elevation: m.elevation} : {}),
@@ -502,8 +565,8 @@ export class SelectTool extends BaseTool {
 
     subject(): ReturnType<NonNullable<Tool['subject']>> {
         const one = this.#one, doc = this.editor.store.doc;
-        // a room is all floor: its numbers may lie on it
-        if (!one || one.kind === 'room' || one.kind === 'underlay' || this.#press?.drag) return null;
+        // a room is all floor: its numbers may lie on it; a pipe has no body its numbers could be behind
+        if (!one || one.kind === 'room' || one.kind === 'line' || one.kind === 'underlay' || this.#press?.drag) return null;
         const own = levelOf(doc, levelIdOf(doc, one) ?? this.levelId), lift = (own?.elevation ?? 0) - (levelOf(doc, this.levelId)?.elevation ?? 0);
         if (one.kind === 'dormer' || one.kind === 'dormerWindow' || one.kind === 'roofWindow') {
             const body = one.kind === 'dormerWindow' ? frontWindowBody(doc, one.id) : onRoofBody(doc, {kind: one.kind, id: one.id});
@@ -550,7 +613,7 @@ export class SelectTool extends BaseTool {
                 const base = levelOf(doc, i.levelId)?.elevation ?? 0;
                 // on the roof, or at the thing itself: a lamp hangs, a wall unit is not down on the floor
                 for (const s of out) if (s.type === 'handle') s.elevation = roof ? planeAt(roof.plane, s.p) - base : i.elevation;
-                out.push(...plugHandles(i));
+                out.push(...plugHandles(i), ...gateHandles(doc, i), ...sprayHandles(doc, i));
                 break;
             }
             case 'wall': {
@@ -567,6 +630,8 @@ export class SelectTool extends BaseTool {
             }
             case 'room': {
                 const room = doc.rooms[r.id]!;
+                // the floor of a cut in a slope has the cut's own
+                if (room.terrace?.dormerId) break;
                 if (!room.auto) {
                     this.#outline(r as OutlinedRef, handle);
                     break;
@@ -641,7 +706,27 @@ export class SelectTool extends BaseTool {
                 }
                 break;
             }
-            case 'barrier': this.#outline(r as OutlinedRef, handle);
+            case 'barrier': this.#outline(r as OutlinedRef, handle); break;
+            case 'line': {
+                const l = doc.lines[r.id]!, {points} = l, end = points.length - 1;
+                points.forEach((p, i) => {
+                    const [lo, hi] = stackOf(points, i), at = {type: 'handle' as const, style: 'accent' as const, id: `vertex:${i}`, p, shape: 'corner' as const, elevation: p.z, title: t(i === 0 || i === end ? 'drag.line.end' : 'drag.corner')};
+                    // on the plan what goes straight up is one point: the end of the line, if it is among them
+                    const only = hi === end && end > 0 ? end : lo;
+                    out.push(lo === hi ? at : i === only ? at : {...at, view: '3d'});
+                    const q = points[i + 1];
+                    if (!q || l.kind === 'radio' || Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < this.#px(70)) return;
+                    // what is at a thing cannot be moved off it, but on a wall it can go up and down
+                    const held = atThing(l, i) || atThing(l, i + 1);
+                    if (isUpright(p, q)) {
+                        const [a, b] = stackOf(points, i);
+                        if (!atThing(l, a) && !atThing(l, b)) out.push({type: 'handle', style: 'accent', id: `edge:${i}`, p, shape: 'edge', angle: angleOf(faceOf(doc, l.levelId, p, l.diameter)?.dir ?? {x: 1, y: 0}) + 90, elevation: (p.z + q.z) / 2, title: t('drag.line.piece'), view: '3d'});
+                        return;
+                    }
+                    if (held && !faceOf(doc, l.levelId, lerp(p, q, 0.5), l.diameter)) return;
+                    out.push({...(held ? {view: '3d' as const} : {}), type: 'handle', style: 'accent', id: `edge:${i}`, p: lerp(p, q, 0.5), shape: 'edge', angle: angleOf(sub(q, p)), elevation: (p.z + q.z) / 2, title: t('drag.line.piece')});
+                });
+            }
         }
         return out;
     }
@@ -663,13 +748,16 @@ export class SelectTool extends BaseTool {
         if (this.#correctable && !this.live.on) return t('tool.select.hint.correct');
         if (!s.length) {
             const {lastPointer, settings} = this.editor;
-            if (settings.locked) return t('tool.select.hint.held');
-            return t((lastPointer?.view ?? (settings.layout === '3d' ? '3d' : '2d')) === '3d' ? 'tool.select.hint.3d' : 'tool.select.hint');
+            const in3d = (lastPointer?.view ?? (settings.layout === '3d' ? '3d' : '2d')) === '3d';
+            if (this.editor.lock === 'all') return t(in3d ? 'tool.select.hint.all.3d' : 'tool.select.hint.all');
+            if (this.editor.locked) return t('tool.select.hint.held');
+            return t(in3d ? 'tool.select.hint.3d' : 'tool.select.hint');
         }
         if (s.length > 1) return t('tool.select.hint.many', {n: s.length});
         const k = s[0]!.kind;
         if (this.editor.held(s[0]!)) return t('tool.select.hint.held.one');
         if (k === 'underlay' && this.#locked(s[0]!)) return t('tool.select.hint.underlay');
+        if (k === 'line') return t(this.editor.store.doc.lines[s[0]!.id]?.kind === 'radio' ? 'tool.select.hint.radio' : (this.editor.lastPointer?.view ?? '2d') === '3d' ? 'tool.select.hint.line.3d' : 'tool.select.hint.line');
         return t(k === 'wall' || k === 'item' || k === 'opening' || k === 'dormerWindow' ? `tool.select.hint.${k}` : 'tool.select.hint.one');
     }
 }
@@ -679,6 +767,19 @@ const shifted = (e: PlanPointer, by: Pt): PlanPointer => ({
     ...e, p: sub(e.p, by), ...(e.world ? {world: [e.world[0] - by.x, e.world[1], e.world[2] - by.y]} : {}),
     ...(e.ray ? {ray: {origin: [e.ray.origin[0] - by.x, e.ray.origin[1], e.ray.origin[2] - by.y], dir: e.ray.dir}} : {}),
 });
+
+/** The place on a line that is nearest to the ray, along its stored points. */
+function onRay(l: Line, ray: NonNullable<PlanPointer['ray']>, floor: number): ReturnType<typeof nearestInSpace> {
+    const {origin: o, dir: d} = ray, u = 1 / Math.hypot(...d), at = (k: number) => ({x: o[0] + d[0] * u * k, y: o[2] + d[2] * u * k, z: o[1] + d[1] * u * k - floor});
+    let best = nearestInSpace(l, at(0)), k = 0;
+    // from the point on the line back to the ray and again: that closes in on where the two are nearest
+    for (let i = 0; i < 40; i++) {
+        const {p} = best, next = ((p.x - o[0]) * d[0] + (p.z + floor - o[1]) * d[1] + (p.y - o[2]) * d[2]) * u;
+        if (Math.abs(next - k) < 1e-5) break;
+        best = nearestInSpace(l, at(k = next));
+    }
+    return best;
+}
 
 function nearLine(p: Pt, a: Pt, b: Pt): boolean {
     const d = norm(sub(b, a)), v = sub(p, a), t0 = dot(v, d);
@@ -717,13 +818,23 @@ function eavePoint(roof: Roof): Pt {
 const shown = (m: Measure): string => m.unit === 'm' ? `${showMeasure(m.value, 'm', language())} m` : `${(Math.round(m.value * 10) / 10).toLocaleString(language())}${m.unit === '%' ? ' ' : ''}${m.unit}`;
 
 /** The numbers one builds with come first; see `rank` of the overlay's dimension. */
-function ranks(one: EntityRef, all: readonly Measure[]): (m: Measure) => 0 | 1 | 2 {
+function ranks(one: EntityRef, all: readonly Measure[], laid = false): (m: Measure) => 0 | 1 | 2 {
     const value = (id: string) => all.find(m => m.id === id)?.value ?? Infinity;
     // of two opposite distances the shorter one: that is the wall it belongs to
     const far = new Set(one.kind === 'item' || one.kind === 'stair' ? [['dist-left', 'dist-right'], ['dist-back', 'dist-front']].map(([a, b]) => value(a!) <= value(b!) ? b! : a!) : []);
+    // a line: how long its pieces are, and each height once; what lies on the ground needs none
+    const heights = new Set<number>(), line = (m: Measure): 0 | 1 | 2 => {
+        if (m.id.startsWith('edge-')) return m.kind === 'upright' || all.length > 24 ? 1 : 0;
+        if (/^(side|under)-/.test(m.id)) return 1;
+        // what lies on the floor says so itself
+        if (laid || heights.has(m.value) || (m.value >= 0 && m.value < 0.03)) return 2;
+        heights.add(m.value);
+        return 0;
+    };
     return m => {
         if (one.kind === 'roof') return m.kind === 'angle' ? 0 : 1;
         if (m.id === 'rise') return 0;
+        if (one.kind === 'line') return line(m);
         if (one.kind === 'zone' || one.kind === 'barrier') return m.id === 'height' && Math.abs(m.value) < 0.005 ? 2 : 1;
         if (m.id === 'dist-screen') return 0;
         if (m.kind === 'count') return 2;

@@ -37,22 +37,24 @@ const LOOK = lines('edit.below', 'view.selection');
 const KEEP = lines('edit.lock', 'edit.hide');
 const DELETE = lines('edit.delete');
 
-export type MenuKey = RefKind | 'drawnRoom' | 'many' | 'empty' | 'storey';
+export type MenuKey = RefKind | 'drawnRoom' | 'terrace' | 'many' | 'empty' | 'storey';
 export const MENUS: Record<MenuKey, readonly Block[]> = {
-    item: [lines('stair.convert', 'stair.convertAll', 'tree.candles', 'charger.plug', 'charger.unplug'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror', 'edit.replace'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    item: [lines('stair.convert', 'stair.convertAll', 'tree.candles', 'screen.on', 'screen.off', 'charger.plug', 'charger.unplug'), lines('edit.duplicate', 'edit.rotate', 'edit.mirror', 'edit.replace'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     wall: [{head: 'ui.menu.add', lines: [['tool.opening', 'ui.tool.opening.short']]}, lines('kind.split', 'view.materials'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
-    opening: [lines('opening.flipHinge', 'opening.flipSide'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    opening: [lines('opening.flipHinge', 'opening.flipSide', 'shutter.close', 'shutter.open'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     // a found room is the floor one points at: what one wants on the empty floor is here too
     room: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), LOOK, lines('edit.selectAll')],
+    terrace: [lines('terrace.whole', 'terrace.restore'), lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), LOOK, KEEP, DELETE],
     drawnRoom: [lines('edit.rename', 'view.materials'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.enter'), lines('edit.duplicate', 'edit.copy'), LOOK, KEEP, DELETE],
-    roof: [lines('ramp.fromRoof'), {head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
-    dormer: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    roof: [lines('ramp.fromRoof', 'terrace.make', 'terrace.restore'), {head: 'ui.menu.add', lines: ['kind.dormer', 'kind.roofwindow']}, lines('view.materials', 'edit.rename'), lines('edit.below', 'view.selection', ['view.roof', 'ui.level.roof']), KEEP, DELETE],
+    dormer: [lines('dormer.door', 'dormer.raise'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     // it has no name, and is locked with its dormer
-    dormerWindow: [lines('edit.duplicate', 'edit.copy'), LOOK, DELETE],
+    dormerWindow: [lines('dormer.raise'), lines('edit.duplicate', 'edit.copy'), LOOK, DELETE],
     roofWindow: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     stair: [lines('stair.foldOut', 'stair.foldUp', 'stair.hang'), lines('edit.duplicate', 'edit.rotate', 'stair.mirror'), lines('edit.cut', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     zone: [lines('ramp.turn'), lines('edit.duplicate', 'edit.copy', 'edit.rename'), lines('edit.paste', ['view.catalog', 'ui.menu.furniture'], 'view.walk'), LOOK, KEEP, DELETE],
     barrier: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
+    line: [lines('edit.duplicate', 'edit.copy', 'edit.rename'), LOOK, KEEP, DELETE],
     dimension: [LOOK, DELETE],
     underlay: [lines('underlay.scale', 'underlay.straighten', 'underlay.place'), lines('edit.rename', 'edit.lock', 'view.selection'), lines('underlay.delete')],
     many: [
@@ -70,14 +72,16 @@ export const MENUS: Record<MenuKey, readonly Block[]> = {
 const STAYS = new Set(['edit.paste', 'level.delete']);
 /** switches whose name already says which way they go */
 const SAYS = new Set(['edit.hide', 'building.lock']);
+/** panels one opens to add something */
+const ADDS = new Set(['view.catalog', 'view.materials']);
 const DANGER = new Set(['edit.delete', 'underlay.delete', 'level.delete']);
 
 /** Mirroring and turning are for things that stand freely; a wall or a door among them and they would not all follow. */
-export const turnable = (sel: readonly EntityRef[]): boolean => sel.every(r => r.kind === 'item' || r.kind === 'stair' || r.kind === 'zone' || r.kind === 'barrier');
+export const turnable = (sel: readonly EntityRef[]): boolean => sel.every(r => r.kind === 'item' || r.kind === 'stair' || r.kind === 'zone' || r.kind === 'barrier' || r.kind === 'line');
 
 export function menuKey(doc: HomeDoc, sel: readonly EntityRef[]): MenuKey {
     const one = sel[0];
-    return !one ? 'empty' : sel.length > 1 ? 'many' : one.kind === 'room' && !doc.rooms[one.id]?.auto ? 'drawnRoom' : one.kind;
+    return !one ? 'empty' : sel.length > 1 ? 'many' : one.kind === 'room' && doc.rooms[one.id]?.terrace ? 'terrace' : one.kind === 'room' && !doc.rooms[one.id]?.auto ? 'drawnRoom' : one.kind;
 }
 
 /** The menu of what is selected, of the empty ground when nothing is, or of the current storey. `at`: the place it was asked for with the pointer. */
@@ -87,7 +91,8 @@ export function menuOf(editor: Editor, at?: PlanPointer, key?: 'storey'): Menu {
         ...(head ? {head: t(head)} : {}), ...(row ? {row} : {}),
         entries: list.flatMap((line): MenuEntry[] => {
             const [id, label] = typeof line === 'string' ? [line, null] : line, c = all.get(id);
-            if (!c || (what === 'many' && /^edit\.(rotate|mirror)/.test(id) && !turnable(sel))) return [];
+            // where everything is locked only what looks is left, and the way out
+            if (!c || (editor.lock === 'all' && (c.changes || ADDS.has(id))) || (what === 'many' && /^edit\.(rotate|mirror)/.test(id) && !turnable(sel))) return [];
             const on = c.enabled();
             if (!on && !STAYS.has(id)) return [];
             const next = id === 'edit.below' ? beneath(editor) : null;
@@ -110,7 +115,7 @@ export function menuOfPiece(editor: Editor, x: ItemType): Menu {
         title: tx(x.name),
         groups: [
             {entries: [{id: 'place', label: t('ui.menu.place'), icon: 'item', run: () => placeItem(editor, x.id)}]},
-            ...(sizes.length ? [{head: t('ui.insp.sizes'), entries: sizes.map(s => ({id: `size.${tx(s.label)}`, label: tx(s.label), run: () => placeItem(editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}))}] : []),
+            ...(sizes.length ? [{head: t(x.kinds ? 'ui.insp.kinds' : 'ui.insp.sizes'), entries: sizes.map(s => ({id: `size.${tx(s.label)}`, label: tx(s.label), run: () => placeItem(editor, x.id, {size: s.size, ...(s.params ? {params: s.params} : {})})}))}] : []),
         ],
     };
 }

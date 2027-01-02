@@ -1,9 +1,11 @@
 // The storeys as a small section through the house: the roof on top, the storeys stacked, the ground as a line.
 // Beside it slides out what is on a storey: its rooms, one click shows each obliquely from above. It comes when the pointer rests on a storey,
 // and with a click (or a tap, or the left arrow key) on the current one, then together with the storey's measures.
+// Beside the button for the building services slides out in the same way what there is of them, category by category.
 import {css, html, nothing} from 'lit';
-import {fmtArea, language, t} from '../i18n/index.ts';
-import {goToStorey} from '../model/actions.ts';
+import {CATEGORIES, signOf, type TechCategory} from '../catalog/tech.ts';
+import {fmtArea, language, t, tx} from '../i18n/index.ts';
+import {LOCK_ICONS, goToStorey} from '../model/actions.ts';
 import {setLevelHeight} from '../model/commands/index.ts';
 import type {Id, Level} from '../model/types.ts';
 import {addLevelHere, nextRoof, removeLevelHere, sees3d, seesWhole} from './actions.ts';
@@ -12,6 +14,7 @@ import {carry} from './carry.ts';
 import {rowMenu} from './context-menu.ts';
 import {menuOf} from './menus.ts';
 import {placeAt, placesOn, showPlace, type Place} from './places.ts';
+import {amounts, isNone, linesSeen, linesText, thingsText, toggleAllLines, toggleFlow, toggleLines, toggleThings} from './tech-view.ts';
 import {GAP, above, opensTo, placed, readSpot, spotAt, type Size, type Spot} from './spot.ts';
 import './icons.ts';
 import './number-field.ts';
@@ -22,6 +25,9 @@ const REST = 220, OVER = 110, LEAVE = 280;
 const EDGE = GAP;
 /** how much space the card wants */
 const CARD = 292;
+/** what slides out beside the building services; storeys have ids of their own */
+const TECH = '#tech';
+const PRESSED = {all: 'true', some: 'mixed', none: 'false'} as const;
 const USUAL: Spot = {from: 'right', x: EDGE, edge: 'top', y: EDGE};
 
 /** "Erdgeschoss" → "EG", "1. Obergeschoss" → "1.OG", "Keller" → "KG", "Level 2" → "L2", anything else → its first letters. */
@@ -42,6 +48,9 @@ export function levelCode(name: string): string {
     return m && m[2] ? `${m[1]}.${code}` : code || '–';
 }
 
+/** What slides out of a button of the bar: the rooms of a storey, the building services, nothing. */
+const cardOf = (x: HTMLElement): string | null => x.dataset['level'] ?? (x.classList.contains('tech') ? TECH : null);
+
 export class LevelBar extends ShElement {
     static override properties = {open: {state: true}, peek: {state: true}};
     static override styles = [controls, css`
@@ -50,7 +59,7 @@ export class LevelBar extends ShElement {
             border-radius: var(--sh-radius-lg); box-shadow: var(--sh-shadow-1); }
         :host([folded]) { flex-direction: row; align-items: center; width: auto; max-width: 200px; }
         :host([carried]) { box-shadow: var(--sh-shadow-3); z-index: 6; }
-        .mover, .roof, .add, .walls, .furnished, .whole, .fan, .lock, .fold { flex: none; }
+        .mover, .roof, .add, .walls, .furnished, .tech, .whole, .fan, .lock, .fold { flex: none; }
         .mover { position: relative; height: 12px; display: flex; align-items: center; justify-content: center; gap: 3px; border-radius: var(--sh-radius-sm); cursor: grab; touch-action: none; }
         .mover::after { content: ''; position: absolute; inset: -5px -5px 0; }
         .mover i { width: 4px; height: 4px; border-radius: 50%; background: var(--sh-text-muted); opacity: 0.55; }
@@ -67,8 +76,8 @@ export class LevelBar extends ShElement {
         .now:hover { background: var(--sh-hover); }
         .now span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .now sh-icon { flex: none; color: var(--sh-text-muted); }
-        :host([folded]) .lock, :host([folded]) .furnished { flex: none; width: 28px; margin: 0; }
-        :host([folded]) .furnished + .lock { margin-left: var(--sh-space-1); }
+        :host([folded]) .lock, :host([folded]) .furnished, :host([folded]) .tech { flex: none; width: 28px; margin: 0; }
+        :host([folded]) .furnished + .tech, :host([folded]) .furnished + .lock, :host([folded]) .tech + .lock { margin-left: var(--sh-space-1); }
         .roof { height: 26px; display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text); --sh-icon-accent: var(--sh-primary); }
         .roof:hover { background: var(--sh-hover); }
         .roof[aria-pressed='false'] { color: var(--sh-text-muted); opacity: 0.5; --sh-icon-accent: currentColor; }
@@ -86,11 +95,15 @@ export class LevelBar extends ShElement {
         .whole { margin-top: var(--sh-space-1); }
         .whole:hover, .fan:hover { background: var(--sh-hover); color: var(--sh-text); }
         .whole[aria-pressed='true'], .fan[aria-pressed='true'] { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
-        .walls, .furnished, .lock { height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
+        .walls, .furnished, .tech, .lock { position: relative; height: 28px; margin-top: var(--sh-space-1); display: grid; place-items: center; border-radius: var(--sh-radius-md); color: var(--sh-text-muted); }
         .walls { color: var(--sh-text); --sh-icon-accent: var(--sh-primary); }
-        .walls:hover, .furnished:hover, .lock:hover { background: var(--sh-hover); color: var(--sh-text); }
+        .walls:hover, .furnished:hover, .tech:hover, .lock:hover { background: var(--sh-hover); color: var(--sh-text); }
         /* what is easily forgotten and then puzzles: empty rooms, a house that cannot be changed */
         .furnished[aria-pressed='true'], .lock[aria-pressed='true'] { background: var(--sh-primary-fill); color: var(--sh-on-primary); }
+        /* not that loud: they are shown because somebody wanted to see them */
+        .tech[aria-pressed='mixed'], .tech[aria-pressed='true'], .tech.flows { background: var(--sh-primary-soft); color: var(--sh-primary-text); }
+        /* there are some in the house, and none is to be seen */
+        .tech .dot { position: absolute; right: 7px; top: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--sh-primary); }
         /* a click went through the locked building: here is why nothing came of it */
         .lock.nudge { animation: nudge 420ms var(--sh-ease); }
         @keyframes nudge { 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
@@ -102,33 +115,35 @@ export class LevelBar extends ShElement {
         :host(:hover) .add, .add:focus-visible, :host([open]) .add { opacity: 1; }
         .add:hover { background: var(--sh-hover); color: var(--sh-primary-text); }
         @media (max-width: 720px) and (pointer: coarse) {
-            .roof, .level, .walls, .furnished, .whole, .fan, .lock, .add, .fold { height: var(--sh-control-lg); }
+            .roof, .level, .walls, .furnished, .tech, .whole, .fan, .lock, .add, .fold { height: var(--sh-control-lg); }
             /* as large as a thumb without making the bar longer: it reaches beyond its edge */
             .mover { height: var(--sh-control-lg); margin: -12px 0 -8px; }
             .mover::after { content: none; }
             :host([folded]) .mover { width: var(--sh-control-lg); height: var(--sh-control-lg); margin: 0 -4px 0 -8px; }
-            :host([folded]) .lock, :host([folded]) .furnished { width: var(--sh-control-lg); }
-            :host([folded]) { max-width: 240px; }
+            :host([folded]) .lock, :host([folded]) .furnished, :host([folded]) .tech { width: var(--sh-control-lg); }
+            :host([folded]) { max-width: 260px; }
             .now { height: var(--sh-control-lg); }
             /* where it gets too tall everything gives a little, and the storeys scroll; no button is pushed out of the bar */
             .levels { min-height: 44px; }
-            .roof, .add, .walls, .furnished, .whole, .fan, .lock, .fold { flex: 0 1 auto; min-height: 24px; }
+            .roof, .add, .walls, .furnished, .tech, .whole, .fan, .lock, .fold { flex: 0 1 auto; min-height: 24px; }
             /* nothing hovers here */
             .add { opacity: 1; }
         }
+        /* a small phone: the switches stay as large as a thumb, what is rarely pressed gives way, so that the bar ends above the buttons of the view */
+        @media (max-width: 720px) and (max-height: 780px) and (pointer: coarse) { .add { height: 24px; } .fold { height: 28px; } .roof { height: 32px; } }
         /* a phone lying on its side: a new storey also comes from the storey's own card and from the menus, the switches do not */
         @media (max-height: 480px) and (pointer: coarse) {
             .add { display: none; }
-            .walls, .furnished, .whole, .lock, .fold { margin-top: 0; }
-            .roof, .walls, .furnished, .whole, .fan, .lock, .fold { min-height: 22px; }
+            .walls, .furnished, .tech, .whole, .lock, .fold { margin-top: 0; }
+            .roof, .walls, .furnished, .tech, .whole, .fan, .lock, .fold { min-height: 19px; }
         }
         /* there is something to slide out here */
-        .level[aria-haspopup] .hint { position: absolute; left: 0; top: 50%; margin-top: -6px; opacity: 0.7; }
+        .level[aria-haspopup] .hint, .tech .hint { position: absolute; left: 0; top: 50%; margin-top: -6px; opacity: 0.7; }
         .card { position: absolute; right: calc(100% + 8px); width: 272px; max-width: calc(100vw - 124px); padding: var(--sh-space-3); display: flex; flex-direction: column; gap: var(--sh-space-2);
             animation: slide var(--sh-duration) var(--sh-ease); }
         @keyframes slide { from { opacity: 0; transform: translateX(8px); } }
         :host([right]) .card { right: auto; left: calc(100% + 8px); animation-name: slide-right; }
-        :host([right]) .level[aria-haspopup] .hint { left: auto; right: 0; }
+        :host([right]) .level[aria-haspopup] .hint, :host([right]) .tech .hint { left: auto; right: 0; }
         @keyframes slide-right { from { opacity: 0; transform: translateX(-8px); } }
         .card > * { flex: none; }
         .title { display: flex; justify-content: space-between; align-items: center; gap: var(--sh-space-2); min-height: var(--sh-control-md); padding: 0 var(--sh-space-2); border: 1px solid transparent; }
@@ -146,6 +161,41 @@ export class LevelBar extends ShElement {
         .outside { padding: var(--sh-space-2) var(--sh-space-2) var(--sh-space-1); color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
         .none { padding: 0 var(--sh-space-2); color: var(--sh-text-muted); }
         @media (max-width: 720px) and (pointer: coarse) { .place { min-height: var(--sh-touch); font-size: var(--sh-font-lg); } .places { min-height: 110px; } }
+        /* a category: its name, its pipes and cables, its devices, its flow view */
+        .kinds { flex: 0 1 auto; margin: 0 calc(-1 * var(--sh-space-1)); overscroll-behavior: contain; }
+        .kinds, .heads { --cols: minmax(0, 1fr) 82px 58px 54px; }
+        .heads { display: grid; grid-template-columns: var(--cols); gap: 2px; padding: 0 0 0 var(--sh-space-1); margin: 0 calc(-1 * var(--sh-space-1)); color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
+        .heads span { padding-left: 6px; }
+        .kind { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 2px; padding-left: var(--sh-space-1); }
+        .kind b { font-weight: 500; line-height: 1.2; hyphens: auto; overflow-wrap: break-word; padding-left: 6px; }
+        .kind.bare b { color: var(--sh-text-muted); }
+        .kind button { min-height: 40px; min-width: 0; border-radius: var(--sh-radius-md); }
+        .kind button:focus-visible, .title .all:focus-visible { box-shadow: inset 0 0 0 2px var(--sh-primary); }
+        .kind button:disabled { opacity: 0.4; }
+        .eye { display: flex; align-items: center; gap: 5px; padding: 0 6px; color: var(--sh-text); font-size: var(--sh-font-sm); white-space: nowrap; }
+        .eye sh-icon { flex: none; color: var(--c); }
+        .eye[aria-pressed='false'], .eye[aria-pressed='false'] sh-icon, .eye:disabled sh-icon { color: var(--sh-text-muted); }
+        .eye:hover:not(:disabled) { background: var(--sh-hover); }
+        .flow { display: grid; place-items: center; }
+        .flow span { padding: 4px 8px; border: 1px solid var(--sh-border); border-radius: var(--sh-radius-full); font-size: var(--sh-font-sm); color: var(--sh-text-muted); }
+        .flow:hover:not(:disabled, [aria-pressed='true']) span { background: var(--sh-hover); color: var(--sh-text); }
+        .flow[aria-pressed='true'] span { background: var(--sh-primary-fill); border-color: transparent; color: var(--sh-on-primary); }
+        .title .all { flex: none; display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 var(--sh-space-2); margin-right: calc(-1 * var(--sh-space-1)); border: 1px solid var(--sh-border); border-radius: var(--sh-radius-full);
+            color: var(--sh-text-muted); font-size: var(--sh-font-sm); }
+        .title .all:hover { background: var(--sh-hover); color: var(--sh-text); }
+        .title .all[aria-pressed='true'] { background: var(--sh-primary-soft); border-color: transparent; color: var(--sh-primary-text); }
+        .about { padding: 0 var(--sh-space-2) var(--sh-space-1); color: var(--sh-text-muted); font-size: var(--sh-font-xs); }
+        .card.techs { width: 316px; }
+        @media (max-width: 720px) and (pointer: coarse) {
+            .card.techs { padding: var(--sh-space-2); }
+            .kinds, .heads { --cols: minmax(0, 1fr) 66px 44px 48px; }
+            .heads span { padding-left: 4px; }
+            .kind b { padding-left: 2px; font-size: var(--sh-font-sm); }
+            .kind button { min-height: var(--sh-touch); }
+            .eye { padding: 0 4px; gap: 4px; }
+            .flow span { padding: 4px 6px; }
+            .title .all { height: 40px; }
+        }
         .pop .row { display: flex; gap: var(--sh-space-1); }
         .pop .row .btn { flex: 1; }
         .pop .meta { display: flex; justify-content: space-between; color: var(--sh-text-muted); font-size: var(--sh-font-sm); padding: 0 var(--sh-space-1); }
@@ -154,7 +204,7 @@ export class LevelBar extends ShElement {
     protected override watch = ['store:doc', 'store:level', 'settings', 'lang', 'prefs', 'held', 'eye', 'camera'] as const;
     /** the card with the current storey's measures was asked for */
     declare open: boolean;
-    /** the storey whose rooms are shown because the pointer rests there */
+    /** the storey whose rooms are shown because the pointer rests there, or `TECH` */
     declare peek: Id | null;
     #timer: ReturnType<typeof setTimeout> | undefined;
     /** the room somebody walks in */
@@ -216,10 +266,10 @@ export class LevelBar extends ShElement {
     #over = (e: PointerEvent) => {
         if (e.pointerType !== 'mouse' || e.buttons) return;
         clearTimeout(this.#timer);
-        const path = e.composedPath(), at = path.find((x): x is HTMLElement => x instanceof HTMLElement && x.dataset['level'] !== undefined);
+        const path = e.composedPath(), at = path.find((x): x is HTMLElement => x instanceof HTMLElement && cardOf(x) !== null);
         const inside = path.some(x => x instanceof HTMLElement && x.classList.contains('card'));
         if (this.open || inside) return;
-        const id = at?.dataset['level'] ?? null;
+        const id = at ? cardOf(at) : null;
         if (id === this.peek) return;
         this.#timer = setTimeout(() => (this.peek = id), !this.peek ? REST : id ? OVER : LEAVE);
     };
@@ -319,11 +369,11 @@ export class LevelBar extends ShElement {
     }
     #place(): void {
         const card = this.renderRoot.querySelector<HTMLElement>('.card'), id = card?.dataset['of'], stage = this.offsetParent;
-        const at = [...this.renderRoot.querySelectorAll<HTMLElement>('.level')].find(x => x.dataset['level'] === id);
+        const at = this.#opener(id);
         if (!card || !at || !stage) return;
         const room = stage.clientHeight - 2 * EDGE;
         card.style.maxHeight = `${room}px`;
-        card.style.top = `${Math.max(EDGE - this.offsetTop, Math.min(at.offsetTop - (at.parentElement?.scrollTop ?? 0) - EDGE, room + EDGE - this.offsetTop - card.offsetHeight))}px`;
+        card.style.top = `${Math.max(EDGE - this.offsetTop, Math.min(at.offsetTop - (id === TECH ? 0 : at.parentElement?.scrollTop ?? 0) - EDGE, room + EDGE - this.offsetTop - card.offsetHeight))}px`;
     }
     #look(place: Place, e: MouseEvent): void {
         const store = this.editor.store, mouse = (e as PointerEvent).pointerType === 'mouse', at = store.doc.rooms[place.id] ?? store.doc.zones[place.id];
@@ -337,36 +387,51 @@ export class LevelBar extends ShElement {
         showPlace(this.editor, place.id);
     }
     #rows(): HTMLElement[] {
-        return [...this.renderRoot.querySelectorAll<HTMLElement>('.place')];
+        return [...this.renderRoot.querySelectorAll<HTMLElement>('.place, .kind button:enabled')];
     }
     #intoRows(): void {
-        void this.updateComplete.then(() => (this.#rows().find(x => x.hasAttribute('aria-current')) ?? this.#rows()[0])?.focus());
+        void this.updateComplete.then(() => (this.#rows().find(x => x.hasAttribute('aria-current')) ?? this.#rows()[0] ?? this.renderRoot.querySelector<HTMLElement>('.all'))?.focus());
     }
     #level(id: Id | undefined): HTMLElement | undefined {
         return [...this.renderRoot.querySelectorAll<HTMLElement>('.level')].find(x => x.dataset['level'] === id);
     }
+    /** What a card slides out of. */
+    #opener(id: string | undefined): HTMLElement | undefined {
+        return id === TECH ? this.renderRoot.querySelector<HTMLElement>('.tech') ?? undefined : this.#level(id);
+    }
     /** ← from a storey into its rooms, ↑ ↓ among them, → back; the other way round where they open to the right. */
     #key(e: KeyboardEvent): void {
-        const at = e.composedPath()[0] as HTMLElement, level = at.dataset['level'];
+        const at = e.composedPath()[0] as HTMLElement, level = cardOf(at), kind = at.closest('.kind');
         const [into, out] = this.#right ? ['ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowRight'];
         if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-        if (level !== undefined && e.key === into) {
+        if (level !== null && e.key === into) {
             clearTimeout(this.#timer);
             if (!this.open) {
                 this.peek = level;
                 this.#keep();
             }
             this.#intoRows();
+        } else if (kind && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+            // what lies side by side is gone through side by side, and only then back to the bar
+            const row = [...kind.querySelectorAll<HTMLButtonElement>('button:enabled')], next = row[row.indexOf(at as HTMLButtonElement) + (e.key === 'ArrowRight' ? 1 : -1)];
+            if (next) next.focus();
+            else if (e.key === out) this.#back();
+        } else if (kind && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            const same = [...this.renderRoot.querySelectorAll<HTMLButtonElement>(`.kind button.${at.dataset['col']}:enabled`)];
+            same[(same.indexOf(at as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1) + same.length) % same.length]?.focus();
         } else if (at.classList.contains('place') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             const all = this.#rows();
             all[(all.indexOf(at) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-        } else if (at.classList.contains('place') && e.key === out) {
-            this.#level(this.renderRoot.querySelector<HTMLElement>('.card')?.dataset['of'])?.focus();
-            if (!this.open) this.#close();
-        } else return;
+        } else if ((at.classList.contains('place') || at.classList.contains('all')) && e.key === out) this.#back();
+        else return;
         // on a walk the arrows are for the feet
         e.preventDefault();
         e.stopPropagation();
+    }
+    /** From the card to what it has come out of. */
+    #back(): void {
+        this.#opener(this.renderRoot.querySelector<HTMLElement>('.card')?.dataset['of'])?.focus();
+        if (!this.open) this.#close();
     }
     /** The card of the current storey with its name ready to be typed over. */
     rename(): void {
@@ -422,6 +487,42 @@ export class LevelBar extends ShElement {
         if (name && name !== level.name) this.editor.store.update(t('ui.level.rename'), d => void (d.levels.find(l => l.id === level.id)!.name = name));
     }
 
+    #pressTech(e: MouseEvent): void {
+        const {settings} = this.editor, {pointerType} = e as PointerEvent;
+        // a finger cannot rest on it: it opens the card, and everything else is in there
+        if (e.detail && pointerType && pointerType !== 'mouse') {
+            const there = this.peek === TECH;
+            this.#close();
+            if (there) return;
+            this.peek = TECH;
+            return this.#keep();
+        }
+        if (e.detail) (e.currentTarget as HTMLElement).blur();
+        // folded, the button may be there because of the flow view alone: that is what it ends
+        if (getPrefs().levelBarFolded && settings.flow !== 'off' && !settings.shownLines.length) return this.editor.set({flow: 'off'});
+        toggleAllLines(this.editor);
+    }
+    #kinds() {
+        const {store, settings: {shownLines, hiddenTech, flow}} = this.editor, has = amounts(store.doc), seen = linesSeen(this.editor, has), bare = [...has.values()].every(isNone);
+        const eye = (col: 'lines' | 'things', id: TechCategory, on: boolean, n: number, text: string, run: typeof toggleLines) => html`<button class="eye ${col}" data-col=${col} aria-pressed=${on} ?disabled=${!n}
+            aria-label="${t(`ui.tech.${col}.${id}`)}${n ? `, ${text}` : ''}" @click=${() => run(this.editor, id)}>${n ? html`<sh-icon name=${on ? 'eye' : 'eye-off'} size="16"></sh-icon><span class="num">${col === 'lines' ? text : n}</span>` : '–'}</button>`;
+        return html`<div class="card techs" role="group" aria-label=${t('ui.tech')} data-of=${TECH}>
+            <div class="title"><b>${t('ui.tech')}</b><button class="all" aria-pressed=${PRESSED[seen]} data-tip="${t('ui.tech.lines')}  ${shortcutLabel('Shift+T', language())}" data-tip-side="up"
+                @click=${() => toggleAllLines(this.editor)}><sh-icon name=${seen === 'none' ? 'eye-off' : 'eye'} size="16"></sh-icon>${t('ui.tech.lines.all')}</button></div>
+            ${bare ? html`<div class="about">${t('ui.tech.none')}</div>` : html`<div class="heads" aria-hidden="true"><i></i><span>${t('ui.tech.lines.head')}</span><span>${t('ui.tech.things.head')}</span><i></i></div>`}
+            <div class="kinds scroll" lang=${language()}>${CATEGORIES.map(({id, name}) => {
+                const a = has.get(id)!, none = isNone(a);
+                return html`<div class="kind ${none ? 'bare' : ''}" data-tech=${id} style="--c: var(--sh-medium-${signOf(id)})"><b>${tx(name)}</b>
+                    ${eye('lines', id, shownLines.includes(id), a.lines, linesText(a), toggleLines)}${eye('things', id, !hiddenTech.includes(id), a.things, thingsText(a.things), toggleThings)}
+                    <button class="flow" data-col="flow" aria-pressed=${flow === id} aria-label=${t(`ui.flow.${id}`)} data-tip=${t('ui.flow.tip', {name: tx(name)})} data-tip-side="up" ?disabled=${none && flow !== id}
+                        @click=${() => {
+                            toggleFlow(this.editor, id);
+                            // on a phone it lies over the house one now wants to look at
+                            if (PHONE?.matches) this.#close();
+                        }}><span>${t('ui.flow.short')}</span></button></div>`;
+            })}</div></div>`;
+    }
+
     #places(level: Level) {
         const {store, settings} = this.editor, all = placesOn(store.doc, level.id), walking = settings.camera === 'walk';
         if (!all.length) return html`<div class="none">${t('ui.insp.norooms')}</div>`;
@@ -453,8 +554,9 @@ export class LevelBar extends ShElement {
         // the arrows are its own, on a walk too
         const grip = html`<button class="mover" data-keys aria-label=${t('ui.level.bar.grip')} data-tip=${t('ui.level.bar.grip.tip')} data-tip-side=${side} @pointerdown=${this.#take} @keydown=${this.#gripKey}
             @dblclick=${() => setPrefs({levelBar: null})}><i></i><i></i><i></i></button>`;
-        const lock = html`<button class="lock" aria-pressed=${settings.locked} aria-label=${t('lock.on')} data-tip="${t(settings.locked ? 'lock.off' : 'lock.on')}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side=${side}
-                @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${settings.locked ? 'lock' : 'unlock'} size="18"></sh-icon></button>`;
+        const held = this.editor.lock, fixed = held === 'all';
+        const lock = html`<button class="lock" data-lock=${held} aria-pressed=${held !== 'off'} aria-label="${t('lock.name')}: ${t(`lock.step.${held}`)}" data-tip="${t(`lock.now.${held}`)}  ${shortcutLabel('Ctrl+Shift+L', lang)}" data-tip-side=${side}
+                @click=${() => { this.#close(); this.editor.run('building.lock'); }}><sh-icon name=${LOCK_ICONS[held]} size="18"></sh-icon></button>`;
         const away = !settings.showFurniture;
         const furnished = html`<button class="furnished" aria-pressed=${away} aria-label=${t('ui.level.furniture.off')} data-tip=${t('ui.level.furniture.off')} data-tip-side=${side}
                 @click=${(e: MouseEvent) => {
@@ -462,14 +564,18 @@ export class LevelBar extends ShElement {
                     if (e.detail) (e.currentTarget as HTMLElement).blur();
                     this.editor.set({showFurniture: away});
                 }}><sh-icon name="item" size="18"></sh-icon></button>`;
+        const {hiddenTech, flow} = settings, has = amounts(store.doc), seen = linesSeen(this.editor, has), slid = this.peek === TECH && !this.open;
+        const count = [...has.values()].reduce((n, a) => n + a.lines, 0), waiting = count > 0 && seen === 'none' && flow === 'off';
+        const tech = html`<button class="tech ${flow === 'off' ? '' : 'flows'}" aria-pressed=${PRESSED[seen]} aria-label=${waiting ? t('ui.tech.lines.away', {n: count}) : t('ui.tech.lines')} aria-haspopup="true" aria-expanded=${slid}
+                @click=${(e: MouseEvent) => this.#pressTech(e)}><sh-icon class="hint" name="chevron-${side}" size="12"></sh-icon><sh-icon name="pipes" size="18"></sh-icon>${waiting ? html`<i class="dot"></i>` : nothing}</button>`;
         if (folded) return html`${grip}<button class="now" aria-expanded="false" aria-label=${t('ui.level.bar.current', {name: current?.name ?? ''})} data-tip=${t('ui.level.bar.unfold')} data-tip-side=${side}
-            @click=${(e: MouseEvent) => this.#fold(false, e)}><span>${current?.name}</span><sh-icon name="chevron-down" size="14"></sh-icon></button>${away ? furnished : nothing}${settings.locked ? lock : nothing}`;
+            @click=${(e: MouseEvent) => this.#fold(false, e)}><span>${current?.name}</span><sh-icon name="chevron-down" size="14"></sh-icon></button>${away ? furnished : nothing}${(count && seen !== 'none') || hiddenTech.length || flow !== 'off' || slid ? html`${tech}${slid ? this.#kinds() : nothing}` : nothing}${held === 'off' ? nothing : lock}`;
         return html`${grip}
             <button class="roof" aria-pressed=${settings.showRoof === 'sheer' ? 'mixed' : settings.showRoof} data-tip="${t(`ui.level.roof.now.${settings.showRoof}`)}  ${shortcutLabel('Shift+D', lang)}" data-tip-side=${side} aria-label=${t('ui.level.roof')}
                 @click=${() => this.editor.set({showRoof: nextRoof(settings.showRoof)})}>
                 <svg viewBox="0 0 36 16"><path class="fill" d="M6 13.500L18 3l12 10.500z"/><path class="a" d="M1.5 13.500h4.500L18 3l12 10.500h4.500"/></svg></button>
-            <button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side=${side} aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
-                <sh-icon name="plus" size="16"></sh-icon></button>
+            ${fixed ? nothing : html`<button class="add" id="add-above" data-tip=${t('ui.level.above')} data-tip-side=${side} aria-label=${t('ui.level.above')} @click=${() => addLevelHere(this.editor, 'above')}>
+                <sh-icon name="plus" size="16"></sh-icon></button>`}
             <div class="levels" role="radiogroup" aria-label=${t('ui.view.levels')}>
             ${levels.map((l, i) => html`
                 ${i > 0 && l.elevation < -0.01 && levels[i - 1]!.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}
@@ -477,23 +583,25 @@ export class LevelBar extends ShElement {
                     @click=${(e: MouseEvent) => this.#press(l, e)} @contextmenu=${(e: MouseEvent) => this.#menu(l, e)}>${l.id === store.levelId ? html`<sh-icon class="hint" name="chevron-${side}" size="12"></sh-icon>` : nothing}${levelCode(l.name)}</button>
                 ${i === levels.length - 1 && l.elevation >= -0.01 ? html`<div class="ground"></div>` : nothing}`)}
             </div>
-            <button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side=${side} aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
-                <sh-icon name="plus" size="16"></sh-icon></button>
+            ${fixed ? nothing : html`<button class="add" id="add-below" data-tip=${t('ui.level.below')} data-tip-side=${side} aria-label=${t('ui.level.below')} @click=${() => addLevelHere(this.editor, 'below')}>
+                <sh-icon name="plus" size="16"></sh-icon></button>`}
             ${built ? html`<button class="walls" data-walls=${settings.wallView} aria-label="${t('ui.view.walls')}: ${t(`ui.view.walls.${settings.wallView}`)}" data-tip="${t(`ui.level.walls.now.${settings.wallView}`)}  ${shortcutLabel('Shift+W', lang)}" data-tip-side=${side}
                 @click=${(e: MouseEvent) => {
                     if (e.detail) (e.currentTarget as HTMLElement).blur();
                     this.editor.run('view.walls');
                 }}><sh-icon name="walls-${settings.wallView}" size="20"></sh-icon></button>` : nothing}
             ${built || away ? furnished : nothing}
+            ${built || count || hiddenTech.length || flow !== 'off' ? tech : nothing}
             ${built ? html`<button class="whole" aria-pressed=${whole} aria-label=${t('ui.view.whole')} data-tip="${t('ui.view.whole')}  ${shortcutLabel('Shift+Home', lang)}" data-tip-side=${side}
                 @click=${() => { this.#close(); this.editor.run('view.whole'); }}><sh-icon name="whole" size="20"></sh-icon></button>` : nothing}
             ${levels.length > 1 ? html`<button class="fan" aria-pressed=${settings.levels === 'exploded'} aria-label=${t('ui.level.fan')} data-tip=${t(settings.levels === 'exploded' ? 'ui.level.fan.off' : 'ui.level.fan')} data-tip-side=${side}
                 @click=${() => this.editor.fan()}><sh-icon name="layers" size="18"></sh-icon></button>` : nothing}
-            ${built || settings.locked ? lock : nothing}
+            ${built || held !== 'off' ? lock : nothing}
             <button class="fold" aria-expanded="true" aria-label=${t('ui.level.bar.fold')} data-tip=${t('ui.level.bar.fold')} data-tip-side=${side} @click=${(e: MouseEvent) => this.#fold(true, e)}><sh-icon name="chevron-up" size="14"></sh-icon></button>
-            ${shown && !this.open ? html`<div class="card" role="group" aria-label=${t('ui.level.rooms', {name: shown.name})} data-of=${shown.id}>
+            ${slid ? this.#kinds() : nothing}
+            ${shown && (!this.open || fixed) ? html`<div class="card" role="group" aria-label=${t('ui.level.rooms', {name: shown.name})} data-of=${shown.id}>
                 <div class="title"><b>${shown.name}</b><span class="num muted">${fmt(shown.elevation)}</span></div>${this.#places(shown)}</div>` : nothing}
-            ${this.open && current ? html`<div class="pop card" role="dialog" aria-label=${current.name} data-of=${current.id}>
+            ${this.open && current && !fixed ? html`<div class="pop card" role="dialog" aria-label=${current.name} data-of=${current.id}>
                 <input type="text" id="level-name" aria-label=${t('ui.level.rename')} .value=${current.name} @change=${(e: Event) => this.#rename(current, e)}
                     @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}>
                 ${this.#places(current)}

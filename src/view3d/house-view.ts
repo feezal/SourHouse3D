@@ -1,12 +1,16 @@
 // The 3D view: brings scene, light, camera, tools and overlay together. Draws only when something has changed.
 import {LitElement, css, html, nothing, render, svg} from 'lit';
-import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Material, type Mesh, type Ray, Vector3} from 'three';
+import {Box3, Color, LinearSRGBColorSpace, Matrix4, Plane, type Material, type Mesh, type PerspectiveCamera, type Ray, Vector3} from 'three';
 import type {Editor, EditorEvent, Settings} from '../app/editor.ts';
+import {isCalm, onMotion, Pace} from '../app/motion.ts';
 import {driveOf, stepsOf} from '../app/mouse3d.ts';
 import {itemType} from '../catalog/index.ts';
+import {MEDIA, categoryOf, signOf} from '../catalog/tech.ts';
+import {archOf} from '../geom/lines.ts';
 import {DEG, pointInPolygon} from '../geom/vec.ts';
 import {onLanguage, t} from '../i18n/index.ts';
-import type {EntityRef, HomeDoc, Id, Pt} from '../model/types.ts';
+import {levelOf} from '../model/doc.ts';
+import type {EntityRef, HomeDoc, Id, LineMedium, Pt} from '../model/types.ts';
 import type {HouseModel, Part} from '../build/types.ts';
 import type {StoreEvent} from '../model/store.ts';
 import type {MenuAsk, OverlayShape, PlanPointer} from '../tools/types.ts';
@@ -18,6 +22,9 @@ import {groundHoles} from '../geom/outside.ts';
 import {roofLinesOn} from '../geom/roof-lines.ts';
 import {WindowLight} from './daylight.ts';
 import {onPictures} from '../io/pictures.ts';
+import {FLOW_LAYER, FlowLines} from './flow.ts';
+import {Moving} from './moving.ts';
+import {flowOf, neighboursOf} from '../geom/flow.ts';
 import {FloorPictures} from './floor-pictures.ts';
 import {Lamps} from './lamps.ts';
 import {ContactShade} from './contact.ts';
@@ -30,8 +37,9 @@ import {freePart, overviewOf} from './overview.ts';
 import {Picture, type PictureOptions} from './picture.ts';
 import {halton, Stage} from './stage.ts';
 import './strings.ts';
+import {Telly} from './telly.ts';
 import {Walker} from './walk.ts';
-import {WEAK} from './weak.ts';
+import {WEAK} from '../app/weak.ts';
 
 type Mode = 'none' | 'tool' | 'maybe' | 'turn' | 'pan' | 'touch' | 'look';
 interface Press { id: number; x: number; y: number; button: number; pointer: PlanPointer }
@@ -40,6 +48,8 @@ interface Press { id: number; x: number; y: number; button: number; pointer: Pla
 export type Shot = {eye: [x: number, y: number, z: number]; yaw: number; pitch: number; fov: number} | {yaw: number; pitch: number};
 
 const UP = new Vector3(0, 1, 0);
+/** white on a screen or a cloth, beside the white of a wall by day */
+const WHITE = 0.85;
 /** how many frames the picture at rest is made of; the first, live one counts for several so that nothing jumps */
 /** so long nothing has to move before the picture is refined (ms) */
 const REST = 140;
@@ -53,6 +63,8 @@ const REFINE = {low: 0, medium: 24, high: 64}, HEAD = 6;
 const SKY_SHARE = 0.4;
 /** to a room and from one to the next (ms) */
 const TRAVEL = 700;
+/** how far the house goes to the colour of the paper in a flow view */
+const PALE = 0.62;
 /** this near (px) a line of the roof is meant; what is small keeps a click on itself */
 const ROOF_LINE = 6, KEEPS = new Set(['item', 'opening', 'dormer', 'dormerWindow', 'roofWindow']);
 /** what a roof takes with it when it goes up with the storey under it */
@@ -104,7 +116,8 @@ export class HouseView extends LitElement {
         .handle > rect, .handle > circle { fill: var(--sh-surface); stroke: var(--c); stroke-width: 1.5px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.25)); }
         .handle .ink { fill: none; stroke: var(--c); stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
         .handle.hot > rect, .handle.hot > circle { fill: var(--sh-primary-fill); stroke: var(--sh-primary-fill); }
-        .handle.hot .ink { stroke: var(--sh-on-primary); }
+        .handle.open > circle { fill: var(--c); }
+        .handle.hot .ink, .handle.open .ink { stroke: var(--sh-on-primary); }
         .preview, .accent, .measure, .handle { --c: var(--sh-primary); }
         .guide { --c: var(--sh-guide); }
         .muted { --c: var(--sh-text-muted); }
@@ -123,6 +136,7 @@ export class HouseView extends LitElement {
     #contact = new ContactShade();
     #pictures: FloorPictures | null = null;
     #cinema = new Cinema();
+    #telly: Telly | null = null;
     #walker: Walker | null = null;
     /** the layout from which one went for a walk, when it had no 3D view */
     #planned: Settings['layout'] | null = null;
@@ -167,6 +181,14 @@ export class HouseView extends LitElement {
     #seen = new Matrix4();
     #marks = true;
     #colors = {selected: new Color(), hovered: new Color()};
+    /** of the flow view: the media as light, the paper the house pales to as the screen has it */
+    #inks = {medium: Object.fromEntries(MEDIA.map(m => [m, new Color()])) as Record<LineMedium, Color>, paper: new Color()};
+    #flows = new FlowLines(this.#inks);
+    /** what runs through them and out of the sprinklers, and its clock: it stands as soon as nothing runs */
+    #moving = new Moving(this.#inks, WEAK);
+    #clock = new Pace(WEAK ? 10 : 20, () => this.#stream());
+    /** what stands out in the picture that is on the screen */
+    #flowing: Mesh[] = [];
 
     override render() {
         return html`<canvas></canvas><svg class="overlay"></svg>
@@ -251,16 +273,18 @@ export class HouseView extends LitElement {
             this.#outdated();
         });
         this.#house = new HouseScene(this.editor, this.#materials);
+        this.#telly = new Telly(this.#materials.own);
+        this.#materials.own.onFilm = () => this.#film();
         // a lamp that is hidden with the furniture goes on lighting its room, or that would be black in the evening; a fire, a candle or a screen nobody sees does not
         const lit = (id: Id): boolean => {
             const type = itemType(this.editor.store.doc.items[id]?.type ?? '');
             return this.#house!.there(id) || (!!type && ['lighting', 'kitchen', 'bath'].includes(type.category) && !type.device);
         };
         this.#lamps = new Lamps(this.editor, () => (this.#house?.model ?? this.editor.model).lights.filter(l => l.ref.kind !== 'item' || lit(l.ref.id)));
-        this.#house.lamps = ref => this.#lamps!.glow(ref);
+        this.#house.lamps = (ref, thick) => this.#lamps!.glow(ref, thick);
         this.#windows = new WindowLight(this.editor, this.#house, this.#stage.renderer.capabilities.maxTextures);
         this.#pictures = new FloorPictures(() => this.#outdated(), this.#materials.anisotropy);
-        this.#stage.scene.add(this.#house.root, this.#lamps.group, this.#windows.group, this.#mirrors.group, this.#contact.plane, this.#pictures.group, this.#cinema.group);
+        this.#stage.scene.add(this.#house.root, this.#lamps.group, this.#windows.group, this.#mirrors.group, this.#contact.plane, this.#pictures.group, this.#cinema.group, this.#flows.group, this.#moving.group);
         this.#walker = new Walker(this.editor, this.rig, this.#house);
         this.#levelElevation = this.#floor();
         this.#listen();
@@ -279,6 +303,8 @@ export class HouseView extends LitElement {
         cancelAnimationFrame(this.#frame);
         clearTimeout(this.#restTimer);
         clearTimeout(this.#dozing);
+        clearTimeout(this.#filming);
+        this.#clock.run(false);
         this.#frame = 0;
     }
 
@@ -339,7 +365,14 @@ export class HouseView extends LitElement {
             window.addEventListener(type, fn, true);
             this.#offs.push(() => window.removeEventListener(type, fn, true));
         }
-        this.#offs.push(onLanguage(() => this.requestUpdate()), onPictures(() => this.invalidate()));
+        this.#offs.push(onLanguage(() => this.requestUpdate()), onPictures(() => this.invalidate()), onMotion(() => {
+            if (this.#telly!.calm()) this.#stale = true;
+            this.#looked = false;
+            this.invalidate();
+        }));
+        const back = (): void => { if (!document.hidden) this.#film(); };
+        document.addEventListener('visibilitychange', back);
+        this.#offs.push(() => document.removeEventListener('visibilitychange', back));
         const theme = new MutationObserver(() => this.#readColors());
         theme.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
         this.#offs.push(() => theme.disconnect());
@@ -420,7 +453,7 @@ export class HouseView extends LitElement {
         r.setSize(w, h, false);
         picture.resize(w, h);
         this.rig.resize(w / h);
-        const o = {corners: 'deep' as const, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark};
+        const o = {corners: 'deep' as const, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark, flow: this.#standOut(cam, this.#exposure())};
         const gl = r.getContext(), pixel = new Uint8Array(4), from = performance.now();
         for (let i = 0; i < samples && (i === 0 || performance.now() - from < most); i++) {
             stage.refine(i, SKY_SHARE);
@@ -433,6 +466,7 @@ export class HouseView extends LitElement {
         }
         cam.clearViewOffset();
         picture.show(this.#colors.selected, this.#colors.hovered, null, false);
+        this.#pour(o.exposure);
         // in the same task, before the browser clears the canvas
         const blob = gl.isContextLost() ? Promise.resolve(null) : new Promise<Blob | null>(go => r.domElement.toBlob(go, type, 0.85));
         stage.live();
@@ -447,6 +481,17 @@ export class HouseView extends LitElement {
         return exposure * (1 + 0.75 * this.#windows!.inside * (1 - dark));
     }
 
+    /** The flow view as the picture needs it; null: there is none. */
+    #standOut(cam: PerspectiveCamera, exposure: number): PictureOptions['flow'] {
+        const {flow} = this.#house!;
+        this.#flowing = flow ? this.#house!.flowing() : [];
+        if (!flow) return null;
+        this.#flows.look(cam.projectionMatrix.elements[5]!, this.#height, exposure);
+        // the outlines are mixed as the screen has them
+        this.#picture!.flowing = this.#inks.medium[signOf(flow)].clone().convertLinearToSRGB();
+        return {things: this.#flowing, layer: FLOW_LAYER, paper: this.#inks.paper.clone().convertLinearToSRGB(), pale: PALE};
+    }
+
     #outdated(): void {
         this.#stale = true;
         this.invalidate();
@@ -456,6 +501,12 @@ export class HouseView extends LitElement {
         const get = (name: string, to: Color) => to.setStyle(getComputedStyle(this).getPropertyValue(name).trim() || '#0284c7', LinearSRGBColorSpace);
         get('--sh-primary', this.#colors.selected);
         get('--sh-primary', this.#colors.hovered);
+        const css = getComputedStyle(this);
+        for (const m of MEDIA) this.#inks.medium[m].setStyle(css.getPropertyValue(`--sh-medium-${m}`).trim() || '#808080');
+        this.#inks.paper.setStyle(css.getPropertyValue('--sh-canvas').trim() || '#ffffff');
+        this.#flows.paint();
+        this.#moving.paint();
+        this.#outdated();
         this.invalidate();
     }
 
@@ -570,7 +621,7 @@ export class HouseView extends LitElement {
     /** From outside, roof on, one looks at the house in its garden; cut open, at the rooms. */
     #withPlot(): boolean {
         const {levels, showRoof} = this.editor.settings, d = this.editor.store.doc;
-        return levels === 'all' && showRoof && (Object.keys(d.zones).length > 0 || groundRoofs(d).size > 0 || Object.values(d.barriers).some(b => b.kind === 'hedge' || b.kind === 'fence'));
+        return levels === 'all' && showRoof && (Object.keys(d.zones).length > 0 || groundRoofs(d).size > 0 || Object.values(d.barriers).some(b => b.kind === 'hedge' || b.kind === 'fence') || Object.values(d.lines).some(l => l.medium === 'garden'));
     }
     /** `margin` for `#whole()`: a hedge may come nearer to the edge than a wall */
     #margin(): number {
@@ -704,7 +755,7 @@ export class HouseView extends LitElement {
     #pointer(e: MouseEvent): PlanPointer {
         const ray = this.#ray(e), {x, y} = this.#local(e);
         this.#near = {x, y};
-        let hit = this.#house!.pick(ray);
+        let hit = this.#house!.pickFlowing(ray) ?? this.#house!.pick(ray);
         this.#lid = hit && (ON_LID.has(hit.ref.kind) || hit.part.role === 'roof') ? hit.lift : this.editor.tool?.onRoofs && this.editor.settings.showRoof === 'sheer' ? this.#house!.lidAt(ray) : null;
         // of a thing that is cut the piece counts that the hand is on, and it keeps that as long as it pulls
         const cut = this.#cut(), target = targetAt(this.#targets, x, y), on = cut && (target ? this.#lift() + (target.lift ?? 0) : hit?.ref.kind === cut.kind && hit.ref.id === cut.id ? hit.lift : null);
@@ -714,7 +765,7 @@ export class HouseView extends LitElement {
         // towards the horizon the floor runs away: hold it at a distance one can still work with
         const far = Math.max(60, this.rig.focus * 4);
         if (!q || q.distanceTo(ray.origin) > far) q = ray.at(far, new Vector3()).setY(base);
-        const top = (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
+        const top = this.#lineAt(ray, x, y, hit) ?? (hit && KEEPS.has(hit.ref.kind) ? null : this.#roofLine(ray, x, y, hit?.point)) ?? hit?.ref ?? null;
         const {editor} = this, held = editor.held(top) ? top : null;
         // a locked building lets the pointer through where one sees through it, and nowhere else: what stands behind a wall was not meant
         if (held && editor.held(hit?.ref)) hit = this.#through(ray);
@@ -724,14 +775,45 @@ export class HouseView extends LitElement {
             // tools know nothing of lifted storeys: they get the ray that meets things where they are
             ray: {origin: [ray.origin.x, ray.origin.y - up, ray.origin.z], dir: ray.direction.toArray()},
             handle: target?.id ?? null, view: '3d', pxPerM: this.rig.pxPerM(q, this.#height),
-            clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button),
+            clientX: e.clientX, clientY: e.clientY, shift: e.shiftKey, alt: e.altKey, ctrl: e.ctrlKey || e.metaKey, button: Math.max(0, e.button), ...((e as Partial<PointerEvent>).pointerType === 'touch' ? {touch: true} : {}),
         };
+    }
+
+    /** How far the pointer is from a stretch in the picture, pixels; Infinity where it lies behind the eye or further than `far`. */
+    #besides(ray: Ray, a: Vector3, b: Vector3, far: number, x: number, y: number): number {
+        const p = new Vector3();
+        // where the ray comes nearest to it, and how far apart the two are in the picture
+        ray.distanceSqToSegment(a, b, undefined, p);
+        if (p.clone().sub(ray.origin).dot(ray.direction) <= 0 || p.distanceTo(ray.origin) > far) return Infinity;
+        p.project(this.rig.camera);
+        return Math.hypot((p.x + 1) / 2 * this.#width - x, (1 - p.y) / 2 * this.#height - y);
+    }
+    /** The pipe or cable the pointer is on. It is thinner than a hand is steady, so it is taken beside itself too, but not through what covers it. */
+    #lineAt(ray: Ray, x: number, y: number, hit: Hit | null): EntityRef | null {
+        const {lines} = this.editor.store.doc;
+        if (this.#walker!.active || this.#press || (this.editor.tool && this.editor.tool.id !== 'select')) return null;
+        const seen = hit ? hit.point.distanceTo(ray.origin) : Infinity, {flow} = this.#house!, a = new Vector3(), b = new Vector3();
+        let best: EntityRef | null = null, near = ROOF_LINE;
+        for (const l of Object.values(lines)) {
+            const ref = {kind: 'line', id: l.id} as const, open = !!flow && categoryOf(l.medium) === flow;
+            // in a flow view it is seen through the house, and only a thing that is seen in the same way is before it
+            const far = open && !(hit?.ref.kind === 'item' && this.#house!.flows(hit.ref.id)) ? Infinity : seen;
+            if (l.hidden || !(open ? this.#flows.meshOf(l.id) : this.#house!.meshesOf(ref).some(m => m.visible && m.parent?.visible))) continue;
+            const base = (levelOf(this.editor.store.doc, l.levelId)?.elevation ?? 0) + this.#house!.liftOf(ref);
+            const points = l.kind === 'radio' ? archOf(l) : l.points;
+            for (let i = 0; i + 1 < points.length; i++) {
+                const p = points[i]!, q = points[i + 1]!;
+                const d = this.#besides(ray, a.set(p.x, base + p.z, p.y), b.set(q.x, base + q.z, q.y), far + l.diameter, x, y);
+                if (d < near) { near = d; best = ref; }
+            }
+        }
+        return best;
     }
 
     /** The roof whose eave, verge or ridge the pointer is on: like in the plan the line wins over the wall or the roof behind it. */
     #roofLine(ray: Ray, x: number, y: number, hit: Vector3 | undefined): EntityRef | null {
         if (this.#walker!.active || this.#press || (this.editor.tool && this.editor.tool.id !== 'select')) return null;
-        const doc = this.editor.store.doc, eye = this.rig.camera, a = new Vector3(), b = new Vector3(), p = new Vector3();
+        const doc = this.editor.store.doc, a = new Vector3(), b = new Vector3();
         // a line that lies behind something is not seen; the boards at the eaves may be a little in front of it
         const far = hit ? hit.distanceTo(ray.origin) + 0.3 : Infinity;
         let best: Id | null = null, near = ROOF_LINE;
@@ -751,11 +833,7 @@ export class HouseView extends LitElement {
                     const from = a.clone();
                     a.lerp(b, at[i]!);
                     b.lerpVectors(from, b, at[i + 1]!);
-                    // where the ray comes nearest to it, and how far apart the two are in the picture
-                    ray.distanceSqToSegment(a, b, undefined, p);
-                    if (p.clone().sub(ray.origin).dot(ray.direction) <= 0 || p.distanceTo(ray.origin) > far) continue;
-                    p.project(eye);
-                    const d = Math.hypot((p.x + 1) / 2 * this.#width - x, (1 - p.y) / 2 * this.#height - y);
+                    const d = this.#besides(ray, a, b, far, x, y);
                     if (d <= near) {
                         near = d;
                         best = l.roofId;
@@ -803,6 +881,7 @@ export class HouseView extends LitElement {
     /** With the select tool a drag on something not selected turns the house; a click still selects.
      *  Furniture too: a furnished house is full of it, and who wants to look around must not push the kitchen through the wall. */
     #belongsToTool(p: PlanPointer): boolean {
+        if (this.editor.lock === 'all' && this.editor.tool?.looks && this.editor.tool.id === 'select') return false;
         if (p.handle || this.editor.tool?.id !== 'select') return !!this.editor.tool;
         // Shift + drag beside the house: a frame to select with
         if (!p.hit) return p.shift;
@@ -1052,7 +1131,7 @@ export class HouseView extends LitElement {
         if (!this.#stage) return 0;
         const {width, height} = this.#picture!.size, {sun} = this.#stage;
         // the scene with four samples of 12 bytes, resolved, summed up and marked: about 100 bytes for each pixel
-        return (this.#materials!.bytes + width * height * 100 + (sun.shadow.map ? sun.shadow.mapSize.width ** 2 * 8 : 0)) / 1e6;
+        return (this.#materials!.bytes + width * height * (this.#house!.flow ? 160 : 100) + (sun.shadow.map ? sun.shadow.mapSize.width ** 2 * 8 : 0)) / 1e6;
     }
     #dozing: ReturnType<typeof setTimeout> | undefined;
     /** A phone shows the chat or the plan, and needs the memory: what is there only for the next picture is given back, and made again with it. */
@@ -1074,6 +1153,7 @@ export class HouseView extends LitElement {
         if (!w || !h) {
             if (WEAK) this.#dozing = setTimeout(() => this.#doze(), 10_000);
             this.#width = 0;
+            this.#clock.run(false);
             cancelAnimationFrame(this.#frame);
             this.#frame = 0;
             return;
@@ -1180,6 +1260,7 @@ export class HouseView extends LitElement {
         else if (!this.#inSteps(t)) return this.invalidate();
         this.#ready = false;
         const began = performance.now();
+        this.drawn.whole++;
         stage.setQuality(s.quality);
         const site = this.editor.store.doc.site;
         if (this.#lightStale) {
@@ -1220,7 +1301,7 @@ export class HouseView extends LitElement {
         stage.indoors = windows.inside > 0.5;
         if (windows.place(this.rig.position, stage.daylight.skyColor, stage.daylight.dark, house.changed)) this.#stale = true;
         if (this.#pictures!.sync(this.editor.store.doc, id => house.shows(id), id => house.lift(id))) this.#stale = true;
-        if (this.#cinema.sync(this.editor.store.doc, walking, 0.85 / this.#exposure(), id => house.shows(id), id => house.lift(id), id => house.there(id))) this.#stale = true;
+        if (this.#cinema.sync(this.editor.store.doc, walking, WHITE / this.#exposure(), id => house.shows(id), id => house.lift(id), id => house.there(id))) this.#stale = true;
         // what is under the ground is looked at as if the ground were lower: a little under the floor, however low the lawn is
         const lowest = s.levels === 'exploded' ? Math.min(...this.editor.store.doc.levels.map(l => l.elevation)) : s.levels === 'current' ? this.#floor() : 0;
         const sunk = !walking && lowest < site.groundElevation - 0.5;
@@ -1237,6 +1318,7 @@ export class HouseView extends LitElement {
             stage.dig(house.below(site.groundElevation - 0.5), sunk ? [] : groundHoles(this.editor.store.doc));
             this.#placeLamps(true);
             this.#mirrors.find(house.mirrors());
+            this.#telly!.find(house.screens());
             if (this.#contact.plane.visible) this.#contact.keep(house.standing(this.#standsOn()).key);
         }
         if (s.quality !== 'high' && this.#contact.keep('')) this.#stale = true;
@@ -1259,6 +1341,11 @@ export class HouseView extends LitElement {
         // before the first wall the lawn carries the plan's squares: here one can draw
         const lawn = s.showGrid && s.camera === 'orbit' && !drawing && !house.model?.parts.length;
         if (stage.showGrid(lawn ? new Vector3(0, site.groundElevation, 0) : drawing ? new Vector3(from.p.x, this.#base(), from.p.y) : null, lawn ? 30 : Math.max(4, this.rig.focus * 0.8), lawn ? 0 : from?.pxPerM ?? 0, lawn)) this.#stale = true;
+        const flow = house.flow;
+        const shows = (id: Id): boolean => house.shows(id), lift = (id: Id): number => house.lift(id), laid = this.#flows.sync(this.editor.store.doc, flow, shows, lift, flow ? flowOf(this.editor.store.doc).lines : undefined);
+        if (laid) this.#stale = true;
+        if (this.#moving.sync(this.editor.store.doc, flow, this.#flows, laid, isCalm(), shows, lift)) this.#stale = true;
+        this.#clock.run(this.#moving.moves);
         const picture = this.#picture!, light = stage.daylight;
         // on a slow machine the moving picture does without the corners' shade; at rest it comes back
         const pace = t - this.#before, steady = this.#stirred === this.#before && !apart;
@@ -1269,7 +1356,17 @@ export class HouseView extends LitElement {
         else if (this.#stale && steady && (pushed || this.#mode !== 'none') && this.#pace > SLOW) this.editor.ease(true);
         const slow = this.#pace > 34;
         const corners = s.quality === 'low' || (slow && this.#stale) ? 'none' : s.quality === 'high' ? 'deep' : 'soft';
-        const o: PictureOptions = {corners, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark, weight: 1, turn: 0};
+        const o: PictureOptions = {corners, glow: 0.35 * light.dark, exposure: this.#exposure(), toe: 1 - light.dark, weight: 1, turn: 0, flow: this.#standOut(cam, this.#exposure())};
+        this.#materials!.own.power = WHITE / o.exposure;
+        const telly = this.#telly!, calm = !this.#stale && t - this.#stirred > REST;
+        if (this.#stale) this.#looked = false;
+        if (telly.any && !this.#looked) {
+            this.#looked = calm;
+            telly.look(cam, this.#height, calm ? house : null);
+        }
+        if (telly.playing && (this.#stale || this.#looked) && telly.turn(t) === 'whole') this.#again = true;
+        if (this.#again) this.#stale = true;
+        this.#again = false;
         const still = !this.#stale && t - this.#stirred > REST;
         if (this.editor.eased && this.#stale && !this.#coarse) this.#scale(true);
         else if (this.#coarse && still) {
@@ -1304,18 +1401,80 @@ export class HouseView extends LitElement {
         }
         if (this.#marks) {
             this.#marks = false;
-            const st = this.editor.store, walks = this.#walker!.active, sel = walks ? [] : st.selection.flatMap(r => house.meshesOf(r));
-            const hov = !walks && st.hover && !st.isSelected(st.hover.kind, st.hover.id) ? house.meshesOf(st.hover) : [];
-            picture.mark(stage.scene, cam, sel, hov, st.hover?.kind === 'roof');
+            const st = this.editor.store, walks = this.#walker!.active, of = (r: EntityRef): Mesh[] => { const m = r.kind === 'line' && this.#flows.meshOf(r.id); return m ? [m] : house.meshesOf(r); };
+            const sel = walks ? [] : st.selection.flatMap(of), hov = !walks && st.hover && !st.isSelected(st.hover.kind, st.hover.id) ? of(st.hover) : [], asked = flow && !walks && st.selection.length === 1 && st.selection[0]!.kind === 'item' ? st.selection[0]!.id : null;
+            // what hangs on the thing in hand, and the lines there
+            if (asked) for (const x of neighboursOf(st.doc, asked)) if (categoryOf(x.medium) === flow) hov.push(...of({kind: 'item', id: x.thing}), ...x.lines.flatMap(id => of({kind: 'line', id})));
+            picture.mark(stage.scene, cam, sel, hov, st.hover?.kind === 'roof', this.#flowing);
         }
-        picture.show(this.#colors.selected, this.#colors.hovered);
+        this.#shown = o;
+        this.#show();
         this.#overlay();
         if (busy || (apart && this.#drawnDoc !== this.editor.store.doc) || (resting && this.#refined < REFINE[s.quality])) this.invalidate();
         else if (!resting) {
             clearTimeout(this.#restTimer);
             this.#restTimer = setTimeout(() => this.invalidate(), REST + 20);
         }
+        this.#film();
         this.#took.draw += (performance.now() - began - this.#took.draw) * 0.3;
+    }
+    /** what the picture on the screen was made with */
+    #shown: PictureOptions | null = null;
+    /** somebody has asked what is between the camera and the screens since it moved */
+    #looked = false;
+    /** the house has to be drawn once more, though nothing in it has changed but a screen behind glass */
+    #again = false;
+    #filming: ReturnType<typeof setTimeout> | undefined;
+    /** how often something was drawn, and how often of these only the screens: for the tests */
+    readonly drawn = {whole: 0, screens: 0, runs: 0};
+    /** of the flow view, for the tests */
+    get streams(): Moving['facts'] & {moves: boolean} {
+        return {...this.#moving.facts, moves: this.#moving.moves};
+    }
+    /** bytes of moving pictures in the page's memory */
+    get filmBytes(): number {
+        return this.#materials?.own.moving ?? 0;
+    }
+    #show(): void {
+        const o = this.#shown!, lit = this.#looked && !o.flow ? this.#telly!.lit(WHITE / o.exposure) : [];
+        this.#picture!.show(this.#colors.selected, this.#colors.hovered, null, true, lit.length ? {lit, camera: this.rig.camera, o} : undefined);
+        this.#pour(o.exposure);
+    }
+    /** What runs, over the picture that is there. */
+    #pour(exposure: number): void {
+        const picture = this.#picture!, moving = this.#moving, r = this.#stage!.renderer, {camera} = this.rig;
+        if (moving.empty || !this.#house!.flow) return;
+        moving.look(camera, this.rig.focus, picture.depth, r.domElement, r.getPixelRatio(), exposure);
+        moving.at(performance.now() / 1000);
+        moving.draw(r, camera);
+    }
+    /** The next picture of what runs: the house itself is not drawn again for it. */
+    #stream(): void {
+        if (this.#frame || !this.#width || !this.#shown || !this.isConnected) return;
+        this.drawn.runs++;
+        this.#show();
+    }
+    /** Waits for the next picture of a film, if there is one that somebody sees. */
+    #film(): void {
+        clearTimeout(this.#filming);
+        this.#filming = undefined;
+        // while something is drawn anyway the films go on with it
+        if (this.#frame || !this.#width || document.hidden || !this.#looked || !this.#telly?.playing) return;
+        const wait = this.#telly.wait(performance.now());
+        if (wait < Infinity) this.#filming = setTimeout(() => requestAnimationFrame(t => this.#turn(t)), Math.max(0, wait - 8));
+    }
+    #turn(t: number): void {
+        if (this.#frame || !this.#width || !this.#shown || !this.isConnected) return;
+        const other = this.#telly!.turn(t);
+        if (other === 'whole') {
+            this.#again = true;
+            return this.#draw(t);
+        }
+        if (other) {
+            this.drawn.screens++;
+            this.#show();
+        }
+        this.#film();
     }
     /** At the lawn where the house will stand, or at the house that was opened; never while somebody is building. */
     #firstLook(): void {
@@ -1358,9 +1517,9 @@ export class HouseView extends LitElement {
         const at = this.rig.position.clone();
         // from outside the windows on this side count, else what is looked at
         if (settings.levels !== 'all' || settings.camera === 'walk') at.addScaledVector(this.rig.forward(), this.rig.focus);
-        const before = [...lamps.windows].join();
+        const lit = () => [...lamps.windows, '', ...lamps.blocks].join(), before = lit();
         const other = lamps.place(at, ref => h.liftOf(ref), id => h.shows(id), changed, () => h.panes());
-        if ([...lamps.windows].join() !== before) h.relight();
+        if (lit() !== before) h.relight();
         return other;
     }
     #overlay(): void {

@@ -409,7 +409,7 @@ test('the kinds of the door tool are a strip of pictures, also when taken by key
     await page.locator('sh-plan').hover();
     await page.keyboard.press('d');
     const strip = page.locator('sh-kind-strip');
-    await expect(strip.locator('[data-kind]')).toHaveCount(17);
+    await expect(strip.locator('[data-kind]')).toHaveCount(23);
     await page.keyboard.press('d');
     const type = await ed<string>(page, 'return editor.tool.options.type');
     await expect(strip.locator('[aria-checked=true]')).toHaveCount(1);

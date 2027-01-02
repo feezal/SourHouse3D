@@ -3,8 +3,8 @@
 // into smooth edges and soft shadows, and then nothing is computed any more.
 import {
     AddEquation, AdditiveBlending, Color, CustomBlending, DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, MeshBasicMaterial, NearestFilter, NoBlending,
-    OneMinusSrcAlphaFactor, RGBAFormat, RedFormat, SrcAlphaFactor, ShaderMaterial, UnsignedByteType, Vector2, WebGLRenderTarget, DoubleSide,
-    type Mesh, type PerspectiveCamera, type Scene, type WebGLRenderer,
+    OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, RedFormat, SrcAlphaFactor, ShaderMaterial, UnsignedByteType, Vector2, WebGLRenderTarget, DoubleSide,
+    Mesh, PerspectiveCamera, Scene, Vector4, type Light, type Material, type Texture, type WebGLRenderer,
 } from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 
@@ -69,10 +69,7 @@ void main() {
     }
     gl_FragColor = vec4(sum / w, 0.0, 0.0, 1.0);
 }`;
-const resolveFrag = /* glsl */`
-uniform sampler2D tColor, tAo, tGlow;
-uniform float exposure, weight, useAo, useGlow, toe;
-varying vec2 vUv;
+const neutral = /* glsl */`
 // Khronos PBR Neutral: leaves colours as they are up to 0.76 and only rolls off what is brighter
 vec3 neutral(vec3 c) {
     float x = min(c.r, min(c.g, c.b));
@@ -84,7 +81,13 @@ vec3 neutral(vec3 c) {
     float d = 0.24, np = 1.0 - d * d / (peak + d - 0.76);
     c *= np / peak;
     return mix(c, vec3(np), 1.0 - 1.0 / (0.15 * (peak - np) + 1.0));
-}
+}`;
+const resolveFrag = /* glsl */`
+uniform sampler2D tColor, tAo, tGlow, tFlow;
+uniform float exposure, weight, useAo, useGlow, toe, pale;
+uniform vec3 paper;
+varying vec2 vUv;
+${neutral}
 void main() {
     vec3 c = texture2D(tColor, vUv).rgb;
     if (useAo > 0.0) {
@@ -97,31 +100,79 @@ void main() {
         c *= mix(ao, vec3(1.0), 0.45 * smoothstep(0.55, 1.1, l));
     }
     if (useGlow > 0.0) c += texture2D(tGlow, vUv).rgb * useGlow;
-    gl_FragColor = vec4(clamp(neutral(max(c, 0.0) * exposure), 0.0, 1.0), weight);
+    c = clamp(neutral(max(c, 0.0) * exposure), 0.0, 1.0);
+    if (pale > 0.0) {
+        // mixed as the eye counts it: halfway to the paper has to look like halfway
+        // and in the evening the house would sink into one grey: its dark tones are pulled apart first
+        vec3 s = pow(c, vec3(mix(0.62, 1.0, toe) / 2.2));
+        s = mix(mix(s, vec3(dot(s, vec3(0.2126, 0.7152, 0.0722))), 0.6), paper, pale);
+        c = pow(s, vec3(2.2));
+        vec4 f = texture2D(tFlow, vUv);
+        if (f.a > 0.0) c = mix(c, clamp(neutral(max(f.rgb / f.a, 0.0) * exposure), 0.0, 1.0), min(f.a, 1.0));
+    }
+    gl_FragColor = vec4(c, weight);
 }`;
-const presentFrag = /* glsl */`
-uniform sampler2D tPicture, tMask;
+const marked = /* glsl */`
+uniform sampler2D tMask;
 uniform vec2 px;
-uniform vec3 selected, hovered;
+uniform vec3 selected, hovered, flowing;
 uniform float useMask;
-varying vec2 vUv;
 vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
-void main() {
-    vec3 c = toSrgb(texture2D(tPicture, vUv).rgb);
+vec3 marks(vec3 c, vec2 vUv) {
     if (useMask > 0.0) {
-        vec2 m = texture2D(tMask, vUv).rg, o = vec2(0.0);
+        vec4 mask = texture2D(tMask, vUv);
+        vec2 m = mask.rg, o = vec2(0.0);
+        float around = 0.0;
         for (int i = 0; i < 8; i++) {
             float a = float(i) * 0.7853982;
-            o = max(o, texture2D(tMask, vUv + vec2(cos(a), sin(a)) * px).rg);
+            vec4 there = texture2D(tMask, vUv + vec2(cos(a), sin(a)) * px);
+            o = max(o, there.rg);
+            around = max(around, there.a);
         }
+        c = mix(c, flowing, clamp(around - mask.a, 0.0, 1.0));
         // a whole roof in blue says less than its edge
-        c = mix(c, hovered, 0.10 * m.g * (1.0 - m.r) * (1.0 - texture2D(tMask, vUv).b));
+        c = mix(c, hovered, 0.10 * m.g * (1.0 - m.r) * (1.0 - mask.b));
         c = mix(c, hovered, 0.75 * clamp(o.g - m.g, 0.0, 1.0) * (1.0 - m.r));
         c = mix(c, selected, 0.07 * m.r);
         c = mix(c, selected, clamp(o.r - m.r, 0.0, 1.0));
     }
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-    gl_FragColor = vec4(c + noise / 255.0, 1.0);
+    return c + noise / 255.0;
+}`;
+const presentFrag = /* glsl */`
+uniform sampler2D tPicture;
+varying vec2 vUv;
+${marked}
+void main() { gl_FragColor = vec4(marks(toSrgb(texture2D(tPicture, vUv).rgb), vUv), 1.0); }`;
+// A screen alone, over the picture that is there already: it comes out as if everything had been drawn anew.
+const screenVert = /* glsl */`
+varying vec2 vMap;
+void main() { vMap = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const screenFrag = /* glsl */`
+uniform sampler2D tFilm, tDepth, tAo;
+uniform vec4 field;
+uniform vec2 size, nearFar;
+uniform float power, exposure, toe, useAo;
+varying vec2 vMap;
+${neutral}
+${marked}
+float away(float d) { return nearFar.x * nearFar.y / (nearFar.y - d * (nearFar.y - nearFar.x)); }
+void main() {
+    vec2 at = gl_FragCoord.xy / size, q = (vMap - field.xy) / field.zw, w = max(fwidth(q), vec2(1e-6)), e = min(q, 1.0 - q) / w;
+    // what stands before it hides it, with a soft edge; and it has one itself
+    float mine = away(gl_FragCoord.z), slack = 0.02 + 0.004 * mine + 2.0 * fwidth(mine), seen = 0.0;
+    for (int i = 0; i < 5; i++) {
+        vec2 o = i == 0 ? vec2(0.0) : i == 1 ? vec2(0.5, 0.2) : i == 2 ? vec2(-0.5, -0.2) : i == 3 ? vec2(-0.2, 0.5) : vec2(0.2, -0.5);
+        seen += step(mine, away(texture2D(tDepth, at + o / size).r) + slack);
+    }
+    float a = seen / 5.0 * clamp(e.x + 0.5, 0.0, 1.0) * clamp(e.y + 0.5, 0.0, 1.0);
+    if (a <= 0.0) discard;
+    vec3 c = texture2D(tFilm, vMap).rgb * power;
+    if (useAo > 0.0) {
+        float k = texture2D(tAo, at).r;
+        c *= mix(mix(vec3(k), vec3(k) / (1.0 - 0.45 * clamp(c, 0.0, 1.0) * (1.0 - k)), 0.8), vec3(1.0), 0.45 * smoothstep(0.55, 1.1, dot(c, vec3(0.2126, 0.7152, 0.0722))));
+    }
+    gl_FragColor = vec4(marks(toSrgb(clamp(neutral(c * exposure), 0.0, 1.0)), at), a);
 }`;
 const glowFrag = /* glsl */`
 uniform sampler2D tColor;
@@ -160,7 +211,12 @@ export interface PictureOptions {
     weight: number;
     /** changes the noise from frame to frame */
     turn: number;
+    /** the flow view: these things, and what is on `layer`, are drawn over a house that pales towards `paper` (0…1, sRGB) */
+    flow?: {things: readonly Mesh[]; layer: number; paper: Color; pale: number} | null;
 }
+
+/** A screen whose picture has changed since the whole was drawn: its sheet, what it shows, and how bright white is. */
+export interface Lit { mesh: Mesh; film: Texture; power: number }
 
 export class Picture {
     readonly renderer: WebGLRenderer;
@@ -171,6 +227,8 @@ export class Picture {
     #mask: WebGLRenderTarget;
     #glow: WebGLRenderTarget;
     #glow2: WebGLRenderTarget;
+    /** there only while a flow view is on */
+    #flow: WebGLRenderTarget | null = null;
     #hasMask = false;
     #aoPass = pass(aoFrag, {
         tDepth: {value: null}, projInv: {value: new Matrix4()}, size: {value: new Vector2()}, scale: {value: 1}, radius: {value: 0.7}, turn: {value: 0}, strength: {value: 1}, most: {value: 1},
@@ -179,12 +237,15 @@ export class Picture {
     #glowPass = pass(glowFrag, {tColor: {value: null}, dir: {value: new Vector2()}, cut: {value: 0}});
     #resolvePass = pass(resolveFrag, {
         tColor: {value: null}, tAo: {value: null}, tGlow: {value: null}, exposure: {value: 1}, weight: {value: 1}, toe: {value: 1}, useAo: {value: 0}, useGlow: {value: 0},
+        tFlow: {value: null}, pale: {value: 0}, paper: {value: new Color()},
     });
     #presentPass = pass(presentFrag, {
-        tPicture: {value: null}, tMask: {value: null}, px: {value: new Vector2()}, selected: {value: new Color()}, hovered: {value: new Color()}, useMask: {value: 0},
+        tPicture: {value: null}, tMask: {value: null}, px: {value: new Vector2()}, selected: {value: new Color()}, hovered: {value: new Color()}, flowing: {value: new Color()}, useMask: {value: 0},
     });
     #red = new MeshBasicMaterial({color: 0xff0000, depthTest: false, depthWrite: false, side: DoubleSide, blending: AdditiveBlending, transparent: true, fog: false});
     #green = this.#seen(0x00ff00);
+    /** what flows is told in the fourth channel, which the others leave alone: three.js adds up only their colours */
+    #edgeOfFlow = this.#fourth();
     /** only the edge */
     #edge = this.#seen(0x00ffff);
     #depth: {tDepth: {value: DepthTexture | null}; nearFar: {value: Vector2}} = {tDepth: {value: null}, nearFar: {value: new Vector2()}};
@@ -215,7 +276,12 @@ export class Picture {
     resize(w: number, h: number): void {
         for (const t of [this.#scene, this.#ao, this.#ao2, this.#sum, this.#mask]) t.setSize(w, h);
         for (const t of [this.#glow, this.#glow2]) t.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+        this.#flow?.setSize(w, h);
         this.#hasMask = false;
+    }
+    /** how far away everything is in the picture that was drawn last: for what is drawn over it */
+    get depth(): DepthTexture | null {
+        return this.#scene.depthTexture;
     }
     get size(): {width: number; height: number} {
         return {width: this.#scene.width, height: this.#scene.height};
@@ -257,7 +323,15 @@ export class Picture {
                 this.#glowPass.render(r);
             }
         }
+        if (o.flow) this.#standOut(scene, camera, o.flow);
+        else if (this.#flow) {
+            this.#flow.dispose();
+            this.#flow = null;
+        }
         const u = uniformsOf(this.#resolvePass);
+        u.tFlow!.value = this.#flow?.texture ?? null;
+        u.pale!.value = o.flow?.pale ?? 0;
+        if (o.flow) (u.paper!.value as Color).copy(o.flow.paper);
         u.tColor!.value = this.#scene.texture;
         u.tAo!.value = this.#ao.texture;
         u.tGlow!.value = this.#glow2.texture;
@@ -271,6 +345,25 @@ export class Picture {
         r.autoClear = false;
         this.#resolvePass.render(r);
         r.autoClear = clear;
+        r.setRenderTarget(null);
+    }
+
+    /** What stands out in a flow view, by itself: nothing of the house hides it. The picture is mixed from both. */
+    #standOut(scene: Scene, camera: PerspectiveCamera, {things, layer}: NonNullable<PictureOptions['flow']>): void {
+        const r = this.renderer, background = scene.background, layers = camera.layers.mask;
+        this.#flow ??= new WebGLRenderTarget(this.#scene.width, this.#scene.height, {type: HalfFloatType, samples: this.#scene.samples, minFilter: LinearFilter, magFilter: LinearFilter});
+        for (const m of things) m.layers.enable(layer);
+        // a light that the camera does not see lights nothing
+        for (const o of scene.children) if (o.name !== 'house') o.traverse(x => { if ((x as Light).isLight) x.layers.enable(layer); });
+        scene.background = null;
+        camera.layers.set(layer);
+        r.setRenderTarget(this.#flow);
+        r.setClearColor(0x000000, 0);
+        r.clear();
+        r.render(scene, camera);
+        for (const m of things) m.layers.disable(layer);
+        scene.background = background;
+        camera.layers.mask = layers;
         r.setRenderTarget(null);
     }
 
@@ -290,9 +383,15 @@ export class Picture {
         m.customProgramCacheKey = () => 'seen';
         return m;
     }
-    /** The silhouettes for the outlines. What is selected is drawn through walls, so that it is never lost. `edge`: hovered things without a tint. */
-    mark(scene: Scene, camera: PerspectiveCamera, selected: readonly Mesh[], hovered: readonly Mesh[], edge = false): void {
-        this.#hasMask = selected.length + hovered.length > 0;
+    #fourth(): MeshBasicMaterial {
+        return new MeshBasicMaterial({
+            color: 0, depthTest: false, depthWrite: false, side: DoubleSide, transparent: true, fog: false,
+            blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
+        });
+    }
+    /** The silhouettes for the outlines. What is selected is drawn through walls, so that it is never lost. `edge`: hovered things without a tint. `flowing`: what stands out in a flow view. */
+    mark(scene: Scene, camera: PerspectiveCamera, selected: readonly Mesh[], hovered: readonly Mesh[], edge = false, flowing: readonly Mesh[] = []): void {
+        this.#hasMask = selected.length + hovered.length + flowing.length > 0;
         if (!this.#hasMask) return;
         this.#depth.tDepth.value = this.#scene.depthTexture;
         this.#depth.nearFar.value.set(camera.near, camera.far);
@@ -303,25 +402,89 @@ export class Picture {
         r.clear();
         r.autoClear = false;
         // both at once: a multisampled target does not keep its samples for a second round
-        const all = [...selected.map(m => [m, this.#red] as const), ...hovered.map(m => [m, edge ? this.#edge : this.#green] as const)];
-        const own = all.map(([m]) => m.material);
-        for (const [m, material] of all) {
-            m.layers.enable(30);
-            m.material = material;
-        }
+        const own = new Map<Mesh, Mesh['material']>(), made: Material[] = [];
+        const wear = (all: readonly Mesh[], material: MeshBasicMaterial): void => {
+            for (const m of all) {
+                if (!own.has(m)) own.set(m, m.material);
+                m.layers.enable(30);
+                // what is drawn wider than it is has a silhouette of its own
+                const mask = (m.userData.mask as ((c: Color) => Material) | undefined)?.(material.color);
+                if (mask) made.push(mask);
+                m.material = mask ?? material;
+            }
+        };
+        // what is selected or pointed at has that outline and not this one
+        wear(flowing, this.#edgeOfFlow);
+        wear(hovered, edge ? this.#edge : this.#green);
+        wear(selected, this.#red);
         camera.layers.set(30);
         r.render(scene, camera);
-        all.forEach(([m], i) => {
+        for (const [m, material] of own) {
             m.layers.disable(30);
-            m.material = own[i]!;
-        });
+            m.material = material;
+        }
+        for (const m of made) m.dispose();
         scene.background = background;
         camera.layers.mask = layers;
         r.autoClear = clear;
         r.setRenderTarget(null);
     }
 
-    show(selected: Color, hovered: Color, target: WebGLRenderTarget | null = null, outlines = true): void {
+    /** The screens that go on moving, over the picture at rest. Nothing else is drawn for them: no shadow, no reflection, none of the house. */
+    #screens = new Map<Texture, ShaderMaterial>();
+    #stage = new Scene();
+    #noScreens(): void {
+        for (const m of this.#screens.values()) m.dispose();
+        this.#screens.clear();
+    }
+    #over(lit: readonly Lit[], camera: PerspectiveCamera, o: PictureOptions): void {
+        const r = this.renderer, clear = r.autoClear, ratio = r.getPixelRatio(), canvas = r.domElement, mask = uniformsOf(this.#presentPass);
+        for (const [t, m] of this.#screens) if (!lit.some(l => l.film === t)) {
+            m.dispose();
+            this.#screens.delete(t);
+        }
+        for (const {mesh, film, power} of lit) {
+            let m = this.#screens.get(film);
+            if (!m) this.#screens.set(film, m = new ShaderMaterial({
+                vertexShader: screenVert, fragmentShader: screenFrag, depthTest: false, depthWrite: false, transparent: true, toneMapped: false, side: DoubleSide,
+                uniforms: {
+                    tFilm: {value: film}, tDepth: {value: null}, tAo: {value: null}, tMask: mask.tMask!, selected: mask.selected!, hovered: mask.hovered!, flowing: mask.flowing!, useMask: mask.useMask!, px: {value: new Vector2()},
+                    field: {value: new Vector4()}, size: {value: new Vector2()}, nearFar: {value: new Vector2()}, power: {value: 1}, exposure: {value: 1}, toe: {value: 1}, useAo: {value: 0},
+                },
+            }));
+            const u = m.uniforms as Uniforms;
+            u.tDepth!.value = this.#scene.depthTexture;
+            u.tAo!.value = this.#ao.texture;
+            u.useAo!.value = o.corners === 'none' ? 0 : 1;
+            (u.size!.value as Vector2).set(canvas.width, canvas.height);
+            (u.px!.value as Vector2).set((1.6 * ratio) / this.#sum.width, (1.6 * ratio) / this.#sum.height);
+            (u.nearFar!.value as Vector2).set(camera.near, camera.far);
+            Object.assign(u.power!, {value: power});
+            Object.assign(u.exposure!, {value: o.exposure});
+            Object.assign(u.toe!, {value: o.toe});
+            const one = new Mesh(mesh.geometry, m), uv = mesh.geometry.attributes.uv!, us = [0, 1, 2, 3].map(i => uv.getX(i)), vs = [0, 1, 2, 3].map(i => uv.getY(i));
+            // the same film may be cut otherwise on another screen
+            const field = new Vector4(Math.min(...us), Math.min(...vs), Math.max(...us) - Math.min(...us), Math.max(...vs) - Math.min(...vs));
+            one.onBeforeRender = () => {
+                (u.field!.value as Vector4).copy(field);
+                m!.uniformsNeedUpdate = true;
+            };
+            one.matrixAutoUpdate = false;
+            one.matrix.copy(mesh.matrixWorld);
+            one.frustumCulled = false;
+            this.#stage.add(one);
+        }
+        r.autoClear = false;
+        r.render(this.#stage, camera);
+        r.autoClear = clear;
+        this.#stage.clear();
+    }
+
+    /** What stands out in a flow view has an outline in this colour. */
+    set flowing(c: Color) {
+        (uniformsOf(this.#presentPass).flowing!.value as Color).copy(c);
+    }
+    show(selected: Color, hovered: Color, target: WebGLRenderTarget | null = null, outlines = true, moving?: {lit: readonly Lit[]; camera: PerspectiveCamera; o: PictureOptions}): void {
         const u = uniformsOf(this.#presentPass), ratio = this.renderer.getPixelRatio();
         u.tPicture!.value = this.#sum.texture;
         u.tMask!.value = this.#mask.texture;
@@ -332,17 +495,21 @@ export class Picture {
         this.renderer.setRenderTarget(target);
         this.#presentPass.render(this.renderer);
         this.renderer.setRenderTarget(null);
+        if (moving?.lit.length) this.#over(moving.lit, moving.camera, moving.o);
+        else this.#noScreens();
     }
 
     dispose(): void {
         this.#scene.depthTexture?.dispose();
-        for (const t of [this.#scene, this.#ao, this.#ao2, this.#sum, this.#mask, this.#glow, this.#glow2]) t.dispose();
+        for (const t of [this.#scene, this.#ao, this.#ao2, this.#sum, this.#mask, this.#glow, this.#glow2, this.#flow]) t?.dispose();
         for (const p of [this.#aoPass, this.#blurPass, this.#glowPass, this.#resolvePass, this.#presentPass]) {
             (p.material as ShaderMaterial).dispose();
             p.dispose();
         }
+        this.#noScreens();
         this.#red.dispose();
         this.#green.dispose();
         this.#edge.dispose();
+        this.#edgeOfFlow.dispose();
     }
 }

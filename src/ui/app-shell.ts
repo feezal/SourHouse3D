@@ -6,7 +6,7 @@ import {Awake, onKeyboard} from './phone.ts';
 import {keeper} from '../assistant/keep.ts';
 import {Sharing} from '../assistant/share.ts';
 import {t} from '../i18n/index.ts';
-import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, insistInspector, inspectorShown, setPrefs, setSidePanel} from './base.ts';
+import {NARROW, PHONE, ShElement, TIGHT, controls, getPrefs, handheld, insistInspector, inspectorShown, setPrefs, setSidePanel} from './base.ts';
 import {closeMenu, openMenu, type MenuPlace} from './context-menu.ts';
 import {deepActive, installKeyboard} from './keyboard.ts';
 import {installMouse3d} from './mouse3d.ts';
@@ -25,6 +25,7 @@ import {showBuilt} from './show-built.ts';
 import './top-bar.ts';
 import './tool-rail.ts';
 import './level-bar.ts';
+import './tech-view.ts';
 import './kind-strip.ts';
 import './status-bar.ts';
 import './toasts.ts';
@@ -84,6 +85,8 @@ export class AppShell extends ShElement {
             sh-inspector { position: absolute; left: 0; right: 0; bottom: 0; z-index: 14; width: auto; height: 46%; border-left: 0; border-top: 1px solid var(--sh-border);
                 border-radius: var(--sh-radius-lg) var(--sh-radius-lg) 0 0; box-shadow: var(--sh-shadow-3); }
         }
+        /* the places of the panels are counted from behind the tool rail (docking.ts): without it everything moves over */
+        @media (min-width: 721px) { :host([calm]) .main { margin-left: calc(-1 * var(--sh-rail)); } }
         sh-catalog-panel, sh-materials-panel, sh-inspector { flex: none; }
         .divider { flex: none; width: 1px; background: var(--sh-border-strong); position: relative; z-index: 3; cursor: col-resize; touch-action: none; }
         .divider::after { content: ''; position: absolute; inset: 0 -5px; }
@@ -181,6 +184,8 @@ export class AppShell extends ShElement {
         if (main) this.#dock.watch(main);
     }
     protected override changed(e: string): void {
+        // on a phone where one only looks nothing lies over the house that is for changing it
+        if (e === 'settings' && this.panel && this.#calm) this.panel = null;
         if (e === 'store:doc') {
             if (this.assistant && PHONE?.matches && !this.#unseen) {
                 this.#unseen = true;
@@ -236,7 +241,7 @@ export class AppShell extends ShElement {
 
     #isEmpty(): boolean {
         const d = this.editor.store.doc;
-        return [d.walls, d.items, d.roofs, d.zones, d.stairs, d.barriers, d.underlays].every(x => Object.keys(x).length === 0);
+        return [d.walls, d.items, d.roofs, d.zones, d.stairs, d.barriers, d.lines, d.underlays].every(x => Object.keys(x).length === 0);
     }
     #closeOverlay(): boolean {
         if (this.overlay) {
@@ -288,7 +293,12 @@ export class AppShell extends ShElement {
     #category = '';
     /** on a phone: only a strip of the catalogue is shown, while a piece is put down */
     #folded = false;
+    /** a phone on which everything is locked */
+    get #calm(): boolean {
+        return this.editor.lock === 'all' && handheld();
+    }
     #setPanel(p: Panel): void {
+        if (p && this.#calm) return this.editor.refuse(() => this.#setPanel(p));
         this.#folded = false;
         if (p !== 'catalog') this.#category = '';
         const was = this.panel;
@@ -362,14 +372,15 @@ export class AppShell extends ShElement {
         // on a phone they lie over the plan, and the style sheet says where
         const pane = (id: PanelId) => (phone ? {cls: '', style: nothing} : dock.pane(id)), side = pane('side'), talk = pane('chat'), props = pane('inspector');
         this.toggleAttribute('chat', chat);
+        this.toggleAttribute('calm', this.#calm);
         this.toggleAttribute('typing', phone && this.keyboard !== null);
         this.style.height = phone && this.keyboard !== null ? `${this.keyboard.height}px` : '';
         this.style.translate = phone && this.keyboard?.top ? `0 ${this.keyboard.top}px` : '';
         return html`
             <sh-top-bar .editor=${editor}></sh-top-bar>
-            <div class="lines"><sh-sign-in .editor=${editor}></sh-sign-in><sh-namesakes .editor=${editor}></sh-namesakes><sh-stair-hint .editor=${editor}></sh-stair-hint></div>
+            <div class="lines"><sh-sign-in .editor=${editor}></sh-sign-in><sh-namesakes .editor=${editor}></sh-namesakes><sh-stair-hint .editor=${editor}></sh-stair-hint><sh-flow-line .editor=${editor}></sh-flow-line></div>
             <div class="main ${dock.carrying ? 'carrying' : ''}" @sh-panel=${(e: CustomEvent<Panel>) => this.#setPanel(e.detail)} @sh-category=${(e: CustomEvent<string>) => { this.#category = e.detail; this.requestUpdate(); }}>
-                <sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>
+                ${this.#calm ? nothing : html`<sh-tool-rail .editor=${editor} .panel=${this.panel}></sh-tool-rail>`}
                 ${panel ? dock.knob('side') : nothing}
                 ${panel === 'catalog' ? html`<sh-catalog-panel id="panel-side" class=${side.cls} style=${side.style} @pointerdown=${(e: PointerEvent) => dock.take(e, 'side', true)} .editor=${editor} .start=${this.#category}
                     ?folded=${phone && this.#folded} @sh-unfold=${() => { this.#folded = false; this.requestUpdate(); }}></sh-catalog-panel>` : nothing}

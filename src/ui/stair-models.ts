@@ -70,7 +70,7 @@ export function stairsAnswered(id: Id): void {
 }
 
 export class StairHint extends ShElement {
-    protected override watch = ['store:doc', 'model', 'lang'] as const;
+    protected override watch = ['store:doc', 'model', 'lang', 'settings'] as const;
     static override styles = [controls, css`
         :host { display: block; min-width: 0; }
         div { display: flex; align-items: center; justify-content: center; gap: var(--sh-space-2); padding: var(--sh-space-1) var(--sh-space-2) var(--sh-space-1) var(--sh-space-3); background: var(--sh-primary-soft);
@@ -80,18 +80,22 @@ export class StairHint extends ShElement {
     `];
     #items: HomeDoc['items'] | null = null;
     #version = -1;
+    #shut = false;
     #away: Id | null = null;
     #all: ModelStair[] = [];
     protected override changed(e: string): void {
         // the document changes with every pointer move of a drag, and hardly ever its stairs
         const {items} = this.editor.store.doc, version = catalogVersion();
-        if (e !== 'lang' && this.#items === items && this.#version === version) return;
+        if (e !== 'lang' && this.#shut === (this.editor.lock === 'all') && this.#items === items && this.#version === version) return;
         this.requestUpdate();
     }
     override render() {
         const {doc} = this.editor.store;
         this.#items = doc.items;
         this.#version = catalogVersion();
+        // it offers to change the house: that can wait until somebody may
+        this.#shut = this.editor.lock === 'all';
+        if (this.#shut) return nothing;
         if (this.#away === doc.id || asked().includes(doc.id)) return nothing;
         this.#all = modelStairs(doc);
         const n = this.#all.length, like = usualLook(doc);

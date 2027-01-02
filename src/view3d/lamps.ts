@@ -23,6 +23,8 @@ export class Lamps {
     #placed = '';
     /** windows of rooms that have a lamp on but none of the real lights: they shine by themselves */
     windows = new Map<Id, string>();
+    /** the same for glass blocks */
+    blocks: ReadonlyMap<Id, string> = new Map();
 
     #lights: () => LightSource[];
 
@@ -39,10 +41,10 @@ export class Lamps {
         const item = this.#editor.store.doc.items[l.ref.id];
         return !!item && item.light === undefined && this.#dark > 0.45 && !itemType(item.type)?.device;
     }
-    /** How a shade (or a screen) shines; null = off. */
-    glow(ref: EntityRef): {color: string; power: number} | null {
+    /** How a shade (or a screen) shines; null = off. `thick`: glass one hardly sees through; it takes the light of every lit room, a clear pane shows the room itself. */
+    glow(ref: EntityRef, thick = false): {color: string; power: number} | null {
         if (ref.kind !== 'item') {
-            const color = this.windows.get(ref.id);
+            const color = (thick ? this.blocks : this.windows).get(ref.id);
             return color ? {color, power: 0.75 * this.#dark} : null;
         }
         const own = this.#lights().find(l => l.ref.id === ref.id);
@@ -66,11 +68,12 @@ export class Lamps {
         const level = s.levels === 'all' && s.camera === 'orbit' ? null : store.levelId;
         const on = this.#dark > 0.05 && n ? this.#lights().filter(l => shown(l.levelId) && this.isOn(l)) : [];
         // several bulbs of one lamp, or spots side by side, count as one
+        const isScreen = (l: LightSource): boolean => itemType(store.doc.items[l.ref.id]?.type ?? '')?.display === true;
         const joined: {l: LightSource; at: [number, number, number]; power: number; n: number; of: LightSource[]}[] = [];
         const tall = new Set([...new Set(on.map(l => l.ref.id))].filter(id => isTall(on.filter(l => l.ref.id === id))));
         for (const l of on) {
             // a light in the middle between a tall lamp and its neighbour would shine on both from outside
-            const near = joined.find(j => j.l.levelId === l.levelId && (j.l.ref.id === l.ref.id || !(tall.has(j.l.ref.id) || tall.has(l.ref.id))) && Math.hypot(...j.at.map((v, i) => v / j.n - l.position[i]!)) < 1.3);
+            const near = isScreen(l) ? undefined : joined.find(j => j.l.levelId === l.levelId && !isScreen(j.l) && (j.l.ref.id === l.ref.id || !(tall.has(j.l.ref.id) || tall.has(l.ref.id))) && Math.hypot(...j.at.map((v, i) => v / j.n - l.position[i]!)) < 1.3);
             if (near) {
                 near.at = near.at.map((v, i) => v + l.position[i]!) as [number, number, number];
                 near.power += l.power;
@@ -79,9 +82,9 @@ export class Lamps {
             } else joined.push({l, at: [...l.position], power: l.power, n: 1, of: [l]});
         }
         const all = joined
-            .map(j => ({color: j.l.color, of: j.of, tall: tall.has(j.l.ref.id), power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.ref), j.at[2] / j.n] as const, level: j.l.levelId,
+            .map(j => ({color: j.l.color, of: j.of, tall: tall.has(j.l.ref.id), screen: isScreen(j.l), power: Math.min(j.power, 2.5), at: [j.at[0] / j.n, j.at[1] / j.n + lift(j.l.ref), j.at[2] / j.n] as const, level: j.l.levelId,
                 room: roomAt(store.doc, {x: j.at[0] / j.n, y: j.at[1] / j.n, z: j.at[2] / j.n}, j.l.levelId)}))
-            .map(j => ({...j, far: Math.hypot(j.at[0] - focus.x, j.at[1] - focus.y, j.at[2] - focus.z) + (!level || j.level === level ? 0 : 4)}))
+            .map(j => ({...j, far: Math.hypot(j.at[0] - focus.x, j.at[1] - focus.y, j.at[2] - focus.z) + (!level || j.level === level ? 0 : 4) + (j.screen ? 6 : 0)}))
             .toSorted((a, b) => a.far - b.far);
         // rather one lamp in each room than all of them in one
         let spent = 0;
@@ -99,14 +102,17 @@ export class Lamps {
             spent += j.of.length - 1;
             return j.of.map((l): typeof j => ({...j, power: j.power / j.of.length, at: [l.position[0], l.position[1] + lift(l.ref), l.position[2]]}));
         });
-        const dim = new Map(all.filter(j => j.room && !perRoom.has(j.room)).map(j => [j.room!, j.color]));
-        const placed = `${[...dim].flat().toSorted().join()}|${this.#dark > 0.45}`;
+        const dim = new Map(all.filter(j => j.room && !j.screen && !perRoom.has(j.room)).map(j => [j.room!, j.color]));
+        const rooms = Object.values(store.doc.openings).some(o => o.type === 'window-blocks') ? new Map(all.filter(j => j.room && !j.screen).map(j => [j.room!, j.color])) : new Map<Id, string>();
+        const placed = `${[...dim].flat().toSorted().join()}|${[...rooms].flat().toSorted().join()}|${this.#dark > 0.45}`;
         if (placed !== this.#placed || changed) {
             this.#placed = placed;
-            this.windows = new Map(dim.size && this.#dark > 0.45 ? panes().flatMap(p => {
-                const room = [0.45, -0.45].map(d => roomAt(store.doc, p.centre.clone().setY(p.centre.y - p.lift).addScaledVector(p.normal, d), p.levelId)).find(r => r && dim.has(r));
-                return room ? [[p.id, dim.get(room)!] as const] : [];
+            const lit = (of: ReadonlyMap<Id, string>) => new Map(of.size && this.#dark > 0.45 ? panes().flatMap(p => {
+                const room = [0.45, -0.45].map(d => roomAt(store.doc, p.centre.clone().setY(p.centre.y - p.lift).addScaledVector(p.normal, d), p.levelId)).find(r => r && of.has(r));
+                return room ? [[p.id, of.get(room)!] as const] : [];
             }) : []);
+            this.windows = lit(dim);
+            this.blocks = lit(rooms);
         }
         const key = `${n}|${this.#dark.toFixed(2)}|${list.map(j => [...j.at, j.color, j.power, j.tall].join()).toSorted().join(';')}`;
         if (key === this.#shown && !changed) return false;

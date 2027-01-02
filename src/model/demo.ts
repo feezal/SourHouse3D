@@ -5,6 +5,7 @@
 // is up, the garden lies to the south.
 import {current, produce} from 'immer';
 import {itemType, resolveParams} from '../catalog/index.ts';
+import {lineSpec, portsOf, sunkBy} from '../catalog/tech.ts';
 import {onRoof} from '../geom/on-roof.ts';
 import {openingDefaults, openingSpecs} from '../geom/openings.ts';
 import {reconcileRooms} from '../geom/rooms.ts';
@@ -13,8 +14,8 @@ import {stairHoleOf} from '../geom/stairs.ts';
 import {cross, dist, dot, norm, pointInPolygon, pt, r4, sub} from '../geom/vec.ts';
 import {language} from '../i18n/index.ts';
 import {addHouseBlock, addLevel, addWallChain, splitWall} from './commands/index.ts';
-import {emptyHome, newId} from './doc.ts';
-import type {Barrier, Finish, HomeDoc, Id, Item, Opening, OpeningType, Pt, Roof, RoofWindow, Room, Shutter, Stair, Wall, Zone} from './types.ts';
+import {emptyHome, idFor, newId} from './doc.ts';
+import type {Barrier, Finish, HomeDoc, Id, Item, Line, LineEnd, LinePoint, Opening, OpeningType, Pt, Roof, RoofWindow, Room, Shutter, Stair, Wall, Zone} from './types.ts';
 
 // ---- finishes ---------------------------------------------------------------------------------------------------------
 
@@ -39,6 +40,11 @@ const OUT: Pt[] = [pt(0, 0), pt(10, 0), pt(10, 9), pt(9.4, 9), pt(9.4, 10), pt(5
 type Side = 'N' | 'S' | 'W' | 'E';
 type ItemMore = Partial<Omit<Item, 'id' | 'levelId' | 'type' | 'x' | 'y' | 'rotation'>>;
 type OpeningMore = Partial<Omit<Opening, 'id' | 'wallId' | 'kind' | 'type' | 'pos'>>;
+
+type Sort = Pick<Line, 'medium' | 'kind'> & Partial<Pick<Line, 'name' | 'role' | 'diameter' | 'spacing'>>;
+type Place = readonly [x: number, y: number, z: number];
+type End = Place | {item: Item; port?: string};
+const at = (item: Item, port?: string): End => ({item, ...(port ? {port} : {})});
 
 class Hand {
     readonly d: HomeDoc;
@@ -104,6 +110,23 @@ class Hand {
         if (!r) throw new Error(`demo: no room for ${name}`);
         Object.assign(r, {name, ceiling: paint('#fbfaf7')}, patch);
     }
+    /** A pipe, a hose or a cable from one end to the other, in heights above this storey's floor. An end is a place, a thing or one of its ports. */
+    line(sort: Sort, from: End, to: End, via: readonly Place[] = []): void {
+        const points: LinePoint[] = [];
+        for (const e of [from, ...via, to]) {
+            const p = this.place(e), last = points.at(-1);
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) > 1e-3) points.push(p);
+        }
+        const id = idFor('line'), hung = (e: End): LineEnd | null => ('item' in e ? {item: e.item.id, ...(e.port ? {port: e.port} : {})} : null), a = hung(from), b = hung(to);
+        this.d.lines[id] = {id, levelId: this.level, diameter: lineSpec(sort).diameters[0]!, ...sort, points, ...(a ? {from: a} : {}), ...(b ? {to: b} : {})};
+    }
+    place(e: End): LinePoint {
+        if (!('item' in e)) return {x: r4(e[0]), y: r4(e[1]), z: r4(e[2])};
+        const {item, port} = e, up = this.d.levels.find(l => l.id === item.levelId)!.elevation - this.d.levels.find(l => l.id === this.level)!.elevation;
+        const p = port ? portsOf(item, up).find(q => q.id === port)?.at : [item.x, up + item.elevation + item.h / 2, item.y] as const;
+        if (!p) throw new Error(`demo: no ${port} at ${item.type}`);
+        return {x: r4(p[0]), y: r4(p[2]), z: r4(p[1])};
+    }
     zone(kind: Zone['kind'], polygon: [number, number][], finish: Finish, height: number, more: Partial<Zone> = {}): void {
         const id = newId('zone');
         this.d.zones[id] = {id, levelId: this.level, kind, polygon: polygon.map(([x, y]) => pt(x, y)), finish, height, ...more};
@@ -147,6 +170,7 @@ export function demoHome(): HomeDoc {
         details(g, a);
         garden(g);
         solar(d);
+        services(g);
     });
 }
 
@@ -365,7 +389,6 @@ function hallAndUtility(g: Hand): void {
     g.against('N', 1.78, 8.6, 'battery');
     g.against('N', 1.78, 7.95, 'laundry-tower');
     g.against('N', 1.78, 7.32, 'utility-sink');
-    g.against('S', 4, 8.5, 'storage-rack', {w: 1});
     g.against('S', 4, 9.25, 'laundry-basket');
     g.put('lamp-panel', 8.3, 3, 0, off);
     // garage
@@ -568,4 +591,85 @@ function garden(g: Hand): void {
     g.against('N', 9, 0.45, 'lamp-outdoor-wall', {light: {on: true}});
     g.against('N', 9, 4.7, 'lamp-outdoor-wall', {light: {on: true}});
     g.put('weather-station', -3.4, 13.6, 0, {elevation: ground});
+}
+
+// ---- what runs in pipes and cables -------------------------------------------------------------------------------------
+
+/**
+ * The electricity arrives in the garage, the water in the utility room, the network in the study, and behind the house the lawn and the bed
+ * are watered from the tap. The lines are out of sight until somebody asks for them; the tap is shut, so that opening it is the first thing one does.
+ */
+function services(g: Hand): void {
+    const {d} = g, soil = d.site.groundElevation, the = (type: string): Item => Object.values(d.items).find(i => i.type === type)!;
+    const x = (e: End): number => g.place(e).x, y = (e: End): number => g.place(e).y;
+
+    // electricity: everything comes together in the meter cabinet on the garage's garden wall
+    const power = {medium: 'power', kind: 'cable'} as const, W = 10.01, S = 5.45;
+    const head = g.against('S', 5.46, 10.16, 'service-head', {elevation: 0.15}), cabinet = g.against('S', 5.46, 10.69, 'meter-cabinet');
+    const inverter = the('inverter'), battery = the('battery'), wallbox = the('wallbox'), outside = the('heat-pump'), inside = the('heat-pump-indoor'), panels = the('solar-panels');
+    const out = (n: number): End => at(cabinet, `out${n}`), bottom = (port: string): Place => [x(at(inverter, port)), y(at(inverter, port)), 1.1];
+    /** out of the top of the cabinet, to the wall and up to this height */
+    const up = (n: number, z: number): Place[] => [[x(out(n)), y(out(n)), 1.86], [x(out(n)), S, 1.86], [x(out(n)), S, z]];
+    g.line({...power, diameter: 0.016}, at(head, 'out'), at(cabinet, 'in'), [[x(at(head, 'out')), S, 0.6], [x(at(cabinet, 'in')), S, 0.6]]);
+    const house = at(inverter, 'house');
+    g.line({...power, diameter: 0.012}, house, out(12), [bottom('house'), [W, y(house), 1.1], [W, S, 1.1], [W, S, 2], ...up(12, 2).toReversed()]);
+    const store = at(inverter, 'battery'), feed = at(battery, 'feed');
+    g.line({...power, diameter: 0.012}, feed, store, [[x(feed), 1.79, 1.3], [x(feed), 1.79, 2.2], [9.625, 1.79, 2.2], [9.625, 3.7, 2.2], [W, 3.7, 2.2], [W, 3.8, 2.2], [W, 3.8, 1.05], [W, y(store), 1.05], bottom('battery')]);
+    const car = at(wallbox, 'feed');
+    g.line({...power, diameter: 0.012}, out(11), car, [...up(11, 2.2), [W, S, 2.2], [W, y(car), 2.2], [W, y(car), 1.54]]);
+    const air = at(outside, 'feed');
+    g.line(power, out(1), air, [...up(1, 2.25), [x(air), S, 2.25], [x(air), y(air), 2.25]]);
+    const controller = g.against('W', 10, 3.72 - 0.16, 'irrigation-controller');
+    g.line({...power, diameter: 0.009}, out(10), at(controller, 'in'), [...up(10, 2.3), [W, S, 2.3], [W, y(at(controller, 'in')), 2.3], [W, y(at(controller, 'in')), 1.25], [x(at(controller, 'in')), y(at(controller, 'in')), 1.25]]);
+    // from the roof through the wall between the bedrooms and the gallery and in the ceiling to the garage
+    const sun = at(panels, 'out'), pv = at(inverter, 'pv');
+    const under = d.levels[1]!.elevation - 0.1, wall = 5.1575;
+    g.line(power, sun, pv, [[x(sun), wall, r4(g.place(sun).z - 0.6)], [x(sun), wall, under], [9.82, wall, under], [9.82, wall, 2.35], [W, wall, 2.35], [W, 4.55, 2.35], [W, 4.55, 1.1], [W, y(pv), 1.1], bottom('pv')]);
+
+    // heating: the outdoor unit and the tank in the utility room
+    const heat = {medium: 'heat', kind: 'pipe', diameter: 0.022} as const;
+    for (const [role, port, by] of [['flow', 'flow', 0], ['return', 'return', 0.06]] as const) {
+        const a = at(outside, port), b = at(inside, `source-${port}`), h = 2.38 + by;
+        const way: Place[] = [[x(a), 5.72, g.place(a).z], [x(a), 5.72, h], [x(a), 5.4 - by, h], [10.06 + by, 5.4 - by, h], [10.06 + by, y(b), h], [x(b), y(b), h]];
+        if (role === 'flow') g.line({...heat, role}, a, b, way);
+        else g.line({...heat, role}, b, a, way.toReversed());
+    }
+
+    // water: in at the garden side of the utility room, and under the floor to the kitchen and the tap outside
+    const water = {medium: 'water', kind: 'pipe'} as const, wide = {...water, diameter: 0.022} as const, H = 0.935;
+    const entry = g.against('S', 4, 9.45, 'water-entry', {elevation: 0.875}), meter = g.against('S', 4, 9.15, 'water-meter'), filter = g.against('S', 4, 8.8, 'water-filter'), main = g.against('S', 4, 8.45, 'valve');
+    g.line(wide, at(entry, 'out'), at(meter, 'in'));
+    g.line(wide, at(meter, 'out'), at(filter, 'in'));
+    g.line(wide, at(filter, 'out'), at(main, 'in'));
+    const tap = g.against('W', 10, 8.6, 'outdoor-tap'), T = 8.2, along = y(at(main, 'out'));
+    g.line(wide, at(main, 'out'), at(tap, 'in'), [[T, along, H], [T, along, -0.06], [T, 4.6, -0.06], [9.66, 4.6, -0.06], [9.66, 8.6, -0.06], [9.66, 8.6, g.place(at(tap, 'in')).z]]);
+    const cold = at(inside, 'cold');
+    g.line(water, [T, along, H], cold, [[T, along, 2.42], [7.7, along, 2.42], [7.7, 1.8, 2.42], [x(cold), 1.8, 2.42], [x(cold), y(cold), 2.42]]);
+    g.line(water, [7.7, 1.8, 2.42], at(the('utility-sink')), [[7.32, 1.8, 2.42], [7.32, 1.8, 0.6]]);
+    g.line(water, [9.66, 6.375, -0.06], at(the('kitchen-sink')), [[9.66, 6.375, 0.55]]);
+
+    // network: from the street to the router, by cable to the television, through the air to the laptop
+    const data = {medium: 'data', kind: 'cable'} as const, router = the('router'), tv = the('tv-wall'), lan = at(tv, 'lan'), wan = at(router, 'wan'), first = at(router, 'lan1');
+    const line = g.against('S', 4, 2.95, 'line-entry', {elevation: 0.35});
+    g.line(data, at(line, 'out'), wan, [[x(at(line, 'out')), 3.99, 0.3], [2.86, 3.99, 0.3], [2.86, 3.99, 1.22], [x(wan), 3.99, 1.22]]);
+    g.line(data, first, lan, [[x(first), 4.09, 1.22], [x(first), 4.09, -0.05], [0.34, 4.09, -0.05], [0.34, y(lan), -0.05], [0.34, y(lan), g.place(lan).z]]);
+    g.line({medium: 'data', kind: 'radio'}, at(router), at(the('laptop')));
+
+    // the garden: a hose from the tap to the valve box at the corner of the terrace, from there a valve for each zone
+    const lawn = (type: string, px: number, py: number, rotation: number, params: ItemMore['params'] = {}): Item => g.put(type, px, py, rotation, {elevation: r4(soil - sunkBy(itemType(type))), params});
+    const box = lawn('valve-box', 10.2, 13.95, 180, {valves: 4, open1: true}), into = at(box, 'in'), onLawn = soil + 0.01, below = g.place(into).z;
+    g.line({medium: 'garden', kind: 'hose', name: text('Schlauch zur Ventilbox', 'Hose to the valve box')}, at(tap, 'out'), into,
+        [[x(at(tap, 'out')), 8.6, soil + 0.03], [11.2, 8.6, soil + 0.03], [11.2, 13.3, onLawn], [10.7, y(into), onLawn], [10.7, y(into), below]]);
+    const buried = {medium: 'garden', kind: 'pipe'} as const, reach = {reach: 4, sector: 180, kind: 'spray'};
+    const east = lawn('sprinkler-popup', 10, 17.5, 180, reach), south = lawn('sprinkler-popup', 6.3, 17.5, 180, reach), west = lawn('sprinkler-popup', -0.7, 10.6, 90, {...reach, reach: 3.2});
+    const from = (n: number): End => at(box, `out${n}`), deep = r4(below - 0.1);
+    /** out of the box and down to the depth of the pipes */
+    const leave = (n: number, lane: number): Place[] => [[x(from(n)), lane, below], [x(from(n)), lane, deep]];
+    g.line({...buried, name: text('Rasen hinten', 'Back lawn')}, from(1), at(east, 'in'), [...leave(1, 13.7), [10.6, 13.7, deep], [10.6, 17.5, deep], [10, 17.5, deep]]);
+    g.line(buried, [10, 17.5, deep], at(south, 'in'), [[6.3, 17.5, deep]]);
+    g.line({...buried, name: text('Rasen an der Schaukel', 'Lawn at the swing')}, from(2), at(west, 'in'), [...leave(2, 13.5), [-0.7, 13.5, deep], [-0.7, 10.6, deep]]);
+    const inBed = soil + 0.03 + 0.008;
+    g.line(buried, from(3), [6, 13.6, inBed], [...leave(3, 13.6), [6, 13.6, deep]]);
+    g.line({medium: 'garden', kind: 'drip', name: text('Tropfschlauch im Beet', 'Drip line in the bed')}, [6, 13.6, inBed], [0.25, 14.35, inBed], [[5.9, 13.85, inBed], [0.25, 13.85, inBed]]);
+    lawn('soil-sensor', 3.9, 14.45, 0);
 }

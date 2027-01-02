@@ -1,8 +1,11 @@
 // A picture file from outside → pixels, and a picture of the person's own → what is kept of it. For the assistant's photos and the
 // pictures on the walls alike.
+import {isGif, readGif} from './gif.ts';
 
 /** no HEIC in here: then an iPhone hands its photos over as JPEG by itself */
 export const PICTURE_TYPES = 'image/jpeg,image/png,image/webp';
+/** what a screen takes as well */
+export const SCREEN_TYPES = `${PICTURE_TYPES},image/gif`;
 export type Refused = 'heic' | 'kind' | 'large' | 'broken';
 export class PictureError extends Error {
     readonly why: Refused;
@@ -65,7 +68,7 @@ const LARGEST_FILE = 60 * 1024 * 1024;
 /** beyond this a see-through picture is tried as WebP: photographs do not shrink as PNG */
 const HEAVY = 3e6;
 
-export interface KeptPicture { bytes: Uint8Array<ArrayBuffer>; format: 'jpg' | 'png' | 'webp'; w: number; h: number }
+export interface KeptPicture { bytes: Uint8Array<ArrayBuffer>; format: 'jpg' | 'png' | 'webp' | 'gif'; w: number; h: number }
 /** Drawn anew: small enough, turned the right way up, and without the place and time a camera writes into its files. */
 export async function readOwnPicture(file: File): Promise<KeptPicture> {
     if (file.size > LARGEST_FILE) throw new PictureError('large');
@@ -87,6 +90,18 @@ export async function readOwnPicture(file: File): Promise<KeptPicture> {
         if ('close' in p) p.close();
         freed(c);
     }
+}
+/** What an animated GIF may have, bytes and pixels: it is kept as it is, and one canvas of its size is held as long as it plays. */
+export const MOVING = {file: 20 * 1024 * 1024, area: 4e6};
+/** For a screen: an animated GIF stays one, byte for byte. `still`: it is too large to play, so its first picture is taken. */
+export async function readScreenPicture(file: File): Promise<KeptPicture & {still?: true}> {
+    if (file.size > LARGEST_FILE) throw new PictureError('large');
+    if (!isGif(new Uint8Array(await file.slice(0, 6).arrayBuffer()))) return readOwnPicture(file);
+    const bytes = new Uint8Array(await file.arrayBuffer()), gif = readGif(bytes);
+    if (!gif) throw new PictureError('broken');
+    const large = bytes.length > MOVING.file || gif.w * gif.h > MOVING.area;
+    if (gif.frames.length > 1 && !large) return {bytes, format: 'gif', w: gif.w, h: gif.h};
+    return {...await readOwnPicture(new File([bytes], file.name, {type: 'image/gif'})), ...(gif.frames.length > 1 ? {still: true} : {})};
 }
 function opaque(g: CanvasRenderingContext2D, w: number, h: number): boolean {
     const {data} = g.getImageData(0, 0, w, h);

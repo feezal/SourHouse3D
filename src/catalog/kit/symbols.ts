@@ -32,4 +32,5 @@ export class Plan {
     soft(...d: string[]): this { return this.add('soft', d); }
     line(...d: string[]): this { return this.add('line', d); }
     dash(...d: string[]): this { return this.add('dash', d); }
+    wet(...d: string[]): this { return this.add('wet', d); }
 }

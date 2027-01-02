@@ -1,9 +1,9 @@
 // New documents, ids, defaults and small readers.
-import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Level, Wall} from './types.ts';
+import type {Dormer, DormerWindow, EntityKind, EntityRef, Finish, HomeDoc, Id, Level, RefKind, Wall} from './types.ts';
 
 export const COLLECTION = {
     wall: 'walls', opening: 'openings', room: 'rooms', roof: 'roofs', dormer: 'dormers', roofWindow: 'roofWindows',
-    stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', dimension: 'dimensions', underlay: 'underlays',
+    stair: 'stairs', item: 'items', zone: 'zones', barrier: 'barriers', line: 'lines', dimension: 'dimensions', underlay: 'underlays',
 } as const satisfies Record<EntityKind, keyof HomeDoc>;
 
 /** The windows in the front of a dormer. */
@@ -23,6 +23,9 @@ export function newId(prefix: string): Id {
     for (const b of bytes) s += ALPHABET[b % ALPHABET.length];
     return `${prefix}-${s}`;
 }
+
+/** A new id for a thing of this kind. */
+export const idFor = (kind: RefKind): Id => newId(kind === 'line' ? 'ln' : kind);
 
 /** A copy of a piece of the document, also in the middle of a change: structuredClone refuses drafts. */
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -57,7 +60,7 @@ export function emptyHome(name = 'Mein Haus', levelName = 'Erdgeschoss'): HomeDo
         site: {north: 0, latitude: 48.78, longitude: 9.18, ground: {...DEFAULTS.ground}, groundElevation: -0.15},
         levels: [newLevel(levelName, 0)],
         walls: {}, openings: {}, rooms: {}, roofs: {}, dormers: {}, roofWindows: {}, stairs: {}, items: {},
-        zones: {}, barriers: {}, dimensions: {}, underlays: {}, assets: {},
+        zones: {}, barriers: {}, lines: {}, dimensions: {}, underlays: {}, assets: {},
     };
 }
 
